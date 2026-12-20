@@ -38,10 +38,14 @@ const handle = fn => asyncHandler(async (req, res, next) => {
     await fn(req, res, next);
   } catch (err) {
     if (err && err.status && err.status >= 400 && err.status < 500) {
-      return res.status(err.status).json({ error: err.message });
+      const body = { error: err.message };
+      if (err.code) body.code = err.code;
+      if (err.featureDisabled) body.featureDisabled = true;
+      if (Array.isArray(err.disabledSettings)) body.disabledSettings = err.disabledSettings;
+      return res.status(err.status).json(body);
     }
     if (err && err.status === 503) {
-      return res.status(503).json({ error: err.message });
+      return res.status(503).json({ error: err.expose === true ? err.message : 'Google Drive service is temporarily unavailable.' });
     }
     return next(err);
   }
@@ -208,6 +212,7 @@ router.get('/items/:id/download', view, validate(S['GET /items/:id/download']), 
   const { buffer, name, mimeType } = await driveManager.downloadFile({ fileId: req.params.id });
   const safeName = String(name || 'download').replace(/["\r\n\\]/g, '_');
   res.setHeader('Content-Type', mimeType || 'application/octet-stream');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
   res.setHeader('Content-Length', String(buffer.length));
   res.send(buffer);

@@ -998,28 +998,23 @@
       });
 
       const dateStr = (typeof todayIST === 'function') ? todayIST() : (window.todayIST ? window.todayIST() : '');
-      const fileName = `Muster_Faculty_Workload_${dateStr}.csv`;
-      if (window.MusterExport && typeof window.MusterExport.triggerRows === 'function') {
-        window.MusterExport.triggerRows({
-          reportType: 'workload',
-          format: 'csv',
-          sourcePortal: window.location.pathname.indexOf('/teacher') === 0 ? 'teacher' : 'timetable',
-          sourcePage: window.location.pathname,
-          title: 'Faculty Workload Report',
-          fileName: fileName,
-          headers: rows[0],
-          rows: rows.slice(1).map(r => r.map(v => String(v).replace(/^"|"$/g, '').replace(/""/g, '"')))
-        });
+      const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
+      const fileName = `Muster_Faculty_Workload_${dateStr}.xlsx`;
+      if (!window.MusterExport || typeof window.MusterExport.triggerRows !== 'function') {
+        if (typeof dbToast === 'function') dbToast('Export authorization service is unavailable.', 'error');
         return;
       }
-      const csvContent = 'data:text/csv;charset=utf-8,' + rows.map(e => e.join(',')).join('\n');
-      const encodedUri = encodeURI(csvContent);
-      const link = document.createElement('a');
-      link.setAttribute('href', encodedUri);
-      link.setAttribute('download', fileName);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      window.MusterExport.triggerRows({
+        button: btn,
+        reportType: 'workload',
+        format: 'xlsx',
+        sourcePortal: window.location.pathname.indexOf('/teacher') === 0 ? 'teacher' : (window.location.pathname.indexOf('/controller') === 0 ? 'controller' : 'timetable'),
+        sourcePage: window.location.pathname,
+        title: 'Faculty Workload Report',
+        fileName: fileName,
+        headers: rows[0],
+        rows: rows.slice(1).map(r => r.map(v => String(v).replace(/^"|"$/g, '').replace(/""/g, '"')))
+      });
     }
   };
 

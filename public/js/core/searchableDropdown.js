@@ -677,6 +677,7 @@
     this.showIcon = this.config.showIcon !== undefined
       ? !!this.config.showIcon
       : (this.config.hideIcon ? false : (selectEl.id !== 'cd-advisor-select' && this.kind !== 'advisor'));
+    this.showCountBadge = Boolean(this.config.showCountBadge);
 
     this.items = [];
     this.isOpen = false;
@@ -1105,7 +1106,7 @@
         }
       }
       if (badgeEl) {
-        if (selectedOpt && (selectedOpt.textContent.startsWith('All ') || selectedOpt.textContent === 'All')) {
+        if (!this.showCountBadge && selectedOpt && (selectedOpt.textContent.startsWith('All ') || selectedOpt.textContent === 'All')) {
           badgeEl.textContent = 'All';
           badgeEl.style.display = 'inline-flex';
         } else {
@@ -1253,12 +1254,13 @@
 
     this.menuEl.style.display = 'block';
     if (modalEl) {
-      var menuW = Math.min(Math.max(rect.width, self.hasSearch ? 340 : 220), 440, window.innerWidth - 24);
+      var maxMenuW = self.config.menuMaxWidth || (self.config.matchTriggerWidth ? Math.max(rect.width, 440) : 440);
+      var menuW = Math.min(Math.max(rect.width, self.hasSearch ? 340 : 220), maxMenuW, window.innerWidth - 24);
       this.menuEl.style.position = 'fixed';
       this.menuEl.style.zIndex = '10050';
       this.menuEl.style.width = menuW + 'px';
       this.menuEl.style.minWidth = menuW + 'px';
-      this.menuEl.style.maxWidth = 'min(92vw, 440px)';
+      this.menuEl.style.maxWidth = 'calc(100vw - 24px)';
       this.menuEl.style.bottom = 'auto';
       this.menuEl.style.right = 'auto';
       this.menuEl.style.top = '0px';

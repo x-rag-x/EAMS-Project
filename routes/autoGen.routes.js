@@ -259,17 +259,26 @@ router.post('/primary-rooms', authMiddleware, validate(S['POST /primary-rooms'])
     const classById = new Map(classDocs.map(c => [String(c._id), c]));
     const roomById = new Map(roomDocs.map(r => [String(r._id), r]));
 
+    const allowedClassIdSet = new Set(Array.isArray(ws?.classIds) ? ws.classIds.map(String) : []);
     for (const a of assignments) {
       const cid = String(a.classId);
       const clsDoc = classById.get(cid);
       if (!clsDoc) {
         return res.status(404).json({ error: `Class ${cid} not found.`, code: 'CLASS_NOT_FOUND' });
       }
+      const inWsDept = ws && ws.deptId && clsDoc.deptId && String(clsDoc.deptId) === String(ws.deptId);
+      const inWsClasses = allowedClassIdSet.has(cid);
+      if (!inWsDept && !inWsClasses) {
+        return res.status(403).json({ error: `Class ${clsDoc.name || cid} does not belong to this workspace.`, code: 'CLASS_SCOPE_FORBIDDEN' });
+      }
       if (!a.roomId) continue;
       const rid = String(a.roomId);
       const rm = roomById.get(rid);
       if (!rm) {
         return res.status(404).json({ error: `Classroom ${rid} not found.`, code: 'ROOM_NOT_FOUND' });
+      }
+      if (rm.deptId && ws && ws.deptId && String(rm.deptId) !== String(ws.deptId) && !rm.shared && rm.type !== 'Shared') {
+        return res.status(403).json({ error: `Classroom ${rm.hallNo || rm.name || rid} belongs to another department.`, code: 'ROOM_SCOPE_FORBIDDEN' });
       }
       if (rm.type === 'Lab') {
         return res.status(400).json({
@@ -395,7 +404,6 @@ router.post('/runs', authMiddleware, validate(S['POST /runs']), denySudoAndPrinc
         const firstMsg = (verifyRes.verification.facultyClashes[0]?.message)
           || (verifyRes.verification.roomClashes[0]?.message)
           || (verifyRes.verification.missingAssignments[0]?.message)
-          || (verifyRes.verification.overPlacedSubjects[0]?.message)
           || (fBlockers[0]?.message)
           || 'Pre-run matrix verification failed.';
         return res.status(400).json({

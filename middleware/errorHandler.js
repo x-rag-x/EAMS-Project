@@ -91,7 +91,7 @@ function errorHandler(err, req, res, next) {
   if (status < 500 && err.code) {
     responseBody.code = err.code;
   }
-  if (err.details) {
+  if (err.details && (status < 500 || !isProd || err.expose === true)) {
     responseBody.details = err.details;
   } else if (!isProd && status >= 500 && err.stack) {
     responseBody.stack = err.stack;

@@ -731,38 +731,6 @@ body {
 .status-tag.rejected { background: var(--danger-lt); color: #b91c1c; }
 .status-tag.emergency { background: var(--danger-lt); color: #991b1b; border: 1px solid var(--danger-br); }
 
-/* Timetable Grid Table */
-.timetable-grid-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
-.timetable-grid-table th {
-  background: var(--bg-soft, #f4f7f4);
-  padding: 10px;
-  border: 1px solid var(--br, #d7e5d8);
-  font-weight: 700;
-  text-align: center;
-}
-
-.timetable-grid-table td {
-  padding: 10px;
-  border: 1px solid var(--br, #d7e5d8);
-  text-align: center;
-  vertical-align: middle;
-}
-
-.tt-slot-card {
-  padding: 6px;
-  background: var(--success-lt);
-  border: 1px solid var(--success-br);
-  border-radius: 6px;
-}
-
-.tt-slot-sub { font-weight: 700; color: var(--gD); font-size: 11.5px; }
-.tt-slot-fac { font-size: 10.5px; color: var(--gK); margin-top: 2px; }
-
 /* Profile View */
 .profile-card-wrap {
   max-width: 800px;

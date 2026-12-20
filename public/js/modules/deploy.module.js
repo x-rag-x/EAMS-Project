@@ -102,7 +102,7 @@
               <div>
                 <span style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.85; font-weight: 700;">DEPLOYMENT PIPELINE</span>
                 <h3 id="tt-deploy-title" style="margin: 4px 0 0 0; font-size: 18px; font-weight: 600;">
-                  Publishing ${this.options.commitTrackId || 'Timetable'} · ${this.options.className || 'Academic'}
+                  Publishing ${typeof escapeHtml === 'function' ? escapeHtml(this.options.commitTrackId || 'Timetable') : String(this.options.commitTrackId || 'Timetable').replace(/[<>&"']/g, '')} · ${typeof escapeHtml === 'function' ? escapeHtml(this.options.className || 'Academic') : String(this.options.className || 'Academic').replace(/[<>&"']/g, '')}
                 </h3>
               </div>
               <div id="tt-deploy-timer" style="background: rgba(255,255,255,0.2); padding: 4px 10px; border-radius: 20px; font-size: 12px; font-family: monospace; font-weight: 600;">

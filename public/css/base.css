@@ -864,7 +864,7 @@ textarea.fc2 { resize: vertical; min-height: 80px; }
   position: fixed; bottom: 28px; right: 28px;
   background: #1a2e1a; color: #fff; padding: 14px 20px;
   border-radius: 14px; font-size: 13px; font-weight: 600;
-  z-index: 10000; display: flex; align-items: center; gap: 10px;
+  z-index: 100000; display: flex; align-items: center; gap: 10px;
   box-shadow: 0 8px 30px rgba(0,0,0,.25);
   transform: translateY(100px); opacity: 0;
   transition: all .35s cubic-bezier(.34,1.56,.64,1);
@@ -878,7 +878,7 @@ textarea.fc2 { resize: vertical; min-height: 80px; }
 
 /* The bottom-right container only stacks cards; each card carries the colour. */
 #db-toast.db-toast-stack {
-  position: fixed; right: 22px; bottom: 22px; z-index: 9999;
+  position: fixed; right: 22px; bottom: 22px; z-index: 100000;
   display: flex; flex-direction: column; align-items: flex-end; gap: 10px;
   max-height: calc(100vh - 44px);
   pointer-events: none;
@@ -1028,7 +1028,7 @@ button.btn-icon.is-error {
 }
 
 #msg-toast {
-  position: fixed; bottom: 22px; right: 22px; z-index: 10000;
+  position: fixed; bottom: 22px; right: 22px; z-index: 100000;
   background: #1a2e1a; color: #fff; border-radius: 14px;
   padding: 14px 16px; display: flex; align-items: flex-start; gap: 12px;
   max-width: 380px; min-width: 240px; font-size: 12.5px;

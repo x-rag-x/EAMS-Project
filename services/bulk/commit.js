@@ -1,3 +1,5 @@
+const crypto = require('crypto');
+const path = require('path');
 const JSZip = require('jszip');
 const bcrypt = require('@node-rs/bcrypt');
 const M = require('../../models');
@@ -56,7 +58,7 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
 
         try {
           if (batch.type === 'student') {
-          const defaultPassword = data.password || cfg.STUDENT_PASSWORD || 'Student@123';
+          const defaultPassword = data.password || cfg.STUDENT_PASSWORD || `${crypto.randomBytes(9).toString('base64url')}!Aa1`;
           const hash = await bcrypt.hash(defaultPassword, cfg.BCRYPT_ROUNDS);
           const generatedTrackId = (data.trackId && !data.trackId.startsWith('TRSTU_') && !data.trackId.startsWith('STU'))
             ? data.trackId
@@ -127,7 +129,7 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
           newlyAddedCount++;
           dirtyCommittedRows = true;
         } else if (batch.type === 'teacher') {
-          const defaultPassword = data.password || cfg.TEACHER_PASSWORD || 'teacher123';
+          const defaultPassword = data.password || cfg.TEACHER_PASSWORD || `${crypto.randomBytes(9).toString('base64url')}!Aa1`;
           const hash = await bcrypt.hash(defaultPassword, cfg.BCRYPT_ROUNDS);
           const generatedTrackId = buildTeacherTrackId(data.employeeNo);
 
@@ -284,7 +286,12 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
     }
 
     if (origBuffer) {
-      zip.file(batch.originalFileName || 'original_upload.xlsx', origBuffer);
+      if (batch.type === 'student' || batch.type === 'teacher') {
+        zip.file('original_upload_redacted.txt', 'Original spreadsheet omitted from backup archive to prevent retaining plaintext initial passwords. See uploaded_user_details.json for redacted record details.\n');
+      } else {
+        const safeOrigName = path.basename(String(batch.originalFileName || 'original_upload.xlsx')).replace(/[^A-Za-z0-9._-]/g, '_') || 'original_upload.xlsx';
+        zip.file(safeOrigName, origBuffer);
+      }
     }
 
     const sanitizedRecords = (batch.eligibleRows || []).map(r => {
@@ -355,22 +362,36 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
         uploadedBy: batch.uploadedBy?.trackId || 'ADMIN'
       });
 
-      const ok = Boolean(backupResult && backupResult.webViewLink);
-      backupMeta = {
-        driveFileId: ok ? backupResult.driveFileId : '',
-        driveWebViewLink: backupResult.webViewLink || backupResult.driveWebViewLink || '',
-        localPath: backupResult.localPath || '',
-        zipSize: backupResult.size || backupResult.zipSize || zipBuffer.length,
-        md5: backupResult.md5Checksum || backupResult.md5 || '',
-        archivedAt: new Date(),
-        status: ok ? 'done' : 'failed',
-        error: ok ? '' : 'Google Drive upload failed'
-      };
-
-      if (ok) {
-        await tracker.done('backup', 'Backup securely archived to Google Drive');
+      if (backupResult && backupResult.driveDisabled) {
+        backupMeta = {
+          driveFileId: '',
+          driveWebViewLink: '',
+          localPath: '',
+          zipSize: zipBuffer.length,
+          md5: backupResult.md5Checksum || '',
+          archivedAt: new Date(),
+          status: 'skipped',
+          error: backupResult.error || 'Google Drive Sync is turned off in Settings › Google Drive Sync.'
+        };
+        await tracker.warn('backup', backupMeta.error);
       } else {
-        await tracker.warn('backup', 'Google Drive backup upload failed — Retry Backup available');
+        const ok = Boolean(backupResult && backupResult.webViewLink);
+        backupMeta = {
+          driveFileId: ok ? backupResult.driveFileId : '',
+          driveWebViewLink: backupResult.webViewLink || backupResult.driveWebViewLink || '',
+          localPath: backupResult.localPath || '',
+          zipSize: backupResult.size || backupResult.zipSize || zipBuffer.length,
+          md5: backupResult.md5Checksum || backupResult.md5 || '',
+          archivedAt: new Date(),
+          status: ok ? 'done' : 'failed',
+          error: ok ? '' : 'Google Drive upload failed'
+        };
+
+        if (ok) {
+          await tracker.done('backup', 'Backup securely archived to Google Drive');
+        } else {
+          await tracker.warn('backup', 'Google Drive backup upload failed — Retry Backup available');
+        }
       }
     } catch (bErr) {
       console.warn('[BulkCommit Backup Notice]: Google Drive backup warning:', bErr.message);
@@ -382,13 +403,22 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
     // Purge plaintext passwords from MongoDB storage (A2, F-06)
     await M.BulkImportBatch.updateOne(
       { _id: batch._id },
-      { $unset: { 'eligibleRows.$[].data.password': '', 'skippedRows.$[].data.password': '' } }
+      {
+        $unset: {
+          'eligibleRows.$[].data.password': '',
+          'skippedRows.$[].data.password': '',
+          'eligibleRows.$[].fromReview': '',
+          'skippedRows.$[].fixedData': ''
+        }
+      }
     );
     for (const r of (batch.eligibleRows || [])) {
       if (r.data) delete r.data.password;
+      if (r.fromReview) delete r.fromReview;
     }
     for (const r of (batch.skippedRows || [])) {
       if (r.data) delete r.data.password;
+      if (r.fixedData) delete r.fixedData;
     }
 
     batch.backup = backupMeta;
@@ -519,7 +549,12 @@ async function retryBackupOnly(batchId, user) {
   }
 
   if (origBuffer) {
-    zip.file(batch.originalFileName || 'original_upload.xlsx', origBuffer);
+    if (batch.type === 'student' || batch.type === 'teacher') {
+      zip.file('original_upload_redacted.txt', 'Original spreadsheet omitted from backup archive to prevent retaining plaintext initial passwords. See uploaded_user_details.json for redacted record details.\n');
+    } else {
+      const safeOrigName = path.basename(String(batch.originalFileName || 'original_upload.xlsx')).replace(/[^A-Za-z0-9._-]/g, '_') || 'original_upload.xlsx';
+      zip.file(safeOrigName, origBuffer);
+    }
   }
 
   const sanitizedRecords = (batch.eligibleRows || []).map(r => {
@@ -548,6 +583,21 @@ async function retryBackupOnly(batchId, user) {
     uploaderTrackId: batch.uploadedBy?.trackId || 'ADMIN',
     uploadedBy: batch.uploadedBy?.trackId || 'ADMIN'
   });
+
+  if (backupResult && backupResult.driveDisabled) {
+    batch.backup = {
+      driveFileId: '',
+      driveWebViewLink: '',
+      localPath: '',
+      zipSize: zipBuffer.length,
+      md5: backupResult.md5Checksum || '',
+      archivedAt: new Date(),
+      status: 'skipped',
+      error: backupResult.error || 'Google Drive Sync is turned off in Settings › Google Drive Sync.'
+    };
+    await batch.save();
+    return Object.assign({}, batch.backup, { driveDisabled: true, code: 'DRIVE_SYNC_DISABLED' });
+  }
 
   const ok = Boolean(backupResult && backupResult.webViewLink);
   batch.backup = {

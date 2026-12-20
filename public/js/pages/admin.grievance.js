@@ -704,8 +704,8 @@
     bulk: function (op, el) { bulk(op, el.getAttribute('data-value')); },
     file: function (id, el) { download(API + path() + '/attachments/' + encodeURIComponent(id), el.getAttribute('data-name')); },
     card: function (id) { state.view = 'inbox'; state.tab = 'inbox'; openTicket(id).then(function () { loadList(true); }); },
-    act: function (act) {
-      if (act === 'export') return download(API + '/export' + query(), 'grievances.csv');
+    act: function (act, el) {
+      if (act === 'export') return window.MusterExport.trigger({ button: el, reportType: 'grievances-export', format: 'xlsx', sourcePortal: 'admin', sourcePage: window.location.pathname, title: 'Grievances Register', options: { status: state.filter.status, category: state.filter.category, priority: state.filter.priority, dept: state.filter.dept } });
       if (act === 'filters') { state.showFilters = !state.showFilters; return render(); }
       if (act === 'resolve' || act === 'decline') return openModalFor(act);
       if (act === 'close') { state.modal = null; return render(); }

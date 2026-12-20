@@ -11,6 +11,64 @@
   var filter = 'all';
   var search = '';
   var current = null;
+  var PREFILL_KEYS = ['gsubj', 'gcat', 'gpriority', 'gdetail', 'subject', 'category', 'priority', 'detail'];
+
+  function readPrefillFromUrl() {
+    try {
+      var sp = new URLSearchParams(window.location.search || '');
+      var subj = (sp.get('gsubj') || sp.get('subject') || '').trim();
+      var cat = (sp.get('gcat') || sp.get('category') || '').trim();
+      var prio = (sp.get('gpriority') || sp.get('priority') || '').trim();
+      var det = (sp.get('gdetail') || sp.get('detail') || '').trim();
+      if (!subj && !cat && !prio && !det) return null;
+      return { subject: subj, category: cat, priority: prio, detail: det };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function stripPrefillParamsFromUrl() {
+    try {
+      var url = new URL(window.location.href);
+      var changed = false;
+      PREFILL_KEYS.forEach(function (k) {
+        if (url.searchParams.has(k)) {
+          url.searchParams.delete(k);
+          changed = true;
+        }
+      });
+      if (changed && window.history && typeof window.history.replaceState === 'function') {
+        var qs = url.searchParams.toString();
+        var clean = url.pathname + (qs ? '?' + qs : '') + (url.hash || '');
+        window.history.replaceState(window.history.state, '', clean);
+      }
+    } catch (_) {}
+  }
+
+  // Capture immediately on script load before any router canonicalization touches window.location.search
+  var pendingPrefill = readPrefillFromUrl();
+
+  function applyUrlPrefill() {
+    var data = pendingPrefill || readPrefillFromUrl();
+    if (!data) return false;
+    var subjEl = el('gsubj');
+    var catEl = el('gcat');
+    var prioEl = el('gpriority');
+    var detEl = el('gdetail');
+    if (subjEl && data.subject) subjEl.value = data.subject;
+    if (catEl && data.category) {
+      var hasCat = Array.prototype.some.call(catEl.options || [], function (o) { return o.value === data.category; });
+      if (hasCat) catEl.value = data.category;
+    }
+    if (prioEl && data.priority) {
+      var hasPrio = Array.prototype.some.call(prioEl.options || [], function (o) { return o.value === data.priority; });
+      if (hasPrio) prioEl.value = data.priority;
+    }
+    if (detEl && data.detail) detEl.value = data.detail;
+    pendingPrefill = null;
+    stripPrefillParamsFromUrl();
+    return true;
+  }
 
   var el = function (id) { return document.getElementById(id); };
   var esc = function (s) { return window.escapeHtml(s === null || s === undefined ? '' : String(s)); };
@@ -283,5 +341,12 @@
     }
   });
 
-  window.renderGrievances = render;
+  window.applyGrievanceUrlPrefill = applyUrlPrefill;
+  window.renderGrievances = function () {
+    render();
+    var m = el('mgriev');
+    if (pendingPrefill && m && (m.classList.contains('open') || m.classList.contains('show') || m.style.display === 'flex')) {
+      applyUrlPrefill();
+    }
+  };
 })();

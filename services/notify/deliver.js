@@ -35,8 +35,8 @@ async function deliver(def, title, recipients) {
   try {
     mailCfg = typeof mailer.getMailerConfig === 'function' ? await mailer.getMailerConfig() : null;
   } catch (_) {}
+  if (mailCfg && (!mailCfg.enabled || mailCfg.provider === 'none')) return 0;
   if (mailCfg && !def.locked) {
-    if (!mailCfg.enabled || mailCfg.provider === 'none') return 0;
     if (def.category === 'leave' && !mailCfg.notifyOnLeaveStatus) return 0;
     if (def.category === 'att' && !mailCfg.notifyOnAbsence) return 0;
   }
@@ -51,8 +51,7 @@ async function deliver(def, title, recipients) {
       await mailer.sendGenericMail({
         to: doc.email,
         subject: `Muster: ${title}`,
-        text: `${title}\n\nOpen Muster to read it.`,
-        force: Boolean(def.locked)
+        text: `${title}\n\nOpen Muster to read it.`
       });
       sent++;
     } catch (err) {

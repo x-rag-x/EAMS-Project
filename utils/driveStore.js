@@ -85,14 +85,19 @@ async function uploadEvidenceFile({
   const size = buffer.length;
   const md5Checksum = calculateMD5(buffer);
 
-  // Check duplicate file checksum across earlier submissions
+  // Check duplicate file checksum across earlier submissions (do not expose other users' metadata)
   const duplicate = await M.ActivityEvidence.findOne({ md5Checksum }).lean();
   let duplicateWarning = null;
   if (duplicate) {
-    duplicateWarning = `Duplicate file detected: identical content was previously submitted for ${duplicate.requestId || 'another request'} by ${duplicate.uploadedBy}.`;
+    const isSameOwner = uploadedBy && duplicate.uploadedBy && String(duplicate.uploadedBy) === String(uploadedBy);
+    duplicateWarning = isSameOwner
+      ? `Duplicate file detected: identical content was previously submitted for ${duplicate.requestId || 'another request'}.`
+      : 'Duplicate file detected: identical content already exists in the system.';
   }
 
-  const drive = getGoogleDriveClient();
+  const { isDriveSyncEnabled, DRIVE_DISABLED_MSG } = require('./googleDrive');
+  const driveEnabled = await isDriveSyncEnabled();
+  const drive = driveEnabled ? getGoogleDriveClient() : null;
   const settings = await getSettings(['evidence']);
   const sharedDriveId = settings.evidence?.driveSharedDriveId || process.env.GOOGLE_SHARED_DRIVE_ID;
 
@@ -100,7 +105,7 @@ async function uploadEvidenceFile({
   let webViewLink = '';
   let storageProvider = 'gdrive';
 
-  if (drive && sharedDriveId) {
+  if (driveEnabled && drive && sharedDriveId) {
     try {
       const { Readable } = require('stream');
       const stream = new Readable();
@@ -133,7 +138,7 @@ async function uploadEvidenceFile({
   }
 
   // Fallback to OAuth2 uploadBufferToDrive if service account was not configured or failed
-  if (!driveFileId) {
+  if (driveEnabled && !driveFileId) {
     try {
       const { uploadBufferToDrive, resolveDriveFolderId } = require('./googleDrive');
       const fallbackFolderId = sharedDriveId || (await resolveDriveFolderId('evidence')) || (await resolveDriveFolderId('bulk'));
@@ -176,7 +181,9 @@ async function uploadEvidenceFile({
 
   return {
     evidence: evidenceDoc,
-    duplicateWarning
+    duplicateWarning,
+    driveDisabled: !driveEnabled,
+    warning: !driveEnabled ? DRIVE_DISABLED_MSG : null
   };
 }
 
@@ -190,7 +197,10 @@ async function uploadEvidenceFile({
  * @param {string} [params.requestType]
  */
 async function importFromDriveLink({ driveLink, uploadedBy, requestId = null, requestType = 'od' }) {
-  // Extract file ID from typical Drive URLs: /file/d/<id>/view or id=<id>
+  const { isValidDriveUrl } = require('./urlValidation');
+  if (!driveLink || !isValidDriveUrl(driveLink)) {
+    throw new Error('Invalid Google Drive URL. Only https://drive.google.com or https://docs.google.com links are permitted.');
+  }
   const match = driveLink.match(/\/d\/([a-zA-Z0-9_-]+)/) || driveLink.match(/[?&]id=([a-zA-Z0-9_-]+)/);
   if (!match) {
     throw new Error('Invalid Google Drive URL format. Please provide a standard Google Drive sharing link.');
@@ -263,9 +273,24 @@ async function uploadBulkBackupZip({ buffer, zipFileName, batchTrackId, uploaded
   let webViewLink = '';
   let storageProvider = 'Google Drive';
 
+  const { uploadBufferToDrive, resolveDriveFolderId, isDriveSyncEnabled, DRIVE_DISABLED_MSG } = require('./googleDrive');
+  const driveEnabled = await isDriveSyncEnabled();
+  if (!driveEnabled) {
+    return {
+      driveFileId: '',
+      webViewLink: '',
+      storageProvider: 'disabled',
+      driveDisabled: true,
+      error: DRIVE_DISABLED_MSG,
+      localPath: null,
+      size,
+      md5Checksum,
+      archivedAt: new Date()
+    };
+  }
+
   // Upload to Google Drive directly via buffer (zero local disk storage)
   try {
-    const { uploadBufferToDrive, resolveDriveFolderId } = require('./googleDrive');
     const targetFolderId = folderId || (await resolveDriveFolderId('bulk'));
     const gResult = await uploadBufferToDrive(
       buffer,

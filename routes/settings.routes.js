@@ -979,8 +979,12 @@ router.post('/verify-delete-password', authMiddleware, validate(S['POST /verify-
 });
 
 // POST /api/settings/reset — Factory Reset All Settings
-router.post('/reset', authMiddleware, validate(S['POST /reset']), requirePage('settings', 'edit'), async (req, res) => {
+router.post('/reset', authMiddleware, deleteAuthLimiter, validate(S['POST /reset']), requirePage('settings', 'edit'), async (req, res) => {
   try {
+    const { isSudoAdmin } = require('../utils/access');
+    if (!isSudoAdmin(req.user)) {
+      return res.status(403).json({ error: 'Only Sudo Admin can factory-reset system settings.' });
+    }
     const { password } = req.body;
     if (!password) return res.status(400).json({ error: 'Admin password required to reset settings' });
 
@@ -1106,6 +1110,16 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
         deepMergePlain({}, isPlainObject(defaultVal) ? defaultVal : {}),
         deepMergePlain(isPlainObject(prevValue) ? prevValue : {}, newValue)
       );
+
+  // Enforce Sudo-only governance on security settings domain
+  if (key === 'security') {
+    const { isSudoAdmin } = require('../utils/access');
+    if (!isSudoAdmin(user)) {
+      const err = new Error('Only Sudo Admin can modify global security settings.');
+      err.status = 403;
+      throw err;
+    }
+  }
 
   // Enforce Sudo-only governance & extension/back-online metadata on maintenance settings
   if (key === 'maintenance' && isPlainObject(mergedValue)) {

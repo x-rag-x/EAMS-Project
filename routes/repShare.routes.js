@@ -166,6 +166,10 @@ router.post('/request', validate(S['POST /request']), attendanceMarkIpLimiter, r
     if (repStudentId) {
       const rep = await M.Student.findById(repStudentId).lean();
       if (!rep) return res.status(404).json({ error: 'Selected Class Representative not found' });
+      const sameClass = rep.classId && String(rep.classId) === String(cls._id);
+      if (!sameClass || rep.active === false) {
+        return res.status(403).json({ error: 'Selected student must be an active member of this class' });
+      }
       recipients = [{ studentId: rep._id, trackId: rep.trackId || '', name: rep.fullName || 'Class Rep', regNo: rep.registerNo || '', isSubstitute: false, substituteForTrackId: '', substituteForName: '', reason: '' }];
     } else {
       const classReps = await rules.getClassReps(M, cls);

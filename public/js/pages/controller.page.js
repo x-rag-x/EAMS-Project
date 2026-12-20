@@ -81,7 +81,6 @@ var cachedFaculty = [];
 var cachedStudents = [];
 var cachedMonthlyReport = [];
 var cachedSemReport = [];
-var cachedTimetables = [];
 
 // Action modal state
 var pendingLeaveAction = null; // { type: 'approve'|'reject', ids: [] }
@@ -492,11 +491,6 @@ var CTRL_TAB_MAP = {
     overview: { btn: 'tab-btn-dash-overview', panel: 'pg-dash' },
     alerts:   { btn: 'tab-btn-dash-alerts',   panel: 'tab-dash-alerts' }
   },
-  timetable: {
-    view:     { btn: 'tab-btn-tt-view',       panel: 'tab-tt-view' },
-    verify:   { btn: 'tab-btn-tt-verify',     panel: 'pg-tt-verify' },
-    calendar: { btn: 'tab-btn-tt-calendar',   panel: 'pg-calendar' }
-  },
   attendance: {
     overview:   { btn: 'tab-btn-att-overview',   panel: 'tab-att-overview' },
     daily:      { btn: 'tab-btn-att-daily',      panel: 'tab-att-daily' },
@@ -621,13 +615,7 @@ function loadSectionData(pageId, tabId) {
       loadInboxData();
       break;
     case 'timetable':
-      if (tabId === 'verify') {
-        updateCtrlTtVerificationBadge();
-      } else if (tabId === 'calendar') {
-        loadAcademicCalendar();
-      } else {
-        loadTimetableClasses();
-      }
+      loadControllerCvc();
       break;
     case 'attendance':
       if (tabId === 'overview') {
@@ -2898,25 +2886,22 @@ function filterDefaulterBand(band) {
 
 async function _triggerControllerCsvExport(apiPath, reportType, fileName) {
   try {
-    if (window.MusterExport && typeof window.MusterExport.trigger === 'function' && typeof window.MusterExport.blobToBase64 === 'function') {
-      var token = (typeof getToken === 'function' ? getToken() : '') || '';
-      var res = await fetch('/api' + apiPath, {
-        credentials: 'include',
-        headers: token ? { 'Authorization': 'Bearer ' + token } : {}
-      });
-      if (!res.ok) throw new Error('Export failed (HTTP ' + res.status + ')');
-      var blob = await res.blob();
-      var base64 = await window.MusterExport.blobToBase64(blob);
-      await window.MusterExport.trigger({
-        reportType: reportType,
-        format: 'csv',
-        sourcePortal: 'controller',
-        sourcePage: window.location.pathname,
-        payloadSnapshot: { base64: base64, fileName: fileName }
-      });
-      return;
+    if (!window.MusterExport || typeof window.MusterExport.trigger !== 'function') {
+      throw new Error('Export authorization service is unavailable.');
     }
-    await apiDownload(apiPath, fileName);
+    var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
+    var deptMatch = String(apiPath || '').match(/[?&]deptCode=([^&]+)/i);
+    var deptCode = deptMatch ? decodeURIComponent(deptMatch[1]) : '';
+    await window.MusterExport.trigger({
+      button: btn,
+      reportType: reportType,
+      format: 'xlsx',
+      sourcePortal: 'controller',
+      sourcePage: window.location.pathname,
+      title: String(fileName || reportType).replace(/\.csv$/i, ''),
+      filters: deptCode ? { deptCode: deptCode } : {},
+      options: deptCode ? { deptCode: deptCode } : {}
+    });
   } catch (err) {
     if (typeof dbToast === 'function') dbToast(err && err.message ? err.message : 'Export failed', 'error');
   }
@@ -3401,121 +3386,6 @@ function loadBroadcastHistory() {
     });
 }
 
-// ── ACADEMIC CALENDAR ───
-function loadAcademicCalendar() {
-  if (window.CtrlSkeleton) window.CtrlSkeleton.tableRows('calendar-tbody', 4, 6);
-  var token = getToken();
-  var tbody = document.getElementById('calendar-tbody');
-  if (tbody) tbody.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.tableRows(6, 5) : '';
-
-  fetch('/api/controller/calendar?_t=' + Date.now(), {
-    headers: { 'Authorization': 'Bearer ' + token }
-  })
-    .then(function (r) { return r.json(); })
-    .then(function (events) {
-      if (!events || !events.length) {
-        tbody.innerHTML = '<tr><td colspan="6" class="text-center">No academic events registered in calendar.</td></tr>';
-        return;
-      }
-
-      tbody.innerHTML = events.map(function (ev) {
-        var dateStr = ev.date ? new Date(ev.date).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
-        var dayName = ev.date ? new Date(ev.date).toLocaleDateString([], { weekday: 'long' }) : '—';
-        var isWorking = ev.isWorkingDay !== false;
-        var statusTag = isWorking
-          ? '<span class="status-tag approved">Working Day</span>'
-          : '<span class="status-tag rejected">Holiday / Off</span>';
-
-        return '' +
-          '<tr>' +
-            '<td><strong>' + dateStr + '</strong></td>' +
-            '<td>' + dayName + '</td>' +
-            '<td>Day Order ' + (ev.dayOrder || '—') + '</td>' +
-            '<td><span class="chip chip-blue">' + (ev.type || 'Academic') + '</span></td>' +
-            '<td>' + (ev.description || ev.title || 'Regular Schedule') + '</td>' +
-            '<td>' + statusTag + '</td>' +
-          '</tr>';
-      }).join('');
-    })
-    .catch(function (err) {
-      console.error('[Calendar Error]:', err);
-    });
-}
-
-// ── TIMETABLE VIEW ──
-function loadTimetableClasses() {
-  var token = getToken();
-  var url = '/api/controller/timetable?_t=' + Date.now();
-  if (selectedDeptFilter) url += '&deptId=' + encodeURIComponent(selectedDeptFilter);
-
-  fetch(url, { headers: { 'Authorization': 'Bearer ' + token } })
-    .then(function (r) { return r.json(); })
-    .then(function (timetables) {
-      cachedTimetables = Array.isArray(timetables) ? timetables : [];
-      var select = document.getElementById('tt-class-select');
-      if (!select) return;
-
-      if (!cachedTimetables.length) {
-        select.innerHTML = '<option value="">No timetables found</option>';
-        return;
-      }
-
-      select.innerHTML = '<option value="">Select Class Section…</option>' +
-        cachedTimetables.map(function (tt, i) {
-          return '<option value="' + i + '">' + (tt.className || 'Class ' + (i + 1)) + '</option>';
-        }).join('');
-
-      // Auto-select first if available
-      if (cachedTimetables.length) {
-        select.value = '0';
-        renderClassTimetable('0');
-      }
-    })
-    .catch(function (err) {
-      console.error('[Timetable Load Error]:', err);
-    });
-}
-
-function renderClassTimetable(idxStr) {
-  var tbody = document.getElementById('timetable-display-tbody');
-  if (!tbody) return;
-
-  var idx = parseInt(idxStr, 10);
-  if (isNaN(idx) || !cachedTimetables[idx]) {
-    tbody.innerHTML = '<tr><td colspan="8" class="text-center">Select a class section from dropdown to view schedule.</td></tr>';
-    return;
-  }
-
-  var tt = cachedTimetables[idx];
-  var title = document.getElementById('tt-view-title');
-  if (title) title.textContent = 'Master Timetable: ' + (tt.className || 'Selected Class');
-
-  var days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  var schedule = tt.schedule || tt.days || {};
-
-  tbody.innerHTML = days.map(function (day) {
-    var daySlots = schedule[day.toLowerCase()] || schedule[day] || [];
-    var slotsHtml = [];
-
-    for (var p = 1; p <= 7; p++) {
-      var slot = daySlots.find(function (s) { return s.periodNumber === p || s.period === p; }) || daySlots[p - 1];
-      if (slot && (slot.subjectCode || slot.subjectTrackId || slot.subject)) {
-        slotsHtml.push('' +
-          '<td>' +
-            '<div class="tt-slot-card">' +
-              '<div class="tt-slot-sub">' + (slot.subjectCode || slot.subjectTrackId || slot.subject) + '</div>' +
-              '<div class="tt-slot-fac">' + (slot.teacherName || slot.teacherTrackId || 'Faculty') + '</div>' +
-            '</div>' +
-          '</td>');
-      } else {
-        slotsHtml.push('<td style="color:#94a3b8;font-size:11px;">—</td>');
-      }
-    }
-
-    return '<tr><td><strong>' + day + '</strong></td>' + slotsHtml.join('') + '</tr>';
-  }).join('');
-}
-
 // ── FACULTY WORKLOAD & SCHEDULE
 function loadWorkloadSection() {
   if (window.CtrlSkeleton) window.CtrlSkeleton.cards('ctrl-workload-container', 4);
@@ -3533,18 +3403,109 @@ function loadWorkloadSection() {
   });
 }
 
-// ── TIMETABLE VERIFICATION & APPROVALS (RETIRED: moved to timetable.html?tab=approvals) ───
+// ── TIMETABLE CONFLICT & VERIFICATION CENTER (CVC) — Embedded for HoD / Controller ───
+var _ctrlCvcState = {
+  commits: [],
+  clashes: [],
+  loading: false
+};
+
+function canAccessCtrlCvc() {
+  if (window.CtrlAccess) {
+    if (window.CtrlAccess.isHod || window.CtrlAccess.isPrincipal) return true;
+  }
+  if (canCtrl('verifyTimetable')) return true;
+  if (controllerContext && (controllerContext.role === 'hod' || controllerContext.role === 'acting-hod' || controllerContext.role === 'principal')) {
+    return true;
+  }
+  return false;
+}
+
+function renderControllerCvc() {
+  var mount = document.getElementById('ctrl-tt-cvc-mount');
+  if (!mount || !window.TimetableConflictCenter || typeof window.TimetableConflictCenter.render !== 'function') return;
+  window.TimetableConflictCenter.render(mount, {
+    restricted: !canAccessCtrlCvc(),
+    commits: _ctrlCvcState.commits || [],
+    clashes: _ctrlCvcState.clashes || [],
+    loading: Boolean(_ctrlCvcState.loading),
+    onBackToWorkspace: function () { nav('dashboard'); },
+    onRefresh: function () { return loadControllerCvc(); },
+    mountHistory: function (histEl) {
+      if (histEl && window.TimetableHistoryView) {
+        var hv = new window.TimetableHistoryView(histEl);
+        var deptId = isCtrlPrincipal()
+          ? (typeof selectedDeptFilter !== 'undefined' && selectedDeptFilter ? selectedDeptFilter : '')
+          : ((controllerContext && controllerContext.deptId) ? controllerContext.deptId : '');
+        hv.load({
+          lens: 'production',
+          deptId: deptId,
+          embedded: false
+        });
+      }
+    }
+  });
+}
+
+function loadControllerCvc() {
+  var mount = document.getElementById('ctrl-tt-cvc-mount');
+  if (!canAccessCtrlCvc()) {
+    _ctrlCvcState.loading = false;
+    renderControllerCvc();
+    return Promise.resolve();
+  }
+  var token = getToken();
+  if (!token) {
+    _ctrlCvcState.loading = false;
+    renderControllerCvc();
+    return Promise.resolve();
+  }
+
+  _ctrlCvcState.loading = true;
+  if (mount && !_ctrlCvcState.commits.length) renderControllerCvc();
+
+  var trackerPromise = fetch('/api/timetable/commits/tracker?_t=' + Date.now(), {
+    headers: { 'Authorization': 'Bearer ' + token }
+  })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .catch(function () { return null; });
+
+  var clashesPromise = (window.TimetableConflictCenter && typeof window.TimetableConflictCenter.fetchOpenWorkspaceClashes === 'function')
+    ? window.TimetableConflictCenter.fetchOpenWorkspaceClashes().catch(function () { return []; })
+    : Promise.resolve([]);
+
+  return Promise.all([trackerPromise, clashesPromise])
+    .then(function (results) {
+      var res = results[0];
+      var clashes = results[1];
+      _ctrlCvcState.commits = (res && Array.isArray(res.data)) ? res.data : [];
+      _ctrlCvcState.clashes = Array.isArray(clashes) ? clashes : [];
+
+      var count = _ctrlCvcState.commits.filter(function (c) {
+        var v = c && c.viewer;
+        return Boolean(v && (v.canApproveOwnRow || v.canCommit || v.canBookWindow || v.canPickNewDate));
+      }).length;
+      applyCtrlTtVerificationBadge(count);
+    })
+    .catch(function (err) {
+      console.error('[loadControllerCvc err]:', err);
+      _ctrlCvcState.commits = [];
+      _ctrlCvcState.clashes = [];
+      if (typeof dbToast === 'function') dbToast('Couldn’t load Conflict & Verification Center.', 'error', err);
+    })
+    .finally(function () {
+      _ctrlCvcState.loading = false;
+      renderControllerCvc();
+    });
+}
+window.loadControllerCvc = loadControllerCvc;
+
 function applyCtrlTtVerificationBadge(count) {
   var safeCount = typeof count === 'number' && count > 0 ? count : 0;
   var badge = document.getElementById('sb-tt-verify-badge');
   if (badge) {
     badge.textContent = safeCount;
     badge.style.display = safeCount > 0 ? 'inline-block' : 'none';
-  }
-  var tabBadge = document.getElementById('tt-verify-tab-badge');
-  if (tabBadge) {
-    tabBadge.textContent = safeCount;
-    tabBadge.style.display = safeCount > 0 ? 'inline-block' : 'none';
   }
 }
 
@@ -3648,6 +3609,16 @@ function loadInboxData() {
     var modePendEl = document.getElementById('inbox-mode-pending-count');
     if (modePendEl) modePendEl.textContent = counts.all;
 
+    var kpiPend = document.getElementById('ix-kpi-pending');
+    if (kpiPend) kpiPend.textContent = counts.all;
+    var urgentTotal = _inboxItems.filter(function (it) { return it.urgent || it.escalated; }).length;
+    var kpiUrg = document.getElementById('ix-kpi-urgent');
+    if (kpiUrg) kpiUrg.textContent = urgentTotal;
+    var kpiUrgCard = document.getElementById('ix-kpi-card-urgent');
+    if (kpiUrgCard) kpiUrgCard.classList.toggle('is-alert', urgentTotal > 0);
+    var kpiLeaves = document.getElementById('ix-kpi-leaves');
+    if (kpiLeaves) kpiLeaves.textContent = (counts.faculty_leave || 0) + (counts.student_leave || 0) + (counts.student_od || 0);
+
     if (typeof updateCtrlTtVerificationBadge === 'function') {
       updateCtrlTtVerificationBadge(counts.timetable_verification);
     }
@@ -3701,17 +3672,55 @@ var _inboxHistoryItems = [];
 var _inboxHistoryFilter = 'all';
 var _selectedHistoryId = null;
 
+function onInboxKpiClick(kind) {
+  if (kind === 'history') {
+    switchInboxMode('history');
+    return;
+  }
+  if (_inboxMode !== 'pending') switchInboxMode('pending');
+  var searchEl = document.getElementById('inbox-pending-search');
+  if (searchEl && searchEl.value) searchEl.value = '';
+  if (kind === 'urgent') {
+    var escChip = document.getElementById('chip-inbox-escalations');
+    var escCount = _inboxItems.filter(function (it) { return it.escalated === true; }).length;
+    if (escChip && escCount > 0) {
+      filterInbox('escalations', escChip);
+    } else {
+      _inboxSort = 'priority';
+      var lbl = document.getElementById('inbox-sort-label');
+      if (lbl) lbl.textContent = 'Urgent First';
+      var allBtn = document.querySelector('#inbox-filter-chips .filter-chip');
+      filterInbox('all', allBtn);
+    }
+    return;
+  }
+  if (kind === 'leaves') {
+    var hasFac = _inboxItems.some(function (it) { return it.type === 'faculty_leave'; });
+    var hasStu = _inboxItems.some(function (it) { return it.type === 'student_leave'; });
+    var targetType = hasFac ? 'faculty_leave' : (hasStu ? 'student_leave' : 'student_od');
+    var chip = document.querySelector('#inbox-filter-chips [onclick*="\'' + targetType + '\'"]');
+    filterInbox(targetType, chip);
+    return;
+  }
+  var allChip = document.querySelector('#inbox-filter-chips .filter-chip');
+  filterInbox('all', allChip);
+}
+
 function switchInboxMode(mode) {
   _inboxMode = mode === 'history' ? 'history' : 'pending';
   var btnPend = document.getElementById('btn-inbox-mode-pending');
   var btnHist = document.getElementById('btn-inbox-mode-history');
   var barPend = document.getElementById('inbox-pending-filter-bar');
   var barHist = document.getElementById('inbox-history-filter-bar');
+  var ctrlPend = document.getElementById('ix-pending-controls');
+  var ctrlHist = document.getElementById('ix-history-controls');
 
   if (btnPend) { btnPend.classList.toggle('act', _inboxMode === 'pending'); btnPend.setAttribute('aria-selected', String(_inboxMode === 'pending')); }
   if (btnHist) { btnHist.classList.toggle('act', _inboxMode === 'history'); btnHist.setAttribute('aria-selected', String(_inboxMode === 'history')); }
   if (barPend) barPend.style.display = _inboxMode === 'pending' ? '' : 'none';
   if (barHist) barHist.style.display = _inboxMode === 'history' ? '' : 'none';
+  if (ctrlPend) ctrlPend.style.display = _inboxMode === 'pending' ? '' : 'none';
+  if (ctrlHist) ctrlHist.style.display = _inboxMode === 'history' ? '' : 'none';
 
   clearInboxDetail();
   if (_inboxMode === 'history') {
@@ -3751,6 +3760,8 @@ function loadInboxHistory() {
     var counts = data.counts || {};
     var modeHistBadge = document.getElementById('inbox-mode-history-count');
     if (modeHistBadge) modeHistBadge.textContent = _inboxHistoryItems.length;
+    var kpiHist = document.getElementById('ix-kpi-history');
+    if (kpiHist) kpiHist.textContent = _inboxHistoryItems.length;
 
     ['all', 'student_od', 'student_leave', 'faculty_leave', 'attendance_unlock', 'role_access'].forEach(function (k) {
       var el = document.getElementById('hist-count-' + k);
@@ -3799,11 +3810,14 @@ function renderInboxHistoryItems() {
   if (!container || _inboxMode !== 'history') return;
   var items = getFilteredInboxHistoryItems();
 
+  var countEl = document.getElementById('ix-history-stream-count');
+  if (countEl) countEl.textContent = items.length + (items.length === 1 ? ' decision' : ' decisions');
+
   if (!items.length) {
-    container.innerHTML = '<div class="card" style="text-align:center;padding:44px 20px;color:var(--tmu);font-size:13px;border-radius:14px;">' +
-      '<div style="font-size:28px;margin-bottom:8px;"><re-icon icon="history" size="32"></re-icon></div>' +
-      '<div style="font-weight:700;font-size:14px;color:var(--td);margin-bottom:4px;">No Approval History Yet</div>' +
-      '<div>Completed inbox decisions matching your filters will appear here.</div>' +
+    container.innerHTML = '<div class="ix-stream-empty">' +
+      '<span class="ix-stream-empty-ico" aria-hidden="true"><re-icon icon="history" size="22"></re-icon></span>' +
+      '<div class="ix-stream-empty-title">No Approval History Yet</div>' +
+      '<div class="ix-stream-empty-sub">Completed inbox decisions matching your filters will appear here.</div>' +
     '</div>';
     clearInboxDetail();
     return;
@@ -3813,25 +3827,25 @@ function renderInboxHistoryItems() {
     var id = String(item.id || item._id);
     var key = item.type + ':' + id;
     var isSelected = String(_selectedHistoryId) === key;
-    var decCol = item.decision === 'approved' ? '#166534' : (item.decision === 'returned' ? '#9a3412' : '#991b1b');
-    var decBg = item.decision === 'approved' ? '#dcfce7' : (item.decision === 'returned' ? '#ffedd5' : '#fee2e2');
+    var decCls = item.decision === 'approved' ? 'dec-approved' : (item.decision === 'returned' ? 'dec-returned' : 'dec-rejected');
+    var toneCls = 'tone-' + escapeHtml(item.type || 'default');
     var dateStr = item.decidedAt ? new Date(item.decidedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 
-    return '<div class="card ctrl-inbox-item-card ' + (isSelected ? 'act' : '') + '" ' +
+    return '<div class="ctrl-inbox-item-card ix-row' + (isSelected ? ' act is-selected' : '') + '" ' +
       'id="hist-card-' + escapeHtml(key.replace(/[^a-zA-Z0-9_-]/g, '_')) + '" ' +
-      'onclick="selectInboxHistoryItem(\'' + escapeHtml(key) + '\')" ' +
-      'style="padding:14px 16px;margin-bottom:10px;cursor:pointer;border-radius:12px;border:1px solid ' + (isSelected ? 'var(--gD,#1b4d3e)' : 'var(--br)') + ';' +
-      'background:' + (isSelected ? 'rgba(27,77,62,0.05)' : '#fff') + ';border-left:4px solid ' + decCol + ';transition:all .15s ease;">' +
-      '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;">' +
-        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
-          '<span class="badge" style="background:var(--gLt,#e8f3ee);color:var(--gD,#1b4d3e);font-weight:700;padding:2px 8px;border-radius:6px;font-size:10.5px;">' + escapeHtml(item.badge || item.type) + '</span>' +
-          '<span class="badge" style="background:' + decBg + ';color:' + decCol + ';font-weight:800;padding:2px 8px;border-radius:999px;font-size:10.5px;">' + escapeHtml(item.statusLabel || item.decision) + '</span>' +
+      'role="button" tabindex="0" ' +
+      (isSelected ? 'aria-current="true" ' : '') +
+      'onclick="selectInboxHistoryItem(\'' + escapeHtml(key) + '\')">' +
+      '<div class="ix-row-top">' +
+        '<div class="ix-row-badges">' +
+          '<span class="ix-type-pill ' + toneCls + '">' + escapeHtml(item.badge || item.type) + '</span>' +
+          '<span class="ix-flag-pill ' + decCls + '">' + escapeHtml(item.statusLabel || item.decision) + '</span>' +
         '</div>' +
-        (dateStr ? '<span style="font-size:11px;color:var(--tmu);font-family:monospace;white-space:nowrap;">' + escapeHtml(dateStr) + '</span>' : '') +
+        (dateStr ? '<span class="ix-row-time">' + escapeHtml(dateStr) + '</span>' : '') +
       '</div>' +
-      '<div style="font-size:13.5px;font-weight:700;color:var(--td);line-height:1.35;margin-bottom:3px;">' + escapeHtml(item.title) + '</div>' +
-      '<div style="font-size:12px;color:var(--tmu);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(item.subtitle || '') + '</div>' +
-      (item.type === 'student_od' && window.MusterODView && item.context ? ('<div style="margin-top:6px;">' + MusterODView.renderMiniWorkflowPills(item.context) + '</div>') : '') +
+      '<div class="ix-row-title">' + escapeHtml(item.title) + '</div>' +
+      '<div class="ix-row-sub">' + escapeHtml(item.subtitle || '') + '</div>' +
+      (item.type === 'student_od' && window.MusterODView && item.context ? ('<div class="ix-row-extra">' + MusterODView.renderMiniWorkflowPills(item.context) + '</div>') : '') +
     '</div>';
   }).join('');
 
@@ -3849,32 +3863,30 @@ function selectInboxHistoryItem(key) {
   if (!item) return;
 
   document.querySelectorAll('.ctrl-inbox-item-card').forEach(function (card) {
-    card.classList.remove('act');
-    card.style.background = '#fff';
-    card.style.borderColor = 'var(--br)';
+    card.classList.remove('act', 'is-selected');
+    card.removeAttribute('aria-current');
   });
   var activeCard = document.getElementById('hist-card-' + key.replace(/[^a-zA-Z0-9_-]/g, '_'));
   if (activeCard) {
-    activeCard.classList.add('act');
-    activeCard.style.background = 'rgba(27,77,62,0.06)';
-    activeCard.style.borderColor = 'var(--gD,#1b4d3e)';
+    activeCard.classList.add('act', 'is-selected');
+    activeCard.setAttribute('aria-current', 'true');
+    if (typeof activeCard.scrollIntoView === 'function') activeCard.scrollIntoView({ block: 'nearest' });
   }
 
   var detailEmpty = document.getElementById('ctrl-inbox-detail-empty');
   var detailContent = document.getElementById('ctrl-inbox-detail-content');
   if (detailEmpty) detailEmpty.style.display = 'none';
   if (!detailContent) return;
-  detailContent.style.display = 'block';
+  detailContent.style.display = 'flex';
 
-  var decCol = item.decision === 'approved' ? '#166534' : (item.decision === 'returned' ? '#9a3412' : '#991b1b');
-  var decBg = item.decision === 'approved' ? '#dcfce7' : (item.decision === 'returned' ? '#ffedd5' : '#fee2e2');
+  var decCls = item.decision === 'approved' ? 'dec-approved' : (item.decision === 'returned' ? 'dec-returned' : 'dec-rejected');
+  var toneCls = 'tone-' + escapeHtml(item.type || 'default');
   var decidedStr = item.decidedAt ? new Date(item.decidedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '—';
   var ctx = item.context || {};
 
   var bodyHtml = '';
   if (item.type === 'student_od' && window.MusterODView) {
     bodyHtml = '<div id="hist-od-bundle">' + MusterODView.renderCompleteBundle(ctx, ctx.studentSummary || null, { showStudentHeader: true }) + '</div>';
-    // Lazy-fetch live studentSummary if not already present on history item
     if (!ctx.studentSummary && item.id) {
       fetch('/api/od/' + encodeURIComponent(item.id), { headers: { 'Authorization': 'Bearer ' + getToken() } })
         .then(function (r) { return r.ok ? r.json() : null; })
@@ -3887,35 +3899,47 @@ function selectInboxHistoryItem(key) {
         }).catch(function () {});
     }
   } else if (item.type === 'student_leave') {
-    bodyHtml = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">' +
-      '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Student</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(item.requester) + '</div><div style="font-size:12px;color:var(--tmu);">' + escapeHtml([ctx.rollNumber, ctx.className].filter(Boolean).join(' · ')) + '</div></div>' +
-      '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Leave Type &amp; Dates</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(ctx.leaveType || 'Leave') + ' (' + escapeHtml(ctx.daysCount || 1) + 'd)</div><div style="font-size:12px;color:var(--tmu);">' + escapeHtml(ctx.fromDate || '') + ' → ' + escapeHtml(ctx.toDate || '') + '</div></div>' +
+    bodyHtml = '<div class="ix-meta-grid">' +
+      '<div class="ix-section-card"><div class="ix-field-lbl">Student</div><div class="ix-field-val">' + escapeHtml(item.requester) + '</div><div class="ix-field-sub">' + escapeHtml([ctx.rollNumber, ctx.className].filter(Boolean).join(' · ')) + '</div></div>' +
+      '<div class="ix-section-card"><div class="ix-field-lbl">Leave Type &amp; Dates</div><div class="ix-field-val">' + escapeHtml(ctx.leaveType || 'Leave') + ' (' + escapeHtml(ctx.daysCount || 1) + 'd)</div><div class="ix-field-sub">' + escapeHtml(ctx.fromDate || '') + ' → ' + escapeHtml(ctx.toDate || '') + '</div></div>' +
     '</div>' +
-    '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);margin-bottom:4px;">Reason</div><div style="font-size:13px;color:var(--td);">' + escapeHtml(ctx.reason || '—') + '</div></div>';
+    '<div class="ix-section-card"><div class="ix-field-lbl">Reason</div><div style="font-size:13px;color:var(--td);line-height:1.5;">' + escapeHtml(ctx.reason || '—') + '</div></div>';
   } else if (item.type === 'faculty_leave') {
-    bodyHtml = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">' +
-      '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Faculty</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(item.requester) + '</div><div style="font-size:12px;color:var(--tmu);">' + escapeHtml(item.department || '') + '</div></div>' +
-      '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Duration</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(ctx.leaveType || 'Leave') + ' (' + escapeHtml(ctx.daysCount || 1) + 'd)</div><div style="font-size:12px;color:var(--tmu);">' + escapeHtml(ctx.fromDate || '') + ' → ' + escapeHtml(ctx.toDate || '') + '</div></div>' +
+    bodyHtml = '<div class="ix-meta-grid">' +
+      '<div class="ix-section-card"><div class="ix-field-lbl">Faculty</div><div class="ix-field-val">' + escapeHtml(item.requester) + '</div><div class="ix-field-sub">' + escapeHtml(item.department || '') + '</div></div>' +
+      '<div class="ix-section-card"><div class="ix-field-lbl">Duration</div><div class="ix-field-val">' + escapeHtml(ctx.leaveType || 'Leave') + ' (' + escapeHtml(ctx.daysCount || 1) + 'd)</div><div class="ix-field-sub">' + escapeHtml(ctx.fromDate || '') + ' → ' + escapeHtml(ctx.toDate || '') + '</div></div>' +
     '</div>' +
-    '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);margin-bottom:4px;">Reason</div><div style="font-size:13px;color:var(--td);">' + escapeHtml(ctx.reason || '—') + '</div></div>';
+    '<div class="ix-section-card"><div class="ix-field-lbl">Reason</div><div style="font-size:13px;color:var(--td);line-height:1.5;">' + escapeHtml(ctx.reason || '—') + '</div></div>';
   } else {
-    bodyHtml = '<div class="card" style="padding:14px;"><div style="font-size:12px;color:var(--tmu);margin-bottom:4px;">Details</div><div style="font-size:13px;color:var(--td);">' + escapeHtml(ctx.modules || ctx.reason || item.subtitle || '—') + '</div></div>';
+    bodyHtml = '<div class="ix-section-card"><div class="ix-field-lbl">Details</div><div style="font-size:13px;color:var(--td);line-height:1.5;">' + escapeHtml(ctx.modules || ctx.reason || item.subtitle || '—') + '</div></div>';
   }
 
   detailContent.innerHTML =
-    '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-radius:12px;background:' + decBg + ';color:' + decCol + ';margin-bottom:14px;flex-wrap:wrap;">' +
-      '<div style="font-weight:800;font-size:13px;display:flex;align-items:center;gap:6px;">' +
-        '<re-icon icon="' + (item.decision === 'approved' ? 'check-circle' : 'x-circle') + '" size="15"></re-icon> ' +
-        escapeHtml(item.statusLabel || item.decision) + ' by ' + escapeHtml(item.decidedBy || 'HoD') +
+    '<div class="ix-detail-head">' +
+      '<div class="ix-detail-meta-row">' +
+        '<div class="ix-detail-badges">' +
+          '<span class="ix-type-pill ' + toneCls + '">' + escapeHtml(item.badge || item.type) + '</span>' +
+          '<span class="ix-flag-pill ' + decCls + '">' + escapeHtml(item.statusLabel || item.decision) + '</span>' +
+        '</div>' +
+        '<span class="ix-detail-time">' + escapeHtml(decidedStr) + '</span>' +
       '</div>' +
-      '<div style="font-size:11.5px;font-weight:600;">' + escapeHtml(decidedStr) + '</div>' +
-      (item.remarks ? '<div style="width:100%;font-size:12px;font-style:italic;margin-top:2px;">Remarks: “' + escapeHtml(item.remarks) + '”</div>' : '') +
+      '<h2 class="ix-detail-title">' + escapeHtml(item.title) + '</h2>' +
+      '<p class="ix-detail-sub">' + escapeHtml(item.subtitle || '') + '</p>' +
+      '<div class="ix-decision-banner ' + decCls + '">' +
+        '<div style="font-weight:700;display:flex;align-items:center;gap:6px;">' +
+          '<re-icon icon="' + (item.decision === 'approved' ? 'check-circle' : 'x-circle') + '" size="15"></re-icon> ' +
+          escapeHtml(item.statusLabel || item.decision) + ' by ' + escapeHtml(item.decidedBy || 'HoD') +
+        '</div>' +
+        (item.remarks ? '<div style="width:100%;font-size:12px;font-style:italic;">Remarks: “' + escapeHtml(item.remarks) + '”</div>' : '') +
+      '</div>' +
     '</div>' +
-    '<div style="margin-bottom:12px;">' +
-      '<h3 style="margin:0 0 4px;font-size:17px;color:var(--td);">' + escapeHtml(item.title) + '</h3>' +
-      '<div style="font-size:12px;color:var(--tmu);">' + escapeHtml(item.subtitle || '') + '</div>' +
-    '</div>' +
-    bodyHtml;
+    '<div class="ix-detail-body">' + bodyHtml + '</div>' +
+    '<div class="ix-detail-foot">' +
+      '<div class="ix-detail-foot-meta">' +
+        '<span>Archived decision record (read-only)</span>' +
+        '<span class="ix-detail-id">#' + escapeHtml(String(item.id || item._id)) + '</span>' +
+      '</div>' +
+    '</div>';
 }
 
 function filterInbox(type, btn) {
@@ -3942,27 +3966,38 @@ function filterInbox(type, btn) {
 }
 
 function getFilteredInboxItems() {
+  var list = _inboxItems;
   if (_inboxFilter === 'escalations') {
-    return _inboxItems.filter(function (i) { return i.escalated === true; });
+    list = list.filter(function (i) { return i.escalated === true; });
+  } else if (_inboxFilter !== 'all') {
+    list = list.filter(function (i) { return i.type === _inboxFilter; });
   }
-  if (_inboxFilter !== 'all') {
-    return _inboxItems.filter(function (i) { return i.type === _inboxFilter; });
+  var qEl = document.getElementById('inbox-pending-search');
+  var q = qEl && qEl.value ? qEl.value.trim().toLowerCase() : '';
+  if (q) {
+    list = list.filter(function (it) {
+      var c = it.context || {};
+      var hay = [it.title, it.subtitle, it.requester, it.department, it.badge, it.id, c.className, c.reason, c.rollNumber, c.registerNumber, c.eventTitle, c.eventName].filter(Boolean).join(' ').toLowerCase();
+      return hay.indexOf(q) !== -1;
+    });
   }
-  return _inboxItems;
+  return list;
 }
 
 function renderInboxItems() {
   var container = document.getElementById('inbox-items-container');
-  if (!container) return;
+  if (!container || _inboxMode !== 'pending') return;
 
   var items = getFilteredInboxItems();
+  var countEl = document.getElementById('ix-pending-stream-count');
+  if (countEl) countEl.textContent = items.length + (items.length === 1 ? ' item' : ' items');
 
   if (items.length === 0) {
-    container.innerHTML = '<div class="card" style="text-align:center;padding:44px 20px;color:var(--tmu);font-size:13px;border-radius:14px;">' +
-      '<div style="font-size:28px;margin-bottom:8px;"><re-icon icon="inbox" size="32"></re-icon></div>' +
-      '<div style="font-weight:700;font-size:14px;color:var(--td);margin-bottom:4px;">No Pending Items</div>' +
-      '<div>There are currently no pending approval items in this queue.</div>' +
-      '</div>';
+    container.innerHTML = '<div class="ix-stream-empty">' +
+      '<span class="ix-stream-empty-ico" aria-hidden="true"><re-icon icon="inbox" size="22"></re-icon></span>' +
+      '<div class="ix-stream-empty-title">No Pending Items</div>' +
+      '<div class="ix-stream-empty-sub">No approval items match the current queue or search filter.</div>' +
+    '</div>';
     return;
   }
 
@@ -3970,27 +4005,10 @@ function renderInboxItems() {
     var id = String(item.id || item._id);
     var isSelected = String(_selectedInboxId) === id;
     var isUrgent = item.urgent || item.escalated;
-
-    var badgeCol = item.type === 'faculty_leave' ? '#dc2626'
-      : item.type === 'student_leave' ? '#2563eb'
-      : item.type === 'student_od' ? '#0891b2'
-      : item.type === 'attendance_unlock' ? '#d97706'
-      : item.type === 'evidence_overdue' ? '#dc2626'
-      : item.type === 'role_access' ? '#7c3aed'
-      : item.type === 'timetable_verification' ? '#b45309'
-      : '#475569';
-
-    var badgeBg = item.type === 'faculty_leave' ? '#fef2f2'
-      : item.type === 'student_leave' ? '#eff6ff'
-      : item.type === 'student_od' ? '#ecfeff'
-      : item.type === 'attendance_unlock' ? '#fffbeb'
-      : item.type === 'evidence_overdue' ? '#fef2f2'
-      : item.type === 'role_access' ? '#f5f3ff'
-      : item.type === 'timetable_verification' ? '#fef3c7'
-      : '#f1f5f9';
+    var toneCls = 'tone-' + escapeHtml(item.type || 'default');
 
     var typeIcon = item.type === 'faculty_leave' ? 'user-x'
-      : item.type === 'student_leave' ? 'calendar-minus'
+      : item.type === 'student_leave' ? 'file-text'
       : item.type === 'student_od' ? 'award'
       : item.type === 'attendance_unlock' ? 'lock-open'
       : item.type === 'evidence_overdue' ? 'alert-triangle'
@@ -4000,24 +4018,24 @@ function renderInboxItems() {
 
     var dateStr = item.createdAt ? new Date(item.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 
-    return '<div class="card ctrl-inbox-item-card ' + (isSelected ? 'act' : '') + ' ' + (isUrgent ? 'is-urgent' : '') + '" ' +
+    return '<div class="ctrl-inbox-item-card ix-row' + (isSelected ? ' act is-selected' : '') + (isUrgent ? ' is-urgent' : '') + '" ' +
       'id="inbox-card-' + escapeHtml(id) + '" ' +
-      'onclick="selectInboxItem(\'' + escapeHtml(id) + '\')" ' +
-      'style="padding:14px 16px;margin-bottom:10px;cursor:pointer;border-radius:12px;border:1px solid ' + (isSelected ? 'var(--gD, #1b4d3e)' : 'var(--br)') + ';' +
-      'background:' + (isSelected ? 'rgba(27,77,62,0.05)' : '#fff') + ';border-left:4px solid ' + badgeCol + ';transition:all .15s ease;">' +
-      '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;">' +
-        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
-          '<span class="badge" style="background:' + badgeBg + ';color:' + badgeCol + ';font-weight:700;padding:2px 8px;border-radius:6px;font-size:10.5px;display:inline-flex;align-items:center;gap:4px;">' +
+      'role="button" tabindex="0" ' +
+      (isSelected ? 'aria-current="true" ' : '') +
+      'onclick="selectInboxItem(\'' + escapeHtml(id) + '\')">' +
+      '<div class="ix-row-top">' +
+        '<div class="ix-row-badges">' +
+          '<span class="ix-type-pill ' + toneCls + '">' +
             '<re-icon icon="' + typeIcon + '" size="11"></re-icon> ' + escapeHtml(item.badge || item.type) +
           '</span>' +
-          (item.escalated ? '<span class="badge" style="background:#fef2f2;color:#dc2626;border:1px solid #fca5a5;font-weight:700;font-size:10px;padding:2px 6px;border-radius:4px;"><re-icon icon="alert-circle" size="10"></re-icon> Escalated &gt;48h</span>' : '') +
-          (item.urgent && !item.escalated ? '<span class="badge" style="background:#fffbeb;color:#b45309;border:1px solid #fde68a;font-weight:700;font-size:10px;padding:2px 6px;border-radius:4px;"><re-icon icon="clock" size="10"></re-icon> Urgent</span>' : '') +
+          (item.escalated ? '<span class="ix-flag-pill is-escalated"><re-icon icon="alert-circle" size="10"></re-icon> &gt;48h</span>' : '') +
+          (item.urgent && !item.escalated ? '<span class="ix-flag-pill is-urgent"><re-icon icon="clock" size="10"></re-icon> Urgent</span>' : '') +
         '</div>' +
-        (dateStr ? ('<span style="font-size:11px;color:var(--tmu);font-family:monospace;white-space:nowrap;">' + dateStr + '</span>') : '') +
+        (dateStr ? ('<span class="ix-row-time">' + escapeHtml(dateStr) + '</span>') : '') +
       '</div>' +
-      '<div style="font-size:13.5px;font-weight:700;color:var(--td);line-height:1.35;margin-bottom:3px;">' + escapeHtml(item.title) + '</div>' +
-      '<div style="font-size:12px;color:var(--tmu);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(item.subtitle || '') + '</div>' +
-      (item.type === 'student_od' && window.MusterODView && item.context ? ('<div style="margin-top:6px;">' + MusterODView.renderMiniWorkflowPills(item.context) + '</div>') : '') +
+      '<div class="ix-row-title">' + escapeHtml(item.title) + '</div>' +
+      '<div class="ix-row-sub">' + escapeHtml(item.subtitle || '') + '</div>' +
+      (item.type === 'student_od' && window.MusterODView && item.context ? ('<div class="ix-row-extra">' + MusterODView.renderMiniWorkflowPills(item.context) + '</div>') : '') +
     '</div>';
   }).join('');
 }
@@ -4026,7 +4044,7 @@ function clearInboxDetail() {
   _selectedInboxId = null;
   var detailEmpty = document.getElementById('ctrl-inbox-detail-empty');
   var detailContent = document.getElementById('ctrl-inbox-detail-content');
-  if (detailEmpty) detailEmpty.style.display = 'block';
+  if (detailEmpty) detailEmpty.style.display = 'flex';
   if (detailContent) {
     detailContent.style.display = 'none';
     detailContent.innerHTML = '';
@@ -4038,15 +4056,14 @@ function selectInboxItem(id) {
 
   // Update visual selection in master list
   document.querySelectorAll('.ctrl-inbox-item-card').forEach(function (card) {
-    card.classList.remove('act');
-    card.style.background = '#fff';
-    card.style.borderColor = 'var(--br)';
+    card.classList.remove('act', 'is-selected');
+    card.removeAttribute('aria-current');
   });
   var activeCard = document.getElementById('inbox-card-' + id);
   if (activeCard) {
-    activeCard.classList.add('act');
-    activeCard.style.background = 'rgba(27,77,62,0.06)';
-    activeCard.style.borderColor = 'var(--gD, #1b4d3e)';
+    activeCard.classList.add('act', 'is-selected');
+    activeCard.setAttribute('aria-current', 'true');
+    if (typeof activeCard.scrollIntoView === 'function') activeCard.scrollIntoView({ block: 'nearest' });
   }
 
   var item = _inboxItems.find(function (it) { return String(it.id || it._id) === String(id); });
@@ -4056,16 +4073,9 @@ function selectInboxItem(id) {
   var detailContent = document.getElementById('ctrl-inbox-detail-content');
   if (detailEmpty) detailEmpty.style.display = 'none';
   if (!detailContent) return;
-  detailContent.style.display = 'block';
+  detailContent.style.display = 'flex';
 
-  var badgeCol = item.type === 'faculty_leave' ? '#dc2626'
-    : item.type === 'student_leave' ? '#2563eb'
-    : item.type === 'student_od' ? '#0891b2'
-    : item.type === 'attendance_unlock' ? '#d97706'
-    : item.type === 'evidence_overdue' ? '#dc2626'
-    : item.type === 'role_access' ? '#7c3aed'
-    : item.type === 'timetable_verification' ? '#b45309'
-    : '#475569';
+  var toneCls = 'tone-' + escapeHtml(item.type || 'default');
 
   var dateFull = item.createdAt ? new Date(item.createdAt).toLocaleString([], { dateStyle: 'full', timeStyle: 'short' }) : '—';
   var ctx = item.context || {};
@@ -4149,7 +4159,7 @@ function selectInboxItem(id) {
       : '';
     metaCardsHtml = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">' +
       '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Classes &amp; Track ID</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(classLabel) + '</div><div style="font-size:12px;color:var(--tmu);font-family:monospace;">Track ID: ' + escapeHtml(trackLabel) + '</div></div>' +
-      '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Coordinator &amp; Effective Date</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(coordLabel) + '</div><div style="font-size:12px;color:var(--tmu);">' + (effLabel ? ('Effective: ' + escapeHtml(effLabel) + ' · ') : '') + 'Submitted: ' + dateFull + '</div><a href="/timetable/approvals" class="btn btn-sm btn-sec" style="margin-top:6px;font-size:11.5px;padding:4px 9px;"><re-icon icon="grid" size="12"></re-icon> Open Timetable Approvals</a></div>' +
+      '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Coordinator &amp; Effective Date</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(coordLabel) + '</div><div style="font-size:12px;color:var(--tmu);">' + (effLabel ? ('Effective: ' + escapeHtml(effLabel) + ' · ') : '') + 'Submitted: ' + dateFull + '</div><button type="button" class="btn btn-sm btn-sec" onclick="switchTimetableTab(\'verify\')" style="margin-top:6px;font-size:11.5px;padding:4px 9px;"><re-icon icon="grid" size="12"></re-icon> Open Conflict &amp; Verification Center</button></div>' +
     '</div>' +
     '<div class="card" style="padding:14px;margin-bottom:14px;">' +
       '<div style="font-size:11.5px;color:var(--tmu);margin-bottom:4px;">Coordinator Message</div>' +
@@ -4217,7 +4227,7 @@ function selectInboxItem(id) {
     }
   } else if (item.type === 'timetable_verification') {
     actionsHtml = '<div style="display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap;">' +
-      '<a href="/timetable/approvals" class="btn btn-pri" style="background:#16a34a;font-weight:700;padding:8px 20px;"><re-icon icon="grid" size="14"></re-icon> Open Timetable Approvals</a>' +
+      '<button type="button" class="btn btn-pri" onclick="switchTimetableTab(\'verify\')" style="background:#16a34a;font-weight:700;padding:8px 20px;"><re-icon icon="grid" size="14"></re-icon> Open Conflict &amp; Verification Center</button>' +
     '</div>';
   } else if (item.type === 'role_access') {
     actionsHtml = '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">' +
@@ -4235,34 +4245,27 @@ function selectInboxItem(id) {
     '</div>';
   }
 
-  detailContent.innerHTML = '<div class="card" style="padding:22px 24px;border-radius:14px;box-shadow:0 3px 12px rgba(0,0,0,0.04);border:1px solid var(--br);">' +
-    '<!-- Header -->' +
-    '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap;">' +
-      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-        '<span class="badge" style="background:' + badgeCol + '15;color:' + badgeCol + ';font-weight:700;padding:4px 10px;border-radius:6px;font-size:11.5px;letter-spacing:0.3px;">' +
-          escapeHtml(item.badge || item.type) +
-        '</span>' +
-        (item.escalated ? '<span class="badge" style="background:#fef2f2;color:#dc2626;border:1px solid #fca5a5;font-weight:700;font-size:11px;padding:3px 8px;border-radius:6px;"><re-icon icon="alert-circle" size="11"></re-icon> Escalated to Principal (>48h)</span>' : '') +
+  detailContent.innerHTML =
+    '<div class="ix-detail-head">' +
+      '<div class="ix-detail-meta-row">' +
+        '<div class="ix-detail-badges">' +
+          '<span class="ix-type-pill ' + toneCls + '">' + escapeHtml(item.badge || item.type) + '</span>' +
+          (item.escalated ? '<span class="ix-flag-pill is-escalated"><re-icon icon="alert-circle" size="11"></re-icon> Escalated to Principal (&gt;48h)</span>' : '') +
+          (item.urgent && !item.escalated ? '<span class="ix-flag-pill is-urgent"><re-icon icon="clock" size="11"></re-icon> Urgent</span>' : '') +
+        '</div>' +
+        '<span class="ix-detail-time">Submitted: ' + escapeHtml(dateFull) + '</span>' +
       '</div>' +
-      '<div style="font-size:12px;color:var(--tmu);font-family:monospace;">Submitted: ' + dateFull + '</div>' +
+      '<h2 class="ix-detail-title">' + escapeHtml(item.title) + '</h2>' +
+      '<p class="ix-detail-sub">' + escapeHtml(item.subtitle || '') + '</p>' +
     '</div>' +
-
-    '<h2 style="font-size:18px;font-weight:700;color:var(--td);margin:0 0 4px 0;line-height:1.35;">' + escapeHtml(item.title) + '</h2>' +
-    '<p style="font-size:13px;color:var(--tmu);margin:0 0 16px 0;">' + escapeHtml(item.subtitle || '') + '</p>' +
-
-    metaCardsHtml +
-
-    '<!-- Action Bar -->' +
-    '<div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--br);">' +
+    '<div class="ix-detail-body">' + metaCardsHtml + '</div>' +
+    '<div class="ix-detail-foot">' +
       actionsHtml +
-    '</div>' +
-
-    '<!-- Keyboard hint footer -->' +
-    '<div style="margin-top:16px;padding-top:10px;border-top:1px dashed var(--br);display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--tmu);">' +
-      '<span>Shortcuts: <kbd style="padding:1px 5px;border:1px solid var(--br);border-radius:3px;background:var(--bg2,#f8fafc);">j</kbd> next &bull; <kbd style="padding:1px 5px;border:1px solid var(--br);border-radius:3px;background:var(--bg2,#f8fafc);">k</kbd> prev &bull; <kbd style="padding:1px 5px;border:1px solid var(--br);border-radius:3px;background:var(--bg2,#f8fafc);">Enter</kbd> approve &bull; <kbd style="padding:1px 5px;border:1px solid var(--br);border-radius:3px;background:var(--bg2,#f8fafc);">Esc</kbd> deselect</span>' +
-      '<span>Queue Item #' + escapeHtml(id) + '</span>' +
-    '</div>' +
-  '</div>';
+      '<div class="ix-detail-foot-meta">' +
+        '<span>Shortcuts: <kbd>J</kbd> next &middot; <kbd>K</kbd> prev &middot; <kbd>Enter</kbd> approve &middot; <kbd>Esc</kbd> deselect</span>' +
+        '<span class="ix-detail-id">Queue Item #' + escapeHtml(id) + '</span>' +
+      '</div>' +
+    '</div>';
 }
 
 async function executeInboxAction(actionType, id) {
@@ -4343,15 +4346,11 @@ async function executeInboxAction(actionType, id) {
         hodDenyInboxSubAdmin(id, btn);
       }
     } else if (item.type === 'timetable_verification') {
-      if (!canCtrl('verifyTimetable')) {
+      if (!canAccessCtrlCvc()) {
         dbToast('Timetable verification is reserved for departmental HoD jurisdiction.', 'warning');
         return;
       }
-      if (window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageTimeTable')) {
-        dbToast('Timetable Hub is currently hidden.', 'warning');
-        return;
-      }
-      window.location.href = '/timetable/approvals';
+      switchTimetableTab('verify');
     }
   } catch (err) {
     console.error('[executeInboxAction err]:', err);
@@ -6407,13 +6406,10 @@ window.exportReportCsv = exportReportToCsv;
 window.exportReportToCsv = exportReportToCsv;
 window.exportDefaultersCsv = exportDefaultersCsv;
 
-// Broadcast, Calendar, Timetable, Profile, Audit
+// Broadcast, Profile, Audit
 window.sendControllerBroadcast = handleSendBroadcast;
 window.handleSendBroadcast = handleSendBroadcast;
 window.loadBroadcastHistory = loadBroadcastHistory;
-window.loadAcademicCalendar = loadAcademicCalendar;
-window.loadTimetableClasses = loadTimetableClasses;
-window.renderClassTimetable = renderClassTimetable;
 window.loadWorkloadSection = loadWorkloadSection;
 window.loadAuditLogData = loadAuditLogData;
 window.changeAuditPage = changeAuditPage;

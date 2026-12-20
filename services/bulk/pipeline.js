@@ -3,7 +3,7 @@ const { createTracker } = require('./progress');
 const { transition } = require('./stateMachine');
 const { postMessage } = require('./messages');
 const storage = require('./storage');
-const { createBatchFolder, uploadBufferToDrive } = require('../../utils/googleDrive');
+const { createBatchFolder, uploadBufferToDrive, isDriveSyncEnabled, DRIVE_DISABLED_MSG } = require('../../utils/googleDrive');
 const { logAction } = require('../../utils/logAction');
 const { inspectFile, finishChecks, FileSafetyError } = require('./fileSafety');
 const { computeAnalysis } = require('./analysis');
@@ -162,6 +162,12 @@ async function runStageJob(batchId, user, reqMeta = {}) {
       };
 
       try {
+        if (!(await isDriveSyncEnabled())) {
+          driveMeta.status = 'skipped';
+          driveMeta.error = DRIVE_DISABLED_MSG;
+          await tracker.warn('drive', DRIVE_DISABLED_MSG);
+          return driveMeta;
+        }
         const folderName = `${batch.batchTrackId}_${batch.type.toUpperCase()}`;
         const driveFolder = await createBatchFolder(folderName);
         if (driveFolder && driveFolder.folderId) {

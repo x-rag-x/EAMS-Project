@@ -160,8 +160,11 @@ async function evaluateDeviceTrust(params) {
   const clientFp = (deviceProof?.fingerprintHash || '').trim();
 
   if (trustedDevice && clientInstallId) {
-    if (trustedDevice.installId === clientInstallId && (!clientFp || trustedDevice.fingerprintHash === clientFp)) {
+    const hasRegisteredFp = Boolean(trustedDevice.fingerprintHash && String(trustedDevice.fingerprintHash).trim());
+    if (trustedDevice.installId === clientInstallId && ((!hasRegisteredFp && !clientFp) || (hasRegisteredFp && clientFp && trustedDevice.fingerprintHash === clientFp))) {
       deviceScore += (weights.match || 10);
+    } else if (trustedDevice.installId === clientInstallId && !clientFp && hasRegisteredFp) {
+      riskReasons.push('Device hardware fingerprint omitted');
     } else if (trustedDevice.installId === clientInstallId) {
       // Fingerprint drifted (e.g. browser update or OS version change)
       deviceScore += Math.floor((weights.match || 10) / 2);
@@ -226,10 +229,14 @@ async function evaluateDeviceTrust(params) {
   } else if (trustScore >= 80 && deviceScore >= 35) {
     riskLevel = 'low';
     requiresTeacherVerification = false;
-  } else if (trustScore >= 60 || deviceScore >= 25) {
+  } else if (trustScore >= 60 && deviceScore >= 25) {
     riskLevel = 'medium';
     requiresTeacherVerification = false;
-    riskReasons.push('Enhanced monitoring (trust 60–79 or device score 25–34)');
+    riskReasons.push('Enhanced monitoring (trust >= 60 and device score >= 25)');
+  } else if (trustScore >= 40 && deviceScore >= 35) {
+    riskLevel = 'medium';
+    requiresTeacherVerification = false;
+    riskReasons.push('Enhanced monitoring (trust 40–59 with high device score)');
   } else {
     // Registered device, trust 40–59 or device score < 25
     riskLevel = 'high';

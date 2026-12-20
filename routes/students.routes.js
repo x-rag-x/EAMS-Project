@@ -88,6 +88,10 @@ router.get('/', authMiddleware, validate(S['GET /']), async (req, res) => {
         }
       }
 
+      if (!userDeptId && !userDeptName) {
+        return res.status(403).json({ error: 'Access denied: department scope is required to list students' });
+      }
+
       if (req.query.deptId) {
         const qDeptId = sanitizeToString(req.query.deptId);
         const isMatch = (userDeptId && String(qDeptId) === String(userDeptId)) ||

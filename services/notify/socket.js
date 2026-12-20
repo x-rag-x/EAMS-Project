@@ -57,11 +57,24 @@ async function sweep() {
 }
 
 async function handleNotifyUpgrade(req, socket, head) {
+  const originHeader = req.headers.origin;
+  if (originHeader) {
+    const hostHeader = String(req.headers.host || '').trim().toLowerCase();
+    const allowedList = String(cfg.CORS_ORIGIN || '').split(',').map(s => s.trim().replace(/\/+$/, '').toLowerCase()).filter(Boolean);
+    let originOk = false;
+    try {
+      const originUrl = new URL(originHeader);
+      if ((hostHeader && originUrl.host.toLowerCase() === hostHeader) || allowedList.includes(originUrl.origin.toLowerCase())) {
+        originOk = true;
+      }
+    } catch (_) {}
+    if (!originOk) return refuse(socket, 403, 'Forbidden');
+  }
   const token = readToken(req);
   if (!token) return refuse(socket, 401, 'Unauthorized');
   let decoded;
   try {
-    decoded = jwt.verify(token, cfg.JWT_SECRET);
+    decoded = jwt.verify(token, cfg.JWT_SECRET, { algorithms: ['HS256'] });
   } catch (_) {
     return refuse(socket, 401, 'Unauthorized');
   }

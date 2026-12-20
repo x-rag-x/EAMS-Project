@@ -12,8 +12,8 @@
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js"></script>
   <script src="/js/core/icons.js"></script>
-  <link rel="stylesheet" href="/css/base.css?v=20261217">
-  <link rel="stylesheet" href="/css/export.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/base.css?v=20261219">
+  <link rel="stylesheet" href="/css/export.css?v=3.8.4">
   <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
 </head>
@@ -80,9 +80,9 @@
             <span class="msb-lbl-clip"><span class="msb-lbl">Time Table Exports</span></span>
           </button>
         </div>
-        <div class="msb-sec"><span class="msb-sec-text">Automation &amp; Archive</span><span class="msb-sec-line" aria-hidden="true"></span></div>
+        <div class="msb-sec"><span class="msb-sec-text">Library &amp; Archive</span><span class="msb-sec-line" aria-hidden="true"></span></div>
         <div class="msb-group">
-          <button class="sb-item msb-item" data-page="scheduled" onclick="nav('scheduled')" type="button">
+          <button class="sb-item msb-item" data-page="scheduled" onclick="nav('scheduled')" type="button" style="display:none;" aria-hidden="true" tabindex="-1">
             <span class="msb-ico"><re-icon icon="calendar"></re-icon></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Scheduled Reports</span></span>
           </button>
@@ -188,78 +188,16 @@
               <div class="section-sub">Instantly launch popular academic reports or navigate to dedicated modules.</div>
             </div>
           </div>
-          <div class="ec-report-grid" style="margin-bottom:28px;">
-            <div class="ec-report-card" onclick="openReportConfig('class-defaulters')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#fee2e2;"><re-icon icon="alert-triangle"></re-icon></div>
-                <span class="card-badge badge-warn">&lt; 75% Shortage</span>
-              </div>
-              <h4 class="report-name">Low Attendance Defaulters</h4>
-              <p class="report-desc">Instant list of students with low attendance for notices and correspondence.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('class-defaulters')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" onclick="openReportConfig('class-daily-register')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#e0f2fe;"><re-icon icon="calendar"></re-icon></div>
-                <span class="card-badge badge-all">All Formats</span>
-              </div>
-              <h4 class="report-name">Daily Attendance Register</h4>
-              <p class="report-desc">College daily muster register showing period-wise attendance on any date.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('class-daily-register')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" onclick="openReportConfig('student-complete')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#e8f5e9;"><re-icon icon="clipboard-list"></re-icon></div>
-                <span class="card-badge badge-pdf">PDF / Excel</span>
-              </div>
-              <h4 class="report-name">Complete Student Report</h4>
-              <p class="report-desc">Full profile with subject breakdown, percentages, and performance stats.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('student-complete')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" onclick="openReportConfig('bulk-hod-pack')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#fef3c7;"><re-icon icon="file-text"></re-icon></div>
-                <span class="card-badge badge-gold">HOD Executive</span>
-              </div>
-              <h4 class="report-name">HOD Executive Pack</h4>
-              <p class="report-desc">Consolidated analytics, faculty workload, room utilization, and audit logs.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('bulk-hod-pack')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-          </div>
+          <div class="ec-report-grid" id="dash-shortcuts-grid" style="margin-bottom:28px;"></div>
 
           
           <div class="ec-search-section" style="margin-bottom:24px;">
             <div class="search-panel">
-              <div class="ec-search-wrap">
+              <div class="ec-search-wrap ec-search-wrap--inline">
                 <span class="search-icon"><re-icon icon="search"></re-icon></span>
-                <input type="search" id="export-search" placeholder="Search any report across all modules..." class="ec-search-input">
-              </div>
-              <div class="ec-filters-row">
-                <select id="filter-department" class="ec-filter-select">
-                  <option value="">All Departments</option>
-                </select>
-                <select id="filter-year" class="ec-filter-select">
-                  <option value="">All Years</option>
-                </select>
-                <select id="filter-section" class="ec-filter-select">
-                  <option value="">All Sections</option>
-                </select>
-                <select id="filter-subject" class="ec-filter-select">
-                  <option value="">All Subjects</option>
-                </select>
-                <button id="btn-clear-filters" class="btn-secondary" title="Reset all filters">
-                  ↺ Reset
+                <input type="search" id="export-search" placeholder="Search any report across all modules (e.g. defaulter, student, register, archive)..." class="ec-search-input">
+                <button id="btn-clear-filters" class="btn-secondary" type="button" title="Clear search">
+                  ↺ Clear
                 </button>
               </div>
             </div>
@@ -298,55 +236,7 @@
             </div>
           </div>
 
-          <div class="ec-report-grid">
-            <div class="ec-report-card" data-report="student-complete" onclick="openReportConfig('student-complete')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#e8f5e9;"><re-icon icon="clipboard-list"></re-icon></div>
-                <span class="card-badge badge-pdf">PDF / Excel</span>
-              </div>
-              <h4 class="report-name">Complete Student Report</h4>
-              <p class="report-desc">Full academic profile with attendance history, subject-wise breakdown, percentage stats, and performance summary.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('student-complete')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" data-report="student-summary" onclick="openReportConfig('student-summary')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#e0f2fe;"><re-icon icon="grid"></re-icon></div>
-                <span class="card-badge badge-all">All Formats</span>
-              </div>
-              <h4 class="report-name">Attendance Summary</h4>
-              <p class="report-desc">Quick overview of overall attendance percentage, days present/absent, and per-subject attendance percentages.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('student-summary')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" data-report="student-subject-history" onclick="openReportConfig('student-subject-history')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#fef3c7;"><re-icon icon="book-open"></re-icon></div>
-                <span class="card-badge badge-excel">Excel / CSV</span>
-              </div>
-              <h4 class="report-name">Subject-wise History</h4>
-              <p class="report-desc">Detailed attendance breakdown for each subject with session timestamps, faculty names, and period-wise presence.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('student-subject-history')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" data-report="student-parent-report" onclick="openReportConfig('student-parent-report')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#f3e8ff;"><re-icon icon="users"></re-icon></div>
-                <span class="card-badge badge-pdf">PDF Document</span>
-              </div>
-              <h4 class="report-name">Parent Official Report</h4>
-              <p class="report-desc">Parent-friendly official college correspondence report with institutional letterhead, attendance status, and remarks.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('student-parent-report')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-          </div>
+          <div class="ec-report-grid" id="grid-student"></div>
         </div>
 
         <div class="pg" id="pg-class">
@@ -357,67 +247,7 @@
             </div>
           </div>
 
-          <div class="ec-report-grid">
-            <div class="ec-report-card" data-report="class-daily-register" onclick="openReportConfig('class-daily-register')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#e0f2fe;"><re-icon icon="calendar"></re-icon></div>
-                <span class="card-badge badge-all">All Formats</span>
-              </div>
-              <h4 class="report-name">Daily Attendance Register</h4>
-              <p class="report-desc">Traditional college daily muster register showing period-wise attendance for all students on a chosen date.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('class-daily-register')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" data-report="class-monthly-register" onclick="openReportConfig('class-monthly-register')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#e8f5e9;"><re-icon icon="calendar"></re-icon></div>
-                <span class="card-badge badge-excel">Excel Grid</span>
-              </div>
-              <h4 class="report-name">Monthly Class Register</h4>
-              <p class="report-desc">Month-wise grid showing working day columns (1–31) with P/A status, total working days, and monthly percentage.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('class-monthly-register')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" data-report="class-semester" onclick="openReportConfig('class-semester')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#f3e8ff;"><re-icon icon="book-open"></re-icon></div>
-                <span class="card-badge badge-pdf">PDF / Excel</span>
-              </div>
-              <h4 class="report-name">Semester Consolidated Report</h4>
-              <p class="report-desc">Cumulative class performance across the full semester with subject-wise hours attended, total periods, and eligibility.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('class-semester')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" data-report="class-defaulters" onclick="openReportConfig('class-defaulters')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#fee2e2;"><re-icon icon="alert-triangle"></re-icon></div>
-                <span class="card-badge badge-warn">&lt; 75% Shortage</span>
-              </div>
-              <h4 class="report-name">Low Attendance Defaulters</h4>
-              <p class="report-desc">Instant list of students falling below attendance threshold (e.g. 75%), shortage hours calculation, and contact details.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('class-defaulters')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" data-report="class-perfect-attendance" onclick="openReportConfig('class-perfect-attendance')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#fef3c7;"><re-icon icon="trophy"></re-icon></div>
-                <span class="card-badge badge-gold">100% Honors</span>
-              </div>
-              <h4 class="report-name">100% Perfect Attendance</h4>
-              <p class="report-desc">Students with 100% flawless attendance records for merit commendation, academic appreciation, and awards.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('class-perfect-attendance')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-          </div>
+          <div class="ec-report-grid" id="grid-class"></div>
         </div>
 
         <div class="pg" id="pg-subject">
@@ -428,43 +258,7 @@
             </div>
           </div>
 
-          <div class="ec-report-grid">
-            <div class="ec-report-card" data-report="subject-summary" onclick="openReportConfig('subject-summary')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#e0f2fe;"><re-icon icon="file-text"></re-icon></div>
-                <span class="card-badge badge-all">All Formats</span>
-              </div>
-              <h4 class="report-name">Subject-wise Summary</h4>
-              <p class="report-desc">Overall subject metrics: total periods conducted, syllabus class hours, class average attendance, and enrolment stats.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('subject-summary')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" data-report="subject-performance" onclick="openReportConfig('subject-performance')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#e8f5e9;"><re-icon icon="trend-up"></re-icon></div>
-                <span class="card-badge badge-excel">Excel</span>
-              </div>
-              <h4 class="report-name">Student Subject Performance</h4>
-              <p class="report-desc">Detailed roster of all students taking a specific subject with individual attendance percentage and lab hours compliance.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('subject-performance')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" data-report="subject-trend" onclick="openReportConfig('subject-trend')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#fef3c7;"><re-icon icon="trend-up"></re-icon></div>
-                <span class="card-badge badge-pdf">Analytics</span>
-              </div>
-              <h4 class="report-name">Curriculum Attendance Trend</h4>
-              <p class="report-desc">Month-over-month engagement trends, day-of-week attendance patterns, and period-wise peak absence analysis.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('subject-trend')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-          </div>
+          <div class="ec-report-grid" id="grid-subject"></div>
         </div>
 
         <div class="pg" id="pg-teacher">
@@ -475,137 +269,29 @@
             </div>
           </div>
 
-          <div class="ec-report-grid">
-            <div class="ec-report-card" data-report="teacher-summary" onclick="openReportConfig('teacher-summary')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#f3e8ff;"><re-icon icon="graduation-cap"></re-icon></div>
-                <span class="card-badge badge-all">All Formats</span>
-              </div>
-              <h4 class="report-name">Faculty Teaching Summary</h4>
-              <p class="report-desc">Weekly teaching workload, theory classes conducted, lab hours handled, and attendance recording compliance.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('teacher-summary')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" data-report="teacher-classes" onclick="openReportConfig('teacher-classes')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#e0f2fe;"><re-icon icon="grid"></re-icon></div>
-                <span class="card-badge badge-excel">Excel / CSV</span>
-              </div>
-              <h4 class="report-name">Classes Conducted Log</h4>
-              <p class="report-desc">Comprehensive log of scheduled vs. conducted sessions, substitution classes taken, and live attendance timestamps.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('teacher-classes')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" data-report="teacher-attendance-analysis" onclick="openReportConfig('teacher-attendance-analysis')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#e8f5e9;"><re-icon icon="file-text"></re-icon></div>
-                <span class="card-badge badge-pdf">Analysis PDF</span>
-              </div>
-              <h4 class="report-name">Attendance Analysis</h4>
-              <p class="report-desc">Detailed evaluation of faculty-conducted class attendance distributions, punctual marking metrics, and anomaly logs.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('teacher-attendance-analysis')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-          </div>
+          <div class="ec-report-grid" id="grid-teacher"></div>
         </div>
 
         <div class="pg" id="pg-dept">
           <div class="page-hd">
             <div>
               <div class="page-title"><re-icon icon="building"></re-icon> Department Academic Reports</div>
-              <div class="page-sub">Department-wide attendance aggregates, inter-class comparisons, and syllabus audit dossiers.</div>
+              <div class="page-sub">Department-wide attendance aggregates, inter-class comparisons, and weekly operations digests.</div>
             </div>
           </div>
 
-          <div class="ec-report-grid">
-            <div class="ec-report-card" data-report="dept-summary" onclick="openReportConfig('dept-summary')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#e0f2fe;"><re-icon icon="building2"></re-icon></div>
-                <span class="card-badge badge-all">All Formats</span>
-              </div>
-              <h4 class="report-name">Department Summary</h4>
-              <p class="report-desc">Comprehensive department-level metrics: overall attendance percentages, total student intake, faculty count, and lab usage.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('dept-summary')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" data-report="dept-class-comparison" onclick="openReportConfig('dept-class-comparison')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#fef3c7;"><re-icon icon="grid"></re-icon></div>
-                <span class="card-badge badge-excel">Excel Grid</span>
-              </div>
-              <h4 class="report-name">Class Comparison</h4>
-              <p class="report-desc">Side-by-side attendance and engagement benchmark across 1st, 2nd, 3rd, and final year sections of the department.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('dept-class-comparison')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" data-report="dept-subject-comparison" onclick="openReportConfig('dept-subject-comparison')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#e8f5e9;"><re-icon icon="book-open"></re-icon></div>
-                <span class="card-badge badge-pdf">PDF / Excel</span>
-              </div>
-              <h4 class="report-name">Subject Comparison</h4>
-              <p class="report-desc">Comparative analysis of attendance performance across core theory subjects, electives, and practical laboratory sessions.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('dept-subject-comparison')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-          </div>
+          <div class="ec-report-grid" id="grid-dept"></div>
         </div>
 
         <div class="pg" id="pg-bulk">
           <div class="page-hd">
             <div>
               <div class="page-title"><re-icon icon="package"></re-icon> Institutional Bulk Packs</div>
-              <div class="page-sub">Batch archive packages, bulk parent letters, and comprehensive accreditation packs.</div>
+              <div class="page-sub">Batch archive packages, bulk parent letters, HOD packs, and end-of-semester compliance archives.</div>
             </div>
           </div>
 
-          <div class="ec-report-grid">
-            <div class="ec-report-card" data-report="bulk-parent-pack" onclick="openReportConfig('bulk-parent-pack')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#e8f5e9;"><re-icon icon="folder"></re-icon></div>
-                <span class="card-badge badge-zip">ZIP Archive</span>
-              </div>
-              <h4 class="report-name">Parent PDF Pack (Batch ZIP)</h4>
-              <p class="report-desc">Generates one individualized PDF per student for an entire section, bundled in a single organized ZIP package.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('bulk-parent-pack')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" data-report="bulk-class-pack" onclick="openReportConfig('bulk-class-pack')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#e0f2fe;"><re-icon icon="folder"></re-icon></div>
-                <span class="card-badge badge-zip">Full Class Pack</span>
-              </div>
-              <h4 class="report-name">Complete Class Dossier</h4>
-              <p class="report-desc">Master bundle containing class register, monthly sheets, defaulters list, and subject breakdown in one download.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('bulk-class-pack')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" data-report="bulk-hod-pack" onclick="openReportConfig('bulk-hod-pack')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#fef3c7;"><re-icon icon="file-text"></re-icon></div>
-                <span class="card-badge badge-gold">HOD Executive</span>
-              </div>
-              <h4 class="report-name">HOD Department Executive Pack</h4>
-              <p class="report-desc">Department-wide consolidated analytics, faculty workload reports, room utilization stats, and accreditation files.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('bulk-hod-pack')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-          </div>
+          <div class="ec-report-grid" id="grid-bulk"></div>
         </div>
 
         <div class="pg" id="pg-tt">
@@ -745,6 +431,8 @@
               <div class="tt-export-card-actions">
                 <button type="button" class="btn-pri" data-tt-bulk-export="department-matrix" data-tt-export-copy="sharable" data-tt-export-format="xlsx"><re-icon icon="grid" size="14"></re-icon> Shareable (.xlsx)</button>
                 <button type="button" class="btn-pri" data-tt-bulk-export="department-matrix" data-tt-export-copy="sharable" data-tt-export-format="pdf"><re-icon icon="file-text" size="14"></re-icon> Shareable (PDF)</button>
+                <button type="button" class="btn-secondary" data-tt-bulk-export="department-matrix" data-tt-export-copy="executive" data-tt-export-format="xlsx"><re-icon icon="grid" size="14"></re-icon> Executive (.xlsx)</button>
+                <button type="button" class="btn-secondary" data-tt-bulk-export="department-matrix" data-tt-export-copy="executive" data-tt-export-format="pdf"><re-icon icon="file-text" size="14"></re-icon> Executive (PDF)</button>
               </div>
             </div>
 
@@ -791,46 +479,17 @@
         <div class="pg" id="pg-scheduled">
           <div class="page-hd">
             <div>
-              <div class="page-title"><re-icon icon="calendar"></re-icon> Scheduled Recurring Reports</div>
-              <div class="page-sub">Automated cron job reporting, recurring weekly digests, and term backup schedules.</div>
+              <div class="page-title"><re-icon icon="package"></re-icon> Reports Moved</div>
+              <div class="page-sub">Automated scheduling is not enabled yet. All on-demand reports remain available in their module tabs.</div>
             </div>
           </div>
 
-          <div class="ec-report-grid">
-            <div class="ec-report-card" data-report="scheduled-weekly-attendance" onclick="openReportConfig('scheduled-weekly-attendance')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#e8f5e9;"><re-icon icon="timer"></re-icon></div>
-                <span class="card-badge badge-pdf">Weekly Cron</span>
-              </div>
-              <h4 class="report-name">Weekly Attendance Dispatch</h4>
-              <p class="report-desc">Automated weekly digest sent to academic coordinators and HODs summarizing section-wise attendance trends.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('scheduled-weekly-attendance')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" data-report="scheduled-monthly-defaulters" onclick="openReportConfig('scheduled-monthly-defaulters')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#fee2e2;"><re-icon icon="siren"></re-icon></div>
-                <span class="card-badge badge-warn">Monthly</span>
-              </div>
-              <h4 class="report-name">Monthly Defaulters Notice</h4>
-              <p class="report-desc">Auto-generated monthly shortage notification document formatted for college notice boards and parental correspondence.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('scheduled-monthly-defaulters')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
-            </div>
-
-            <div class="ec-report-card" data-report="scheduled-semester-archive" onclick="openReportConfig('scheduled-semester-archive')">
-              <div class="card-top">
-                <div class="report-icon" style="background:#f3e8ff;"><re-icon icon="save"></re-icon></div>
-                <span class="card-badge badge-zip">Term Archive</span>
-              </div>
-              <h4 class="report-name">Semester End Cloud Backup</h4>
-              <p class="report-desc">End-of-term archival package preserving all daily registers, timetable audit trails, and student profiles for accreditation.</p>
-              <div class="card-footer">
-                <button class="btn-generate" onclick="event.stopPropagation(); openReportConfig('scheduled-semester-archive')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>
-              </div>
+          <div class="ec-moved-notice">
+            <p><strong>Semester End Compliance Archive</strong> has moved to <strong>Bulk Export</strong>, <strong>Weekly Operations Digest</strong> has moved to <strong>Department Reports</strong>, and monthly shortage notices are generated directly from <strong>Low Attendance Defaulters List</strong> in Class Reports.</p>
+            <div class="ec-moved-actions">
+              <button type="button" class="btn-pri" onclick="nav('bulk')"><re-icon icon="package" size="14"></re-icon> Open Bulk Export</button>
+              <button type="button" class="btn-secondary" onclick="nav('dept')"><re-icon icon="building" size="14"></re-icon> Open Department Reports</button>
+              <button type="button" class="btn-secondary" onclick="nav('class')"><re-icon icon="chalkboard" size="14"></re-icon> Open Class Reports</button>
             </div>
           </div>
         </div>
@@ -864,6 +523,22 @@
           </div>
 
           <div class="ec-history-container">
+            <div class="ec-history-filters">
+              <input type="search" id="history-search" class="ec-search-input" placeholder="Filter by Track ID or report name…">
+              <select id="history-filter-format" class="ec-filter-select" aria-label="Filter by format">
+                <option value="all">All Formats</option>
+                <option value="pdf">PDF</option>
+                <option value="xlsx">Excel (.xlsx)</option>
+                <option value="zip">ZIP</option>
+              </select>
+              <select id="history-filter-status" class="ec-filter-select" aria-label="Filter by status">
+                <option value="all">All Statuses</option>
+                <option value="completed">Completed</option>
+                <option value="pending">Pending</option>
+                <option value="failed">Failed</option>
+              </select>
+              <button type="button" id="btn-history-filter-reset" class="btn-secondary">↺ Reset</button>
+            </div>
             <div class="table-wrap">
               <table class="ec-history-table" id="history-table">
                 <thead>
@@ -969,7 +644,7 @@
   </div>
 
   
-  <div class="modal-bg" id="modal-report-config">
+  <div class="modal-bg" id="modal-report-config" data-no-draft="true">
     <div class="modal modal-md">
       <div class="modal-header">
         <div>
@@ -982,118 +657,28 @@
         <form id="form-report-config" onsubmit="handleConfigFormSubmit(event)">
           <input type="hidden" id="config-report-type" value="">
 
-          
-          <div class="form-group" id="group-student-select" style="display: none;">
-            <label for="config-student">Target Student <span class="req-star">*</span></label>
-            <select id="config-student" class="form-control">
-              <option value="">— Select Student —</option>
-            </select>
+          <div id="cfg-header-tier-note" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;margin-bottom:14px;border-radius:10px;background:var(--gLr,#f0fdf4);border:1px solid var(--br,#d1fae5);font-size:12px;color:var(--gD,#14532d);">
+            <span id="cfg-header-tier-text"><strong>Official Header</strong> · Muster Logo + Unique TR-EXP Track ID</span>
+            <span id="cfg-header-tier-pill" class="card-badge badge-pdf" style="margin:0;">Tier 1</span>
           </div>
 
-          
-          <div class="form-group">
-            <label>Date Range Period</label>
-            <div class="daterange-buttons" id="daterange-buttons">
-              <button type="button" class="btn-daterange" data-range="today">Today</button>
-              <button type="button" class="btn-daterange" data-range="week">This Week</button>
-              <button type="button" class="btn-daterange active" data-range="month">This Month</button>
-              <button type="button" class="btn-daterange" data-range="semester">Semester</button>
-              <button type="button" class="btn-daterange" data-range="year">Academic Year</button>
-              <button type="button" class="btn-daterange" data-range="custom">Custom Range</button>
-            </div>
-          </div>
+          <div id="cfg-adaptive-fields"></div>
+          <div id="cfg-adaptive-options"></div>
+          <div id="cfg-adaptive-schedule" style="display:none;"></div>
 
-          <div class="form-row" id="group-custom-dates">
-            <div class="form-group">
-              <label for="config-date-from">From Date</label>
-              <input type="date" id="config-date-from" class="form-control">
-            </div>
-            <div class="form-group">
-              <label for="config-date-to">To Date</label>
-              <input type="date" id="config-date-to" class="form-control">
-            </div>
-          </div>
-
-          
-          <div class="form-group">
-            <label for="config-department">Department Scope</label>
-            <select id="config-department" class="form-control">
-              <option value="">All Departments</option>
-            </select>
-          </div>
-
-          <div class="form-row">
-            <div class="form-group">
-              <label for="config-year">Year Level</label>
-              <select id="config-year" class="form-control">
-                <option value="">All Years</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="config-section">Class Section</label>
-              <select id="config-section" class="form-control">
-                <option value="">All Sections</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="form-group" id="group-subject-select" style="display: none;">
-            <label for="config-subject">Subject Filter</label>
-            <select id="config-subject" class="form-control">
-              <option value="">All Subjects</option>
-            </select>
-          </div>
-
-          
-          <div class="form-group" id="group-threshold" style="display: none;">
-            <label for="config-threshold">Attendance Shortage Threshold (%)</label>
-            <div style="display:flex;align-items:center;gap:12px;">
-              <input type="number" id="config-threshold" class="form-control" value="75" min="1" max="100" style="max-width:120px;">
-              <span style="font-size:12px;color:var(--tmu);">Default AICTE minimum requirement is 75%</span>
-            </div>
-          </div>
-
-          
           <div class="form-group">
             <label>Output File Format</label>
-            <div class="format-buttons">
-              <label class="format-option">
-                <input type="radio" name="format" value="pdf" checked>
-                <span class="format-card">
-                  <span class="format-icon"><re-icon icon="file-text"></re-icon></span>
-                  <span class="format-name">PDF Document</span>
-                  <span class="format-sub">Formatted &amp; Printable</span>
-                </span>
-              </label>
-              <label class="format-option">
-                <input type="radio" name="format" value="excel">
-                <span class="format-card">
-                  <span class="format-icon"><re-icon icon="grid"></re-icon></span>
-                  <span class="format-name">Excel Sheet</span>
-                  <span class="format-sub">Raw Data &amp; Formulas</span>
-                </span>
-              </label>
-              <label class="format-option">
-                <input type="radio" name="format" value="csv">
-                <span class="format-card">
-                  <span class="format-icon"><re-icon icon="clipboard-list"></re-icon></span>
-                  <span class="format-name">CSV File</span>
-                  <span class="format-sub">Lightweight &amp; Universal</span>
-                </span>
-              </label>
-            </div>
+            <div class="format-buttons" id="cfg-adaptive-formats"></div>
           </div>
 
-          
           <div class="form-group">
             <label for="config-template-name">Save configuration as reusable template (optional)</label>
             <input type="text" id="config-template-name" class="form-control" placeholder="e.g. Monthly CSE 3rd Year Defaulters">
           </div>
 
-          
           <div class="modal-actions">
             <button type="button" class="btn-modal-ghost" onclick="closeModal('modal-report-config')">Cancel</button>
-            <button type="button" class="btn-modal-secondary" id="btn-preview" onclick="handlePreviewClick()"><re-icon icon="grid" size="14"></re-icon> ️ Preview Count</button>
+            <button type="button" class="btn-modal-secondary" id="btn-preview" onclick="handlePreviewClick()"><re-icon icon="grid" size="14"></re-icon> Preview Count</button>
             <button type="submit" class="btn-modal-primary" id="btn-generate"><re-icon icon="rocket" size="14"></re-icon> Generate &amp; Download</button>
           </div>
         </form>
@@ -1178,9 +763,9 @@
   <script src="/js/core/api.js"></script>
   <script src="/js/core/toast.js?v=20261217"></script>
   <script src="/js/core/btnState.js"></script>
-  <script src="/js/core/modal.js"></script>
+  <script src="/js/core/modal.js?v=3.8.7"></script>
   <script src="/js/core/popup.js"></script>
-  <script src="/js/core/searchableDropdown.js"></script>
+  <script src="/js/core/searchableDropdown.js?v=3.8.3"></script>
   <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1"></script>
   <script src="/js/core/guard.js?v=3.0.0-sb1"></script>
   <script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
@@ -1188,8 +773,9 @@
   <script src="/vendor/exceljs.min.js"></script>
   <script src="/vendor/pdfmake.min.js"></script>
   <script src="/vendor/vfs_fonts.js"></script>
-  <script src="/js/shared/timetableExport.shared.js?v=3.5.0"></script>
-  <script src="/js/shared/exportTrigger.shared.js?v=1.0.0"></script>
-  <script src="/js/pages/export.page.js?v=3.0.0-sb1"></script>
+  <script src="/js/shared/cambriaVfs.shared.js?v=1.0.0"></script>
+  <script src="/js/shared/timetableExport.shared.js?v=3.6.0"></script>
+  <script src="/js/shared/exportTrigger.shared.js?v=3.8.4"></script>
+  <script src="/js/pages/export.page.js?v=3.8.7"></script>
 </body>
 </html>

@@ -348,12 +348,20 @@ router.get('/status/:id', authMiddleware, checkLiveSessionGuard, validate(S['GET
   }
 }));
 
-router.post('/push-board/:id', authMiddleware, requireRole('teacher', 'admin', 'sudo', 'hod', 'principal'), validate(S['POST /push-board/:id']), asyncHandler(async (req, res, next) => {
+router.post('/push-board/:id', authMiddleware, checkLiveSessionGuard, requireRole('teacher', 'admin', 'sudo', 'hod', 'principal'), validate(S['POST /push-board/:id']), asyncHandler(async (req, res, next) => {
   try {
     const id = req.params.id;
     const isValidObjId = mongoose.Types.ObjectId.isValid(id);
     const session = await M.LiveSession.findOne(isValidObjId ? { _id: id } : { trackId: id });
     if (!session) return res.status(404).json({ error: 'Live session not found.' });
+
+    const callerId = String(req.user.trackId || req.user._id || '');
+    const isOwner = (session.teacherTrackId && String(session.teacherTrackId) === callerId) ||
+                    (session.teacherId && String(session.teacherId) === String(req.user._id || ''));
+    const isPrivileged = Boolean(req.user.isSudoAdmin || req.user.isPrincipal || req.user.role === 'sudo' || req.user.role === 'principal');
+    if (!isOwner && !isPrivileged) {
+      return res.status(403).json({ error: 'Forbidden: Only the session owner or an institution administrator can push this session to a Smart Board.' });
+    }
 
     const targetShow = req.body && typeof req.body.showOnBoard === 'boolean' ? req.body.showOnBoard : true;
     let targetRoomId = (req.body && req.body.roomId) || session.roomId || null;

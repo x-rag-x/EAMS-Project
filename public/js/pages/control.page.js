@@ -2829,20 +2829,22 @@ function ugExportCSV() {
     });
   }
 
-  var csvContent = "data:text/csv;charset=utf-8,\uFEFF" + csvRows.map(function (e) {
-    return e.map(function (cell) {
-      return '"' + String(cell === undefined || cell === null ? "" : cell).replace(/"/g, '""') + '"';
-    }).join(",");
-  }).join("\n");
-
-  var encodedUri = encodeURI(csvContent);
-  var link = document.createElement("a");
-  link.setAttribute("href", encodedUri);
-  link.setAttribute("download", "muster_" + role + "_full_export_" + todayIST() + ".csv");
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  dbToast('<re-icon icon="download"></re-icon> Exported ' + data.length + " " + role + " records with all fields to CSV");
+  var btn = (typeof event !== "undefined" && event && event.target) ? event.target.closest("button") : document.querySelector('[onclick*="ugExportCSV"]');
+  if (!window.MusterExport || typeof window.MusterExport.triggerRows !== "function") {
+    dbToast("Export authorization service is unavailable.", "error");
+    return;
+  }
+  window.MusterExport.triggerRows({
+    button: btn,
+    reportType: "control-user-grid",
+    format: "xlsx",
+    sourcePortal: "control",
+    sourcePage: window.location.pathname,
+    title: "Control User Grid (" + role + ")",
+    fileName: "muster_" + role + "_full_export_" + todayIST() + ".xlsx",
+    headers: csvRows[0] || [],
+    rows: csvRows.slice(1)
+  });
 }
 
 function openUGPasswordReset(id) {
@@ -3197,14 +3199,7 @@ function capitalize(str) {
   return str.charAt(0).toUpperCase() + str.slice(1);
 }
 
-function escapeHtml(str) {
-  if (!str) return "";
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
+// Uses global escapeHtml from core/escape.js (loaded before this page script)
 
 // Modals / Clear Storage
 function openClearStorageModal() {

@@ -1391,11 +1391,21 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['PO
         sessionModel = 'QuickPassSession';
       }
     } else if (req.body.repShareSessionId) {
-      captureMethod = 'Rep Share';
-      sessionTrackId = String(req.body.repShareSessionId);
-      sessionModel = 'RepShareSession';
+      const rsQuery = mongoose.Types.ObjectId.isValid(String(req.body.repShareSessionId))
+        ? { $or: [{ _id: req.body.repShareSessionId }, { sessionTrackId: String(req.body.repShareSessionId) }] }
+        : { sessionTrackId: String(req.body.repShareSessionId) };
+      const rsDoc = await M.RepShareSession.findOne(rsQuery).select('teacherTrackId classId').lean();
+      if (rsDoc && (req.user.role === 'admin' || isSudoAdmin(req.user) || rsDoc.teacherTrackId === teacherTrackId)) {
+        captureMethod = 'Rep Share';
+        sessionTrackId = String(rsDoc._id);
+        sessionModel = 'RepShareSession';
+      }
     } else if (req.body.method && typeof req.body.method === 'string') {
-      captureMethod = req.body.method;
+      const ALLOWED_METHODS = new Set(['Direct', 'Manual', 'Roll Call', 'QuickPass Code', 'QR Code', 'Live Scan', 'Rep Share', 'Board QR', 'Proxy', 'Extra Pass']);
+      const cleanMethod = req.body.method.trim();
+      if (ALLOWED_METHODS.has(cleanMethod)) {
+        captureMethod = cleanMethod;
+      }
     }
 
     const via = (req.user && (req.user.role === 'admin' || isSudoAdmin(req.user)))
@@ -1529,8 +1539,6 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['PO
               departmentCode,
               date: sessionDate,
               isFinalized: false,
-              productionVersionId: currentProdVerId,
-              timetableVersion: currentVerNum,
               createdAt: new Date()
             },
             $push: { periods: periodObj },
@@ -1586,9 +1594,12 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['PO
       }
     }
 
-    // Sync student counters asynchronously
-    for (const stTrackId of affectedTrackIds) {
-      await syncStudentAttendanceCounters(stTrackId, targetClassId);
+    // Sync student counters in bounded parallel batches (10x faster than serial awaiting)
+    const uniqueAffected = [...new Set(affectedTrackIds)];
+    const SYNC_CONCURRENCY = 10;
+    for (let i = 0; i < uniqueAffected.length; i += SYNC_CONCURRENCY) {
+      const batch = uniqueAffected.slice(i, i + SYNC_CONCURRENCY);
+      await Promise.all(batch.map(stTrackId => syncStudentAttendanceCounters(stTrackId, targetClassId)));
     }
 
     // Trigger Live Day ClassSession hook for real-time Live Board updates and on-time evaluation
@@ -1803,23 +1814,28 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['PO
       }
     }
 
-    // Update draft sessions to final saved status if associated
+    // Update draft sessions to final saved status if associated (scoped to caller/admin)
     try {
+      const isPrivFinalizer = Boolean(req.user && (req.user.role === 'admin' || isSudoAdmin(req.user) || req.user.isPrincipal));
+      const ownerClause = isPrivFinalizer ? {} : { teacherTrackId };
       if (req.body.quickPassSessionId) {
+        const qpId = String(req.body.quickPassSessionId);
         await M.QuickPassSession.updateOne(
-          { $or: [{ _id: req.body.quickPassSessionId }, { sessionTrackId: req.body.quickPassSessionId }] },
+          { ...ownerClause, $or: [...(mongoose.Types.ObjectId.isValid(qpId) ? [{ _id: qpId }] : []), { sessionTrackId: qpId }] },
           { isFinalSaved: true }
         );
       }
       if (req.body.scanLiveSessionId) {
+        const slId = String(req.body.scanLiveSessionId);
         await M.ScanLiveSession.updateOne(
-          { $or: [{ _id: req.body.scanLiveSessionId }, { sessionTrackId: req.body.scanLiveSessionId }] },
+          { ...ownerClause, $or: [...(mongoose.Types.ObjectId.isValid(slId) ? [{ _id: slId }] : []), { sessionTrackId: slId }] },
           { isFinalSaved: true }
         );
       }
       if (req.body.repShareSessionId) {
+        const rsId = String(req.body.repShareSessionId);
         await M.RepShareSession.updateOne(
-          { $or: [{ _id: req.body.repShareSessionId }, { sessionTrackId: req.body.repShareSessionId }] },
+          { ...ownerClause, $or: [...(mongoose.Types.ObjectId.isValid(rsId) ? [{ _id: rsId }] : []), { sessionTrackId: rsId }] },
           { isFinalSaved: true, status: 'finalized' }
         );
       }

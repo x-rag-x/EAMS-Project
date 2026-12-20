@@ -149,19 +149,39 @@ function resolveAccess(first, second, third) {
 
   if (Array.isArray(pr)) {
     rawGrants = pr;
-    if (pr.some(g => g && g.enabled !== false && g.accessRole === 'sudoAdmin')) {
-      prAccessRole = 'sudoAdmin';
-    } else if (pr.some(g => g && g.enabled !== false && g.accessRole === 'superAdmin')) {
-      prAccessRole = 'superAdmin';
-    } else if (pr.some(g => g && g.enabled !== false && g.accessRole === 'principal')) {
-      prAccessRole = 'principal';
-    } else if (pr.some(g => g && g.enabled !== false && g.accessRole === 'subAdmin')) {
-      prAccessRole = 'subAdmin';
-    }
   } else if (pr && typeof pr === 'object') {
     prAccessRole = pr.accessRole || 'none';
     prVersion = Number(pr.version || doc.accessVersion || 0);
     rawGrants = Array.isArray(pr.grants) ? pr.grants : [];
+  }
+
+  // Filter live grants BEFORE deriving access role/tier: enabled and within validFrom / validTo window
+  const liveGrants = rawGrants.filter(g => {
+    if (!g || g.enabled === false) return false;
+    if (g.validFrom) {
+      const fromMs = new Date(g.validFrom).getTime();
+      if (!Number.isFinite(fromMs) || fromMs > now.getTime()) return false;
+    }
+    if (g.validTo) {
+      const toMs = new Date(g.validTo).getTime();
+      if (!Number.isFinite(toMs) || toMs <= now.getTime()) return false;
+    }
+    return true;
+  });
+
+  if (Array.isArray(pr)) {
+    if (liveGrants.some(g => g.accessRole === 'sudoAdmin')) {
+      prAccessRole = 'sudoAdmin';
+    } else if (liveGrants.some(g => g.accessRole === 'superAdmin')) {
+      prAccessRole = 'superAdmin';
+    } else if (liveGrants.some(g => g.accessRole === 'principal')) {
+      prAccessRole = 'principal';
+    } else if (liveGrants.some(g => g.accessRole === 'subAdmin')) {
+      prAccessRole = 'subAdmin';
+    }
+  } else if (rawGrants.length > 0 && liveGrants.length === 0) {
+    // All time-bounded grants expired or not yet active
+    prAccessRole = 'none';
   }
 
   // Determine tier: derived from pageRights.accessRole & admin special
@@ -177,20 +197,12 @@ function resolveAccess(first, second, third) {
   } else if (['admin', 'sudo'].includes(doc.role)) {
     // Legacy Admin document compatibility
     tier = (doc.adminFlag === 'subadmin') ? 'subAdmin' : 'sudoAdmin';
-  } else if (hasAdminSpecial && rawGrants.length > 0) {
-    tier = rawGrants.some(g => g.accessRole === 'superAdmin') ? 'superAdmin' : 'subAdmin';
+  } else if (hasAdminSpecial && liveGrants.length > 0) {
+    tier = liveGrants.some(g => g.accessRole === 'superAdmin') ? 'superAdmin' : 'subAdmin';
   }
 
-  // Filter live grants: enabled and within validFrom / validTo window
-  const liveGrants = rawGrants.filter(g => {
-    if (!g || g.enabled === false) return false;
-    if (g.validFrom && new Date(g.validFrom) > now) return false;
-    if (g.validTo && new Date(g.validTo) <= now) return false;
-    return true;
-  });
-
   const isPrincipal = prAccessRole === 'principal' ||
-    rawGrants.some(g => g && g.enabled !== false && g.accessRole === 'principal') ||
+    liveGrants.some(g => g.accessRole === 'principal') ||
     sp.has('isPrincipal') || doc.isPrincipal === true ||
     (['admin', 'principal'].includes(doc.role) && doc.adminFlag === 'principal');
   const isHod = sp.has('isHod') || sp.has('isSecondaryHod') || acting.some(a => a && a.role === 'hod') || doc.isHod === true;

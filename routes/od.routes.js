@@ -1139,7 +1139,8 @@ router.get('/retro-claims/:id/preview', validate(S['GET /retro-claims/:id/previe
   if (!claim) return res.status(404).json({ error: 'Retroactive claim not found' });
 
   const deptScope = await resolveUserDeptScope(req.user);
-  if (deptScope && claim.deptCode && claim.deptCode !== deptScope) {
+  const isInst = Boolean(req.user.isSudoAdmin || req.user.isPrincipal || req.user.role === 'sudo' || req.user.role === 'principal');
+  if (!isInst && (!deptScope || !claim.deptCode || claim.deptCode !== deptScope)) {
     return res.status(403).json({ error: 'Access denied: claim belongs to another department' });
   }
 
@@ -1165,7 +1166,8 @@ router.post('/retro-claims/:id/approve', validate(S['POST /retro-claims/:id/appr
   }
 
   const deptScope = await resolveUserDeptScope(req.user);
-  if (deptScope && claim.deptCode && claim.deptCode !== deptScope) {
+  const isInst = Boolean(req.user.isSudoAdmin || req.user.isPrincipal || req.user.role === 'sudo' || req.user.role === 'principal');
+  if (!isInst && (!deptScope || !claim.deptCode || claim.deptCode !== deptScope)) {
     return res.status(403).json({ error: 'Access denied: claim belongs to another department' });
   }
 
@@ -1174,17 +1176,23 @@ router.post('/retro-claims/:id/approve', validate(S['POST /retro-claims/:id/appr
   const actorRole = req.user.role || 'hod';
   const remarks = sanitizeToString(req.body.remarks) || '';
 
-  const summary = await applyRetroactiveCredit({ claim, actorTrackId, actorName, actorRole });
+  const claimed = await M.OdRetroClaim.findOneAndUpdate(
+    { _id: claim._id, status: 'pending' },
+    { $set: { status: 'approved', reviewedBy: { trackId: actorTrackId, name: actorName, role: actorRole, at: new Date(), remarks } } },
+    { returnDocument: 'after' }
+  );
+  if (!claimed) {
+    return res.status(409).json({ error: 'Claim has already been processed by another reviewer' });
+  }
 
-  claim.status = 'approved';
-  claim.reviewedBy = { trackId: actorTrackId, name: actorName, role: actorRole, at: new Date(), remarks };
-  claim.creditSummary = summary;
-  await claim.save();
+  const summary = await applyRetroactiveCredit({ claim: claimed, actorTrackId, actorName, actorRole });
+  claimed.creditSummary = summary;
+  await claimed.save();
 
   res.json({
     ok: true,
-    message: `Approved ${claim.claimId}: converted ${summary.periodsConverted} absent period(s) across ${summary.affectedSubjects.length} subject(s) for ${summary.studentsCredited} student(s).`,
-    claim,
+    message: `Approved ${claimed.claimId}: converted ${summary.periodsConverted} absent period(s) across ${summary.affectedSubjects.length} subject(s) for ${summary.studentsCredited} student(s).`,
+    claim: claimed,
     summary
   });
 }));
@@ -1203,7 +1211,8 @@ router.post('/retro-claims/:id/reject', validate(S['POST /retro-claims/:id/rejec
   }
 
   const deptScope = await resolveUserDeptScope(req.user);
-  if (deptScope && claim.deptCode && claim.deptCode !== deptScope) {
+  const isInst = Boolean(req.user.isSudoAdmin || req.user.isPrincipal || req.user.role === 'sudo' || req.user.role === 'principal');
+  if (!isInst && (!deptScope || !claim.deptCode || claim.deptCode !== deptScope)) {
     return res.status(403).json({ error: 'Access denied: claim belongs to another department' });
   }
 
@@ -2193,7 +2202,11 @@ router.post('/upload-evidence', fileUploadLimiter, upload.single('file'), valida
 
     return res.status(200).json({
       ok: true,
-      message: 'Evidence uploaded and verified successfully',
+      message: result.driveDisabled
+        ? 'Evidence saved locally (Google Drive Sync is turned off in Settings › Google Drive Sync).'
+        : 'Evidence uploaded and verified successfully',
+      driveDisabled: Boolean(result.driveDisabled),
+      warning: result.warning || null,
       data: {
         fileId: result.fileId,
         driveFileId: result.fileId,

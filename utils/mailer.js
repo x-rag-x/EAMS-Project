@@ -98,8 +98,11 @@ async function sendWelcomeCredentialsMail({
   }
 
   const mailCfg = await getMailerConfig();
-  if (!force && (!mailCfg.enabled || mailCfg.provider === 'none' || !mailCfg.notifyWelcomeCredentials)) {
-    return { sent: false, simulated: true, disabled: true, provider: 'disabled', error: 'Welcome email dispatch is disabled in settings' };
+  if (!mailCfg.enabled || mailCfg.provider === 'none') {
+    return { sent: false, simulated: false, disabled: true, provider: 'disabled', error: 'Mail notifications are turned off in Settings › Mail Notifications.' };
+  }
+  if (!force && !mailCfg.notifyWelcomeCredentials) {
+    return { sent: false, simulated: false, disabled: true, provider: 'disabled', error: 'Welcome email dispatch is turned off in Settings › Mail Notifications.' };
   }
 
   const roleLabel = role === 'teacher' ? 'Faculty Member' : 'Student';
@@ -117,7 +120,18 @@ async function sendWelcomeCredentialsMail({
     loginUrl = `http://${loginUrl}`;
   }
 
-  const subject = `Welcome to Muster – Your ${roleLabel} Account & Credentials`;
+  const escapeMailHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const stripHeaderCrlf = (v) => String(v ?? '').replace(/[\r\n\0]+/g, ' ').trim();
+  const safeLoginUrl = /^https?:\/\//i.test(loginUrl) ? loginUrl : '';
+  const escInst = escapeMailHtml(institutionName);
+  const escFull = escapeMailHtml(fullName);
+  const escRole = escapeMailHtml(roleLabel);
+  const escUser = escapeMailHtml(username);
+  const escPass = escapeMailHtml(password);
+  const escTo = escapeMailHtml(to);
+  const escLoginUrl = escapeMailHtml(safeLoginUrl);
+
+  const subject = `Welcome to Muster – Your ${stripHeaderCrlf(roleLabel)} Account & Credentials`;
 
   const htmlContent = `
 <!DOCTYPE html>
@@ -146,28 +160,28 @@ async function sendWelcomeCredentialsMail({
 <body>
   <div class="card">
     <div class="header">
-      <h1>${institutionName}</h1>
+      <h1>${escInst}</h1>
       <p>Muster Attendance Management System</p>
     </div>
     <div class="body">
-      <div class="greeting">Hello, ${fullName}!</div>
+      <div class="greeting">Hello, ${escFull}!</div>
       <div class="intro">
-        Your institutional profile has been verified and registered on <b>Muster</b> as a <b>${roleLabel}</b>.
+        Your institutional profile has been verified and registered on <b>Muster</b> as a <b>${escRole}</b>.
         You can now access digital attendance tracking, timetable schedules, session records, and institutional tools.
       </div>
 
       <div class="cred-box">
         <div class="cred-row">
           <span class="cred-label">Login Username:</span>
-          <span class="cred-val">${username}</span>
+          <span class="cred-val">${escUser}</span>
         </div>
         <div class="cred-row">
           <span class="cred-label">Initial Password:</span>
-          <span class="cred-val">${password}</span>
+          <span class="cred-val">${escPass}</span>
         </div>
         <div class="cred-row">
           <span class="cred-label">Registered Email:</span>
-          <span class="cred-val">${to}</span>
+          <span class="cred-val">${escTo}</span>
         </div>
       </div>
 
@@ -175,14 +189,14 @@ async function sendWelcomeCredentialsMail({
         <table role="presentation" border="0" cellpadding="0" cellspacing="0" style="margin:0 auto;border-collapse:collapse;">
           <tr>
             <td align="center" style="border-radius:24px;background:#1b5e20;">
-              <a href="${loginUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:14px 34px;font-family:'Segoe UI',Arial,sans-serif;font-size:14.5px;color:#ffffff !important;font-weight:700;text-decoration:none;border-radius:24px;background-color:#1b5e20;border:1px solid #1b5e20;cursor:pointer;line-height:1.2;">
+              <a href="${escLoginUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:14px 34px;font-family:'Segoe UI',Arial,sans-serif;font-size:14.5px;color:#ffffff !important;font-weight:700;text-decoration:none;border-radius:24px;background-color:#1b5e20;border:1px solid #1b5e20;cursor:pointer;line-height:1.2;">
                 <span style="color:#ffffff !important;text-decoration:none;">Sign in to Muster Portal &rarr;</span>
               </a>
             </td>
           </tr>
         </table>
         <div style="margin-top:12px;font-size:12px;color:#5a7a5a;line-height:1.5;">
-          Direct login link: <a href="${loginUrl}" target="_blank" rel="noopener noreferrer" style="color:#1b5e20;font-weight:600;text-decoration:underline;word-break:break-all;">${loginUrl}</a>
+          Direct login link: <a href="${escLoginUrl}" target="_blank" rel="noopener noreferrer" style="color:#1b5e20;font-weight:600;text-decoration:underline;word-break:break-all;">${escLoginUrl}</a>
         </div>
       </div>
 
@@ -192,7 +206,7 @@ async function sendWelcomeCredentialsMail({
       </div>
     </div>
     <div class="footer">
-      This is an automated notification from ${institutionName} Muster.<br>
+      This is an automated notification from ${escInst} Muster.<br>
       If you did not expect this message, please contact your departmental administrator.
     </div>
   </div>
@@ -222,11 +236,15 @@ Please change your password upon first login.
       const { getGmailAccessToken } = require('./googleMailer');
       const accessToken = await getGmailAccessToken();
       if (accessToken) {
-        const fromAddr = `${mailFromName} <${mailFromEmail}>`;
+        const cleanFromName = stripHeaderCrlf(mailFromName);
+        const cleanFromEmail = stripHeaderCrlf(mailFromEmail);
+        const cleanTo = stripHeaderCrlf(to);
+        if (!cleanTo || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(cleanTo)) return null;
+        const fromAddr = `${cleanFromName} <${cleanFromEmail}>`;
         const rawMessage = [
           `From: ${fromAddr}`,
-          `To: ${to}`,
-          `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=`,
+          `To: ${cleanTo}`,
+          `Subject: =?UTF-8?B?${Buffer.from(stripHeaderCrlf(subject)).toString('base64')}?=`,
           'MIME-Version: 1.0',
           'Content-Type: text/html; charset=UTF-8',
           'Content-Transfer-Encoding: 7bit',
@@ -274,8 +292,8 @@ Please change your password upon first login.
       });
       return { sent: true, simulated: false, provider: 'smtp', messageId: info.messageId };
     } catch (err) {
-      console.warn('[Mailer] SMTP delivery error, falling back to simulated dispatch:', err.message);
-      return { sent: true, simulated: true, error: err.message };
+      console.warn('[Mailer] SMTP delivery error:', err.message);
+      return { sent: false, simulated: false, provider: 'smtp', error: 'SMTP delivery failed' };
     }
   }
 
@@ -319,14 +337,21 @@ async function sendGenericMail({
   }
 
   const mailCfg = await getMailerConfig();
-  if (!force && (!mailCfg.enabled || mailCfg.provider === 'none' || (eventKey && mailCfg[eventKey] === false))) {
-    return { sent: false, simulated: true, disabled: true, provider: 'disabled', error: 'Mail dispatch disabled in settings' };
+  if (!mailCfg.enabled || mailCfg.provider === 'none') {
+    return { sent: false, simulated: false, disabled: true, provider: 'disabled', error: 'Mail notifications are turned off in Settings › Mail Notifications.' };
+  }
+  if (!force && eventKey && mailCfg[eventKey] === false) {
+    return { sent: false, simulated: false, disabled: true, provider: 'disabled', error: 'Mail dispatch for this event is turned off in Settings › Mail Notifications.' };
   }
 
-  const htmlContent = html || `<div style="font-family:sans-serif;line-height:1.6;color:#333;">${(text || '').replace(/\n/g, '<br>')}</div>`;
+  const stripHdr = (v) => String(v ?? '').replace(/[\r\n\0]+/g, ' ').trim();
+  const escTextHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const htmlContent = html || `<div style="font-family:sans-serif;line-height:1.6;color:#333;">${escTextHtml(text || '').replace(/\n/g, '<br>')}</div>`;
   const textContent = text || (html ? html.replace(/<[^>]+>/g, '') : '');
-  const mailFromName = mailCfg.fromName || 'Muster Institutional Core';
-  const mailFromEmail = mailCfg.fromEmail || process.env.GMAIL_SENDER_EMAIL || 'emas.project.siet@gmail.com';
+  const mailFromName = stripHdr(mailCfg.fromName || 'Muster Institutional Core');
+  const mailFromEmail = stripHdr(mailCfg.fromEmail || process.env.GMAIL_SENDER_EMAIL || 'emas.project.siet@gmail.com');
+  const cleanRecipient = stripHdr(to);
+  const safeSubject = stripHdr(subject);
 
   async function tryGmailApi() {
     try {
@@ -335,13 +360,17 @@ async function sendGenericMail({
       if (accessToken) {
         const fromAddr = `${mailFromName} <${mailFromEmail}>`;
         const validAtts = Array.isArray(attachments) ? attachments.filter(a => a && a.filename && a.content !== undefined) : [];
+        const safeMimeType = (m) => {
+          const s = stripHdr(m);
+          return /^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+$/.test(s) ? s : 'application/octet-stream';
+        };
         let rawLines;
         if (validAtts.length > 0) {
           const boundary = `muster_mix_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
           rawLines = [
             `From: ${fromAddr}`,
-            `To: ${to}`,
-            `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=`,
+            `To: ${cleanRecipient}`,
+            `Subject: =?UTF-8?B?${Buffer.from(safeSubject).toString('base64')}?=`,
             'MIME-Version: 1.0',
             `Content-Type: multipart/mixed; boundary="${boundary}"`,
             '',
@@ -354,7 +383,7 @@ async function sendGenericMail({
           for (const att of validAtts) {
             const buf = Buffer.isBuffer(att.content) ? att.content : Buffer.from(String(att.content), 'utf8');
             const safeName = String(att.filename).replace(/[^A-Za-z0-9._-]/g, '_');
-            const mime = att.mimeType || 'application/octet-stream';
+            const mime = safeMimeType(att.mimeType);
             rawLines.push(
               `--${boundary}`,
               `Content-Type: ${mime}; name="${safeName}"`,
@@ -368,8 +397,8 @@ async function sendGenericMail({
         } else {
           rawLines = [
             `From: ${fromAddr}`,
-            `To: ${to}`,
-            `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=`,
+            `To: ${cleanRecipient}`,
+            `Subject: =?UTF-8?B?${Buffer.from(safeSubject).toString('base64')}?=`,
             'MIME-Version: 1.0',
             'Content-Type: text/html; charset=UTF-8',
             'Content-Transfer-Encoding: 7bit',
@@ -427,8 +456,8 @@ async function sendGenericMail({
       });
       return { sent: true, simulated: false, provider: 'smtp', messageId: info.messageId };
     } catch (err) {
-      console.warn('[Mailer] SMTP delivery error, falling back to simulated dispatch:', err.message);
-      return { sent: true, simulated: true, error: err.message };
+      console.warn('[Mailer] SMTP delivery error:', err.message);
+      return { sent: false, simulated: false, provider: 'smtp', error: 'SMTP delivery failed' };
     }
   }
 

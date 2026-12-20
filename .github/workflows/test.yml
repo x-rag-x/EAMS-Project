@@ -1,0 +1,41 @@
+name: Muster 10-Ring Audit & Tests
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test-suite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Doctor & Discovery Gate
+        run: |
+          npm run test:doctor
+          npm run test:discover
+      - name: Run Rings 0–7 (Static, Unit, Real MongoDB, 1,000-Route Contracts, Middleware, 13 Domains, WS/Jobs, OWASP/Chaos)
+        run: npm test
+      - name: Run Ring 8 (Playwright Normal-Desktop E2E)
+        run: npm run test:e2e
+      - name: Run Ring 9 (Perf & Soak)
+        run: npm run test:perf
+      - name: Export Audit Reports
+        if: always()
+        run: |
+          node tests/_tool/cli.js export --format html
+          node tests/_tool/cli.js export --format junit
+          node tests/_tool/cli.js export --format sarif
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: muster-test-artifacts
+          path: tests/_artifacts/
+          retention-days: 14

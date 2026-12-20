@@ -202,7 +202,7 @@ function renderStatusCards() {
 
 // SECTION SWITCHING
 function switchSection(sectionKey) {
-  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('.sb-item[data-section="' + sectionKey + '"]');
+  var btn = (typeof event !== 'undefined' && event && event.target && typeof event.target.closest === 'function') ? event.target.closest('button') : document.querySelector('.sb-item[data-section="' + sectionKey + '"]');
   currentSection = sectionKey;
   currentSubType = 'all';
 
@@ -248,7 +248,7 @@ function renderSubfilterChips() {
 }
 
 function setSubType(subType) {
-  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
+  var btn = (typeof event !== 'undefined' && event && event.target && typeof event.target.closest === 'function') ? event.target.closest('button') : null;
   currentSubType = subType;
   renderSubfilterChips();
   var runFetch = function () { return fetchLogs(true, { silentError: true }); };
@@ -285,7 +285,7 @@ function onFilterChange() {
 }
 
 function refreshCurrentLogs() {
-  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="refreshCurrentLogs"]');
+  var btn = (typeof event !== 'undefined' && event && event.target && typeof event.target.closest === 'function') ? event.target.closest('button') : document.querySelector('[onclick*="refreshCurrentLogs"]');
   loadStats();
   var runFetch = function () { return fetchLogs(true, { silentError: true }); };
   (btn && typeof withBtn === 'function' ? withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, runFetch) : runFetch())
@@ -464,15 +464,19 @@ function renderLogRow(log) {
   // Format rich Page View description
   var pageViewDesc = getPageViewDescription(log);
 
-  return '<div class="log-row" onclick="openLogDetail(\'' + (log._id || log.logTrackId) + '\')">' +
-    '<div class="log-avatar" style="background:' + avatarBg + ';">' + userInitial + '</div>' +
+  var safeLogId = escapeHtml(String(log._id || log.logTrackId || '')).replace(/'/g, '&#39;');
+  var safeTrackAttr = escapeHtml(String(log.logTrackId || '')).replace(/'/g, '&#39;');
+  var safeRoleClass = String(role || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  var safeSevClass = String(severity || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  return '<div class="log-row" data-log-id="' + safeLogId + '" onclick="openLogDetail(this.dataset.logId)">' +
+    '<div class="log-avatar" style="background:' + avatarBg + ';">' + escapeHtml(userInitial) + '</div>' +
     '<div class="log-content">' +
       '<div class="log-meta-line">' +
-        (log.logTrackId ? '<span class="log-track-id" onclick="copyTrackId(event, \'' + log.logTrackId + '\')" title="Click to copy tracking ID">' + log.logTrackId + '</span>' : '') +
+        (log.logTrackId ? '<span class="log-track-id" data-track-id="' + safeTrackAttr + '" onclick="copyTrackId(event, this.dataset.trackId)" title="Click to copy tracking ID">' + escapeHtml(log.logTrackId) + '</span>' : '') +
         '<span class="log-username">' + escapeHtml(userName) + '</span>' +
-        '<span class="badge-role ' + role + '">' + role.toUpperCase() + '</span>' +
+        '<span class="badge-role ' + safeRoleClass + '">' + escapeHtml(String(role || '').toUpperCase()) + '</span>' +
         '<span class="badge-subtype">' + formatSubTypeLabel(subType) + '</span>' +
-        '<span class="badge-severity ' + severity + '">' + severity.toUpperCase() + '</span>' +
+        '<span class="badge-severity ' + safeSevClass + '">' + escapeHtml(String(severity || '').toUpperCase()) + '</span>' +
         (log.actingWithAdminRights ? '<span style="font-size:10px;font-weight:700;color:#d97706;background:#fef3c7;padding:1px 6px;border-radius:10px;">ADMIN RIGHT</span>' : '') +
         sessBadge +
         gpsBadge +
@@ -481,8 +485,8 @@ function renderLogRow(log) {
       '<div class="log-page-view-desc">' + pageViewDesc + '</div>' +
     '</div>' +
     '<div class="log-right-col">' +
-      '<div class="log-time" title="' + exactTime + '">' + timeStr + '</div>' +
-      (log.ip ? '<div class="log-ip-badge">' + formatDisplayIp(log.ip) + '</div>' : '') +
+      '<div class="log-time" title="' + escapeHtml(exactTime) + '">' + escapeHtml(timeStr) + '</div>' +
+      (log.ip ? '<div class="log-ip-badge">' + escapeHtml(formatDisplayIp(log.ip)) + '</div>' : '') +
     '</div>' +
   '</div>';
 }
@@ -507,10 +511,10 @@ function getPageViewDescription(log) {
     var periodCount = acd.periods.length;
     var latestPeriod = acd.periods[acd.periods.length - 1];
     var pStats = latestPeriod.stats || {};
-    var methodStr = latestPeriod.method ? ' via ' + latestPeriod.method : '';
+    var methodStr = latestPeriod.method ? ' via ' + escapeHtml(latestPeriod.method) : '';
     return '<re-icon icon="calendar"></re-icon> Class Attendance for <b>' + escapeHtml(acd.className || acd.classId) + '</b> on ' + escapeHtml(acd.date || '') +
-      ': <b>' + periodCount + ' Period' + (periodCount !== 1 ? 's' : '') + ' Recorded</b>' +
-      ' · Last: Period ' + latestPeriod.periodNumber + ' (' + (pStats.present || 0) + '/' + (pStats.total || 0) + ' Present' + methodStr + ')';
+      ': <b>' + Number(periodCount || 0) + ' Period' + (periodCount !== 1 ? 's' : '') + ' Recorded</b>' +
+      ' · Last: Period ' + escapeHtml(latestPeriod.periodNumber) + ' (' + Number(pStats.present || 0) + '/' + Number(pStats.total || 0) + ' Present' + methodStr + ')';
   }
 
   // Session / Login Log Rule:
@@ -523,8 +527,8 @@ function getPageViewDescription(log) {
       return '<span class="status-dot green"></span> <b>' + escapeHtml(log.userName) + '</b> Logged in at ' + loginTimeStr + ' <span style="color:#16a34a;font-weight:700;">(Currently Active)</span>' + (sess.location?.address ? ' from ' + escapeHtml(sess.location.address) : '');
     } else {
       var logoutTimeStr = sess.logoutTime ? new Date(sess.logoutTime).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : 'Session Ended';
-      var methodStr = sess.logoutMethod ? ' (' + sess.logoutMethod + ')' : '';
-      return '<span class="status-dot gray"></span> <b>' + escapeHtml(log.userName) + '</b> Logged in at ' + loginTimeStr + ' · Logged out at ' + logoutTimeStr + methodStr;
+      var methodStr = sess.logoutMethod ? ' (' + escapeHtml(sess.logoutMethod) + ')' : '';
+      return '<span class="status-dot gray"></span> <b>' + escapeHtml(log.userName) + '</b> Logged in at ' + escapeHtml(loginTimeStr) + ' · Logged out at ' + escapeHtml(logoutTimeStr) + methodStr;
     }
   }
 
@@ -533,12 +537,12 @@ function getPageViewDescription(log) {
     var att = log.attendanceSummary;
     var presentCount = (att.periods || []).filter(function (p) { return p.status === 'P'; }).length;
     var totalPeriods = (att.periods || []).length;
-    return '<re-icon icon="calendar"></re-icon> Attendance for <b>' + escapeHtml(att.studentName || log.userName) + '</b> on ' + (att.date || '') + ': <b>' + presentCount + '/' + totalPeriods + ' Periods Present</b>';
+    return '<re-icon icon="calendar"></re-icon> Attendance for <b>' + escapeHtml(att.studentName || log.userName) + '</b> on ' + escapeHtml(att.date || '') + ': <b>' + Number(presentCount || 0) + '/' + Number(totalPeriods || 0) + ' Periods Present</b>';
   }
 
   // Field Edits / Diff Log
   if (subType === 'field-edit' && log.changes) {
-    return '<re-icon icon="edit"></re-icon> ' + (details || 'Modified attributes updated with before/after audit tracking');
+    return '<re-icon icon="edit"></re-icon> ' + escapeHtml(details || 'Modified attributes updated with before/after audit tracking');
   }
 
   // Default fallback
@@ -562,7 +566,7 @@ function formatSubTypeLabel(subType) {
     'action': '<re-icon icon="bolt"></re-icon> Action',
     'page-access': '<re-icon icon="globe"></re-icon> Page View'
   };
-  return map[subType] || subType;
+  return map[subType] || escapeHtml(subType);
 }
 
 function formatDateLabel(isoString) {
@@ -610,7 +614,7 @@ function openLogDetail(idOrTrackId) {
   modal.style.display = 'flex';
   modal.classList.add('open');
 
-  fetch('/api/logs/detail/' + idOrTrackId, {
+  fetch('/api/logs/detail/' + encodeURIComponent(idOrTrackId), {
     headers: { 'Authorization': 'Bearer ' + TOKEN }
   })
     .then(function (r) { return r.json(); })
@@ -651,12 +655,12 @@ function renderModalDetailContent(log) {
   // Actor & Hardware Profile Card
   var modalSessId = log.sessionId || (log.sessionInfo && log.sessionInfo.sessionId) || '';
   html += '<div class="kv-grid">' +
-    '<div class="kv-item"><span class="kv-lbl">Actor Name / User</span><span class="kv-val">' + escapeHtml(log.userName || 'System') + ' (' + (log.role || 'system').toUpperCase() + ')</span></div>' +
-    '<div class="kv-item"><span class="kv-lbl">Tracking ID</span><span class="kv-val" style="font-family:var(--font-mono);color:var(--gD);">' + (log.trackId || '—') + '</span></div>' +
-    '<div class="kv-item"><span class="kv-lbl">IP Address</span><span class="kv-val" style="font-family:var(--font-mono);">' + (formatDisplayIp(log.ip) || '—') + '</span></div>' +
-    '<div class="kv-item"><span class="kv-lbl">Severity / Module</span><span class="kv-val">' + (log.severity || 'info').toUpperCase() + ' · ' + (log.module || 'general').toUpperCase() + '</span></div>' +
+    '<div class="kv-item"><span class="kv-lbl">Actor Name / User</span><span class="kv-val">' + escapeHtml(log.userName || 'System') + ' (' + escapeHtml(String(log.role || 'system').toUpperCase()) + ')</span></div>' +
+    '<div class="kv-item"><span class="kv-lbl">Tracking ID</span><span class="kv-val" style="font-family:var(--font-mono);color:var(--gD);">' + escapeHtml(log.trackId || '—') + '</span></div>' +
+    '<div class="kv-item"><span class="kv-lbl">IP Address</span><span class="kv-val" style="font-family:var(--font-mono);">' + escapeHtml(formatDisplayIp(log.ip) || '—') + '</span></div>' +
+    '<div class="kv-item"><span class="kv-lbl">Severity / Module</span><span class="kv-val">' + escapeHtml(String(log.severity || 'info').toUpperCase()) + ' · ' + escapeHtml(String(log.module || 'general').toUpperCase()) + '</span></div>' +
     '<div class="kv-item" style="grid-column:1/-1;"><span class="kv-lbl">User Session ID</span><span class="kv-val" style="font-family:var(--font-mono);display:inline-flex;align-items:center;gap:8px;">' +
-      (modalSessId ? escapeHtml(modalSessId) + ' <button class="copy-pill-btn" onclick="copySessionId(event, \'' + escapeHtml(modalSessId) + '\')"><re-icon icon="clipboard-list"></re-icon> Copy</button>' : '—') +
+      (modalSessId ? escapeHtml(modalSessId) + ' <button class="copy-pill-btn" data-sess-id="' + escapeHtml(modalSessId) + '" onclick="copySessionId(event, this.dataset.sessId)"><re-icon icon="clipboard-list"></re-icon> Copy</button>' : '—') +
     '</span></div>' +
   '</div>';
 
@@ -671,9 +675,9 @@ function renderModalDetailContent(log) {
         '<span><re-icon icon="pin"></re-icon></span> Session Geolocation &amp; Security Metrics' +
       '</div>' +
       '<div class="kv-grid" style="background:#ffffff;margin-bottom:10px;">' +
-        '<div class="kv-item"><span class="kv-lbl">Device &amp; OS</span><span class="kv-val">' + (sess.deviceType || 'Desktop') + ' · ' + (sess.os || 'Windows') + '</span></div>' +
-        '<div class="kv-item"><span class="kv-lbl">Browser &amp; IP</span><span class="kv-val">' + (sess.browser || 'Chrome') + ' · ' + (formatDisplayIp(sess.ip || log.ip) || '127.0.0.1') + '</span></div>' +
-        '<div class="kv-item"><span class="kv-lbl">Login Status</span><span class="kv-val">' + (sess.active ? '<span style="color:#16a34a;font-weight:700;"><span class="status-dot green"></span> Active Session</span>' : (sess.logoutTime ? 'Session Ended (' + (sess.logoutMethod || 'manual') + ')' : 'Captured via Gateway')) + '</span></div>' +
+        '<div class="kv-item"><span class="kv-lbl">Device &amp; OS</span><span class="kv-val">' + escapeHtml(sess.deviceType || 'Desktop') + ' · ' + escapeHtml(sess.os || 'Windows') + '</span></div>' +
+        '<div class="kv-item"><span class="kv-lbl">Browser &amp; IP</span><span class="kv-val">' + escapeHtml(sess.browser || 'Chrome') + ' · ' + escapeHtml(formatDisplayIp(sess.ip || log.ip) || '127.0.0.1') + '</span></div>' +
+        '<div class="kv-item"><span class="kv-lbl">Login Status</span><span class="kv-val">' + (sess.active ? '<span style="color:#16a34a;font-weight:700;"><span class="status-dot green"></span> Active Session</span>' : (sess.logoutTime ? 'Session Ended (' + escapeHtml(sess.logoutMethod || 'manual') + ')' : 'Captured via Gateway')) + '</span></div>' +
         '<div class="kv-item"><span class="kv-lbl">Session ID</span><span class="kv-val" style="font-family:var(--font-mono);font-size:11px;">' + (modalSessId ? escapeHtml(modalSessId.slice(0, 16) + '…') : '—') + '</span></div>' +
       '</div>' +
       (modalLoc.latitude ? (
@@ -725,7 +729,7 @@ function renderModalDetailContent(log) {
             '<div class="att-meta-grid">' +
               '<div><strong>Staff:</strong> ' + escapeHtml(p.teacherName || 'Teacher') + '</div>' +
               '<div><strong>Staff Session ID:</strong> <span style="font-family:var(--font-mono);font-size:11px;">' + (p.teacherSessionId ? escapeHtml(p.teacherSessionId.slice(0, 10) + '…') : '—') + '</span> ' +
-                (p.teacherSessionId ? '<button class="copy-pill-btn" onclick="copySessionId(event, \'' + escapeHtml(p.teacherSessionId) + '\')"><re-icon icon="clipboard-list"></re-icon></button>' : '') + '</div>' +
+                (p.teacherSessionId ? '<button class="copy-pill-btn" data-sess-id="' + escapeHtml(p.teacherSessionId) + '" onclick="copySessionId(event, this.dataset.sessId)"><re-icon icon="clipboard-list"></re-icon></button>' : '') + '</div>' +
               '<div><strong>Marked At:</strong> ' + (pTime || '—') + '</div>' +
               (p.topic ? '<div><strong>Topic:</strong> ' + escapeHtml(p.topic) + '</div>' : '') +
             '</div>' +
@@ -734,7 +738,7 @@ function renderModalDetailContent(log) {
               records.map(function (r) {
                 var st = (r.status || 'P').toUpperCase();
                 var cls = (st === 'P' || st === 'PRESENT') ? 'present' : ((st === 'OD' || st === 'ON DUTY') ? 'od' : 'absent');
-                return '<div class="stu-reg-chip ' + cls + '" title="' + escapeHtml(r.name || '') + ' (' + st + ')">' +
+                return '<div class="stu-reg-chip ' + cls + '" title="' + escapeHtml(r.name || '') + ' (' + escapeHtml(st) + ')">' +
                   '<span>' + escapeHtml(r.regNo || r.studentTrackId) + '</span>' +
                   '<span style="opacity:0.8;font-size:9.5px;">[' + escapeHtml(st) + ']</span>' +
                 '</div>';
@@ -841,52 +845,21 @@ function renderDiffTable(before, after) {
 
 // CSV EXPORT
 function exportFilteredCSV() {
-  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="exportFilteredCSV"]');
-  withBtn(btn, { busy: 'Exporting CSV…', done: 'Exported CSV' }, function () {
-    return fetch('/api/logs/export', {
-      method: 'POST',
-      headers: {
-        'Authorization': 'Bearer ' + TOKEN,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        module: currentSection,
-        subType: currentSubType,
-        severity: currentSeverity,
-        search: currentSearch,
-        from: fromDate,
-        to: toDate
-      })
-    })
-      .then(function (res) {
-        if (!res.ok) throw new Error('Export failed with status ' + res.status);
-        return res.blob();
-      })
-      .then(async function (blob) {
-        var fileName = 'Muster_Audit_Logs_' + currentSection + '_' + Date.now() + '.csv';
-        if (window.MusterExport && typeof window.MusterExport.trigger === 'function') {
-          var base64 = await window.MusterExport.blobToBase64(blob);
-          return window.MusterExport.trigger({
-            reportType: 'audit-logs',
-            format: 'csv',
-            sourcePortal: 'logs',
-            sourcePage: window.location.pathname,
-            title: 'Audit Logs (' + currentSection + ')',
-            filters: { module: currentSection, subType: currentSubType, severity: currentSeverity },
-            dateRange: { start: fromDate, end: toDate },
-            payloadSnapshot: { base64: base64, fileName: fileName, recordCount: 1 }
-          });
-        }
-        var url = window.URL.createObjectURL(blob);
-        var a = document.createElement('a');
-        a.href = url;
-        a.download = fileName;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        window.URL.revokeObjectURL(url);
-        return true;
-      });
+  var btn = (typeof event !== 'undefined' && event && event.target && typeof event.target.closest === 'function') ? event.target.closest('button') : document.querySelector('[onclick*="exportFilteredCSV"]');
+  if (!window.MusterExport || typeof window.MusterExport.trigger !== 'function') {
+    if (typeof dbToast === 'function') dbToast('Export authorization service is unavailable.', 'error');
+    return;
+  }
+  window.MusterExport.trigger({
+    button: btn,
+    reportType: 'audit-logs',
+    format: 'xlsx',
+    sourcePortal: 'logs',
+    sourcePage: window.location.pathname,
+    title: 'Audit Logs (' + currentSection + ')',
+    filters: { module: currentSection, subType: currentSubType, severity: currentSeverity, search: currentSearch },
+    dateRange: { start: fromDate, end: toDate },
+    options: { module: currentSection, subType: currentSubType, severity: currentSeverity, search: currentSearch, from: fromDate, to: toDate }
   }).catch(function (_dbErr) {
     if (typeof dbToast === 'function') dbToast('Couldn’t export the logs', 'error', _dbErr);
   });

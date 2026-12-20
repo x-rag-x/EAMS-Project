@@ -155,6 +155,9 @@ router.post('/', authMiddleware, validate(S['POST /']), asyncHandler(async (req,
   try {
     const isSudo = Boolean(req.user.isSudoAdmin || req.access?.flags?.isSudo);
     const isSuper = Boolean(req.access?.flags?.isSuper);
+    if (req.user.role === 'student' || (!isSudo && !isSuper && req.user.role !== 'teacher' && req.user.role !== 'admin')) {
+      return res.status(403).json({ error: 'Only faculty or administrators can submit access requests', code: 'ROLE_FORBIDDEN' });
+    }
     const callerDeptId = req.access?.pages?.admin?.deptId || req.user.deptId;
 
     let { forTeacherId, grants, page, pages, scope, durationDays, actions, tabs, validFrom, validTo, reason } = req.body;
@@ -171,11 +174,11 @@ router.post('/', authMiddleware, validate(S['POST /']), asyncHandler(async (req,
       return res.status(404).json({ error: 'Target faculty member not found', code: 'TEACHER_NOT_FOUND' });
     }
 
-    // Super Admin Scope Enforcement
-    if (!isSudo && isSuper) {
-      if (callerDeptId && String(targetTeacher.deptId) !== String(callerDeptId)) {
+    // Non-Sudo Scope Enforcement (fail-closed)
+    if (!isSudo) {
+      if (!callerDeptId || !targetTeacher.deptId || String(targetTeacher.deptId) !== String(callerDeptId)) {
         return res.status(403).json({
-          error: 'Super Admins can only request access for faculty in their own department.',
+          error: 'You can only request access for faculty in your own department.',
           code: 'CROSS_DEPT_FORBIDDEN'
         });
       }
@@ -243,7 +246,12 @@ router.post('/', authMiddleware, validate(S['POST /']), asyncHandler(async (req,
       }
       g.validFrom = g.validFrom ? new Date(g.validFrom) : new Date();
 
-      if (g.validTo.getTime() - g.validFrom.getTime() > maxDays * 24 * 60 * 60 * 1000) {
+      const fromMs = g.validFrom.getTime();
+      const toMs = g.validTo.getTime();
+      if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) {
+        return res.status(400).json({ error: 'Invalid validFrom/validTo date range.', code: 'INVALID_DATE_RANGE' });
+      }
+      if (toMs - fromMs > maxDays * 24 * 60 * 60 * 1000) {
         return res.status(400).json({
           error: `Requested duration exceeds maximum allowed limit of ${maxDays} days.`,
           code: 'MAX_DURATION_EXCEEDED'

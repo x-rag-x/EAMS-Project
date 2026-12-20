@@ -5,7 +5,8 @@ logs/
 *.log
 tmp/
 
-tests/*
+tests/_artifacts/
+tests/_legacy/
 
 docs/
 dev/

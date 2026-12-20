@@ -2296,6 +2296,34 @@
     });
   }
 
+  function buildGrievancePrefillUrl(opts) {
+    opts = opts || {};
+    var params = new URLSearchParams();
+    params.set('pop', 'csk3f3');
+    if (opts.subject) params.set('gsubj', opts.subject);
+    if (opts.category) params.set('gcat', opts.category);
+    if (opts.priority) params.set('gpriority', opts.priority);
+    if (opts.detail) params.set('gdetail', opts.detail);
+    return '/teacher/grievance?' + params.toString();
+  }
+
+  function renderHelpTip(cfg) {
+    var url = buildGrievancePrefillUrl({
+      subject: cfg.subject,
+      category: cfg.category || 'timetable',
+      priority: cfg.priority || 'Normal',
+      detail: cfg.detail
+    });
+    return '<span class="ags-help-wrap">' +
+      '<button type="button" class="ags-help-btn" aria-label="' + esc(cfg.ariaLabel) + '" aria-describedby="' + esc(cfg.tipId) + '" data-ags-help-url="' + esc(url) + '">?</button>' +
+      '<span class="ags-help-tip" id="' + esc(cfg.tipId) + '" role="tooltip">' +
+        '<strong class="ags-help-tip-title">' + esc(cfg.title) + '</strong>' +
+        '<span class="ags-help-tip-body">' + esc(cfg.body) + '</span>' +
+        '<a class="ags-help-tip-cta" href="' + esc(url) + '">Ask Admin in Grievances →</a>' +
+      '</span>' +
+    '</span>';
+  }
+
   function renderSetupStep() {
     if (_loadingBoot && !_st.conditionsCatalog && !(_st.workspaces || []).length && !(_st.mainDrafts || []).length) {
       return '<div class="ags-setup-grid" aria-busy="true" aria-label="Loading AutoGen setup">' +
@@ -2408,7 +2436,18 @@
             '<div class="ags-card-hd-main">' +
               '<span class="ags-card-ico"><re-icon icon="arrow-door-in" size="17"></re-icon></span>' +
               '<div>' +
-                '<h3 class="ags-card-title">Primary classrooms <span class="ags-badge ' + proomBadgeCls + '">' + esc(proomBadgeText) + '</span></h3>' +
+                '<h3 class="ags-card-title">Primary classrooms <span class="ags-badge ' + proomBadgeCls + '">' + esc(proomBadgeText) + '</span>' +
+                  renderHelpTip({
+                    tipId: 'ags-primary-rooms-tip',
+                    ariaLabel: 'Classroom missing? Ask admin in Grievances',
+                    title: 'Classroom or hall missing?',
+                    body: 'Rooms come from the central Room Registry. If a lecture hall or lab is missing or assigned to another class, notify Admin in Grievances.',
+                    category: 'facilities',
+                    priority: 'Normal',
+                    subject: 'Missing or unassigned classroom in AutoGen Timetable',
+                    detail: 'Hi Admin, a primary classroom or lab is missing from the AutoGen room selector. Please add or assign the hall for our department: '
+                  }) +
+                '</h3>' +
                 '<p class="ags-card-sub">Each class keeps its own dedicated Theory classroom (1 per class).</p>' +
               '</div>' +
             '</div>' +
@@ -2467,7 +2506,18 @@
         '<div class="ags-card-hd-main">' +
           '<span class="ags-card-ico"><re-icon icon="check-circle" size="17"></re-icon></span>' +
           '<div>' +
-            '<h3 class="ags-card-title">Rules</h3>' +
+            '<h3 class="ags-card-title">Rules' +
+              renderHelpTip({
+                tipId: 'ags-rules-tip',
+                ariaLabel: 'Need a locked rule changed? Ask admin in Grievances',
+                title: 'Need a scheduling rule exception?',
+                body: 'Core scheduling rules are locked by institution policy. Click to request a rulebook adjustment or department exception from Admin.',
+                category: 'timetable',
+                priority: 'Normal',
+                subject: 'Timetable AutoGen rulebook exception request',
+                detail: 'Hi Admin, our department needs a scheduling rule adjustment or exception in AutoGen Rules. Rule and justification: '
+              }) +
+            '</h3>' +
             '<p class="ags-card-sub ags-num">' + esc(_st.selectedConditions.length) + ' of ' + esc(allSelectableIds.length) + ' optional rules on, plus the ' + esc(coreCount) + ' core rules.</p>' +
           '</div>' +
         '</div>' +
@@ -2510,7 +2560,18 @@
             '<div class="ags-card-hd-main">' +
               '<span class="ags-card-ico"><re-icon icon="users" size="17"></re-icon></span>' +
               '<div>' +
-                '<h3 class="ags-card-title">Which classes?</h3>' +
+                '<h3 class="ags-card-title">Which classes?' +
+                  renderHelpTip({
+                    tipId: 'ags-which-classes-tip',
+                    ariaLabel: 'Class not found? Ask admin in Grievances',
+                    title: 'Class or batch not listed?',
+                    body: 'Only active classes configured in Master Data appear here. If a section or batch is missing, click to raise a pre-filled ticket with Admin in Grievances.',
+                    category: 'timetable',
+                    priority: 'Normal',
+                    subject: 'Class or batch not found in AutoGen Timetable',
+                    detail: 'Hi Admin, a class or batch is missing from the "Which classes?" selector in Timetable AutoGen' + (_st.selectedBatch ? (' (Batch: ' + _st.selectedBatch + ')') : '') + '. Please add or activate the following class: '
+                  }) +
+                '</h3>' +
                 '<p class="ags-card-sub">Each class gets two timetables to choose from.</p>' +
               '</div>' +
             '</div>' +
@@ -2570,7 +2631,18 @@
           '</div>' +
           '<div class="ags-settings">' +
             '<div class="ags-setting">' +
-              '<div class="ags-setting-copy"><span class="ags-setting-lbl">Staff</span><span class="ags-setting-hint">Keep the teachers already assigned, or let the engine pick.</span></div>' +
+              '<div class="ags-setting-copy"><span class="ags-setting-lbl">Staff' +
+                renderHelpTip({
+                  tipId: 'ags-staff-tip',
+                  ariaLabel: 'Teacher missing or wrong workload? Ask admin in Grievances',
+                  title: 'Teacher missing or workload outdated?',
+                  body: 'Staff assignments and weekly load caps come from department faculty records. Click to ask Admin to add a teacher or update their load limit.',
+                  category: 'timetable',
+                  priority: 'Normal',
+                  subject: 'Faculty assignment or workload update needed for AutoGen',
+                  detail: 'Hi Admin, a faculty member is missing or needs a subject/workload cap update for Timetable AutoGen. Faculty and details: '
+                }) +
+              '</span><span class="ags-setting-hint">Keep the teachers already assigned, or let the engine pick.</span></div>' +
               '<div class="ags-seg">' +
                 '<button type="button" class="ags-seg-btn ' + (_st.staffingMode === 'keep' ? 'is-active' : '') + '" data-ags-staff="keep">Keep assigned</button>' +
                 '<button type="button" class="ags-seg-btn ' + (_st.staffingMode === 'restaff' ? 'is-active' : '') + '" data-ags-staff="restaff">Auto-assign</button>' +
@@ -3848,7 +3920,6 @@
     if (status === 'room_clash') return '<span class="ags-ref-st is-err">&#10005; Room clash</span>';
     if (status === 'faculty_clash') return '<span class="ags-ref-st is-err">&#10005; Faculty clash</span>';
     if (status === 'missing') return '<span class="ags-ref-st is-err">&#10005; Missing info</span>';
-    if (status === 'overplaced') return '<span class="ags-ref-st is-err">&#10005; Over-placed</span>';
     if (status === 'skipped_shared') return '<span class="ags-ref-st is-warn">&#9888; Skipped</span>';
     if (status === 'skipped') return '<span class="ags-ref-st is-muted">Skipped</span>';
     return '<span class="ags-ref-st is-muted">Empty</span>';
@@ -3964,7 +4035,7 @@
               '<button type="button" class="ags-ref-skip-chip" data-ags-ref-toggle-cid="' + esc(it.classAId) + '" data-ags-ref-toggle-mode="skip">Skip ' + esc(it.classAName) + '</button>' +
               '<button type="button" class="ags-ref-skip-chip" data-ags-ref-toggle-cid="' + esc(it.classBId) + '" data-ags-ref-toggle-mode="skip">Skip ' + esc(it.classBName) + '</button>' +
             '</div>';
-          } else if (kind === 'missing_or_over' && it.classId) {
+          } else if (kind === 'missing' && it.classId) {
             quickBtns = '<div class="ags-ref-chk-actions">' +
               '<button type="button" class="ags-ref-skip-chip" data-ags-ref-toggle-cid="' + esc(it.classId) + '" data-ags-ref-toggle-mode="skip">Skip ' + esc(it.className) + '</button>' +
             '</div>';
@@ -4094,8 +4165,7 @@
               '<div class="ags-ref-chk-list">' +
                 renderCheckItem('Faculty double-booked', ver.facultyClashes, false, 'faculty_clash') +
                 renderCheckItem('Room double-booked', ver.roomClashes, false, 'room_clash') +
-                renderCheckItem('Missing faculty or room', ver.missingAssignments, false, 'missing_or_over') +
-                renderCheckItem('Subjects over-placed', ver.overPlacedSubjects, false, 'missing_or_over') +
+                renderCheckItem('Missing faculty or room', ver.missingAssignments, false, 'missing') +
                 renderCheckItem('Skipped but shares resources', ver.skippedSharedWarnings, true, 'skipped_warn') +
               '</div>' +
             '</div>' +
@@ -4213,6 +4283,13 @@
         if (targetStep === 'run') startRunTabVerification(false);
         else renderAndBind();
       }
+      return;
+    }
+
+    var helpBtn = target.closest('[data-ags-help-url]');
+    if (helpBtn) {
+      var helpUrl = helpBtn.getAttribute('data-ags-help-url');
+      if (helpUrl) window.location.href = helpUrl;
       return;
     }
 

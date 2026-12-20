@@ -62,7 +62,7 @@
   // router -> page: open a popup for a typed or shared address. Record popups load their own record and
   // show the page's own error when it cannot be loaded.
   var openers = {
-    'mgriev': function () { window.openModal('mgriev'); },
+    'mgriev': function () { window.openModal('mgriev'); if (typeof window.applyGrievanceUrlPrefill === 'function') window.applyGrievanceUrlPrefill(); },
     'm-teacher-apply-leave': function () { window.openTeacherApplyLeaveModal(); },
     'm-advisor-file-leave': function () { window.openAdvisorFileLeaveModal(); },
     'm-faculty-group-od': function () { window.openFacultyGroupODModal(); },

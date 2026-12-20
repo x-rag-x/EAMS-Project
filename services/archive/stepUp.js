@@ -59,6 +59,7 @@ async function start(user, purpose) {
     subject: 'Your Muster confirmation code',
     text: `Your code is ${code}. It works for 5 minutes, once. If you did not ask for it, change your password.`
   });
+  if (sent && sent.disabled) throw new StepUpError(403, 'MAIL_DISABLED', 'Mail notifications are turned off in Settings › Mail Notifications. Turn Mail on to receive a confirmation code.');
   if (!sent || !sent.sent) throw new StepUpError(503, 'MAIL_FAILED', 'The code could not be emailed');
   return { sentTo: mask(user.email), expiresInSeconds: LIFETIME / 1000 };
 }
@@ -70,10 +71,16 @@ async function verify(user, purpose, password, code) {
   if (!row || new Date(row.expiresAt) < new Date()) throw new StepUpError(400, 'NO_CODE', 'Ask for a new code');
   if (row.attempts >= MAX_ATTEMPTS) throw new StepUpError(423, 'LOCKED', 'Too many tries. Ask for a new code');
 
+  const locked = await M.StepUpCode.findOneAndUpdate(
+    { _id: row._id, attempts: { $lt: MAX_ATTEMPTS }, verifiedAt: null, usedAt: null },
+    { $inc: { attempts: 1 } },
+    { returnDocument: 'after' }
+  ).lean();
+  if (!locked) throw new StepUpError(423, 'LOCKED', 'Too many tries. Ask for a new code');
+
   const codeOk = same(row.codeHash, hashCode(String(code), user.id, user.sessionId));
   const passwordOk = await passwordMatches(user, password);
   if (!codeOk || !passwordOk) {
-    await M.StepUpCode.updateOne({ _id: row._id }, { $set: { attempts: row.attempts + 1 } });
     await logAction(user.trackId || user.id, user.name, 'teacher', 'Archive Step-up Failed', purpose, 'security', 'warn', '', user.sessionId, { module: 'control', subType: 'action' });
     throw new StepUpError(403, 'WRONG_DETAILS', 'The password or the code is wrong');
   }

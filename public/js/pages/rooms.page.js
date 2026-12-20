@@ -2166,12 +2166,12 @@ function renderBoardsTable() {
         <td><span class="badge ${statusBadgeClass}">${esc(b.status)}</span>${connBadge}</td>
         <td>
           <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-            <button type="button" class="btn-out btn-xs" onclick="openBoardLogsModal('${esc(b._id)}')">Logs</button>
-            <button type="button" class="btn-out btn-xs" onclick="openRegisterBoardModal('${esc(b._id)}')">Edit / Assign</button>
-            ${room ? `<button type="button" class="btn-out btn-xs" onclick="disconnectBoardToPairing('${esc(b._id)}', this)" title="Soft disconnect into pairing mode (keeps lastRoomId for Wake Up)">Disconnect</button>` : ''}
-            <button type="button" class="${toggleBtnClass} btn-xs" onclick="toggleBoardStatus('${esc(b._id)}', '${nextStatus}')">${toggleBtnText}</button>
-            <button type="button" class="btn-pri btn-xs" onclick="location.href='/board?device=${encodeURIComponent(b.deviceId)}'" ${!isActive ? 'disabled title="Board is disabled"' : ''}>Open Kiosk</button>
-            <button type="button" class="btn-out btn-xs text-danger" onclick="openRemoveBoardModal('${esc(b._id)}', '${esc(room?._id || '')}')"><re-icon icon="trash2" size="12"></re-icon> Remove</button>
+            <button type="button" class="btn-out btn-xs" data-bid="${esc(b._id)}" onclick="openBoardLogsModal(this.dataset.bid)">Logs</button>
+            <button type="button" class="btn-out btn-xs" data-bid="${esc(b._id)}" onclick="openRegisterBoardModal(this.dataset.bid)">Edit / Assign</button>
+            ${room ? `<button type="button" class="btn-out btn-xs" data-bid="${esc(b._id)}" onclick="disconnectBoardToPairing(this.dataset.bid, this)" title="Soft disconnect into pairing mode (keeps lastRoomId for Wake Up)">Disconnect</button>` : ''}
+            <button type="button" class="${toggleBtnClass} btn-xs" data-bid="${esc(b._id)}" data-next="${esc(nextStatus)}" onclick="toggleBoardStatus(this.dataset.bid, this.dataset.next)">${toggleBtnText}</button>
+            <button type="button" class="btn-pri btn-xs" data-device-id="${esc(b.deviceId)}" onclick="location.href='/board?device=' + encodeURIComponent(this.dataset.deviceId)" ${!isActive ? 'disabled title="Board is disabled"' : ''}>Open Kiosk</button>
+            <button type="button" class="btn-out btn-xs text-danger" data-bid="${esc(b._id)}" data-rid="${esc(room?._id || '')}" onclick="openRemoveBoardModal(this.dataset.bid, this.dataset.rid)"><re-icon icon="trash2" size="12"></re-icon> Remove</button>
           </div>
         </td>
       </tr>`;
@@ -2321,31 +2321,23 @@ function exportFacilityReport() {
       r.status || 'Active'
     ].map(v => '"' + String(v).replace(/"/g, '""') + '"'));
   });
-  const fileName = `Muster-Campus-Facilities-${todayIST()}.csv`;
-  if (window.MusterExport && typeof window.MusterExport.triggerRows === 'function') {
-    window.MusterExport.triggerRows({
-      reportType: 'rooms-facility',
-      format: 'csv',
-      sourcePortal: 'rooms',
-      sourcePage: window.location.pathname,
-      title: 'Campus Facilities Report',
-      fileName: fileName,
-      headers: headers,
-      rows: rows.slice(1).map(r => r.map(v => String(v).replace(/^"|"$/g, '').replace(/""/g, '"')))
-    });
+  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[onclick*="exportFacilityReport"]');
+  const fileName = `Muster-Campus-Facilities-${todayIST()}.xlsx`;
+  if (!window.MusterExport || typeof window.MusterExport.triggerRows !== 'function') {
+    notify('Export authorization service is unavailable.', 'error');
     return;
   }
-  const csv = rows.map(r => r.join(',')).join('\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-  notify('Exported campus facilities report', 'success');
+  window.MusterExport.triggerRows({
+    button: btn,
+    reportType: 'rooms-facility',
+    format: 'xlsx',
+    sourcePortal: 'rooms',
+    sourcePage: window.location.pathname,
+    title: 'Campus Facilities Report',
+    fileName: fileName,
+    headers: headers,
+    rows: rows.slice(1).map(r => r.map(v => String(v).replace(/^"|"$/g, '').replace(/""/g, '"')))
+  });
 }
 window.exportFacilityReport = exportFacilityReport;
 

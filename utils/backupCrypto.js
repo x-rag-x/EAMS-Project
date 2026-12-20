@@ -99,14 +99,6 @@ function decryptBackupPayload({ salt, iv, authTag, ciphertext }, backupPassword 
   try {
     return attemptDecrypt(backupPassword);
   } catch (err) {
-    // If a password was provided, re-try once without password in case password was omitted at creation
-    if (backupPassword) {
-      try {
-        return attemptDecrypt('');
-      } catch (innerErr) {
-        // Fall through to original error
-      }
-    }
     throw new Error('Decryption failed: Invalid password, tampered backup file, or unauthorized archive.');
   }
 }

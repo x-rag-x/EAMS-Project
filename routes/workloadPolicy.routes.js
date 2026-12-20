@@ -23,6 +23,9 @@ const DEFAULT_RULES = [
 // GET /api/workload-policy — list all or filter by deptId
 router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res, next) => {
   try {
+    if (req.user && req.user.role === 'student') {
+      return res.status(403).json({ error: 'Forbidden: Students cannot access workload policies' });
+    }
     const filter = {};
     if (req.query.deptId) filter.deptId = req.query.deptId;
     const policies = await M.WorkloadPolicy.find(filter).populate('deptId', 'name code').lean();
@@ -35,6 +38,9 @@ router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, r
 // GET /api/workload-policy/:deptId — get specific department policy (with fallback)
 router.get('/:deptId', authMiddleware, validate(S['GET /:deptId']), asyncHandler(async (req, res, next) => {
   try {
+    if (req.user && req.user.role === 'student') {
+      return res.status(403).json({ error: 'Forbidden: Students cannot access workload policies' });
+    }
     const { deptId } = req.params;
     let policy = await M.WorkloadPolicy.findOne({ deptId }).populate('deptId', 'name code').lean();
     if (!policy) {
@@ -65,7 +71,8 @@ router.put('/:deptId', authMiddleware, validate(S['PUT /:deptId']), asyncHandler
       (Array.isArray(req.user.roles) && (req.user.roles.includes('ttCoordinator') || req.user.roles.includes('ttc'))) ||
       (Array.isArray(req.user.specials) && req.user.specials.some(s => s && s.option === 'isTimeTableCoordinator' && s.value !== false))
     );
-    const isTtcRole = isTtcLegacy || (caller ? await ttAccess.isCoordinatorForAnyDept(req.user, caller).catch(() => false) : false);
+    const isTtcRole = (caller ? await ttAccess.isCoordinatorForDept(deptId, req.user, caller).catch(() => false) : false) ||
+      (isTtcLegacy && String(req.user.deptId || caller?.deptId || '') === String(deptId));
     const isHodForDept = (req.user.isHod && String(req.user.deptId || '') === String(deptId)) ||
       (caller && ttAccess.isHodUserRole(req.user, caller) && String(req.user.deptId || caller.deptId || '') === String(deptId));
     const canEdit = isSudo(req) || isSudoAdmin(req.user) || ttAccess.isRealSudoUser(req.user) || isTtcRole || isHodForDept;
@@ -157,7 +164,8 @@ async function canEditDeptWorkload(req, deptId) {
     (Array.isArray(req.user.roles) && (req.user.roles.includes('ttCoordinator') || req.user.roles.includes('ttc'))) ||
     (Array.isArray(req.user.specials) && req.user.specials.some(s => s && s.option === 'isTimeTableCoordinator' && s.value !== false))
   );
-  const isTtcRole = isTtcLegacy || (caller ? await ttAccess.isCoordinatorForAnyDept(req.user, caller).catch(() => false) : false);
+  const isTtcRole = (caller ? await ttAccess.isCoordinatorForDept(deptId, req.user, caller).catch(() => false) : false) ||
+    (isTtcLegacy && String(req.user.deptId || caller?.deptId || '') === String(deptId));
   const isHodForDept = (req.user.isHod && String(req.user.deptId || '') === String(deptId)) ||
     (caller && ttAccess.isHodUserRole(req.user, caller) && String(req.user.deptId || caller.deptId || '') === String(deptId));
   return isSudo(req) || isSudoAdmin(req.user) || ttAccess.isRealSudoUser(req.user) || isTtcRole || isHodForDept;
@@ -166,7 +174,14 @@ async function canEditDeptWorkload(req, deptId) {
 // GET /api/workload-policy/:deptId/staff — list all staff in department with their workload overrides
 router.get('/:deptId/staff', authMiddleware, validate(S['GET /:deptId/staff']), asyncHandler(async (req, res, next) => {
   try {
+    if (req.user && req.user.role === 'student') {
+      return res.status(403).json({ error: 'Forbidden: Students cannot access staff workload details' });
+    }
     const { deptId } = req.params;
+    const isPriv = isSudo(req) || isSudoAdmin(req.user) || ttAccess.isRealSudoUser(req.user) || req.user.role === 'principal' || req.user.isPrincipal;
+    if (!isPriv && !(await canEditDeptWorkload(req, deptId)) && String(req.user.deptId || '') !== String(deptId)) {
+      return res.status(403).json({ error: 'Forbidden: Department outside your scope' });
+    }
     const dept = await M.Department.findById(deptId).lean();
     if (!dept) return res.status(404).json({ error: 'Department not found' });
 
@@ -223,7 +238,7 @@ router.put('/:deptId/staff', authMiddleware, validate(S['PUT /:deptId/staff']), 
       const hasAny = Object.values(ov).some(v => v !== null && Number.isFinite(v));
       bulkOps.push({
         updateOne: {
-          filter: { _id: item.teacherId },
+          filter: { _id: item.teacherId, deptId: dept._id },
           update: { $set: { workloadOverride: hasAny ? ov : { minPerWeek: null, maxPerWeek: null, maxPerDay: null, maxInRow: null, floorLoad: null } } }
         }
       });

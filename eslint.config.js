@@ -38,6 +38,14 @@ const frontendGlobals = {
   showForcePwModal: 'readonly',
   openODDetailModal: 'readonly',
   openRepConfirmModal: 'readonly',
+  MusterODView: 'readonly',
+  withBtn: 'readonly',
+  TTTime: 'readonly',
+  ttState: 'writable',
+  ALL_BUILDINGS: 'readonly',
+  sanitizeReturnUrl: 'readonly',
+  updateCardDirtyState: 'readonly',
+  markCardDirty: 'readonly',
   SearchableDropdown: 'readonly',
   reIconReplace: 'readonly',
 
@@ -130,6 +138,8 @@ module.exports = [
       'coverage/**',
       'tests/fixtures/**',
       'tests/snapshots/**',
+      'tests/_legacy/**',
+      'tests/_artifacts/**',
       'public/js/vendor/**'
     ]
   },
@@ -213,6 +223,21 @@ module.exports = [
         after: 'readonly',
         beforeEach: 'readonly',
         afterEach: 'readonly'
+      }
+    },
+    rules: {
+      'no-undef': 'error'
+    }
+  },
+  // d) Browser-context test UI & Playwright page.evaluate callbacks
+  {
+    files: ['tests/_tool/ui-server/public/**/*.js', 'tests/08-browser-e2e/**/*.js'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'script',
+      globals: {
+        ...globals.node,
+        ...globals.browser
       }
     },
     rules: {

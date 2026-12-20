@@ -1060,7 +1060,8 @@ function renderDateChips(dates) {
 
   var chips = dates.slice().reverse().map(function(d) {
 
-    return '<span class="att-chip '+d.status+'">'+d.date+' '+(d.status==='present'?'<re-icon icon="check-circle"></re-icon>':'<re-icon icon="x-circle"></re-icon>')+'</span>';
+    var safeCls = String(d.status || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    return '<span class="att-chip '+safeCls+'">'+escapeHtml(d.date)+' '+(d.status==='present'?'<re-icon icon="check-circle"></re-icon>':'<re-icon icon="x-circle"></re-icon>')+'</span>';
 
   }).join('');
 
@@ -2663,7 +2664,7 @@ function renderLeaveStatsAndLists(list) {
 
             var href = typeof safeHref === 'function' ? safeHref(r.certificate.webViewLink || ('/api/files/' + r.certificate.driveFileId)) : (r.certificate.webViewLink || ('/api/files/' + r.certificate.driveFileId));
 
-            certHtml = '<a href="' + escapeHtml(href) + '" target="_blank" style="color:var(--gD);font-size:11px;font-weight:700;display:inline-flex;align-items:center;gap:3px;"><re-icon icon="external-link" size="11"></re-icon> View Doc</a>';
+            certHtml = '<a href="' + escapeHtml(href) + '" target="_blank" rel="noopener noreferrer" style="color:var(--gD);font-size:11px;font-weight:700;display:inline-flex;align-items:center;gap:3px;"><re-icon icon="external-link" size="11"></re-icon> View Doc</a>';
 
           } else if (r.certificate.status === 'to_follow') {
 
@@ -3795,8 +3796,9 @@ function renderODStatsAndLists(list) {
 
           if (r.outcome && r.outcome.submittedAt) {
 
-            var safeLink = typeof safeHref === 'function' ? safeHref(r.outcome.evidence.webViewLink) : r.outcome.evidence.webViewLink;
-            var certLink = (r.outcome.evidence && r.outcome.evidence.webViewLink) ? (' <a href="' + escapeHtml(safeLink) + '" target="_blank" style="color:var(--gD);margin-left:4px;" title="View Submitted Certificate"><re-icon icon="external-link" size="11"></re-icon></a>') : '';
+            var hasEvLink = Boolean(r.outcome.evidence && r.outcome.evidence.webViewLink);
+            var safeLink = hasEvLink ? (typeof safeHref === 'function' ? safeHref(r.outcome.evidence.webViewLink) : '#') : '#';
+            var certLink = hasEvLink ? (' <a href="' + escapeHtml(safeLink) + '" target="_blank" rel="noopener noreferrer" style="color:var(--gD);margin-left:4px;" title="View Submitted Certificate"><re-icon icon="external-link" size="11"></re-icon></a>') : '';
 
             outcomeStatus = '<span style="color:#166534;font-size:11px;font-weight:700;"><re-icon icon="check-circle" size="12"></re-icon> Submitted (' + escapeHtml(r.outcome.primaryOutcome || 'Done') + ')' + certLink + '</span>';
 

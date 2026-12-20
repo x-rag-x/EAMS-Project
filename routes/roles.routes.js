@@ -1264,9 +1264,10 @@ router.get('/grants', authMiddleware, requirePage('admin', 'view', { tab: 'roles
       query._id = teacherId;
       if (!req.user.isSudoAdmin) {
         const userDeptId = req.scope?.deptId || req.access?.pages?.admin?.deptId || req.user.deptId;
-        if (userDeptId) {
-          query.deptId = userDeptId;
+        if (!userDeptId) {
+          return res.status(403).json({ error: 'Department scope is required', code: 'FORBIDDEN' });
         }
+        query.deptId = userDeptId;
       }
     } else if (deptId) {
       if (!assertInScope(req, deptId)) {

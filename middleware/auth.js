@@ -236,9 +236,10 @@ async function authMiddleware(req, res, next) {
 
     // Inactivity timeout check (when sessionTimeout is true, excluding 15-day student-device)
     if (isSessionTimeoutEnabled && !isStudentDevice) {
-      const lastAct = session.lastActivity ? new Date(session.lastActivity).getTime() : new Date(session.createdAt || session.loginTime || session.time || Date.now()).getTime();
-      const idleElapsed = Date.now() - lastAct;
-      if (idleElapsed > IDLE_TIMEOUT_MS) {
+      const rawLastAct = session.lastActivity || session.createdAt || session.loginTime || session.time;
+      const lastAct = rawLastAct ? new Date(rawLastAct).getTime() : NaN;
+      const idleElapsed = Number.isFinite(lastAct) ? (Date.now() - lastAct) : Infinity;
+      if (!Number.isFinite(idleElapsed) || idleElapsed > IDLE_TIMEOUT_MS) {
         M.LoginSession.updateOne(
           { sessionId: decoded.sessionId },
           { $set: { active: false, logoutAt: new Date(), logoutMethod: 'auto' } }
@@ -254,8 +255,10 @@ async function authMiddleware(req, res, next) {
 
     // Absolute maximum lifetime check
     if (isSessionTimeoutEnabled) {
-      const sessionAge = Date.now() - new Date(session.createdAt || session.loginTime || session.time).getTime();
-      if (sessionAge > MAX_SESSION_LIFETIME) {
+      const rawCreated = session.createdAt || session.loginTime || session.time;
+      const createdMs = rawCreated ? new Date(rawCreated).getTime() : NaN;
+      const sessionAge = Number.isFinite(createdMs) ? (Date.now() - createdMs) : Infinity;
+      if (!Number.isFinite(sessionAge) || sessionAge > MAX_SESSION_LIFETIME) {
         M.LoginSession.updateOne(
           { sessionId: decoded.sessionId },
           { $set: { active: false, logoutAt: new Date(), logoutMethod: 'forced' } }
@@ -402,7 +405,8 @@ async function authMiddleware(req, res, next) {
     req.session = session;
 
     // L5: Enforce Sudo Admin IP whitelist and password rotation age per request (unless logging out)
-    const isLogoutEarly = req.path === '/logout' || req.path === '/logout-all';
+    const normalizedLogoutPath = String(req.originalUrl || req.url || '').split('?')[0].replace(/\/+$/, '').toLowerCase();
+    const isLogoutEarly = normalizedLogoutPath === '/api/auth/logout' || normalizedLogoutPath === '/api/auth/logout-all';
     if (isSudoCaller && !isLogoutEarly) {
       if (secSettings.sudoAllowedIps && typeof secSettings.sudoAllowedIps === 'string') {
         const sudoIps = secSettings.sudoAllowedIps.split(',').map(s => normalizeIp(s.trim())).filter(Boolean);
@@ -414,12 +418,21 @@ async function authMiddleware(req, res, next) {
           });
         }
       }
-      if (!req.user.mustChangePassword && secSettings.sudoForcePasswordChangeDays && userObj.passwordChangedAt) {
+      if (!req.user.mustChangePassword && secSettings.sudoForcePasswordChangeDays) {
         const maxDays = Number(secSettings.sudoForcePasswordChangeDays);
         if (Number.isFinite(maxDays) && maxDays > 0) {
-          const pwAgeMs = Date.now() - new Date(userObj.passwordChangedAt).getTime();
-          if (pwAgeMs > maxDays * 24 * 60 * 60 * 1000) {
-            req.user.mustChangePassword = true;
+          let pwChangedAt = userObj.passwordChangedAt || null;
+          if (!pwChangedAt && userObj.trackId && M.Password) {
+            try {
+              const pwDoc = await M.Password.findOne({ trackId: userObj.trackId }).select('passwordChangedAt').lean();
+              if (pwDoc && pwDoc.passwordChangedAt) pwChangedAt = pwDoc.passwordChangedAt;
+            } catch (_) {}
+          }
+          if (pwChangedAt) {
+            const pwAgeMs = Date.now() - new Date(pwChangedAt).getTime();
+            if (Number.isFinite(pwAgeMs) && pwAgeMs > maxDays * 24 * 60 * 60 * 1000) {
+              req.user.mustChangePassword = true;
+            }
           }
         }
       }

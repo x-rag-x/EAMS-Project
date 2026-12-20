@@ -56,6 +56,9 @@
   function setButtonPhase(explicitBtn, phase) {
     var btn = resolveButton(explicitBtn);
     if (!btn) return null;
+    if (btn.classList && (btn.classList.contains('is-busy') || btn.getAttribute('aria-busy') === 'true')) {
+      return null;
+    }
     ensureSpinnerCss();
 
     if (phase === 'reset') {
@@ -132,11 +135,11 @@
 
   async function trigger(opts) {
     opts = opts || {};
-    var btn = setButtonPhase(opts.button, opts.initialPhase || 'creating');
+    var btn = opts.manageButton === false ? null : setButtonPhase(opts.button, opts.initialPhase || 'preparing');
 
     var payload = {
       reportType: opts.reportType || 'custom-export',
-      format: (opts.format || 'csv').toLowerCase(),
+      format: (opts.format || 'xlsx').toLowerCase() === 'csv' ? 'xlsx' : (opts.format || 'xlsx').toLowerCase(),
       sourcePortal: opts.sourcePortal || '',
       sourcePage: opts.sourcePage || window.location.pathname || '',
       filters: opts.filters || {},
@@ -145,11 +148,15 @@
       env: opts.env || undefined,
       kind: opts.kind || undefined,
       title: opts.title || undefined,
+      options: opts.options || undefined,
+      studentId: opts.studentId || undefined,
+      teacherId: opts.teacherId || undefined,
+      threshold: opts.threshold !== undefined ? opts.threshold : undefined,
       payloadSnapshot: opts.payloadSnapshot || undefined
     };
 
     try {
-      setButtonPhase(btn, 'redirecting');
+      setButtonPhase(btn, 'preparing');
       var token = getAuthToken();
       var res = await fetch('/api/export/request', {
         method: 'POST',
@@ -172,12 +179,20 @@
         throw new Error(errMsg);
       }
 
+      if (typeof opts.onAuthorized === 'function') {
+        try { await opts.onAuthorized(json.data); } catch (_) {}
+      }
+
+      var rawRedirect = json && json.data && json.data.redirectUrl;
+      var safeRedirect = (typeof safeHref === 'function')
+        ? safeHref(rawRedirect)
+        : (rawRedirect && /^\/(?!\/|\\)/.test(String(rawRedirect)) ? rawRedirect : '#');
       if (opts.openInNewTab) {
-        setButtonPhase(btn, 'reset');
-        window.open(json.data.redirectUrl, '_blank', 'noopener');
+        if (btn) setButtonPhase(btn, 'reset');
+        if (safeRedirect && safeRedirect !== '#') window.open(safeRedirect, '_blank', 'noopener,noreferrer');
       } else {
-        setTimeout(function () { setButtonPhase(btn, 'reset'); }, 4000);
-        window.location.href = json.data.redirectUrl;
+        if (btn) setTimeout(function () { setButtonPhase(btn, 'reset'); }, 4000);
+        if (safeRedirect && safeRedirect !== '#') window.location.href = safeRedirect;
       }
       return json.data;
     } catch (err) {
@@ -191,9 +206,9 @@
     setButtonPhase(opts.button, 'preparing');
     return trigger({
       button: opts.button,
-      initialPhase: 'creating',
+      initialPhase: 'preparing',
       reportType: opts.reportType || 'table-export',
-      format: opts.format || 'csv',
+      format: (opts.format && opts.format.toLowerCase() !== 'csv') ? opts.format.toLowerCase() : 'xlsx',
       sourcePortal: opts.sourcePortal || '',
       sourcePage: opts.sourcePage || window.location.pathname || '',
       filters: opts.filters || {},

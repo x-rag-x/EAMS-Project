@@ -85,7 +85,8 @@ const passwordAttemptLimiter = rateLimit({
   max: 5, // 5 failed attempts per user identifier within window
   skipSuccessfulRequests: true,
   keyGenerator: (req) => {
-    const username = (req.body?.identifier || req.body?.username || '').toLowerCase().trim();
+    const raw = req.body?.identifier ?? req.body?.username;
+    const username = typeof raw === 'string' ? raw.toLowerCase().trim() : '';
     return username || req.ip;
   },
   validate: { keyGeneratorIpFallback: false },

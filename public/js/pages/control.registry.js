@@ -598,14 +598,20 @@
       return;
     }
 
-    var url = '/attendance-records/registry/export?classId=' + encodeURIComponent(registryState.selectedClassId) +
-      '&from=' + encodeURIComponent(registryState.from) +
-      '&to=' + encodeURIComponent(registryState.to) +
-      '&format=' + encodeURIComponent(format);
-
     var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
-    withBtn(btn, { busy: 'Exporting…', done: 'Exported' }, function () {
-      return apiDownload(url);
+    if (!window.MusterExport || typeof window.MusterExport.trigger !== 'function') {
+      if (typeof dbToast === 'function') dbToast('Export authorization service is unavailable.', 'error');
+      return;
+    }
+    window.MusterExport.trigger({
+      button: btn,
+      reportType: 'registry-export',
+      format: format === 'pdf' ? 'pdf' : 'xlsx',
+      sourcePortal: window.location.pathname.indexOf('/admin') === 0 ? 'admin' : (window.location.pathname.indexOf('/teacher') === 0 ? 'teacher' : 'control'),
+      sourcePage: window.location.pathname,
+      title: 'Attendance Registry (' + (format || 'xlsx').toUpperCase() + ')',
+      filters: { classId: registryState.selectedClassId },
+      dateRange: { start: registryState.from, end: registryState.to }
     }).catch(function (err) {
       console.error('Download error:', err);
       if (typeof dbToast === 'function') dbToast('Couldn’t export the attendance registry', 'error', err);

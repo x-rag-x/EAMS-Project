@@ -134,6 +134,14 @@ router.get('/mail-queue', authMiddleware, validate(S['GET /mail-queue']), requir
 
 // ── SEND NOW (one, several or all) ──
 router.post('/mail-queue/send', authMiddleware, bulkHeavyLimiter, validate(S['POST /mail-queue/send']), requireBulk('approve'), sudoOnly, asyncHandler(async (req, res) => {
+  if (!(await isMailEnabled())) {
+    return res.status(403).json({
+      error: 'Mail notifications are turned off in Settings › Mail Notifications. Turn Mail on to send queued login emails.',
+      code: 'MAIL_DISABLED',
+      featureDisabled: true,
+      disabledSettings: [{ key: 'mailer.enabled', label: 'Enable Mail Notifications (mailer.enabled)' }]
+    });
+  }
   const ids = Array.isArray(req.body.batchIds) && req.body.batchIds.length ? req.body.batchIds.map(String) : null;
   const targets = await waitingBatches(ids ? { _id: { $in: ids } } : {});
   if (!targets.length) return res.status(404).json({ error: 'No login emails are waiting.' });

@@ -26,8 +26,8 @@ async function getGmailAccessToken() {
   let clientSecret = process.env.GMAIL_CLIENT_SECRET;
   let refreshToken = process.env.GMAIL_REFRESH_TOKEN;
 
-  // Fallback to local credential files if environment variables are not set
-  if (!clientId || !clientSecret || !refreshToken) {
+  // Fallback to local credential files only in explicit dev opt-in
+  if ((!clientId || !clientSecret || !refreshToken) && process.env.NODE_ENV === 'development' && process.env.ALLOW_MCP_FALLBACK === 'true') {
     if (fs.existsSync(GMAIL_KEYS_PATH) && fs.existsSync(GMAIL_CREDS_PATH)) {
       try {
         const keysRaw = JSON.parse(fs.readFileSync(GMAIL_KEYS_PATH, 'utf8'));
@@ -86,13 +86,15 @@ function buildBackupEmailHtml({
   requesterInfo,
   deviceInfo
 }) {
+  const escH = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const safeDriveUrl = /^https?:\/\//i.test(String(driveUrl || '').trim()) ? String(driveUrl).trim() : '#';
   const collectionRows = Object.entries(collectionsSummary || {})
     .filter(([_, count]) => count > 0)
     .map(
       ([name, count]) => `
       <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:12.5px;border-bottom:1px solid #e2e8f0;">
-        <span style="color:#475569;text-transform:capitalize;">${name.replace(/([A-Z])/g, ' $1')}</span>
-        <span style="font-weight:700;color:#1e293b;font-family:monospace;">${count.toLocaleString()}</span>
+        <span style="color:#475569;text-transform:capitalize;">${escH(name.replace(/([A-Z])/g, ' $1'))}</span>
+        <span style="font-weight:700;color:#1e293b;font-family:monospace;">${escH(count.toLocaleString())}</span>
       </div>`
     )
     .join('');
@@ -122,17 +124,17 @@ function buildBackupEmailHtml({
       
       <!-- Greeting & Notice -->
       <div style="font-size:15px;line-height:1.6;margin-bottom:20px;">
-        Hello <strong>${recipientName || 'Sudo Administrator'}</strong>,<br>
+        Hello <strong>${escH(recipientName || 'Sudo Administrator')}</strong>,<br>
         A complete, encrypted snapshot of the <strong>Muster Attendance Management System</strong> database has been successfully compiled and uploaded to institutional Google Drive storage.
       </div>
 
       <!-- Main Action Call To Action -->
       <div style="text-align:center;margin:28px 0 32px;">
-        <a href="${driveUrl}" target="_blank" style="display:inline-block;background:#059669;color:#ffffff;text-decoration:none;font-weight:700;font-size:14.5px;padding:14px 34px;border-radius:30px;box-shadow:0 4px 14px rgba(5,150,105,0.35);">
+        <a href="${escH(safeDriveUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background:#059669;color:#ffffff;text-decoration:none;font-weight:700;font-size:14.5px;padding:14px 34px;border-radius:30px;box-shadow:0 4px 14px rgba(5,150,105,0.35);">
           &#9729;&#65039; Access Backup File on Google Drive &rarr;
         </a>
         <div style="margin-top:8px;font-size:11.5px;color:#64748b;">
-          Encrypted archive: <code style="background:#f1f5f9;padding:2px 6px;border-radius:4px;color:#0f172a;">${backupId}.zip</code>
+          Encrypted archive: <code style="background:#f1f5f9;padding:2px 6px;border-radius:4px;color:#0f172a;">${escH(backupId)}.zip</code>
         </div>
       </div>
 
@@ -156,7 +158,7 @@ function buildBackupEmailHtml({
         <div style="background:#ecfdf5;border:1.5px dashed #a7f3d0;border-radius:10px;padding:10px 14px;margin-top:10px;">
           <div style="font-size:11px;font-weight:700;color:#065f46;text-transform:uppercase;">Decryption Password / Token</div>
           <div style="font-family:'Courier New',Courier,monospace;font-size:17px;font-weight:800;color:#047857;letter-spacing:2.5px;margin-top:2px;">
-            ${backupPassword}
+            ${escH(backupPassword)}
           </div>
         </div>` : ''}
 
@@ -176,32 +178,32 @@ function buildBackupEmailHtml({
         <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
           <tr>
             <td style="padding:4px 0;color:#64748b;width:38%;">Requested By:</td>
-            <td style="padding:4px 0;font-weight:600;color:#0f172a;">${requesterInfo.name || 'System Admin'} (@${requesterInfo.username || 'admin'})</td>
+            <td style="padding:4px 0;font-weight:600;color:#0f172a;">${escH(requesterInfo.name || 'System Admin')} (@${escH(requesterInfo.username || 'admin')})</td>
           </tr>
           <tr>
             <td style="padding:4px 0;color:#64748b;">Role &amp; Track ID:</td>
-            <td style="padding:4px 0;font-weight:600;color:#0f172a;">${requesterInfo.role || 'sudo'} (${requesterInfo.trackId || '—'})</td>
+            <td style="padding:4px 0;font-weight:600;color:#0f172a;">${escH(requesterInfo.role || 'sudo')} (${escH(requesterInfo.trackId || '—')})</td>
           </tr>
           <tr>
             <td style="padding:4px 0;color:#64748b;">Origin IP Address:</td>
-            <td style="padding:4px 0;font-weight:600;color:#0f172a;font-family:monospace;">${deviceInfo.ip || '127.0.0.1'}</td>
+            <td style="padding:4px 0;font-weight:600;color:#0f172a;font-family:monospace;">${escH(deviceInfo.ip || '127.0.0.1')}</td>
           </tr>
           <tr>
             <td style="padding:4px 0;color:#64748b;">Operating System:</td>
-            <td style="padding:4px 0;font-weight:600;color:#0f172a;">${deviceInfo.os || 'Unknown OS'}</td>
+            <td style="padding:4px 0;font-weight:600;color:#0f172a;">${escH(deviceInfo.os || 'Unknown OS')}</td>
           </tr>
           <tr>
             <td style="padding:4px 0;color:#64748b;">Browser / Client:</td>
-            <td style="padding:4px 0;font-weight:600;color:#0f172a;">${deviceInfo.browser || 'Web Client'}</td>
+            <td style="padding:4px 0;font-weight:600;color:#0f172a;">${escH(deviceInfo.browser || 'Web Client')}</td>
           </tr>
           ${deviceInfo.screen ? `
           <tr>
             <td style="padding:4px 0;color:#64748b;">Screen Resolution:</td>
-            <td style="padding:4px 0;font-weight:600;color:#0f172a;">${deviceInfo.screen}</td>
+            <td style="padding:4px 0;font-weight:600;color:#0f172a;">${escH(deviceInfo.screen)}</td>
           </tr>` : ''}
           <tr>
             <td style="padding:4px 0;color:#64748b;">User-Agent:</td>
-            <td style="padding:4px 0;font-size:11px;color:#64748b;word-break:break-all;">${deviceInfo.userAgent || '—'}</td>
+            <td style="padding:4px 0;font-size:11px;color:#64748b;word-break:break-all;">${escH(deviceInfo.userAgent || '—')}</td>
           </tr>
         </table>
       </div>
@@ -248,6 +250,15 @@ async function sendBackupNotificationMail({
     return { sent: false, error: 'No valid recipient email provided' };
   }
 
+  let mailCfg = { enabled: true, provider: 'gmail_api', notifySudoOnBackup: true, fromName: 'Muster Institutional Core', fromEmail: '' };
+  try {
+    const { getMailerConfig } = require('./mailer');
+    mailCfg = await getMailerConfig();
+  } catch (_) {}
+  if (!mailCfg.enabled || mailCfg.provider === 'none' || !mailCfg.notifySudoOnBackup) {
+    return { sent: false, simulated: false, disabled: true, provider: 'disabled', error: 'Backup email notifications are turned off in Settings › Mail Notifications.' };
+  }
+
   const subject = `🔒 Muster System Backup Snapshot [${backupId}] – Google Drive Link`;
   const htmlContent = buildBackupEmailHtml({
     recipientName,
@@ -275,11 +286,16 @@ async function sendBackupNotificationMail({
         fromName = String(mailCfg.fromName || mailCfg.senderName || instCfg.institutionName || fromName).trim();
         senderEmail = String(mailCfg.fromEmail || mailCfg.senderEmail || senderEmail).trim();
       } catch (_) {}
+      const stripHdr = (v) => String(v ?? '').replace(/[\r\n\0]+/g, ' ').trim();
+      fromName = stripHdr(fromName);
+      senderEmail = stripHdr(senderEmail);
+      const cleanRecip = stripHdr(recipient);
+      if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(cleanRecip)) return { sent: false, error: 'Invalid recipient email' };
       const fromAddr = `${fromName} <${senderEmail}>`;
       const rawMessage = [
         `From: ${fromAddr}`,
-        `To: ${recipient}`,
-        `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=`,
+        `To: ${cleanRecip}`,
+        `Subject: =?UTF-8?B?${Buffer.from(stripHdr(subject)).toString('base64')}?=`,
         'MIME-Version: 1.0',
         'Content-Type: text/html; charset=UTF-8',
         'Content-Transfer-Encoding: 7bit',
@@ -322,20 +338,32 @@ async function sendExportPasswordMail({ to, recipientName, dataset, format, rowC
   if (!recipient || !recipient.includes('@')) {
     return { sent: false, error: 'No valid recipient email provided' };
   }
-  const subject = `🔐 Muster Data Export Key [${String(dataset || 'data').toUpperCase()}]`;
+
+  let mailCfg = { enabled: true, provider: 'gmail_api', fromName: 'Muster Security', fromEmail: '' };
+  try {
+    const { getMailerConfig } = require('./mailer');
+    mailCfg = await getMailerConfig();
+  } catch (_) {}
+  if (!mailCfg.enabled || mailCfg.provider === 'none') {
+    return { sent: false, simulated: false, disabled: true, provider: 'disabled', error: 'Mail notifications are turned off in Settings › Mail Notifications.' };
+  }
+
+  const escH = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const stripHdr = (v) => String(v ?? '').replace(/[\r\n\0]+/g, ' ').trim();
+  const subject = `🔐 Muster Data Export Key [${stripHdr(String(dataset || 'data').toUpperCase())}]`;
   const htmlContent = `
     <div style="font-family:Poppins,Segoe UI,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;background:#f4f7f4;color:#14241a;">
       <div style="background:#fff;border:1px solid #e2eae1;border-radius:16px;padding:24px;">
         <h2 style="margin:0 0 8px;color:#1b5e20;">Muster Protected Export</h2>
-        <p style="margin:0 0 16px;color:#55705a;font-size:13.5px;">Hello ${recipientName || 'Sudo Admin'}, ${requestedBy || 'an admin'} generated a password-protected export.</p>
+        <p style="margin:0 0 16px;color:#55705a;font-size:13.5px;">Hello ${escH(recipientName || 'Sudo Admin')}, ${escH(requestedBy || 'an admin')} generated a password-protected export.</p>
         <div style="background:#f3f6f3;border-radius:10px;padding:12px 16px;font-size:13px;margin-bottom:16px;">
-          <div><strong>Dataset:</strong> ${dataset}</div>
-          <div><strong>Format:</strong> ${String(format || 'json').toUpperCase()}</div>
+          <div><strong>Dataset:</strong> ${escH(dataset)}</div>
+          <div><strong>Format:</strong> ${escH(String(format || 'json').toUpperCase())}</div>
           <div><strong>Records:</strong> ${Number(rowCount || 0).toLocaleString('en-IN')}</div>
         </div>
         <div style="background:#e8f5e9;border:1px solid #c9e8cd;border-radius:10px;padding:14px 16px;text-align:center;">
           <div style="font-size:11px;font-weight:700;letter-spacing:.08em;color:#55705a;text-transform:uppercase;">One-time File Password</div>
-          <div style="font-family:'JetBrains Mono',monospace;font-size:20px;font-weight:700;color:#1b5e20;letter-spacing:3px;margin-top:4px;">${exportPassword}</div>
+          <div style="font-family:'JetBrains Mono',monospace;font-size:20px;font-weight:700;color:#1b5e20;letter-spacing:3px;margin-top:4px;">${escH(exportPassword)}</div>
         </div>
       </div>
     </div>`;
@@ -343,10 +371,12 @@ async function sendExportPasswordMail({ to, recipientName, dataset, format, rowC
   const accessToken = await getGmailAccessToken();
   if (accessToken) {
     try {
-      const senderEmail = process.env.GMAIL_SENDER_EMAIL || 'emas.project.siet@gmail.com';
+      const fromName = stripHdr(mailCfg.fromName || 'Muster Security');
+      const senderEmail = stripHdr(mailCfg.fromEmail || process.env.GMAIL_SENDER_EMAIL || 'emas.project.siet@gmail.com');
+      const cleanRecip = stripHdr(recipient);
       const rawMessage = [
-        `From: Muster Security <${senderEmail}>`,
-        `To: ${recipient}`,
+        `From: ${fromName} <${senderEmail}>`,
+        `To: ${cleanRecip}`,
         `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=`,
         'MIME-Version: 1.0',
         'Content-Type: text/html; charset=UTF-8',

@@ -1908,13 +1908,13 @@ async function handleApplyFacultyLeave(req, res, next) {
         if (found) hName = found.fullName || found.name;
       }
       finalActingHod = {
-        deptCode: actingHod?.deptCode || teacher.deptCode || '',
+        deptCode: teacher.deptCode || '',
         teacherTrackId: hodTrackId,
         teacherName: hName || hodTrackId
       };
     }
 
-    // Format substitutions
+    // Format substitutions (always force server-side initial status 'requested' to prevent bypassing substitute acceptance)
     const formattedSubs = (substitutions || []).map(s => ({
       date: s.date,
       day: s.day || '',
@@ -1927,7 +1927,7 @@ async function handleApplyFacultyLeave(req, res, next) {
       substituteTeacherId: s.substituteTeacherId || null,
       substituteTeacherTrackId: s.substituteTeacherTrackId,
       substituteTeacherName: s.substituteTeacherName,
-      status: s.status || 'requested',
+      status: 'requested',
       assignedBy: 'teacher',
       isUnresolved: Boolean(s.isUnresolved),
       notes: s.notes || ''

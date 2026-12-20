@@ -325,20 +325,34 @@ router.get('/students', denyStudents, validate(S['GET /students']), async (req, 
     const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
     const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
 
+    if (!isAdvisor && !isSuper && !isSudoUser) {
+      return res.status(403).json({ error: 'Advisor, Super Admin, or Sudo Admin privileges required', code: 'ROLE_FORBIDDEN' });
+    }
+
     const query = {};
     const { classId, deptId, search, band, lockedOnly } = req.query;
 
     if (!isSudoUser) {
       if (isAdvisor && !isSuper) {
-        const advSpecial = req.user.specials?.find(s => s.option === 'ClassAdvisorTrackId');
-        if (advSpecial?.value) query.classId = advSpecial.value;
-      } else if (req.user.deptId) {
+        const myClassIds = await advisorClassIds(req.user);
+        if (!myClassIds.length) {
+          return res.status(403).json({ error: 'No assigned classes found for advisor scope', code: 'CLASS_SCOPE_REQUIRED' });
+        }
+        if (classId && !myClassIds.some(cid => String(cid) === String(classId))) {
+          return res.status(403).json({ error: 'Class is outside your advisor scope', code: 'CLASS_FORBIDDEN' });
+        }
+        query.classId = classId ? classId : { $in: myClassIds };
+      } else {
+        if (!req.user.deptId) {
+          return res.status(403).json({ error: 'Department scope is required', code: 'DEPT_SCOPE_REQUIRED' });
+        }
         query.deptId = req.user.deptId;
+        if (classId) query.classId = classId;
       }
+    } else {
+      if (classId) query.classId = classId;
+      if (deptId) query.deptId = deptId;
     }
-
-    if (classId) query.classId = classId;
-    if (deptId && isSudoUser) query.deptId = deptId;
     if (band) query['trust.band'] = band;
     if (lockedOnly === 'true') {
       query['trust.lockedUntil'] = { $gt: new Date() };
@@ -419,7 +433,13 @@ router.get('/students', denyStudents, validate(S['GET /students']), async (req, 
  */
 router.get('/students/:id', denyStudents, validate(S['GET /students/:id']), async (req, res) => {
   try {
+    const isAdvisor = req.user.role === 'teacher' && req.user.specials?.some(s => s.option === 'isClassAdvisor');
+    const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
     const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
+    if (!isAdvisor && !isSuper && !isSudoUser) {
+      return res.status(403).json({ error: 'Advisor, Super Admin, or Sudo Admin privileges required', code: 'ROLE_FORBIDDEN' });
+    }
+
     const student = await M.Student.findById(req.params.id)
       .populate('deptId', 'name code')
       .populate('classId', 'name batch section')
@@ -429,14 +449,25 @@ router.get('/students/:id', denyStudents, validate(S['GET /students/:id']), asyn
       return res.status(404).json({ error: 'Student not found', code: 'STUDENT_NOT_FOUND' });
     }
 
-    // Super Admin department scope check
+    // Fail-closed department/class scope check
     const studDeptId = student.deptId?._id ? student.deptId._id.toString() : (student.deptId ? student.deptId.toString() : '');
-    if (!isSudoUser && req.user.deptId && studDeptId && String(studDeptId) !== String(req.user.deptId)) {
-      return res.status(403).json({ error: 'Access denied: student belongs to another department', code: 'DEPT_FORBIDDEN' });
+    const studClassId = student.classId?._id ? student.classId._id.toString() : (student.classId ? student.classId.toString() : '');
+    if (!isSudoUser) {
+      if (isAdvisor && !isSuper) {
+        const myClassIds = await advisorClassIds(req.user);
+        if (!studClassId || !myClassIds.some(cid => String(cid) === studClassId)) {
+          return res.status(403).json({ error: 'Access denied: student is outside your advisor classes', code: 'CLASS_FORBIDDEN' });
+        }
+      } else if (!req.user.deptId || !studDeptId || String(studDeptId) !== String(req.user.deptId)) {
+        return res.status(403).json({ error: 'Access denied: student belongs to another department', code: 'DEPT_FORBIDDEN' });
+      }
     }
 
     const { events, total } = await getStudentTrustLedger(student._id, { limit: 100 });
-    const devices = await M.StudentDevice.find({ studentId: student._id }).sort({ createdAt: -1 }).lean();
+    const devices = await M.StudentDevice.find({ studentId: student._id })
+      .select('deviceTrackId status platform browser model osVersion label trustLevel registeredAt lastSeenAt revokedAt')
+      .sort({ createdAt: -1 })
+      .lean();
 
     const score = typeof student.trust?.score === 'number' ? student.trust.score : 100;
     const lockedUntil = student.trust?.lockedUntil ? new Date(student.trust.lockedUntil) : null;
@@ -479,14 +510,27 @@ router.post('/students/:id/consent', denyStudents, validate(S['POST /students/:i
   try {
     const isAdvisor = req.user.role === 'teacher' && req.user.specials?.some(s => s.option === 'isClassAdvisor');
     const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
+    const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
 
-    if (!isAdvisor && !isSuper) {
+    if (!isAdvisor && !isSuper && !isSudoUser) {
       return res.status(403).json({ error: 'Only Class Advisor or Admin can give consent', code: 'ROLE_FORBIDDEN' });
     }
 
     const student = await M.Student.findById(req.params.id);
     if (!student) {
       return res.status(404).json({ error: 'Student not found', code: 'STUDENT_NOT_FOUND' });
+    }
+
+    if (!isSudoUser) {
+      if (isAdvisor && !isSuper) {
+        const myClassIds = await advisorClassIds(req.user);
+        const studClassId = student.classId ? String(student.classId) : '';
+        if (!studClassId || !myClassIds.some(cid => String(cid) === studClassId)) {
+          return res.status(403).json({ error: 'Student is outside your assigned advisor class', code: 'CLASS_FORBIDDEN' });
+        }
+      } else if (!req.user.deptId || !student.deptId || String(student.deptId) !== String(req.user.deptId)) {
+        return res.status(403).json({ error: 'Cannot record consent for student in another department', code: 'DEPT_FORBIDDEN' });
+      }
     }
 
     if (!student.trust) {
@@ -548,15 +592,17 @@ router.post('/students/:id/unlock', denyStudents, validate(S['POST /students/:id
       return res.status(404).json({ error: 'Student not found', code: 'STUDENT_NOT_FOUND' });
     }
 
-    // Super Admin department scope check
-    if (!isSudoUser && req.user.deptId && student.deptId && String(student.deptId) !== String(req.user.deptId)) {
+    // Super Admin fail-closed department scope check
+    if (!isSudoUser && (!req.user.deptId || !student.deptId || String(student.deptId) !== String(req.user.deptId))) {
       return res.status(403).json({ error: 'Cannot unlock student belonging to another department', code: 'DEPT_FORBIDDEN' });
     }
 
-    // Two-person rule: Super Admin requires advisor consent; Sudo can override
-    if (!isSudoUser && !student.trust?.advisorConsent?.consented) {
+    // Two-person rule: Super Admin requires distinct advisor consent; Sudo can override
+    const actorId = String(req.user.trackId || req.user._id || '');
+    const consentById = String(student.trust?.advisorConsent?.by?.trackId || '');
+    if (!isSudoUser && (!student.trust?.advisorConsent?.consented || (consentById && consentById === actorId))) {
       return res.status(403).json({
-        error: "Advisor consent is required before unlocking this student's self-attendance.",
+        error: "Advisor consent from a different staff member is required before unlocking this student's self-attendance.",
         code: 'ADVISOR_CONSENT_REQUIRED'
       });
     }
@@ -621,8 +667,8 @@ router.post('/students/:id/adjust', denyStudents, validate(S['POST /students/:id
       return res.status(404).json({ error: 'Student not found', code: 'STUDENT_NOT_FOUND' });
     }
 
-    // Super Admin department scope check
-    if (!isSudoUser && req.user.deptId && student.deptId && String(student.deptId) !== String(req.user.deptId)) {
+    // Super Admin fail-closed department scope check
+    if (!isSudoUser && (!req.user.deptId || !student.deptId || String(student.deptId) !== String(req.user.deptId))) {
       return res.status(403).json({ error: 'Cannot adjust trust score for student belonging to another department', code: 'DEPT_FORBIDDEN' });
     }
 
@@ -686,15 +732,17 @@ router.post('/students/:id/reset', denyStudents, validate(S['POST /students/:id/
       return res.status(404).json({ error: 'Student not found', code: 'STUDENT_NOT_FOUND' });
     }
 
-    // Super Admin department scope check
-    if (!isSudoUser && req.user.deptId && student.deptId && String(student.deptId) !== String(req.user.deptId)) {
+    // Super Admin fail-closed department scope check
+    if (!isSudoUser && (!req.user.deptId || !student.deptId || String(student.deptId) !== String(req.user.deptId))) {
       return res.status(403).json({ error: 'Cannot reset trust score for student belonging to another department', code: 'DEPT_FORBIDDEN' });
     }
 
-    // Two-person rule: Super Admin requires advisor consent; Sudo can override
-    if (!isSudoUser && !student.trust?.advisorConsent?.consented) {
+    // Two-person rule: Super Admin requires distinct advisor consent; Sudo can override
+    const actorId = String(req.user.trackId || req.user._id || '');
+    const consentById = String(student.trust?.advisorConsent?.by?.trackId || '');
+    if (!isSudoUser && (!student.trust?.advisorConsent?.consented || (consentById && consentById === actorId))) {
       return res.status(403).json({
-        error: "Advisor consent is required before resetting this student's trust score.",
+        error: "Advisor consent from a different staff member is required before resetting this student's trust score.",
         code: 'ADVISOR_CONSENT_REQUIRED'
       });
     }
@@ -750,7 +798,7 @@ async function sendNotificationSafe(data) {
 }
 
 const disputeWindowDays = async () => {
-  const trustSetting = await getSettings('trust');
+  const trustSetting = (await getSettings(['trust']))?.trust;
   return (trustSetting && trustSetting.disputeWindowDays) ? Number(trustSetting.disputeWindowDays) : 7;
 };
 const DISPUTE_TAKEN = ['PENDING_TEACHER', 'PENDING_ADVISOR', 'PENDING_ADMIN', 'ACCEPTED'];
@@ -1538,7 +1586,7 @@ router.post('/disputes/:id/decide', denyStudents, validate(S['POST /disputes/:id
     });
 
     if (!existingBonus) {
-      const trustSetting = await getSettings('trust');
+      const trustSetting = (await getSettings(['trust']))?.trust;
       const bonusPct = (trustSetting && trustSetting.disputeBonusPct) ? Number(trustSetting.disputeBonusPct) : 2;
 
       const adj = await M.AttendanceAdjustment.create({
@@ -1713,7 +1761,10 @@ router.get('/cases', denyStudents, validate(S['GET /cases']), async (req, res) =
     }
 
     const filter = {};
-    if (!isSudoUser && req.user.deptId) {
+    if (!isSudoUser) {
+      if (!req.user.deptId) {
+        return res.status(403).json({ error: 'Department scope is required', code: 'DEPT_SCOPE_REQUIRED' });
+      }
       filter.deptId = req.user.deptId;
     }
     if (req.query.status) {
@@ -1809,7 +1860,7 @@ router.post('/cases/:id/confirm', denyStudents, validate(S['POST /cases/:id/conf
       return res.status(400).json({ error: `Case is already in ${caseDoc.status} status`, code: 'CASE_ALREADY_RESOLVED' });
     }
 
-    const trustSetting = await getSettings('trust');
+    const trustSetting = (await getSettings(['trust']))?.trust;
     const numAbsentDays = Number(absentDays || trustSetting?.deviceShareAbsentDays || 7);
     const numLockDays = Number(lockDays || trustSetting?.deviceShareLockDays || 15);
     const numPenaltyPct = Number(penaltyPct || trustSetting?.deviceShareAttendancePenaltyPct || 5);

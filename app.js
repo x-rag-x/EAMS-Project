@@ -139,8 +139,15 @@ app.use((req, res, next) => {
 app.use(headerRulesMiddleware);
 
 // Allow up to 15MB for authorized export request snapshots (PDF/XLSX base64), keep 1MB globally
-app.use('/api/export/request', express.json({ limit: '15mb' }));
-app.use('/api/export/cache', express.json({ limit: '15mb' }));
+const exportJsonParser = express.json({ limit: '15mb' });
+function requireAuthHeaderForLargeBody(req, res, next) {
+  if (!req.headers || !req.headers.authorization || !String(req.headers.authorization).startsWith('Bearer ')) {
+    return next();
+  }
+  return exportJsonParser(req, res, next);
+}
+app.use('/api/export/request', requireAuthHeaderForLargeBody);
+app.use('/api/export/cache', requireAuthHeaderForLargeBody);
 // JSON body parsing with 1MB limit and malformed JSON handler
 app.use(express.json({ limit: '1mb' }));
 app.use((err, req, res, next) => {
@@ -259,9 +266,10 @@ app.use((req, res, next) => {
   else if (relPath === '/board' || relPath === '/board/') relPath = '/board.html';
   else if (relPath === '/maintenance' || relPath === '/maintenance/') relPath = '/maintenance.html';
   if (relPath.endsWith('.html')) {
-    const safePath = path.normalize(relPath).replace(/^(\.\.[\/\\])+/, '');
-    const fullPath = path.join(__dirname, 'public', safePath);
-    if (fs.existsSync(fullPath)) {
+    const publicRoot = path.resolve(__dirname, 'public');
+    const normalizedRel = path.posix.normalize('/' + String(relPath).replace(/\\/g, '/'));
+    const fullPath = path.resolve(publicRoot, '.' + normalizedRel);
+    if (fullPath.startsWith(publicRoot + path.sep) && fs.existsSync(fullPath)) {
       return serveStampedHtml(fullPath, res, req);
     }
   }
@@ -277,9 +285,10 @@ app.use((req, res, next) => {
   const enc = req.headers['accept-encoding'] || '';
   if (!enc.includes('gzip')) return next();
 
-  const safePath = path.normalize(p).replace(/^(\.\.[\/\\])+/, '');
-  const fullPath = path.join(__dirname, 'public', safePath);
-  if (!fs.existsSync(fullPath)) return next();
+  const publicRoot = path.resolve(__dirname, 'public');
+  const normalizedRel = path.posix.normalize('/' + String(p).replace(/\\/g, '/'));
+  const fullPath = path.resolve(publicRoot, '.' + normalizedRel);
+  if (!fullPath.startsWith(publicRoot + path.sep) || !fs.existsSync(fullPath)) return next();
 
   try {
     const stat = fs.statSync(fullPath);
@@ -298,6 +307,10 @@ app.use((req, res, next) => {
     const raw = fs.readFileSync(fullPath);
     zlib.gzip(raw, (err, gzipped) => {
       if (err || !gzipped) return next();
+      if (staticGzipCache.size >= 200) {
+        const oldestKey = staticGzipCache.keys().next().value;
+        if (oldestKey) staticGzipCache.delete(oldestKey);
+      }
       staticGzipCache.set(fullPath, { mtimeMs: stat.mtimeMs, buffer: gzipped });
       res.setHeader('Content-Type', ct);
       res.setHeader('Content-Encoding', 'gzip');

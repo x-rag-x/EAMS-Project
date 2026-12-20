@@ -741,10 +741,7 @@ function hideMsgToast() {
     .catch(function () { });
 })();
 
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
+// Uses global escapeHtml from core/escape.js (loaded before this page script)
 
 function openLoginPasswordChangeModal(pwChangeToken, userObj, message) {
   try {
@@ -1285,7 +1282,12 @@ function handleLoginResponse(data) {
 
   sessionStorage.setItem('eams_user', JSON.stringify(data.user));
 
-  var returnUrl = typeof sanitizeReturnUrl === 'function' ? sanitizeReturnUrl(sessionStorage.getItem('eams_return_url')) : sessionStorage.getItem('eams_return_url');
+  var rawReturnUrl = sessionStorage.getItem('eams_return_url');
+  var returnUrl = typeof sanitizeReturnUrl === 'function'
+    ? sanitizeReturnUrl(rawReturnUrl)
+    : (window.MusterRoute && typeof window.MusterRoute.safeReturn === 'function'
+        ? window.MusterRoute.safeReturn(rawReturnUrl)
+        : (rawReturnUrl && /^\/(?!\/|\\)/.test(rawReturnUrl) && !/\\|%5c|%2f/i.test(rawReturnUrl) ? rawReturnUrl : null));
   var verifyReturn = sessionStorage.getItem('eams_verify_return') === 'true';
 
   if (returnUrl) {

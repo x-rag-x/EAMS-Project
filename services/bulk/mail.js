@@ -24,18 +24,43 @@ async function isMailEnabled() {
   }
 }
 
+function isSafeHttpUrl(raw) {
+  try {
+    const u = new URL(String(raw || '').trim());
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch (_) {
+    return false;
+  }
+}
+
 function portalUrlFrom(req) {
-  if (process.env.PORTAL_URL && String(process.env.PORTAL_URL).trim()) {
-    let p = String(process.env.PORTAL_URL).trim().replace(/\/+$/, '');
+  const configuredPortal = (process.env.PORTAL_URL && String(process.env.PORTAL_URL).trim()) || '';
+  if (configuredPortal && isSafeHttpUrl(configuredPortal)) {
+    let p = configuredPortal.replace(/\/+$/, '');
     if (!p.endsWith('.html')) p = `${p}/index.html`;
     return p;
   }
-  if (!req) return '';
-  const origin = req.get ? req.get('origin') : (req.headers && req.headers.origin);
-  if (origin) return `${origin.replace(/\/+$/, '')}/index.html`;
-  const host = (req.get ? req.get('host') : (req.headers && req.headers.host)) || 'localhost:3000';
-  const protocol = req.protocol || (req.secure ? 'https' : 'http');
-  return `${protocol}://${host}/index.html`;
+  const prodDomain = (process.env.PRODUCTION_DOMAIN && String(process.env.PRODUCTION_DOMAIN).trim()) || '';
+  if (prodDomain) {
+    const candidate = /^https?:\/\//i.test(prodDomain) ? prodDomain : `https://${prodDomain}`;
+    if (isSafeHttpUrl(candidate)) {
+      return `${candidate.replace(/\/+$/, '')}/index.html`;
+    }
+  }
+  const allowedOrigins = String(process.env.CORS_ORIGIN || '')
+    .split(',')
+    .map(s => s.trim().replace(/\/+$/, ''))
+    .filter(s => s && isSafeHttpUrl(s));
+  if (req) {
+    const origin = String((req.get ? req.get('origin') : (req.headers && req.headers.origin)) || '').trim().replace(/\/+$/, '');
+    if (origin && allowedOrigins.includes(origin)) {
+      return `${origin}/index.html`;
+    }
+  }
+  if (allowedOrigins.length > 0) {
+    return `${allowedOrigins[0]}/index.html`;
+  }
+  return process.env.NODE_ENV === 'production' ? '' : `http://localhost:${process.env.PORT || 3000}/index.html`;
 }
 
 function passwordFor(entry) {
@@ -117,6 +142,7 @@ async function onRowApproved(batch, entry, { portalUrl, resend = false, defer = 
 async function sendRowsAsync(batchId, rowNumbers, { portalUrl } = {}) {
   const rowSet = new Set(Array.isArray(rowNumbers) ? rowNumbers : []);
   if (!rowSet.size) return { sent: 0, failed: 0 };
+  if (!(await isMailEnabled())) return { sent: 0, failed: 0, disabled: true };
   const batch = await M.BulkImportBatch.findById(batchId, { fileBufferBase64: 0 }).lean();
   if (!batch) return { sent: 0, failed: 0 };
 
@@ -130,7 +156,7 @@ async function sendRowsAsync(batchId, rowNumbers, { portalUrl } = {}) {
       const clone = { ...entry, data: { ...(entry.data || {}) } };
       let res;
       try {
-        res = await deliver(batch, clone, portalUrl, { force: true });
+        res = await deliver(batch, clone, portalUrl);
       } catch (err) {
         res = { sent: false, error: err.message };
         clone.mailStatus = 'failed';
@@ -174,10 +200,20 @@ function waitingRows(batch) {
 async function sendWaiting(batchId, { portalUrl } = {}) {
   const batch = await M.BulkImportBatch.findById(batchId, { fileBufferBase64: 0 });
   if (!batch) return { sent: 0, failed: 0, errors: ['Import not found'] };
+  const targets = waitingRows(batch);
+  if (!(await isMailEnabled())) {
+    return {
+      sent: 0,
+      failed: 0,
+      skipped: targets.length,
+      disabled: true,
+      errors: ['Mail notifications are turned off in Settings › Mail Notifications. Turn Mail on to send queued login emails.']
+    };
+  }
   let sent = 0;
   let failed = 0;
   const errors = [];
-  for (const entry of waitingRows(batch)) {
+  for (const entry of targets) {
     let r;
     try {
       r = await deliver(batch, entry, portalUrl);

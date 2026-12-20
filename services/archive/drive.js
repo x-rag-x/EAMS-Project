@@ -56,6 +56,12 @@ function createDrive({ env = process.env, fetch: http = (...args) => fetch(...ar
 
   /** Resumable upload into the archive folder. */
   async function upload(buffer, name, appProperties = {}) {
+    if (env === process.env) {
+      const { isDriveSyncEnabled, makeDriveDisabledError } = require('../../utils/googleDrive');
+      if (!(await isDriveSyncEnabled())) {
+        throw makeDriveDisabledError();
+      }
+    }
     await accessToken();
     const archiveFolderId = await resolveArchiveFolderId();
     const start = await call('upload', `${UPLOAD}?uploadType=resumable&supportsAllDrives=true&fields=id`, {
@@ -65,7 +71,12 @@ function createDrive({ env = process.env, fetch: http = (...args) => fetch(...ar
     });
     const session = start.headers.get('location');
     if (!session) throw new Error('Drive upload failed (no session)');
-    const res = await call('upload', session, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(buffer.length) }, body: buffer });
+    let sessionUrl;
+    try { sessionUrl = new URL(session); } catch (_) { throw new Error('Drive upload failed (invalid session URL)'); }
+    if (sessionUrl.protocol !== 'https:' || sessionUrl.hostname !== 'www.googleapis.com') {
+      throw new Error('Drive upload failed (untrusted session origin)');
+    }
+    const res = await call('upload', sessionUrl.toString(), { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(buffer.length) }, body: buffer });
     const data = await res.json();
     if (!data.id) throw new Error('Drive upload failed (no id)');
     return { fileId: data.id };

@@ -487,10 +487,8 @@
       }
     }
 
-    // Fallback: connect using boardToken if ticket wasn't obtained but boardToken is present
-    if (!wsUrl && boardToken) {
-      wsUrl = `${protocol}//${window.location.host}/ws/board?device=${encodeURIComponent(deviceId)}&token=${encodeURIComponent(boardToken)}`;
-    }
+    // Do not fall back to placing boardToken in the WebSocket URL query string (prevents log leakage).
+    // Requires a short-lived single-use ticket obtained from /api/timetable/boards/ws-ticket.
 
     if (!wsUrl) {
       logDiag('Authentication failed. Opening pairing modal...', 'ERROR');

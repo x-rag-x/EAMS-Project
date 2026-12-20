@@ -2609,10 +2609,10 @@ function addSemesterDateRow(year, semester, startDate, endDate) {
   html += '<select class="yr-input sem-semester" data-id="' + rowId + '"></select></div>';
 
   html += '<div class="fg"><label class="ym-mini-lbl">Starts</label>';
-  html += '<input type="date" class="yr-input sem-start" data-id="' + rowId + '" value="' + (startDate || '') + '"></div>';
+  html += '<input type="date" class="yr-input sem-start" data-id="' + escapeHtml(rowId) + '" value="' + escapeHtml(startDate || '') + '"></div>';
 
   html += '<div class="fg"><label class="ym-mini-lbl">Ends</label>';
-  html += '<input type="date" class="yr-input sem-end" data-id="' + rowId + '" value="' + (endDate || '') + '"></div>';
+  html += '<input type="date" class="yr-input sem-end" data-id="' + escapeHtml(rowId) + '" value="' + escapeHtml(endDate || '') + '"></div>';
 
   html += '<button type="button" class="yr-icon-btn danger" style="margin-bottom:6px;" onclick="removeSemesterDateRow(\'' + rowId + '\')" title="Remove semester" aria-label="Remove semester"><re-icon icon="trash2" size="15"></re-icon></button>';
   html += '</div></div>';
@@ -2749,10 +2749,10 @@ function addBatchRow(trackId, batch, year, sem, regulation) {
   var html = '<div class="batch-row" id="' + rowId + '">';
   html += '<div class="ym-batch-grid">';
   html += '<div class="fg"><label class="ym-mini-lbl">Batch</label>';
-  html += '<input type="text" class="yr-input batch-name" placeholder="2026-2030" value="' + (batch || '') + '" oninput="validateYearForm();autoBatchTrackId(this)"></div>';
+  html += '<input type="text" class="yr-input batch-name" placeholder="2026-2030" value="' + escapeHtml(batch || '') + '" oninput="validateYearForm();autoBatchTrackId(this)"></div>';
 
   html += '<div class="fg"><label class="ym-mini-lbl">Track ID</label>';
-  html += '<input type="text" class="yr-input batch-trackid" placeholder="TR-BATCH-2630" value="' + (trackId || '') + '" oninput="validateYearForm()"></div>';
+  html += '<input type="text" class="yr-input batch-trackid" placeholder="TR-BATCH-2630" value="' + escapeHtml(trackId || '') + '" oninput="validateYearForm()"></div>';
 
   html += '<div class="fg"><label class="ym-mini-lbl">Year</label>';
   html += '<select class="yr-input batch-year" onchange="onBatchYearChange(this)">';

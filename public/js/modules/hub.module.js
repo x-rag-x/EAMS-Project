@@ -632,11 +632,13 @@
           item('open-all', 'Open Matrix', 'grid') +
           item('details', 'Details', 'info-circle') +
           item('share', 'Share', 'users') +
+          item('export', 'Export XLSX', 'download') +
           item('duplicate', 'Duplicate', 'copy') +
           '<div class="tt-card-menu-sep" role="separator"></div>' +
           item('clear-all', 'Clear All', 'rotate-ccw', 'is-danger')
         : archived
           ? item('unarchive', 'Restore', 'refresh') +
+            item('export', 'Export XLSX', 'download') +
             item('details', 'Details', 'info-circle') +
             item('rename', 'Rename', 'edit') +
             item('duplicate', 'Duplicate', 'copy') +
@@ -644,6 +646,7 @@
             item('delete', 'Delete', 'trash2', 'is-danger')
           : item('open', 'Open', 'external-link') +
             item('open-all', 'Open Matrix', 'grid') +
+            item('export', 'Export XLSX', 'download') +
             item('details', 'Details', 'info-circle') +
             item('rename', 'Rename', 'edit') +
             item('share', 'Share', 'users') +
@@ -683,7 +686,7 @@
           <div class="tt-ws-hd2">
             <span class="tt-ws-av2" aria-hidden="true">${esc(initialsOf(owner))}</span>
             <span class="tt-ws-hd2-txt"><b>${esc(owner)}</b><i>${esc(footMeta)}</i></span>
-            ${ws._id ? `<button type="button" class="tt-ws-details-btn" data-ws-details="${id}" ${isDefault ? 'data-ws-default="1"' : ''} aria-label="Details for ${esc(title)}"><re-icon icon="info-circle" size="13"></re-icon><span>Details</span></button>` : ''}
+            ${ws._id ? `<div class="tt-ws-hd2-acts"><button type="button" class="tt-ws-export-btn" data-ws-export="${id}" ${isDefault ? 'data-ws-default="1"' : ''} data-ws-name="${esc(title)}" title="Export all classes as Shareable XLSX" aria-label="Export ${esc(title)}"><re-icon icon="download" size="13"></re-icon><span>Export</span></button><button type="button" class="tt-ws-details-btn" data-ws-details="${id}" ${isDefault ? 'data-ws-default="1"' : ''} aria-label="Details for ${esc(title)}"><re-icon icon="info-circle" size="13"></re-icon><span>Details</span></button></div>` : ''}
           </div>
         </article>`;
     }
@@ -765,6 +768,7 @@
           <div class="tt-hub-actions">
             ${p.canStructure && !p.isMain ? '<button type="button" class="btn-out" data-page="add"><re-icon icon="plus" size="14"></re-icon> Add classes</button>' : ''}
             ${drafts.length ? '<button type="button" class="btn-out" data-page="open-all" title="Open every class of this workspace as a tab in the Timetable Matrix"><re-icon icon="grid" size="14"></re-icon> Open all in Matrix</button>' : ''}
+            ${drafts.length ? '<button type="button" class="btn-out" data-page="export" title="Export every class in this workspace as a single Shareable XLSX workbook (one tab per class)"><re-icon icon="download" size="14"></re-icon> Export</button>' : ''}
             ${p.canAutogen && !p.isMain && drafts.length ? '<button type="button" class="btn-out" data-page="autogen"><re-icon icon="sparkles" size="14"></re-icon> AutoGen</button>' : ''}
             ${p.canShare ? '<button type="button" class="btn-out" data-page="share"><re-icon icon="users" size="14"></re-icon> Share</button>' : ''}
             <button type="button" class="btn-out" data-page="details"><re-icon icon="info-circle" size="14"></re-icon> Details</button>
@@ -922,6 +926,16 @@
       if (t('[data-retry]')) return this.refresh({ filterOnly: true });
       const filter = t('[data-filter]');
       if (filter) return this._selectFilter(filter.dataset.filter);
+      const exportBtn = t('[data-ws-export]');
+      if (exportBtn) {
+        e.stopPropagation();
+        return this._exportWorkspace({
+          workspaceId: exportBtn.dataset.wsExport,
+          workspaceName: exportBtn.dataset.wsName || '',
+          isDefault: exportBtn.dataset.wsDefault === '1',
+          button: exportBtn
+        });
+      }
       const detailsBtn = t('[data-ws-details]');
       if (detailsBtn) {
         e.stopPropagation();
@@ -953,7 +967,7 @@
       const remove = t('[data-remove]');
       if (remove) return this.removeClass(remove.dataset.remove, remove);
       const pageBtn = t('[data-page]');
-      if (pageBtn && !pageBtn.disabled) return this._pageAction(pageBtn.dataset.page);
+      if (pageBtn && !pageBtn.disabled) return this._pageAction(pageBtn.dataset.page, pageBtn);
       const draft = t('[data-open-draft]');
       if (draft) return this.openDraft(draft.dataset.openDraft);
       const card = t('.tt-workspace-card:not(.is-skeleton)');
@@ -998,6 +1012,14 @@
           });
         }
         return null;
+      }
+      if (action === 'export') {
+        return this._exportWorkspace({
+          workspaceId: String(ws._id),
+          workspaceName: isDefault ? 'Default Workspace' : ws.name,
+          isDefault,
+          button: btn
+        });
       }
       if (action === 'details' || action === 'history') {
         return this._openWorkspaceDetails({
@@ -1144,9 +1166,26 @@
       return null;
     }
 
-    _pageAction(key) {
+    async _exportWorkspace({ workspaceId, workspaceName = '', isDefault = false, button = null } = {}) {
+      if (!workspaceId) return null;
+      if (typeof window.exportWorkspaceTimetable !== 'function') {
+        if (typeof dbToast === 'function') dbToast('Export tool is still loading. Please try again in a moment.', 'warn');
+        return null;
+      }
+      return window.exportWorkspaceTimetable({ workspaceId, workspaceName, isDefault, button });
+    }
+
+    _pageAction(key, btn = null) {
       const p = this.page;
       const ws = p.workspace;
+      if (key === 'export') {
+        return this._exportWorkspace({
+          workspaceId: String(ws._id),
+          workspaceName: p.isMain ? 'Default Workspace' : ws.name,
+          isDefault: Boolean(p.isMain),
+          button: btn
+        });
+      }
       if (key === 'publish') return p.isMain ? this.showPushDialog({ workspaceId: String(ws._id), classes: p.drafts.filter(d => d.edited) }) : this.showPublishDialog();
       if (key === 'details' || key === 'history') {
         return this._openWorkspaceDetails({

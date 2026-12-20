@@ -272,31 +272,28 @@
   }
 
   function downloadAuditedExport(kind) {
-    var urls = {
-      defaulters: '/api/controller/export/defaulters.csv',
-      daily: '/api/controller/reports/export/daily',
-      punctuality: '/api/controller/reports/export/punctuality'
+    var typeMap = {
+      defaulters: 'controller-defaulters',
+      daily: 'controller-daily-report',
+      punctuality: 'controller-punctuality-report'
     };
-    var url = urls[kind];
-    if (!url) return;
-    var token = getAuthToken();
-    fetch(url, { headers: token ? { Authorization: 'Bearer ' + token } : {} })
-      .then(function (res) {
-        if (!res.ok) throw new Error('Export failed (' + res.status + ')');
-        return res.blob();
-      })
-      .then(function (blob) {
-        var a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = 'controller-' + kind + '-export.csv';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
-      })
-      .catch(function (err) {
-        if (typeof global.dbToast === 'function') global.dbToast(err.message || 'Export failed', 'error');
-      });
+    var rt = typeMap[kind];
+    if (!rt) return;
+    if (!global.MusterExport || typeof global.MusterExport.trigger !== 'function') {
+      if (typeof global.dbToast === 'function') global.dbToast('Export authorization service is unavailable.', 'error');
+      return;
+    }
+    var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
+    global.MusterExport.trigger({
+      button: btn,
+      reportType: rt,
+      format: 'xlsx',
+      sourcePortal: 'controller',
+      sourcePage: window.location.pathname,
+      title: 'Controller ' + kind + ' Report'
+    }).catch(function (err) {
+      if (typeof global.dbToast === 'function') global.dbToast(err && err.message ? err.message : 'Export failed', 'error');
+    });
   }
 
   global.CtrlSkeleton = CtrlSkeleton;

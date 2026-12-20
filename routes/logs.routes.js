@@ -422,19 +422,13 @@ router.post('/', authMiddleware, clientLogLimiter, validate(S['POST /']), asyncH
 }));
 
 // POST /api/logs/page-access — Track client page access
-router.post('/page-access', authMiddleware, validate(S['POST /page-access']), asyncHandler(async (req, res, next) => {
+router.post('/page-access', authMiddleware, clientLogLimiter, validate(S['POST /page-access']), asyncHandler(async (req, res, next) => {
   try {
-    const { page, title, module: clientModule } = req.body;
+    const { page, title } = req.body;
     if (!page) return res.status(400).json({ error: 'Page is required' });
 
     const role = req.user.role;
-    let mod = clientModule;
-    if (!mod) {
-      if (isSudo(req)) mod = 'admin';
-      else if (role === 'teacher') mod = 'teacher';
-      else if (role === 'student') mod = 'student';
-      else mod = 'system';
-    }
+    const mod = isSudo(req) ? 'admin' : (role === 'teacher' ? 'teacher' : (role === 'student' ? 'student' : 'system'));
 
     const actionName = `${mod.charAt(0).toUpperCase() + mod.slice(1)} Page Access`;
     const details = `User navigated to ${title || page} (${page})`;

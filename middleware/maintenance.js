@@ -10,10 +10,11 @@ function computeRetryAfterSeconds(endTime) {
 
 function isAllowedDuringFreeze(req) {
   const url = String(req.originalUrl || req.url || '').split('?')[0];
+  const lowerUrl = url.toLowerCase();
   const method = String(req.method || 'GET').toUpperCase();
   // Read requests allowed for teacher/student pages EXCEPT heavy long-action downloads (exports, backups)
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
-    if (url.startsWith('/api/export') || url.startsWith('/api/system/backup')) {
+    if (lowerUrl.startsWith('/api/export') || lowerUrl.startsWith('/api/system/backup')) {
       return false;
     }
     return true;

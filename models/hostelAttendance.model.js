@@ -14,7 +14,7 @@ const RollCallSchema = new mongoose.Schema({
   closedAt: { type: Date, default: null },
   verifiedBy: { type: String, default: null, trim: true, maxlength: 120 },
   verifiedAt: { type: Date, default: null },
-  qrSecret: { type: String, required: true, maxlength: 2048, trim: true }, // Secret seed for HMAC 15s rotating tokens; server-side only
+  qrSecret: { type: String, required: true, select: false, maxlength: 2048, trim: true }, // Secret seed for HMAC 15s rotating tokens; server-side only
   spotCheckList: { type: [{ type: String, maxlength: 500, trim: true }], default: [] }, // Array of studentTrackIds selected for random spot-check
   counts: {
     total: { type: Number, default: 0 },

@@ -7098,7 +7098,7 @@ window.openAttendanceInspector = function(sessionId) {
 
       <div style="display:flex;gap:10px;justify-content:flex-end;">
         <button type="button" class="btn-out" onclick="document.getElementById('tt-att-inspector-modal')?.remove()" style="cursor:pointer;">Close</button>
-        <a href="${sess.markAttendanceUrl}" class="btn-pri" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">
+        <a href="${esc(typeof safeHref === 'function' ? safeHref(sess.markAttendanceUrl) : '#')}" class="btn-pri" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">
           Open Full Attendance Session &rarr;
         </a>
       </div>
@@ -17625,27 +17625,25 @@ async function exportCurrent() {
     ].map(val => `"${String(val ?? '').replace(/"/g, '""')}"`).join(','));
   });
 
-  const csv = csvRows.join('\n');
-  const fileName = `Muster-Timetable-${state.filterSection || 'All'}${isDev ? '_DRAFT_' : '_LIVE_'}${todayIST()}.csv`;
-  if (window.MusterExport && typeof window.MusterExport.trigger === 'function') {
-    const base64 = await window.MusterExport.blobToBase64(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    return window.MusterExport.trigger({
-      reportType: 'timetable-csv',
-      format: 'csv',
-      sourcePortal: 'timetable',
-      sourcePage: window.location.pathname,
-      title: `Timetable ${state.filterSection || 'All'}`,
-      filters: { section: state.filterSection || 'All', env: state.env },
-      payloadSnapshot: { base64, fileName, recordCount: entries.length }
-    });
+  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
+  const fileName = `Muster-Timetable-${state.filterSection || 'All'}${isDev ? '_DRAFT_' : '_LIVE_'}${todayIST()}.xlsx`;
+  if (!window.MusterExport || typeof window.MusterExport.triggerRows !== 'function') {
+    notify('Export authorization service is unavailable.', 'error');
+    return;
   }
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  link.click();
-  URL.revokeObjectURL(url);
-  notify(`${entries.length} timetable records exported to CSV.`, 'success');
+  const cleanRows = csvRows.map(line => line.split(',').map(v => String(v).replace(/^"|"$/g, '').replace(/""/g, '"')));
+  return window.MusterExport.triggerRows({
+    button: btn,
+    reportType: 'timetable-csv',
+    format: 'xlsx',
+    sourcePortal: 'timetable',
+    sourcePage: window.location.pathname,
+    title: `Timetable ${state.filterSection || 'All'}`,
+    fileName,
+    filters: { section: state.filterSection || 'All', env: state.env },
+    headers: cleanRows[0] || [],
+    rows: cleanRows.slice(1)
+  });
 }
 
 const _ttExportHistory = { items: [], total: 0, loading: false, loaded: false, kind: '', copy: '', format: '' };
@@ -18225,7 +18223,7 @@ function renderTimetableExportHistoryPanel() {
             <td style="text-transform:capitalize;">${esc(it.kind || 'class')}</td>
             <td><b>${esc(it.title || it.section || '—')}</b></td>
             <td><span class="pill ${it.copy === 'executive' ? '' : 'pri'}">${it.copy === 'executive' ? 'Executive' : 'Sharable'}</span></td>
-            <td>${String(it.format || '').toUpperCase()}</td>
+            <td>${esc(String(it.format || '').toUpperCase())}</td>
             <td><span class="pill ${it.status === 'published' ? 'pri' : 'warn'}">${it.status === 'published' ? 'Published' : 'Draft'}</span></td>
             <td>${esc(byName)}${byRole ? ` <span style="color:var(--tmu);font-size:11px;">(${esc(byRole)})</span>` : ''}</td>
             <td style="font-size:12px;color:var(--tmu);">${esc(dt)}</td>
@@ -18235,6 +18233,106 @@ function renderTimetableExportHistoryPanel() {
     </table>` : '<div style="padding:24px;text-align:center;color:var(--tmu);font-size:13px;">No timetable exports recorded yet.</div>')}
   </div>`;
 }
+
+async function exportWorkspaceTimetable({ workspaceId, workspaceName = '', isDefault = false, button = null } = {}) {
+  if (!workspaceId) return null;
+  if (!window.TimetableExport || typeof window.TimetableExport.exportBulkTimetable !== 'function') {
+    notify('Export library is still loading. Please try again in a moment.', 'warn');
+    return null;
+  }
+  const setBtn = (phase) => {
+    if (button && window.MusterExport && typeof window.MusterExport.setButtonPhase === 'function') {
+      window.MusterExport.setButtonPhase(button, phase);
+    }
+  };
+  setBtn('preparing');
+  try {
+    const res = await apiCall('GET', `/timetable/workspaces/${encodeURIComponent(workspaceId)}`, undefined, { timeout: 30000, retries: 1 });
+    const ws = (res && res.workspace) || {};
+    const drafts = (res && Array.isArray(res.drafts)) ? res.drafts : [];
+    if (!drafts.length) {
+      setBtn('reset');
+      notify('This workspace has no classes to export yet.', 'warn');
+      return null;
+    }
+
+    const pub = _publicSettings || window._publicSettings || {};
+    const acad = pub.academic || {};
+    const inst = pub.institution || {};
+    const nowYr = new Date().getFullYear();
+    const academicYear = ws.academicYear || acad.academicYear || `${nowYr}-${String(nowYr + 1).slice(-2)}`;
+    const effectiveDate = typeof getEffectiveDateForDisplay === 'function' ? getEffectiveDateForDisplay() : '';
+    const curUser = state.user || (typeof getUser === 'function' ? getUser() : null) || {};
+    const coordinatorName = curUser.fullName || curUser.name || '';
+    const principalName = inst.principalName || '';
+    const allDepts = (_masterData && _masterData.departments) || [];
+    const allClasses = (_masterData && _masterData.classes) || [];
+    const activeDays = typeof getActiveDays === 'function' ? getActiveDays() : ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+
+    const orderedDrafts = drafts.slice().sort((a, b) =>
+      String(a.className || '').localeCompare(String(b.className || ''), undefined, { numeric: true, sensitivity: 'base' })
+    );
+
+    const items = orderedDrafts.map((d) => {
+      const cId = String(d.classId || '');
+      const classDoc = allClasses.find((c) =>
+        (cId && String(c._id || c.id || '') === cId) ||
+        (d.className && String(c.name || '').toLowerCase() === String(d.className || '').toLowerCase())
+      );
+      const secName = d.className || (classDoc && classDoc.name) || 'Class';
+      const deptDoc = classDoc && classDoc.deptId
+        ? allDepts.find((dept) => String(dept._id || dept.id) === String(classDoc.deptId?._id || classDoc.deptId))
+        : null;
+      const homeRoomObj = classDoc && classDoc.roomId ? resolveMasterRoom({ roomId: classDoc.roomId }) : null;
+      const homeRoom = homeRoomObj ? (homeRoomObj.hallNo || homeRoomObj.name || '') : '';
+      const timing = resolveExportTimingConfig(secName);
+      const rawGrid = Array.isArray(d.grid) ? d.grid.filter((g) => g && !g.isSpanContinuation) : [];
+      const slots = mapEntriesToExportSlots(rawGrid, secName, cId);
+
+      return {
+        kind: 'class',
+        title: secName,
+        section: secName,
+        classId: cId,
+        department: (deptDoc && deptDoc.name) || ws.deptName || (classDoc && classDoc.department) || '',
+        year: (classDoc && (classDoc.yearLabel || classDoc.year)) || '',
+        semester: (classDoc && (classDoc.sem || classDoc.semester)) || ws.semester || acad.semester || '',
+        homeRoom: homeRoom || (classDoc && classDoc.hallNo) || '',
+        advisor: (classDoc && classDoc.advisorTeacherName) || '',
+        academicYear,
+        status: 'draft',
+        effectiveDate,
+        ref: d.trackId || ws.trackId || '',
+        hodName: (deptDoc && deptDoc.hodName) || '',
+        coordinatorName,
+        principalName,
+        periods: timing.periods,
+        lunch: timing.lunch,
+        breaksAfter: timing.breaksAfter,
+        days: activeDays,
+        slots,
+      };
+    });
+
+    const resolvedName = (isDefault ? 'Default_Workspace' : (ws.name || workspaceName || 'Workspace')).trim();
+    return await window.TimetableExport.exportBulkTimetable({
+      bulkType: 'batch',
+      copy: 'sharable',
+      format: 'xlsx',
+      items,
+      title: resolvedName,
+      department: ws.deptName || '',
+      button,
+      settings: pub,
+    });
+  } catch (err) {
+    setBtn('reset');
+    console.error('[WorkspaceExport error]:', err);
+    notify((err && err.message) || 'Could not export workspace timetables.', 'error');
+    return null;
+  }
+}
+window.exportWorkspaceTimetable = exportWorkspaceTimetable;
 
 async function runMusterBulkTimetableExport({ bulkType = 'batch', copy = 'sharable', format = 'xlsx' } = {}) {
   if (!window.TimetableExport || typeof window.TimetableExport.exportBulkTimetable !== 'function') {
@@ -18621,22 +18719,24 @@ async function exportRoomUtilizationCSV() {
     ];
   });
 
-  const csv = [...watermark, headers.join(','), ...rows.map(r => r.join(','))].join('\r\n');
-  const fileName = `Room_Utilization_Report_${isDev ? 'DRAFT_' : 'LIVE_'}${todayIST()}.csv`;
-  if (window.MusterExport && typeof window.MusterExport.trigger === 'function') {
-    const base64 = await window.MusterExport.blobToBase64(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    return window.MusterExport.trigger({
-      reportType: 'timetable-room-utilization',
-      format: 'csv',
-      sourcePortal: 'timetable',
-      sourcePage: window.location.pathname,
-      title: 'Room Utilization Report',
-      filters: { env: state.env },
-      payloadSnapshot: { base64, fileName, recordCount: rows.length }
-    });
+  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
+  const fileName = `Room_Utilization_Report_${isDev ? 'DRAFT_' : 'LIVE_'}${todayIST()}.xlsx`;
+  if (!window.MusterExport || typeof window.MusterExport.triggerRows !== 'function') {
+    notify('Export authorization service is unavailable.', 'error');
+    return;
   }
-  downloadBlob(csv, fileName, 'text/csv;charset=utf-8');
-  notify('Room utilization report exported.', 'success');
+  return window.MusterExport.triggerRows({
+    button: btn,
+    reportType: 'timetable-room-utilization',
+    format: 'xlsx',
+    sourcePortal: 'timetable',
+    sourcePage: window.location.pathname,
+    title: 'Room Utilization Report',
+    fileName,
+    filters: { env: state.env },
+    headers,
+    rows: rows.map(r => r.map(v => String(v).replace(/^"|"$/g, '').replace(/""/g, '"')))
+  });
 }
 
 function downloadBlob(content, filename, mimeType = 'text/csv;charset=utf-8;') {

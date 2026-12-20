@@ -436,6 +436,10 @@ function openModal(id, openerEl) {
   if (!_modalStack.includes(el)) {
     _modalStack.push(el);
   }
+  if (el.id !== 'eams-popup-window-bg' && !el.classList.contains('eams-popup-bg')) {
+    var stackIdx = _modalStack.indexOf(el) + 1;
+    el.style.zIndex = String(10000 + (stackIdx * 10));
+  }
 
   // URL plan Task 6: a popup listed in route.shared.js gets its own address (record popups report their record)
   if (window.MusterRouter && el.id) window.MusterRouter.popupOpened(el.id);
@@ -473,7 +477,10 @@ function closeModal(id, _force) {
 
   _handleModalClosedCleanup(el);
 
-  // Remove from stack
+  // Remove from stack & reset stacked z-index
+  if (el.id !== 'eams-popup-window-bg' && !el.classList.contains('eams-popup-bg')) {
+    el.style.zIndex = '';
+  }
   _modalStack = _modalStack.filter(function (m) { return m !== el; });
 
   // URL plan Task 6: the address drops the popup

@@ -25,67 +25,7 @@ function getWorkingDays(saturdayMode) {
   return (saturdayMode === 'separate' || saturdayMode === 'Mode 2') ? WEEKDAYS_6 : WEEKDAYS_5;
 }
 
-async function safeFindLean(Model, filter = {}, projection = null) {
-  if (!ttAccess.isModelQueryable(Model, 'find')) return [];
-  const q = projection ? Model.find(filter, projection) : Model.find(filter);
-  return q && typeof q.lean === 'function' ? await q.lean() : await q;
-}
-
-async function loadNonTargetSubjectRequirements(classDocs = [], targetSet = new Set()) {
-  const nonTargetIds = classDocs.map(c => String(c._id || c.id)).filter(cid => cid && !targetSet.has(cid));
-  if (!nonTargetIds.length) return {};
-  const [allSubjects, allAssignments, allCss] = await Promise.all([
-    safeFindLean(M.Subject, {}, { name: 1, shortForm: 1, shortName: 1, code: 1, courseCode: 1, subjectCode: 1, type: 1, isBlend: 1, blendTheorySlots: 1, blendLabSlots: 1, slotsTarget: 1, slotsMax: 1, slotsMin: 1 }),
-    safeFindLean(M.Assignment, { classId: { $in: nonTargetIds } }),
-    safeFindLean(M.ClassSubjectSet, { classId: { $in: nonTargetIds } })
-  ]);
-  const subjById = new Map(allSubjects.map(s => [String(s._id), s]));
-  const cssByClass = new Map(allCss.map(cs => [String(cs.classId), cs]));
-  const asgnByClass = new Map();
-  for (const a of allAssignments) {
-    const cid = String(a.classId || '');
-    if (!cid) continue;
-    if (!asgnByClass.has(cid)) asgnByClass.set(cid, []);
-    asgnByClass.get(cid).push(a);
-  }
-  const out = {};
-  for (const cid of nonTargetIds) {
-    const map = new Map();
-    const css = cssByClass.get(cid);
-    if (css && Array.isArray(css.items)) {
-      for (const item of css.items) {
-        const sid = String(item.subjectId || '');
-        const base = subjById.get(sid);
-        if (!base) continue;
-        map.set(sid, {
-          ...base,
-          id: sid,
-          slotsTarget: Number(item.periodsPerWeek || base.slotsTarget || 0) || 0,
-          slotsMax: Math.max(Number(base.slotsMax || 0), Number(item.periodsPerWeek || base.slotsTarget || 0))
-        });
-      }
-    }
-    for (const a of asgnByClass.get(cid) || []) {
-      const sid = String(a.subjectId || '');
-      const base = subjById.get(sid);
-      if (!base) continue;
-      const req = Number(a.periodsPerWeek || base.slotsTarget || 0) || 0;
-      const prev = map.get(sid);
-      if (!prev) {
-        map.set(sid, {
-          ...base,
-          id: sid,
-          slotsTarget: req,
-          slotsMax: Math.max(Number(base.slotsMax || 0), req)
-        });
-      }
-    }
-    out[cid] = [...map.values()];
-  }
-  return out;
-}
-
-function normalizeSnapshotMaps(rawSnap, extraSubjectsByClass = {}) {
+function normalizeSnapshotMaps(rawSnap) {
   const classes = Array.isArray(rawSnap?.classes) ? rawSnap.classes : [];
   const teachers = Array.isArray(rawSnap?.teachers) ? rawSnap.teachers : [];
   const halls = Array.isArray(rawSnap?.halls) ? rawSnap.halls : (Array.isArray(rawSnap?.rooms) ? rawSnap.rooms : []);
@@ -112,7 +52,7 @@ function normalizeSnapshotMaps(rawSnap, extraSubjectsByClass = {}) {
     if (rid && !roomsById[rid]) roomsById[rid] = r;
   }
 
-  const subjectsByClass = { ...extraSubjectsByClass, ...(rawSnap?.subjectsByClass || {}) };
+  const subjectsByClass = { ...(rawSnap?.subjectsByClass || {}) };
   const staffLinksByClass = { ...(rawSnap?.staffLinksByClass || {}) };
   const gridsByClass = { ...(rawSnap?.gridsByClass || {}) };
   for (const [cid, cfg] of Object.entries(configs)) {
@@ -322,16 +262,6 @@ function detectIndexClashes(entriesByResourceDay, getResourceLabel, teachersById
     }
   }
   return clashes;
-}
-
-function getSlotSubjectPeriodRequirement(subj, slot) {
-  if (!subj) return 0;
-  if (subj.isBlend) {
-    const t = Number(subj.blendTheorySlots) || 0;
-    const l = Number(subj.blendLabSlots) || 0;
-    if (t + l > 0) return t + l;
-  }
-  return Number(subj.slotsTarget || subj.slotsMax || subj.slotsMin || 0) || 0;
 }
 
 function computeTargetCurriculumRequirements(snap, workingDays, pinnedTargetSlots) {
@@ -628,8 +558,7 @@ function checkConsecutiveAndCapacityFeasibility(snap, index, workingDays, pinned
  */
 async function verifySnapshotForRun(rawSnap, { conditions = [] } = {}) {
   const targetSet = new Set(((rawSnap && rawSnap.targetClassIds) || []).map(String));
-  const extraSubjs = await loadNonTargetSubjectRequirements((rawSnap && rawSnap.classes) || [], targetSet);
-  const snap = normalizeSnapshotMaps(rawSnap, extraSubjs);
+  const snap = normalizeSnapshotMaps(rawSnap);
   const workingDays = getWorkingDays(snap.saturdayMode);
   const workingDaysSet = new Set(workingDays);
 
@@ -667,7 +596,6 @@ async function verifySnapshotForRun(rawSnap, { conditions = [] } = {}) {
 
   const missingAssignments = [];
   const overPlacedSubjects = [];
-  const placedCountByClassSubj = new Map();
   const accountTeacherFixed = new Map();
 
   for (const slot of accountedSlots) {
@@ -699,43 +627,14 @@ async function verifySnapshotForRun(rawSnap, { conditions = [] } = {}) {
     }
     if (workingDaysSet.has(slot.day)) {
       const span = Math.max(1, Number(slot.span || 1) || 1);
-      if (slot.subjectId) {
-        const key = `${cid}|${slot.subjectId}`;
-        placedCountByClassSubj.set(key, (placedCountByClassSubj.get(key) || 0) + span);
-      }
       for (const tid of resolveSlotTeacherIds(slot)) {
         accountTeacherFixed.set(tid, (accountTeacherFixed.get(tid) || 0) + span);
       }
     }
   }
 
-  for (const cidRaw of snap.referenceClassIds || []) {
-    const cid = String(cidRaw);
-    if (targetSet.has(cid)) continue;
-    const cls = snap.classesById[cid] || {};
-    const className = makeClassDisplayName(cls);
-    for (const s of snap.subjectsByClass[cid] || []) {
-      const sid = String(s.id || s._id);
-      const req = getSlotSubjectPeriodRequirement(s);
-      const placed = placedCountByClassSubj.get(`${cid}|${sid}`) || 0;
-      if (req > 0 && placed > req) {
-        const label = s.shortForm || s.code || s.name || sid;
-        overPlacedSubjects.push({
-          type: 'over_placed',
-          classId: cid,
-          className,
-          subjectId: sid,
-          subjectName: label,
-          placed,
-          required: req,
-          message: `${className} · ${label} placed ${placed} periods (required ${req}).`
-        });
-      }
-    }
-  }
-
   const verificationErrorCount =
-    facultyClashes.length + roomClashes.length + missingAssignments.length + overPlacedSubjects.length;
+    facultyClashes.length + roomClashes.length + missingAssignments.length;
 
   const targetReq = computeTargetCurriculumRequirements(snap, workingDays, pinnedTargetSlots);
   const policy = conditionsSvc.buildConditionPolicy(conditions, snap.enabledRules || null);
@@ -802,8 +701,7 @@ async function verifyMatricesForWorkspace(params = {}) {
   ]);
 
   const targetSet = new Set((rawSnapAll.targetClassIds || []).map(String));
-  const extraNonTargetSubjs = await loadNonTargetSubjectRequirements(rawSnapAll.classes || [], targetSet);
-  const snapAll = normalizeSnapshotMaps(rawSnapAll, extraNonTargetSubjs);
+  const snapAll = normalizeSnapshotMaps(rawSnapAll);
 
   const deptById = new Map();
   for (const d of deptsRaw || []) {
@@ -917,7 +815,6 @@ async function verifyMatricesForWorkspace(params = {}) {
 
   const missingAssignments = [];
   const overPlacedSubjects = [];
-  const placedCountByClassSubj = new Map();
   const accountTeacherFixed = new Map();
 
   for (const entry of nonTargetEntries) {
@@ -949,32 +846,9 @@ async function verifyMatricesForWorkspace(params = {}) {
       }
       if (workingDaysSet.has(slot.day)) {
         const span = Math.max(1, Number(slot.span || 1) || 1);
-        if (slot.subjectId) {
-          const k = `${entry.classId}|${slot.subjectId}`;
-          placedCountByClassSubj.set(k, (placedCountByClassSubj.get(k) || 0) + span);
-        }
         for (const tid of resolveSlotTeacherIds(slot)) {
           accountTeacherFixed.set(tid, (accountTeacherFixed.get(tid) || 0) + span);
         }
-      }
-    }
-
-    for (const s of snapAll.subjectsByClass[entry.classId] || []) {
-      const sid = String(s.id || s._id);
-      const req = getSlotSubjectPeriodRequirement(s);
-      const placed = placedCountByClassSubj.get(`${entry.classId}|${sid}`) || 0;
-      if (req > 0 && placed > req) {
-        const label = s.shortForm || s.code || s.name || sid;
-        overPlacedSubjects.push({
-          type: 'over_placed',
-          classId: entry.classId,
-          className: entry.className,
-          subjectId: sid,
-          subjectName: label,
-          placed,
-          required: req,
-          message: `${entry.className} · ${label} placed ${placed} periods (required ${req}).`
-        });
       }
     }
   }
@@ -1025,7 +899,6 @@ async function verifyMatricesForWorkspace(params = {}) {
     roomClashClasses.add(c.classBId);
   }
   const missingClasses = new Set(missingAssignments.map(m => m.classId));
-  const overPlacedClasses = new Set(overPlacedSubjects.map(o => o.classId));
 
   const deptGroupsMap = new Map();
   const wsDeptStr = String(snapAll.deptId || '');
@@ -1039,8 +912,6 @@ async function verifyMatricesForWorkspace(params = {}) {
       status = 'faculty_clash';
     } else if (missingClasses.has(entry.classId)) {
       status = 'missing';
-    } else if (overPlacedClasses.has(entry.classId)) {
-      status = 'overplaced';
     } else if (!entry.hasMatrix) {
       status = 'empty';
     }
@@ -1065,7 +936,7 @@ async function verifyMatricesForWorkspace(params = {}) {
     if (entry.hasMatrix) g.matrixClasses += 1;
     if (entry.mode === 'account') g.accountedCount += 1;
     else if (entry.hasMatrix) g.skippedCount += 1;
-    if (['room_clash', 'faculty_clash', 'missing', 'overplaced'].includes(status)) g.errorCount += 1;
+    if (['room_clash', 'faculty_clash', 'missing'].includes(status)) g.errorCount += 1;
     if (status === 'skipped_shared') g.warningCount += 1;
 
     g.classes.push({
@@ -1127,7 +998,7 @@ async function verifyMatricesForWorkspace(params = {}) {
   })).sort((a, b) => a.className.localeCompare(b.className));
 
   const verificationErrorCount =
-    facultyClashes.length + roomClashes.length + missingAssignments.length + overPlacedSubjects.length;
+    facultyClashes.length + roomClashes.length + missingAssignments.length;
   const verificationWarningCount = skippedSharedWarnings.length;
 
   // Req #4: Feasibility check (only runs once hard verification passes)

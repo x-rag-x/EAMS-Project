@@ -279,7 +279,13 @@
       applySummaryUnreadDelta(-1);
       draw();
     }
-    call('GET', '/' + row.id + '/open').then(function (out) { global.location.assign(out.data.path); })
+    call('GET', '/' + encodeURIComponent(row.id) + '/open').then(function (out) {
+      var target = out && out.data && out.data.path;
+      var safeTarget = (global.MusterRoute && typeof global.MusterRoute.safeReturn === 'function')
+        ? global.MusterRoute.safeReturn(target)
+        : (typeof global.safeHref === 'function' ? global.safeHref(target) : null);
+      if (safeTarget && safeTarget !== '#') global.location.assign(safeTarget);
+    })
       .catch(function (err) { say(err.status === 404 ? 'That record is no longer there or is out of your reach.' : 'Could not open it.'); });
   }
   function move(row, how) {

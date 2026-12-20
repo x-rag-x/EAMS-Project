@@ -33,7 +33,9 @@ async function upload({ filename, buffer, metadata = {}, mimeType = 'application
     return {
       ok: false,
       skipped: true,
-      error: 'Google Drive sync is disabled in System Settings; archive upload aborted to preserve logs.'
+      disabled: true,
+      code: 'DRIVE_SYNC_DISABLED',
+      error: 'Google Drive Sync is turned off in Settings › Google Drive Sync; archive upload aborted to preserve logs.'
     };
   }
 

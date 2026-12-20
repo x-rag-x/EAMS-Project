@@ -10,6 +10,8 @@
  * @param {string} options.done - Text to show on success (e.g., "Saved")
  * @param {string} options.fail - Text to show on error (default: "Failed — Retry")
  * @param {number} options.doneMs - Duration to show done state before reverting (default: 1500)
+ * @param {number} options.failMs - Duration to show fail/retry state before reverting (default: 5000)
+ * @param {boolean} options.stickyError - Keep error state until user clicks again (default: false)
  * @param {Function} task - Async function to execute
  * @returns {Promise} - Resolves with task result or rejects with error
  */
@@ -26,6 +28,7 @@ async function withBtn(btn, options, task) {
   var fail = opts.fail || 'Failed — Retry';
   var hasOnDone = typeof opts.onDone === 'function';
   var doneMs = typeof opts.doneMs === 'number' ? opts.doneMs : (hasOnDone ? 700 : 1500);
+  var failMs = typeof opts.failMs === 'number' ? opts.failMs : 5000;
   var iconOnly = typeof opts.iconOnly === 'boolean'
     ? opts.iconOnly
     : (btn.classList && (btn.classList.contains('ug-ib') || btn.classList.contains('btn-icon')));
@@ -41,22 +44,28 @@ async function withBtn(btn, options, task) {
     if (prevErr) prevErr.remove();
   }
 
-  // Store original state
-  var idle = btn.innerHTML;
-  var idleTitle = btn.getAttribute('title');
-  var idleAriaLabel = btn.getAttribute('aria-label');
-  var wasDisabled = btn.disabled;
+  // Store true original idle state (reuse if retrying during active fail/done window)
+  if (!btn._btnIdleState) {
+    btn._btnIdleState = {
+      html: btn.innerHTML,
+      title: btn.getAttribute('title'),
+      ariaLabel: btn.getAttribute('aria-label'),
+      disabled: btn.disabled
+    };
+  }
+  var idleState = btn._btnIdleState;
 
   function restoreIdle() {
+    btn._btnIdleState = null;
     if (btn.isConnected === false) return;
-    btn.innerHTML = idle;
-    btn.disabled = wasDisabled;
+    btn.innerHTML = idleState.html;
+    btn.disabled = idleState.disabled;
     btn.classList.remove('is-busy', 'is-done', 'is-error');
     btn.removeAttribute('aria-busy');
-    if (idleTitle === null) btn.removeAttribute('title');
-    else btn.setAttribute('title', idleTitle);
-    if (idleAriaLabel === null) btn.removeAttribute('aria-label');
-    else btn.setAttribute('aria-label', idleAriaLabel);
+    if (idleState.title === null) btn.removeAttribute('title');
+    else btn.setAttribute('title', idleState.title);
+    if (idleState.ariaLabel === null) btn.removeAttribute('aria-label');
+    else btn.setAttribute('aria-label', idleState.ariaLabel);
   }
 
   // Set busy state
@@ -122,11 +131,11 @@ async function withBtn(btn, options, task) {
     btn.disabled = false;
     btn.removeAttribute('aria-busy');
 
-    if (iconOnly && opts.stickyError !== true) {
+    if (opts.stickyError !== true) {
       btn._btnRevertTimer = setTimeout(function() {
         btn._btnRevertTimer = null;
         restoreIdle();
-      }, 1800);
+      }, failMs);
     }
 
     // Show inline error message only when explicitly opted in

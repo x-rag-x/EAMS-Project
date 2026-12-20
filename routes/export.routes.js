@@ -27,6 +27,11 @@ const {
   getCachedArtifactPath,
   hasExportDownloadAccess
 } = require('../services/exportAuthorizationService');
+const {
+  isV38ReportType,
+  buildExportArtifact,
+  estimateExportPreview
+} = require('../services/export');
 
 router.use(authMiddleware, checkExportPortalGuard, checkModuleGuard('modelExportSheet', 'Export Sheet'));
 
@@ -72,7 +77,7 @@ async function getNextExportTrackId() {
   return `TR-EXP-${String(counter.seq).padStart(6, '0')}`;
 }
 
-// Helper to determine user permissions based on role
+// Helper to determine user export permissions strictly from pageRights ("export" or "*")
 function getExportPermissions(reqOrUser) {
   const req = (reqOrUser && reqOrUser.user) ? reqOrUser : null;
   const user = req ? req.user : reqOrUser;
@@ -85,41 +90,22 @@ function getExportPermissions(reqOrUser) {
     classIds: []
   };
 
-  if (!user) return perms;
+  if (!user || user.role === 'student' || user.kind === 'student') return perms;
 
-  if (isSudo(req || user)) {
+  const check = hasExportDownloadAccess(req || { user }, { reportType: 'export', sourcePortal: 'export', filters: {} });
+  if (!check || !check.allowed) return perms;
+
+  if (check.scope === 'institution') {
     perms.canExportAll = true;
     return perms;
   }
-
-  const exportAccess = req?.access?.pages?.export;
-  if (exportAccess) {
-    if (exportAccess.scope === 'institution') {
-      perms.canExportAll = true;
-      return perms;
-    }
-    if (exportAccess.scope === 'department') {
-      perms.canExportDepartment = true;
-      perms.departmentId = exportAccess.deptId || user.deptId;
-      return perms;
-    }
+  if (check.scope === 'department') {
+    perms.canExportDepartment = true;
+    perms.departmentId = check.deptId || user.deptId || null;
+    return perms;
   }
-
-  if (user.role === 'teacher') {
-    if (user.isHod || user.isPrincipal) {
-      perms.canExportDepartment = true;
-      perms.departmentId = user.deptId;
-    }
-    if (user.isClassAdvisor) {
-      perms.canExportOwnClasses = true;
-      perms.classIds = user.classesAdvising || [];
-    }
-  }
-
-  if (user.role === 'student') {
-    perms.canExportOwnData = true;
-  }
-
+  perms.canExportOwnClasses = true;
+  perms.classIds = Array.isArray(user.classesAdvising) ? user.classesAdvising : [];
   return perms;
 }
 
@@ -346,39 +332,9 @@ router.post('/preview', authMiddleware, validate(S['POST /preview']), asyncHandl
       config.filters.deptId = perms.departmentId;
     }
 
-    // Build filter based on report type and permissions
-    const filter = {};
-
-    // Apply date range if specified
-    if (config.dateRange && config.dateRange.start && config.dateRange.end) {
-      filter.date = {
-        $gte: new Date(config.dateRange.start),
-        $lte: new Date(config.dateRange.end)
-      };
-    }
-
-    // Apply additional filters
-    if (config.filters) {
-      const fDept = config.filters.departmentId || config.filters.deptId;
-      if (fDept) filter.deptId = sanitizeToString(fDept);
-      if (config.filters.year) filter.year = parseInt(config.filters.year, 10);
-      if (config.filters.section) filter.section = sanitizeToString(config.filters.section);
-    }
-
-    // Estimate record count based on report type
-    let count = 0;
-    if (reportType.includes('student')) {
-      count = await M.Student.countDocuments(filter);
-    } else if (reportType.includes('teacher') || reportType.includes('faculty')) {
-      count = await M.Teacher.countDocuments(filter.deptId ? { deptId: filter.deptId } : {});
-    } else if (reportType.includes('class') || reportType.includes('attendance')) {
-      count = await M.ClassAttendance.countDocuments(filter);
-    } else if (reportType.includes('subject')) {
-      count = await M.Subject.countDocuments(filter);
-    }
-
-    preview.estimatedRecords = count;
-    preview.estimatedSize = `${Math.ceil(count / 100)}KB - ${Math.ceil(count / 10)}KB`;
+    // Estimate record count using real v3.8 models
+    const v38Preview = await estimateExportPreview(reportType, config, req);
+    preview = { ...preview, ...v38Preview };
 
     res.json({ ok: true, data: { preview } });
   } catch (err) {
@@ -421,8 +377,8 @@ router.post('/student/complete', authMiddleware, validate(S['POST /student/compl
       userName: req.user.userName || req.user.fullName,
       role: req.user.role,
       reportType: 'student-complete',
-      config: { studentId, dateRange, format },
-      format: format || 'pdf',
+      config: { studentId, dateRange, format: 'pdf' },
+      format: 'pdf',
       status: 'pending',
       generatedAt: new Date(),
       expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
@@ -480,10 +436,14 @@ router.post('/class/defaulters', authMiddleware, validate(S['POST /class/default
         return res.status(403).json({ error: 'Forbidden: department outside allowed scope' });
       }
       if (!filters.departmentId) filters.departmentId = reqDeptIdDef;
-    } else if (!perms.canExportAll && perms.departmentId) {
-      if (!filters) filters = {};
-      filters.departmentId = perms.departmentId;
-      filters.deptId = perms.departmentId;
+    } else if (!perms.canExportAll) {
+      if (perms.departmentId) {
+        if (!filters) filters = {};
+        filters.departmentId = perms.departmentId;
+        filters.deptId = perms.departmentId;
+      } else {
+        return res.status(403).json({ error: 'Forbidden: department or class scope required for defaulter export' });
+      }
     }
 
     const thresholdValue = threshold || 75;
@@ -497,9 +457,10 @@ router.post('/class/defaulters', authMiddleware, validate(S['POST /class/default
       if (filters.section) filter.section = sanitizeToString(filters.section);
     }
 
-    // Get students with low attendance
+    // Get students with low attendance (bounded to prevent DoS)
     const students = await M.Student.find(filter)
       .select('fullName registerNo attendancePercentage deptId year section classId trackId')
+      .limit(5000)
       .lean();
 
     // Ensure attendance percentage is accurately populated
@@ -563,7 +524,8 @@ router.post('/class/defaulters', authMiddleware, validate(S['POST /class/default
 // POST /api/export/generate - Universal export generator endpoint
 router.post('/generate', authMiddleware, validate(S['POST /generate']), asyncHandler(async (req, res, next) => {
   try {
-    let { reportType, format, dateRange, filters, studentId, threshold } = req.body;
+    let { reportType, format, dateRange, filters, options, studentId, teacherId, threshold } = req.body;
+    if (String(format || '').toLowerCase() === 'csv') format = 'xlsx';
     if (!reportType) {
       return res.status(400).json({ error: 'Report type is required' });
     }
@@ -632,7 +594,7 @@ router.post('/generate', authMiddleware, validate(S['POST /generate']), asyncHan
       config: {
         filters: filters || {},
         dateRange: dateRange || {},
-        options: { studentId, threshold: threshold || 75 }
+        options: { ...(options || {}), studentId: studentId || options?.studentId || '', teacherId: teacherId || options?.teacherId || '', threshold: Number(threshold ?? options?.threshold ?? 75) || 75 }
       },
       format: format || 'pdf',
       status: 'completed',
@@ -724,12 +686,28 @@ router.post('/cache/:trackId', authMiddleware, validate(S['POST /cache/:trackId'
 
 // GET /api/export/all-faculty-matrix - Returns all faculty timetable matrices (single-tab sheet & PDF API)
 router.get('/all-faculty-matrix', authMiddleware, validate(S['GET /all-faculty-matrix']), asyncHandler(async (req, res) => {
+  const perms = getExportPermissions(req);
+  const canViewAllDepts = isSudo(req.user) || isSudoAdmin(req.user) || req.user?.role === 'principal' || req.user?.isPrincipal === true || perms.canExportAll;
+  if (!perms.canExportAll && !perms.canExportDepartment && !perms.canExportOwnClasses && !canViewAllDepts) {
+    return res.status(403).json({ error: 'Insufficient permissions to view faculty matrix export' });
+  }
   const rawDept = String(req.query.deptId || '').trim();
-  const env = req.query.env === 'development' ? 'development' : 'production';
+  const env = (req.query.env === 'development' && (canViewAllDepts || req.user?.isTimeTableCoordinator || req.user?.isHod)) ? 'development' : 'production';
   const isAllDepts = !rawDept || rawDept === 'all' || rawDept === '__all__';
 
+  if (!canViewAllDepts) {
+    if (!req.user?.deptId) {
+      return res.status(403).json({ error: 'Department scope required for faculty matrix export' });
+    }
+    if (!isAllDepts && mongoose.isValidObjectId(rawDept) && String(rawDept) !== String(req.user.deptId)) {
+      return res.status(403).json({ error: 'Forbidden: department outside allowed scope' });
+    }
+  }
+
   const deptFilter = {};
-  if (!isAllDepts) {
+  if (!canViewAllDepts) {
+    deptFilter._id = req.user.deptId;
+  } else if (!isAllDepts) {
     if (mongoose.isValidObjectId(rawDept)) {
       deptFilter._id = sanitizeToObjectId(rawDept);
     } else {
@@ -740,17 +718,18 @@ router.get('/all-faculty-matrix', authMiddleware, validate(S['GET /all-faculty-m
   const deptById = new Map(departments.map(d => [String(d._id), d]));
 
   const teacherFilter = { isActive: { $ne: false } };
-  if (!isAllDepts && departments.length) {
-    teacherFilter.deptId = { $in: departments.map(d => d._id) };
-  } else if (req.user && req.user.deptId && !isSudo(req.user) && !isSudoAdmin(req.user) && req.user.role !== 'principal' && req.user.role !== 'admin') {
-    teacherFilter.deptId = req.user.deptId;
+  const scopedDeptIds = departments.map(d => d._id);
+  if (!canViewAllDepts || (!isAllDepts && scopedDeptIds.length)) {
+    teacherFilter.deptId = { $in: scopedDeptIds };
   }
 
-  const [teachers, sectionDocs, classes] = await Promise.all([
+  const classFilter = (!canViewAllDepts || !isAllDepts) ? { deptId: { $in: scopedDeptIds } } : {};
+  const [teachers, classes] = await Promise.all([
     M.Teacher.find(teacherFilter).select('_id fullName name email designation deptId department maxHoursPerWeek').sort({ fullName: 1, name: 1 }).lean(),
-    M.SectionTimetable.find({}).select('classId className slots draftSlots').lean(),
-    M.Class.find({}).select('_id name deptId year section').lean()
+    M.Class.find(classFilter).select('_id name deptId year section').lean()
   ]);
+  const sectionFilter = (!canViewAllDepts || !isAllDepts) ? { classId: { $in: classes.map(c => c._id) } } : {};
+  const sectionDocs = await M.SectionTimetable.find(sectionFilter).select('classId className slots draftSlots').lean();
 
   const classById = new Map(classes.map(c => [String(c._id), c]));
   const flatSlots = [];
@@ -832,7 +811,7 @@ router.get('/download/:trackId', authMiddleware, validate(S['GET /download/:trac
     }
 
     const isOwner = history.userId && String(history.userId) === String(req.user._id);
-    const isPrivileged = isSudoAdmin(req.user) || req.user.role === 'admin' || req.user.role === 'principal' || req.user.isPrincipal || req.user.role === 'controller' || req.user.isController;
+    const isPrivileged = isSudoAdmin(req.user) || req.user.role === 'principal' || req.user.isPrincipal || req.user.role === 'controller' || req.user.isController;
     if (!isOwner && !isPrivileged) {
       return res.status(403).json({ error: 'Access denied: You do not have permission to download this export file' });
     }
@@ -856,7 +835,19 @@ router.get('/download/:trackId', authMiddleware, validate(S['GET /download/:trac
       return res.sendFile(path.resolve(cachedPath));
     }
 
-    const format = (history.format || 'csv').toLowerCase();
+    const rawFmt = (history.format || 'xlsx').toLowerCase();
+    const format = rawFmt === 'csv' ? 'xlsx' : rawFmt;
+
+    // Delegate all 24 v3.8 Export Center reports to the unified v3.8 engine (with Track ID + Muster logo)
+    if (isV38ReportType(history.reportType)) {
+      const artifact = await buildExportArtifact({ ...history, format }, req);
+      if (artifact && artifact.buffer) {
+        const safeArtifactName = String(artifact.fileName || `${history.exportTrackId}.${format}`).replace(/["\r\n\\/]/g, '_');
+        res.setHeader('Content-Type', artifact.mimeType);
+        res.setHeader('Content-Disposition', `attachment; filename="${safeArtifactName}"`);
+        return res.send(artifact.buffer);
+      }
+    }
     const reportType = history.reportType || 'report';
     const timestamp = await todayInInstitutionTz();
     const studentFilter = isPrivileged ? {} : scopeFilter(req);
@@ -995,16 +986,7 @@ router.get('/download/:trackId', authMiddleware, validate(S['GET /download/:trac
       });
     }
 
-    if (format === 'csv') {
-      let csvContent = columns.map(escapeCsv).join(',') + '\n';
-      rows.forEach(r => {
-        csvContent += r.map(escapeCsv).join(',') + '\n';
-      });
-      const filename = `Muster_${reportType}_${history.exportTrackId}_${timestamp}.csv`;
-      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-      return res.send(csvContent);
-    }
+
 
     if (format === 'excel' || format === 'xlsx') {
       const ExcelJS = require('exceljs');
@@ -1021,7 +1003,8 @@ router.get('/download/:trackId', authMiddleware, validate(S['GET /download/:trac
       metaRow.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF4B5563' } };
       ws.addRow([]);
 
-      const hdrRow = ws.addRow(columns);
+      const safeCell = (v) => (typeof v === 'string' && /^[=+\-@\t\r]/.test(v) ? ("'" + v) : v);
+      const hdrRow = ws.addRow(columns.map(safeCell));
       hdrRow.eachCell(cell => {
         cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
         cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF14532D' } };
@@ -1030,7 +1013,7 @@ router.get('/download/:trackId', authMiddleware, validate(S['GET /download/:trac
       hdrRow.height = 22;
 
       rows.forEach((r, idx) => {
-        const row = ws.addRow(r);
+        const row = ws.addRow(Array.isArray(r) ? r.map(safeCell) : r);
         row.hidden = false;
         row.eachCell(cell => {
           cell.font = { name: 'Calibri', size: 10, color: { argb: 'FF111827' } };
@@ -1048,7 +1031,8 @@ router.get('/download/:trackId', authMiddleware, validate(S['GET /download/:trac
       });
 
       const buf = await wb.xlsx.writeBuffer();
-      const filename = `Muster_${reportType}_${history.exportTrackId}_${timestamp}.xlsx`;
+      const safeReportSlug = String(reportType || 'report').replace(/[^A-Za-z0-9._-]/g, '_');
+      const filename = `Muster_${safeReportSlug}_${history.exportTrackId}_${timestamp}.xlsx`;
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
       return res.send(Buffer.from(buf));
@@ -1117,7 +1101,8 @@ router.get('/download/:trackId', authMiddleware, validate(S['GET /download/:trac
     doc.end();
 
     const pdfBuf = await pdfDone;
-    const filename = `Muster_${reportType}_${history.exportTrackId}_${timestamp}.pdf`;
+    const safeReportSlug = String(reportType || 'report').replace(/[^A-Za-z0-9._-]/g, '_');
+    const filename = `Muster_${safeReportSlug}_${history.exportTrackId}_${timestamp}.pdf`;
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     return res.send(pdfBuf);
@@ -1127,7 +1112,7 @@ router.get('/download/:trackId', authMiddleware, validate(S['GET /download/:trac
   }
 }));
 
-// GET /api/export/filter-options - Get filter options for dropdowns
+// GET /api/export/filter-options - Get live v3.8 cascading filter options for adaptive popups
 router.get('/filter-options', authMiddleware, validate(S['GET /filter-options']), asyncHandler(async (req, res, next) => {
   try {
     const perms = getExportPermissions(req);
@@ -1137,7 +1122,9 @@ router.get('/filter-options', authMiddleware, validate(S['GET /filter-options'])
     }
 
     let departmentFilter = {};
+    let classFilter = { status: { $ne: 'archived' } };
     let subjectFilter = {};
+    let teacherFilter = { isActive: { $ne: false } };
     let studentFilter = {};
 
     if (perms.canExportDepartment) {
@@ -1145,72 +1132,106 @@ router.get('/filter-options', authMiddleware, validate(S['GET /filter-options'])
         return res.status(403).json({ error: 'Department scope required for export filters' });
       }
       departmentFilter = { _id: perms.departmentId };
+      classFilter.deptId = perms.departmentId;
       subjectFilter = { deptId: perms.departmentId };
+      teacherFilter.deptId = perms.departmentId;
       studentFilter = { deptId: perms.departmentId };
     } else if (!perms.canExportAll && perms.canExportOwnClasses) {
       const classIds = Array.isArray(perms.classIds) ? perms.classIds.filter(Boolean) : [];
       if (!classIds.length) {
         return res.json({
           ok: true,
-          data: { departments: [], years: [], sections: [], subjects: [], students: [] }
+          data: { departments: [], years: [], batches: [], semesters: [], sections: [], classes: [], teachers: [], subjects: [], students: [] }
         });
       }
       const advisorClasses = await M.Class.find({ _id: { $in: classIds } }).select('deptId').lean();
       const deptIds = [...new Set(advisorClasses.map(c => c.deptId).filter(Boolean))];
       departmentFilter = deptIds.length ? { _id: { $in: deptIds } } : { _id: { $in: [] } };
+      classFilter._id = { $in: classIds };
       subjectFilter = deptIds.length ? { deptId: { $in: deptIds } } : { _id: { $in: [] } };
+      teacherFilter = deptIds.length ? { deptId: { $in: deptIds }, isActive: { $ne: false } } : { _id: { $in: [] } };
       studentFilter = { classId: { $in: classIds } };
     }
 
-    const rawDepts = await M.Department.find(departmentFilter)
-      .select('name code')
-      .sort({ name: 1 })
-      .lean();
+    const [rawDepts, rawClasses, rawSubjects, rawTeachers, rawStudents, rawYears] = await Promise.all([
+      M.Department.find(departmentFilter).select('_id name code shortName').sort({ name: 1 }).lean(),
+      M.Class.find(classFilter).select('_id trackId name deptId deptCode deptName year sem section batch hallNo advisorTeacherName').sort({ deptCode: 1, year: 1, section: 1, name: 1 }).lean(),
+      M.Subject.find(subjectFilter).select('_id trackId name courseCode code shortForm shortName credits component isBlend deptId').sort({ courseCode: 1, name: 1 }).lean(),
+      M.Teacher.find(teacherFilter).select('_id trackId employeeNo fullName displayName designation deptId deptCode').sort({ fullName: 1 }).lean(),
+      M.Student.find(studentFilter).select('_id trackId fullName registerNo rollNo classId deptId batch').sort({ registerNo: 1, fullName: 1 }).limit(1500).lean(),
+      M.Year ? M.Year.find({}).select('academicYear isCurrent batches').sort({ academicYear: -1 }).lean().catch(() => []) : []
+    ]);
 
     const departments = rawDepts.map(d => ({
-      _id: d._id,
+      _id: String(d._id),
       name: d.name,
-      code: d.code,
-      label: `${d.name} (${d.code})`
+      code: d.code || d.shortName || '',
+      label: `${d.name}${d.code ? ` (${d.code})` : ''}`
     }));
 
-    const academicSettings = await getSetting('academic');
-    const years = academicSettings?.years || [1, 2, 3, 4];
-    const sections = academicSettings?.sections || ['A', 'B', 'C'];
+    const classes = rawClasses.map(c => ({
+      _id: String(c._id),
+      trackId: c.trackId || '',
+      name: c.name,
+      deptId: c.deptId ? String(c.deptId) : '',
+      deptCode: c.deptCode || '',
+      year: c.year ?? '',
+      sem: c.sem ?? '',
+      section: c.section || '',
+      batch: c.batch || '',
+      hallNo: c.hallNo || '',
+      advisor: c.advisorTeacherName || '',
+      label: `${c.name}${c.batch ? ` · ${c.batch}` : ''}`
+    }));
 
-    const rawSubjects = await M.Subject.find(subjectFilter)
-      .select('name code shortName type')
-      .sort({ name: 1 })
-      .lean();
+    const years = [...new Set(rawClasses.map(c => c.year).filter(y => y !== undefined && y !== null && y !== ''))].sort((a, b) => Number(a) - Number(b));
+    const batches = [...new Set(rawClasses.map(c => c.batch).filter(Boolean))].sort().reverse();
+    const semesters = [...new Set(rawClasses.map(c => c.sem).filter(s => s !== undefined && s !== null && s !== ''))].sort((a, b) => Number(a) - Number(b));
+    const sections = [...new Set(rawClasses.map(c => c.section).filter(Boolean))].sort();
+    const academicYears = (rawYears || []).map(y => y.academicYear).filter(Boolean);
 
     const subjects = rawSubjects.map(s => ({
-      _id: s._id,
+      _id: String(s._id),
+      trackId: s.trackId || '',
       name: s.name,
-      code: s.code,
-      shortName: s.shortName || s.code,
-      label: `${s.name} (${s.shortName || s.code})`
+      code: s.courseCode || s.code || '',
+      shortName: s.shortForm || s.shortName || s.courseCode || s.code || '',
+      component: s.isBlend ? 'Blend' : (s.component || 'Theory'),
+      deptId: s.deptId ? String(s.deptId) : '',
+      label: `${s.courseCode || s.code || ''} · ${s.name}`.replace(/^ · /, '')
     }));
 
-    // Get students list for modal selection within authorized scope
-    const rawStudents = await M.Student.find(studentFilter)
-      .select('fullName registerNo classId')
-      .sort({ fullName: 1 })
-      .limit(150)
-      .lean();
+    const teachers = rawTeachers.map(t => ({
+      _id: String(t._id),
+      trackId: t.trackId || '',
+      employeeNo: t.employeeNo || '',
+      name: t.fullName || t.displayName || '',
+      designation: t.designation || 'Faculty',
+      deptId: t.deptId ? String(t.deptId) : '',
+      label: `${t.fullName || t.displayName || 'Faculty'}${t.employeeNo ? ` (${t.employeeNo})` : ''}`
+    }));
 
     const students = rawStudents.map(st => ({
-      _id: st._id,
-      name: st.fullName,
+      _id: String(st._id),
+      trackId: st.trackId || '',
+      name: st.fullName || '',
       registerNo: st.registerNo || '',
-      label: `${st.fullName} (${st.registerNo || 'Reg'})`
+      classId: st.classId ? String(st.classId) : '',
+      deptId: st.deptId ? String(st.deptId) : '',
+      label: `${st.registerNo || 'Reg'} · ${st.fullName || 'Student'}`
     }));
 
     res.json({
       ok: true,
       data: {
         departments,
-        years,
-        sections,
+        years: years.length ? years : [1, 2, 3, 4],
+        batches,
+        semesters: semesters.length ? semesters : [1, 2, 3, 4, 5, 6, 7, 8],
+        sections: sections.length ? sections : ['A', 'B', 'C'],
+        academicYears,
+        classes,
+        teachers,
         subjects,
         students
       }

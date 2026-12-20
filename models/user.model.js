@@ -166,9 +166,19 @@ const StudentSchema = new mongoose.Schema({
   trust: {
     score:       { type: Number, default: 100, min: 0, max: 100 },
     band:        { type: String, enum: ['normal', 'monitor', 'verify', 'disabled'], default: 'normal', maxlength: 64, trim: true },
+    locked:      { type: Boolean, default: false },
     lockedUntil: { type: Date, default: null },
     lockReason:  { type: String, default: '', trim: true, maxlength: 500 },
     lockEventId: { type: String, default: '', trim: true, maxlength: 64 },
+    advisorConsent: {
+      consented: { type: Boolean, default: false },
+      by: {
+        trackId: { type: String, default: '', trim: true, maxlength: 64 },
+        name:    { type: String, default: '', trim: true, maxlength: 120 },
+      },
+      note: { type: String, default: '', trim: true, maxlength: 500 },
+      at:   { type: Date, default: null },
+    },
     updatedAt:   { type: Date, default: Date.now },
   },
 }, { timestamps: true });

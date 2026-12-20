@@ -1,3 +1,26 @@
+## 🔹 `v3.9` — 20 December 2026 *(Improved Export Portal & Testing dir)*
+
+This release overhauls the Export Portal with streamlined report cards, searchable configuration dropdowns, and polished PDF and Excel layouts, introduces the new 10-Ring `tests/` v2 architecture and `muster-test` tool, locks Mail and Google Drive actions strictly to Settings, and applies a comprehensive security and UI hardening pass following `v3.8`.
+
+### **Export Portal & Document Formatting**
+- **Export Card Cleanup & Data-Driven Layout**: Streamlined the Export Portal into 22 active report cards driven from one central schema, moved Semester Archive and Weekly Operations Digest into Bulk and Department tabs, merged duplicate Monthly Defaulters and Subject Comparison cards, removed unused dashboard filter dropdowns, and hid the retired Scheduled Reports tab.
+- **Searchable Report Modal & Refresh Recovery**: Added searchable dropdowns inside the report configuration popup, preserved the open report across browser refreshes without stale draft banners, kept the modal open until authorization completes, and added History filters and Executive buttons for Department Matrix.
+- **Format Locks & Accurate Report Builders**: Locked formal single-format reports (including Complete Student Report, Parent Report, Perfect Attendance, and Monthly Register) to PDF or Excel only, fixed subject code, Lab component, and approved leave lookups, corrected preview counts, and removed Guardian Phone fields across all Export Center reports.
+- **Header Banners, White Logo & Table Polish**: Fixed blank multi-page PDF pagination and symbol glitches, added the white Muster logo on compact dark-green headers and Settings college header banners on official documents, centered numeric columns with clean borders across PDF and Excel files, and bundled Cambria font support for timetable PDFs.
+
+### **Testing Directory (`tests/` v2) & CI**
+- **10-Ring Audit Suite & `muster-test` Tool**: Rebuilt the testing directory on Node 24's native test runner with an isolated MongoDB replica set, normal-desktop Playwright browser checks across all 19 portals, and a unified `muster-test` CLI plus a local 9-tab testing dashboard while moving legacy scripts into quarantine.
+- **Complete Security Battery & CI Fixes**: Added a 7-suite Ring 7 security battery covering sign-in, role scope, input injection, uploads, cryptography, rate limits, and payload fuzzing, updated ESLint globals and GitHub Actions workflows so CI runs cleanly, and fixed bugs surfaced during testing (such as audit log click errors).
+
+### **Security Hardening & Mail / Drive Settings**
+- **Settings-Controlled Mail & Drive Sync**: Closed every fallback bypass so emails and Google Drive actions never run when disabled in Settings, and added clear Settings notices in Control Panel Drive and Data Safety.
+- **System-Wide Security Hardening**: Hardened session expiry, expired role grants, request size guards, path-traversal and archive safety checks, WebSocket origin checks, department and class scoping across routes, bulk backup password cleanup, and XSS escaping in the audit log viewer and shared escape helpers.
+
+
+### `Total 246 Files changed and updated in v3.9`
+
+---
+
 ## 🔹 `v3.8` — 18 December 2026 *(DB Toast & Minor Improvments)*
 
 This release unifies notifications across every portal with plain-English error explanations and button spinners, upgrades On-Duty details and approval tracking across Teacher, Controller, and Student portals, adds an account Restriction History log with clear restricted sign-in messages, and introduces a pre-run matrix verification gate for Timetable AutoGen following `v3.7`.

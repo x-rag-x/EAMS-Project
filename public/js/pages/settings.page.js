@@ -1668,14 +1668,7 @@ function executeResetSettings() {
   });
 }
 
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
+// Uses global escapeHtml from core/escape.js (loaded before this page script)
 
 function renderRegulationMinAttInputs(regsList, regMinAttMap) {
   var grid = document.getElementById('acad-regulations-grid');

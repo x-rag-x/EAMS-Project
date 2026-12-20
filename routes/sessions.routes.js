@@ -34,9 +34,11 @@ router.post('/start', requireRole('teacher', 'admin'), validate(S['POST /start']
 
     const teacherTrackId = req.user.trackId || String(req.user._id);
 
+    const isAdminCaller = hasInstitutionReach(req.user) || isSudoAdmin(req.user) || isPrincipalUser(req.user);
     const result = await onStartClass({
       sessionId,
       teacherTrackId,
+      isAdmin: isAdminCaller,
       lat,
       lng,
       geoStatus

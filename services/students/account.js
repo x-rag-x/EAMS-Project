@@ -99,7 +99,7 @@ async function mailPassword(stu, password) {
       subject: 'Your Muster sign-in',
       text: `Hello ${stu.fullName},\n\nUsername: ${stu.username}\nOne-time password: ${password}\n\nYou will be asked to choose your own password when you sign in.`
     });
-    return Boolean(out && out.sent);
+    return Boolean(out && out.sent && !out.disabled && !out.simulated);
   } catch (err) {
     console.warn('[students] password email failed', err.name);
     return false;

@@ -21,10 +21,15 @@ const { getSettings } = require('./settingsCache');
 const SYSTEM_LOCK_COOKIE_NAME = 'muster_sys_lock';
 const DEVTOOLS_BLOCK_MS = 2 * 60 * 60 * 1000; // 2 hours
 const SYSTEM_LOCK_REASON = 'Developer tools opened in production';
-const SYSTEM_LOCK_KEY = crypto
-  .createHmac('sha256', String(cfg.JWT_SECRET || 'muster-fallback'))
-  .update('eams:system-lock-cookie-v1')
-  .digest();
+const SYSTEM_LOCK_KEY = (() => {
+  if (!cfg.JWT_SECRET || !String(cfg.JWT_SECRET).trim()) {
+    throw new Error('[FATAL] JWT_SECRET is required to initialize system lock cookie signing.');
+  }
+  return crypto
+    .createHmac('sha256', String(cfg.JWT_SECRET))
+    .update('eams:system-lock-cookie-v1')
+    .digest();
+})();
 
 // Fast in-memory cache of active system blocks to avoid repeated DB queries on every API hit
 const systemBlockCache = new Map();
@@ -40,7 +45,7 @@ function cacheSystemBlock(key, info) {
 }
 
 function parseCookieHeader(cookieHeader) {
-  const out = {};
+  const out = Object.create(null);
   if (!cookieHeader || typeof cookieHeader !== 'string') return out;
   const parts = cookieHeader.split(';');
   for (let i = 0; i < parts.length; i++) {
@@ -50,7 +55,7 @@ function parseCookieHeader(cookieHeader) {
     if (eqIdx <= 0) continue;
     const name = part.slice(0, eqIdx).trim();
     const val = part.slice(eqIdx + 1).trim();
-    if (name) {
+    if (name && name !== '__proto__' && name !== 'constructor' && name !== 'prototype') {
       try {
         out[name] = decodeURIComponent(val);
       } catch (_) {
@@ -325,7 +330,7 @@ async function clearBlock(blockType, identifier) {
 async function clearBlocksForUser(username) {
   if (!username) return;
   await M.SecurityBlock.updateMany(
-    { username, active: true },
+    { username, blockType: { $in: ['account', 'account_device'] }, active: true },
     { $set: { active: false } }
   );
 }

@@ -88,9 +88,10 @@ router.post('/devtools-detected', clientLogLimiter, validate(S['POST /devtools-d
     const userAgent = String(req.headers['user-agent'] || '').slice(0, 400);
     const actor = resolveActorFromRequest(req);
 
+    // Only persist a global deviceId block for an authenticated actor (unauthenticated callers only get their own HttpOnly lock cookie)
     const lock = await createDevtoolsSystemBlock({
-      deviceId,
-      fingerprintHash,
+      deviceId: actor ? deviceId : '',
+      fingerprintHash: actor ? fingerprintHash : '',
       ip,
       userAgent,
       trackId: actor?.trackId || '',

@@ -222,11 +222,11 @@
 
       var actionBtns = '';
       if (s.deviceStatus === 'TRUSTED') {
-        actionBtns = `<button class="btn-out" style="padding:4px 10px;font-size:11px;" onclick="DeviceVerificationAdvisor.openRegisterModal('${s._id}', '${escapeHtml(s.fullName)}', '${escapeHtml(s.registerNo)}', '${escapeHtml(s.username)}', 'replacement')"><re-icon icon="refresh" size="12"></re-icon> Replace</button>`;
+        actionBtns = `<button class="btn-out" style="padding:4px 10px;font-size:11px;" data-sid="${escapeHtml(s._id)}" data-name="${escapeHtml(s.fullName)}" data-reg="${escapeHtml(s.registerNo)}" data-user="${escapeHtml(s.username)}" onclick="DeviceVerificationAdvisor.openRegisterModal(this.dataset.sid, this.dataset.name, this.dataset.reg, this.dataset.user, 'replacement')"><re-icon icon="refresh" size="12"></re-icon> Replace</button>`;
       } else if (s.activeTicket && s.activeTicket.stage === 'CODE_SHOWN') {
-        actionBtns = `<button class="btn-pri" style="padding:4px 10px;font-size:11px;background:#0284c7;" onclick="DeviceVerificationAdvisor.openVerifyModal('${s.activeTicket.ticketId}', '${escapeHtml(s.fullName)}', '${escapeHtml(s.registerNo)}')"><re-icon icon="key" size="12"></re-icon> Enter 6-Digit Code</button>`;
+        actionBtns = `<button class="btn-pri" style="padding:4px 10px;font-size:11px;background:#0284c7;" data-tid="${escapeHtml(s.activeTicket.ticketId)}" data-name="${escapeHtml(s.fullName)}" data-reg="${escapeHtml(s.registerNo)}" onclick="DeviceVerificationAdvisor.openVerifyModal(this.dataset.tid, this.dataset.name, this.dataset.reg)"><re-icon icon="key" size="12"></re-icon> Enter 6-Digit Code</button>`;
       } else {
-        actionBtns = `<button class="btn-pri" style="padding:4px 10px;font-size:11px;" onclick="DeviceVerificationAdvisor.openRegisterModal('${s._id}', '${escapeHtml(s.fullName)}', '${escapeHtml(s.registerNo)}', '${escapeHtml(s.username)}', 'new')"><re-icon icon="smartphone" size="12"></re-icon> Register Phone</button>`;
+        actionBtns = `<button class="btn-pri" style="padding:4px 10px;font-size:11px;" data-sid="${escapeHtml(s._id)}" data-name="${escapeHtml(s.fullName)}" data-reg="${escapeHtml(s.registerNo)}" data-user="${escapeHtml(s.username)}" onclick="DeviceVerificationAdvisor.openRegisterModal(this.dataset.sid, this.dataset.name, this.dataset.reg, this.dataset.user, 'new')"><re-icon icon="smartphone" size="12"></re-icon> Register Phone</button>`;
       }
 
       return `

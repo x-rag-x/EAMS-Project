@@ -926,10 +926,12 @@ router.post('/rollcalls/:id/close', requireWarden, validate(S['POST /rollcalls/:
       { module: 'hostel', subType: 'rollcall-close', rollCallId: String(rollCall._id), blockId: String(rollCall.blockId) }
     );
 
+    const safeRollCall = rollCall.toObject ? rollCall.toObject() : { ...rollCall };
+    delete safeRollCall.qrSecret;
     return res.json({
       ok: true,
       message: `Roll call closed. ${selectedSpotChecks.length} residents selected for spot-check. Ready for verification.`,
-      data: rollCall
+      data: safeRollCall
     });
   } catch (err) {
     return next(err);
@@ -1018,7 +1020,7 @@ router.get('/rollcalls/:id/sheet', requireWarden, validate(S['GET /rollcalls/:id
 // Rotating QR Token for Warden Lobby Display
 router.get('/rollcalls/:id/qr', requireWarden, validate(S['GET /rollcalls/:id/qr']), asyncHandler(async (req, res, next) => {
   try {
-    const rollCall = await M.RollCall.findById(req.params.id);
+    const rollCall = await M.RollCall.findById(req.params.id).select('+qrSecret');
     if (!rollCall) return res.status(404).json({ error: 'Roll call not found' });
     if (!isBlockInScope(req, rollCall.blockId)) {
       return res.status(403).json({ error: 'Access denied: Roll call block is outside your assigned hostel scope' });
@@ -1203,7 +1205,7 @@ router.post('/checkin', validate(S['POST /checkin']), asyncHandler(async (req, r
     if (parts.length !== 3) return res.status(400).json({ error: 'Invalid QR token structure' });
     const rollCallId = parts[0];
 
-    const rollCall = await M.RollCall.findById(rollCallId).populate('blockId');
+    const rollCall = await M.RollCall.findById(rollCallId).select('+qrSecret').populate('blockId');
     if (!rollCall) return res.status(404).json({ error: 'Roll call session not found' });
     if (rollCall.status !== 'open') {
       return res.status(400).json({ error: `Roll call is ${rollCall.status}. Check-in is not open.` });
@@ -1832,27 +1834,38 @@ router.get('/reports/night', validate(S['GET /reports/night']), asyncHandler(asy
     const blockId = sanitizeToString(req.query.blockId);
 
     const query = { date };
+    const isScopedWarden = req.hostelScope.isWarden && !req.hostelScope.isAdmin && !req.hostelScope.isPrincipal;
     if (blockId) {
+      if (isScopedWarden && !(req.hostelScope.assignedBlockIds || []).some(bid => String(bid) === String(blockId))) {
+        return res.status(403).json({ error: 'Access denied: block is outside your assigned hostel scope' });
+      }
       query.blockId = blockId;
-    } else if (req.hostelScope.isWarden && !req.hostelScope.isAdmin && !req.hostelScope.isPrincipal) {
+    } else if (isScopedWarden) {
       query.blockId = { $in: req.hostelScope.assignedBlockIds };
     }
 
-    const rollCalls = await M.RollCall.find(query).populate({
+    const rollCalls = await M.RollCall.find(query).select('-qrSecret').populate({
       path: 'blockId',
       populate: { path: 'hostelId' }
     }).lean();
     const reports = [];
 
     for (const rc of rollCalls) {
+      const hostelGender = String(rc.blockId?.hostelId?.gender || '').toLowerCase();
+      const canSeeDetail = !hostelGender.includes('girl') && !hostelGender.includes('female')
+        ? true
+        : Boolean(req.hostelScope.canSeeGirlsDetail || req.hostelScope.isAdmin || req.hostelScope.isPrincipal);
       const absences = await M.HostelAttendance.find({
         rollCallId: rc._id,
         status: { $in: ['Absent (unverified)', 'Absent (confirmed)', 'Overdue'] }
       }).populate('roomId').lean();
 
       const studentTrackIds = absences.map(a => a.studentTrackId);
+      const studentSelect = canSeeDetail
+        ? 'fullName registerNo class section department guardians trackId'
+        : 'fullName registerNo class section department trackId';
       const students = await M.Student.find({ trackId: { $in: studentTrackIds } })
-        .select('fullName registerNo class section department guardians trackId')
+        .select(studentSelect)
         .lean();
       const sMap = new Map(students.map(s => [s.trackId, s]));
 

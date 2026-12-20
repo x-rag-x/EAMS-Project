@@ -82,8 +82,20 @@ router.get('/counts', authMiddleware, requirePage('admin', 'view', { tab: 'dash'
 // Query: ?deptId=&classId=&batch=&academicYear=&from=&to=&date=&reportType=overall|specific
 router.get('/attendance-overview', authMiddleware, requirePage('admin', 'view', { tab: 'dash' }), validate(S['GET /attendance-overview']), asyncHandler(async (req, res, next) => {
   try {
-    const deptId = sanitizeToString(req.query.deptId);
+    let deptId = sanitizeToString(req.query.deptId);
     const classId = sanitizeToString(req.query.classId);
+    if (req.scope && req.scope.deptId && !req.user?.isSudoAdmin) {
+      if (deptId && String(deptId) !== String(req.scope.deptId)) {
+        return res.status(403).json({ error: 'Access denied: department outside your scope' });
+      }
+      deptId = String(req.scope.deptId);
+      if (classId && mongoose.isValidObjectId(classId)) {
+        const clsChk = await M.Class.findById(classId).select('deptId').lean();
+        if (!clsChk || String(clsChk.deptId) !== String(req.scope.deptId)) {
+          return res.status(403).json({ error: 'Access denied: class outside your scope' });
+        }
+      }
+    }
     const subjectId = sanitizeToString(req.query.subjectId);
     const batch = sanitizeToString(req.query.batch);
     const academicYear = sanitizeToString(req.query.academicYear);

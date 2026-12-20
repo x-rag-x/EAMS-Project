@@ -139,9 +139,13 @@ router.post('/', authMiddleware, fileUploadLimiter, upload.single('file'), valid
       requestType: accessCheck.normalizedType
     });
 
+    const warnings = [result.duplicateWarning, result.warning].filter(Boolean);
     return res.status(201).json({
       ok: true,
-      message: 'File uploaded successfully',
+      message: result.driveDisabled
+        ? 'File saved locally (Google Drive Sync is turned off in Settings › Google Drive Sync).'
+        : 'File uploaded successfully',
+      driveDisabled: Boolean(result.driveDisabled),
       file: {
         driveFileId: result.evidence.driveFileId,
         name: result.evidence.originalName,
@@ -150,7 +154,7 @@ router.post('/', authMiddleware, fileUploadLimiter, upload.single('file'), valid
         webViewLink: result.evidence.webViewLink,
         uploadedAt: result.evidence.uploadedAt
       },
-      warning: result.duplicateWarning
+      warning: warnings.length ? warnings.join(' ') : null
     });
   } catch (err) {
     return sendError(res, err, 500, 'File upload failed');

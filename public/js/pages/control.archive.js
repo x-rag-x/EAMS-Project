@@ -898,7 +898,7 @@
     if (act === 'send-code') return sendCode(b);
     if (act === 'run') return startRun(b);
     if (act === 'receipt-view') return go({ view: 'wizard', step: 'done', a: d.a });
-    if (act === 'receipt') return withBtn(b, { busy: 'Downloading…', done: 'Downloaded' }, function () { return apiDownload(API + '/' + d.a + '/receipt.pdf', d.a + '-receipt.pdf'); }).catch(failed);
+    if (act === 'receipt') return window.MusterExport.trigger({ button: b, reportType: 'archive-receipt-pdf', format: 'pdf', sourcePortal: 'control', sourcePage: window.location.pathname, title: 'Archive Receipt (' + d.a + ')', options: { archiveId: d.a } }).catch(failed);
     if (act === 'undo') return askUndo(d.a);
     if (act === 'undo-go') {
       return confirmSelf(b, function (stepUpId) {
@@ -916,7 +916,7 @@
     if (act === 'record') return openRecord(d.a, d.ref, d.kind);
     if (act === 'rtab') { S.record.tab = d.rtab; return showRecord(); }
     if (act === 'class-view') return openClass(d.a, d.ref);
-    if (act === 'export') return withBtn(b, { busy: 'Exporting…', done: 'Exported' }, function () { return apiDownload(API + '/vault/' + d.a + '/students/' + d.ref + '/export.pdf', d.a + '-record.pdf'); }).catch(failed);
+    if (act === 'export') return window.MusterExport.trigger({ button: b, reportType: 'archive-student-pdf', format: 'pdf', sourcePortal: 'control', sourcePage: window.location.pathname, title: 'Archive Vault Record (' + d.a + ')', options: { archiveId: d.a, docId: d.ref } }).catch(failed);
     if (act === 'restore') return askRestore(d.a, d.ref);
     if (act === 'restore-go') {
       return confirmSelf(b, function (stepUpId) {

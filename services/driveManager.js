@@ -9,7 +9,7 @@
 
 const M = require('../models');
 const cfg = require('../config');
-const { getDriveAccessToken, resolveDriveFolderId } = require('../utils/googleDrive');
+const { getDriveAccessToken, resolveDriveFolderId, isDriveSyncEnabled, makeDriveDisabledError, DRIVE_DISABLED_MSG } = require('../utils/googleDrive');
 const { getSettings, invalidateSettingsCache } = require('../utils/settingsCache');
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
@@ -27,6 +27,9 @@ function escapeDriveQuery(str) {
 }
 
 async function driveFetch(url, options = {}) {
+  if (!(await isDriveSyncEnabled())) {
+    throw makeDriveDisabledError();
+  }
   const token = await getDriveAccessToken();
   if (!token) {
     const err = new Error('Google Drive OAuth is not configured or token refresh failed.');
@@ -60,6 +63,14 @@ async function driveFetch(url, options = {}) {
  * Returns Google Drive account & storage quota overview.
  */
 async function getStorageOverview() {
+  if (!(await isDriveSyncEnabled())) {
+    return {
+      connected: false,
+      disabled: true,
+      code: 'DRIVE_SYNC_DISABLED',
+      error: DRIVE_DISABLED_MSG
+    };
+  }
   const token = await getDriveAccessToken();
   if (!token) {
     return {
@@ -327,6 +338,9 @@ async function deletePermanent({ fileId }) {
  * Uploads a buffer directly into a Google Drive folder.
  */
 async function uploadFile({ buffer, fileName, mimeType = 'application/octet-stream', parentId = 'root' }) {
+  if (!(await isDriveSyncEnabled())) {
+    throw makeDriveDisabledError();
+  }
   const token = await getDriveAccessToken();
   if (!token) {
     const err = new Error('Google Drive OAuth is not configured.');
@@ -343,12 +357,15 @@ async function uploadFile({ buffer, fileName, mimeType = 'application/octet-stre
     parents: [targetParent]
   };
 
+  const safeMime = /^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+$/.test(String(mimeType || '').trim())
+    ? String(mimeType).trim()
+    : 'application/octet-stream';
   const multipartHeader = Buffer.from(
     delimiter +
     'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
     JSON.stringify(metadata) +
     delimiter +
-    `Content-Type: ${mimeType || 'application/octet-stream'}\r\n` +
+    `Content-Type: ${safeMime}\r\n` +
     'Content-Transfer-Encoding: binary\r\n\r\n'
   );
   const body = Buffer.concat([multipartHeader, buffer, Buffer.from(closeDelim)]);

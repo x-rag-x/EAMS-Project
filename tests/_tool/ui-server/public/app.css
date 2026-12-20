@@ -1,0 +1,56 @@
+:root {
+  --gD: #1b4332;
+  --gK: #24553f;
+  --gM: #2d6a4f;
+  --gB: #40916c;
+  --gL: #d8f3dc;
+  --gLr: #eef7f0;
+  --gLt: #f7fbf8;
+  --gP: #f6f5f0;
+  --ink: #1e2923;
+  --mut: #52635a;
+  --bd: #d5dfd9;
+  --red: #b91c1c;
+  --redBg: #fee2e2;
+  --amb: #92400e;
+  --ambBg: #fef3c7;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; background: var(--gP); color: var(--ink); font-size: 14px; }
+.topbar { display: flex; justify-content: space-between; align-items: center; padding: 14px 24px; background: var(--gD); color: #fff; gap: 16px; }
+.brand { display: flex; align-items: center; gap: 12px; }
+.brand-mark { width: 38px; height: 38px; border-radius: 9px; background: var(--gL); color: var(--gD); font-family: Georgia, serif; font-weight: 800; font-size: 20px; display: grid; place-items: center; }
+.topbar h1 { margin: 0; font-family: Georgia, serif; font-size: 18px; letter-spacing: .01em; }
+.subtitle { margin: 2px 0 0; font-size: 12px; color: var(--gL); opacity: .9; }
+.toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.btn { border: 1px solid rgba(255,255,255,.28); background: rgba(255,255,255,.1); color: #fff; padding: 7px 12px; border-radius: 7px; font-size: 12.5px; font-weight: 600; cursor: pointer; text-decoration: none; }
+.btn:hover:not(:disabled) { background: rgba(255,255,255,.2); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn.primary { background: var(--gL); color: var(--gD); border-color: var(--gL); }
+.btn.danger { background: var(--red); border-color: var(--red); }
+.btn.ghost { background: transparent; }
+.tabs { display: flex; gap: 4px; padding: 10px 24px 0; background: #fff; border-bottom: 1px solid var(--bd); overflow-x: auto; }
+.tab { border: none; background: transparent; color: var(--mut); padding: 9px 13px; font-size: 12.5px; font-weight: 600; cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap; }
+.tab.active { color: var(--gD); border-bottom-color: var(--gD); }
+.workspace { max-width: 1340px; margin: 0 auto; padding: 20px 24px 40px; }
+.panel { display: none; }
+.panel.active { display: block; }
+.panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+.kpi-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 18px; }
+.kpi { background: #fff; border: 1px solid var(--bd); border-radius: 10px; padding: 14px 16px; }
+.kpi .label { font-size: 11.5px; color: var(--mut); text-transform: uppercase; letter-spacing: .04em; }
+.kpi .val { font-size: 24px; font-weight: 700; color: var(--gD); margin-top: 4px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
+.card { background: #fff; border: 1px solid var(--bd); border-radius: 10px; padding: 14px 16px; }
+.card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.meta { font-size: 12px; color: var(--mut); margin-top: 6px; }
+.badge { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; text-transform: uppercase; }
+.badge.pass, .badge.SHIPPABLE { background: var(--gL); color: var(--gD); }
+.badge.fail, .badge.BLOCKED { background: var(--redBg); color: var(--red); }
+.badge.idle, .badge.not-run { background: var(--gLr); color: var(--mut); }
+.badge.running, .badge.flaky { background: var(--ambBg); color: var(--amb); }
+.console-box { background: #102018; color: #d8f3dc; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; padding: 14px; border-radius: 10px; height: 460px; overflow-y: auto; line-height: 1.55; }
+.search-input { width: 320px; padding: 8px 12px; border: 1px solid var(--bd); border-radius: 7px; font-size: 13px; margin-bottom: 12px; }
+table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--bd); border-radius: 10px; overflow: hidden; font-size: 12.5px; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--bd); }
+th { background: var(--gLt); color: var(--gD); font-weight: 700; }

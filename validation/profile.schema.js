@@ -7,9 +7,8 @@ const { optText, optCacheBuster } = require('./attendance.common');
 const slotSchema = z.object({
   day: f.weekday('short'),
   period: f.period,
-  reason: optText(200, 'reason').optional(),
-  hodApproved: z.boolean().optional()
-}).passthrough();
+  reason: optText(200, 'reason').optional()
+}).strict();
 
 module.exports = {
   'GET /me': {

@@ -607,6 +607,7 @@ router.put('/:id', authMiddleware, validate(S['PUT /:id']), asyncHandler(async (
 
     let passwordChanged = false;
     let targetStatus = user.status;
+    let previousStatus = user.status;
 
     if (isSelf) {
       // ── Self-edit branch ──
@@ -656,7 +657,7 @@ router.put('/:id', authMiddleware, validate(S['PUT /:id']), asyncHandler(async (
 
         const secSettings = await M.Settings.findOne({ key: 'security' });
         const requireStrong = secSettings?.value?.requireStrongPassword !== false;
-        const validation = validatePassword(password, requireStrong);
+        const validation = validatePassword(password, requireStrong, roleDoc.username || user.username);
         if (!validation.isValid) {
           return res.status(400).json({ error: validation.error });
         }
@@ -738,7 +739,7 @@ router.put('/:id', authMiddleware, validate(S['PUT /:id']), asyncHandler(async (
       }
 
       // Update shadow user status with last-admin guard
-      const previousStatus = user.status;
+      previousStatus = user.status;
       targetStatus = status !== undefined ? status : (active !== undefined ? (active ? 'active' : 'inactive') : user.status);
       if (targetStatus !== 'active' && user.status === 'active') {
         const check = await assertNotLastSudoAdmin(user.trackId || user.username || user._id);

@@ -69,7 +69,9 @@ router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, r
     // Populate board on roomId so class views immediately know the linked smart board
     const roomIds = classes.map(function (c) { return c.roomId && (c.roomId._id || c.roomId); }).filter(Boolean);
     if (roomIds.length) {
-      const boards = await M.SmartBoard.find({ roomId: { $in: roomIds }, status: { $ne: 'Inactive' } }).lean();
+      const boards = await M.SmartBoard.find({ roomId: { $in: roomIds }, status: { $ne: 'Inactive' } })
+        .select('_id deviceId boardName roomId status connectionStatus networkStatus lastSeenAt')
+        .lean();
       const boardMap = new Map();
       boards.forEach(function (b) { boardMap.set(String(b.roomId), b); });
       classes.forEach(function (cls) {
@@ -79,14 +81,15 @@ router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, r
       });
     }
 
-    // Enrich class representatives with live student details and repTrackId
-    await enrichClassRepresentatives(classes);
+    // Enrich class representatives with live student details (omit email/phone for non-staff)
+    const canSeeRepPii = Boolean(req.user && req.user.role !== 'student');
+    await enrichClassRepresentatives(classes, { includeContact: canSeeRepPii });
 
     res.json(classes);
   } catch (err) { return next(err); }
 }));
 
-async function enrichClassRepresentatives(classes) {
+async function enrichClassRepresentatives(classes, { includeContact = false } = {}) {
   if (!Array.isArray(classes) || classes.length === 0) return;
   const allRepTrackIds = new Set();
   const allRepObjectIds = new Set();
@@ -148,8 +151,7 @@ async function enrichClassRepresentatives(classes) {
         studentName: s.fullName || s.name || '',
         registerNo: s.registerNo || '',
         rollNo: s.rollNo || '',
-        email: s.email || '',
-        phone: s.phone || '',
+        ...(includeContact ? { email: s.email || '', phone: s.phone || '' } : {}),
         avatar: s.avatar || '',
         isPrimary: Boolean(isPrimary)
       });
@@ -459,6 +461,30 @@ router.put('/:id/advisor', authMiddleware, requirePage('admin', 'assign', { tab:
 
     const cls = await M.Class.findById(classId);
     if (!cls) return res.status(404).json({ error: 'Class not found' });
+    if (!assertInScope(req, cls.deptId)) {
+      return res.status(403).json({ error: 'Access denied: class is outside your department scope' });
+    }
+
+    // Validate target teacher BEFORE removing previous advisor specials
+    let assignedTeacher = null;
+    if (teacherId) {
+      if (mongoose.isValidObjectId(teacherId)) {
+        assignedTeacher = await M.Teacher.findById(teacherId);
+      }
+      if (!assignedTeacher) {
+        assignedTeacher = await M.Teacher.findOne({ trackId: teacherId });
+      }
+      if (!assignedTeacher) {
+        const shadow = await M.User.findById(teacherId);
+        if (shadow && shadow.trackId) {
+          assignedTeacher = await M.Teacher.findOne({ trackId: shadow.trackId });
+        }
+      }
+      if (!assignedTeacher) return res.status(404).json({ error: 'Teacher not found' });
+      if (!assertInScope(req, assignedTeacher.deptId)) {
+        return res.status(403).json({ error: 'Access denied: teacher is outside your department scope' });
+      }
+    }
 
     const classTrackId = cls.trackId || String(cls._id);
     const className = cls.name;
@@ -489,22 +515,7 @@ router.put('/:id/advisor', authMiddleware, requirePage('admin', 'assign', { tab:
       }
     }
 
-    let assignedTeacher = null;
-
-    if (teacherId) {
-      if (mongoose.isValidObjectId(teacherId)) {
-        assignedTeacher = await M.Teacher.findById(teacherId);
-      }
-      if (!assignedTeacher) {
-        assignedTeacher = await M.Teacher.findOne({ trackId: teacherId });
-      }
-      if (!assignedTeacher) {
-        const shadow = await M.User.findById(teacherId);
-        if (shadow && shadow.trackId) {
-          assignedTeacher = await M.Teacher.findOne({ trackId: shadow.trackId });
-        }
-      }
-      if (!assignedTeacher) return res.status(404).json({ error: 'Teacher not found' });
+    if (assignedTeacher) {
 
       cls.advisorTeacherId = assignedTeacher._id;
       cls.advisorTeacherName = assignedTeacher.fullName;

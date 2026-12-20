@@ -12146,7 +12146,41 @@ select.fc2:focus {
   cursor: pointer;
 }
 
-/* ── WORKSPACE DETAILS BUTTON ON CARDS & GOOGLE DRIVE-STYLE DRAWER ── */
+/* ── WORKSPACE CARD FOOTER ACTIONS (EXPORT + DETAILS) & GOOGLE DRIVE-STYLE DRAWER ── */
+.tt-ws-hd2-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.tt-ws-export-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 99px;
+  border: 1px solid var(--gM, #2d5a47);
+  background: var(--gLt, #edf5f1);
+  color: var(--gD, #132a1e);
+  font-family: 'Poppins', sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex: none;
+  transition: background .15s ease, border-color .15s ease, color .15s ease, transform .12s ease;
+}
+.tt-ws-export-btn:hover,
+.tt-ws-export-btn:focus-visible {
+  background: var(--gD, #132a1e);
+  border-color: var(--gD, #132a1e);
+  color: #ffffff;
+}
+.tt-ws-export-btn:focus-visible {
+  outline: 2px solid var(--gM, #2d5a47);
+  outline-offset: 2px;
+}
 .tt-ws-details-btn {
   display: inline-flex;
   align-items: center;

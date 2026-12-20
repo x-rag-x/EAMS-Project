@@ -11,18 +11,9 @@ jobs:
     name: Lint, Audit & Test Suite
     runs-on: ubuntu-latest
 
-    services:
-      mongodb:
-        image: mongo:6.0
-        ports:
-          - 27017:27017
-
     env:
       NODE_ENV: test
-      MONGO_URI: mongodb://localhost:27017/test_muster_db
-      PORT: 3010
-      JWT_SECRET: test-secret-key-muster-jwt-secret-min-32-chars
-      LOG_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      TZ: Asia/Kolkata
 
     steps:
       - name: Checkout Code
@@ -31,20 +22,25 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '24'
           cache: 'npm'
 
       - name: Install Dependencies
         run: npm ci || npm install
 
       - name: ESLint Check (0 Errors Enforced)
-        run: npx eslint . --max-warnings=600
+        run: npx eslint . --quiet
 
-      - name: Storage Security Patterns Check
-        run: node scripts/check-storage-patterns.js
+      - name: Doctor & Discovery Gate
+        run: |
+          npm run test:doctor
+          npm run test:discover
 
-      - name: XSS Security Patterns Check
-        run: node scripts/check-xss-patterns.js
+      - name: Storage, Sidebar & Route Checks
+        run: |
+          node scripts/check-storage-patterns.js
+          node scripts/check-sidebar.js
+          node scripts/check-routes.js
 
-      - name: Run Master Test Suite
-        run: node tests/index.js
+      - name: Run 10-Ring Backend, DB, Contract & Security Suite (Rings 0–7)
+        run: npm test

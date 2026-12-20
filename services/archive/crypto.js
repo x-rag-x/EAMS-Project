@@ -110,7 +110,9 @@ function buildVault({ archiveId, partNo, chunks, createdAt = new Date().toISOStr
 function headerSize(start) {
   if (start.length < PREFIX || !start.subarray(0, 4).equals(MAGIC)) throw new Error('Not a vault file');
   if (start[4] !== VERSION) throw new Error(`Unknown vault version ${start[4]}`);
-  return PREFIX + start.readUInt32BE(5);
+  const len = start.readUInt32BE(5);
+  if (len > 10 * 1024 * 1024) throw new Error('Vault header exceeds maximum allowed size');
+  return PREFIX + len;
 }
 
 function readHeader(start, keys) {

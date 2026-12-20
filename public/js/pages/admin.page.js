@@ -12999,31 +12999,27 @@ var cli = clearInputs; // alias
 
 
 function downloadCSV(rows, filename) {
-  var outName = filename + '_' + todayIST() + '.csv';
-  if (window.MusterExport && typeof window.MusterExport.triggerRows === 'function' && Array.isArray(rows) && rows.length) {
-    window.MusterExport.triggerRows({
-      reportType: String(filename || 'admin-export').toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-      format: 'csv',
-      sourcePortal: 'admin',
-      sourcePage: window.location.pathname,
-      title: filename || 'Admin Export',
-      fileName: outName,
-      headers: rows[0],
-      rows: rows.slice(1)
-    });
+  var outName = filename + '_' + todayIST() + '.xlsx';
+  var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
+  if (!window.MusterExport || typeof window.MusterExport.triggerRows !== 'function') {
+    if (typeof dbToast === 'function') dbToast('Export authorization service is unavailable.', 'error');
     return;
   }
-  var csvContent = rows.map(function (row) {
-    return row.map(function (cell) {
-      return '"' + String(cell || '').replace(/"/g, '""') + '"';
-    }).join(',');
-  }).join('\n');
-  var blob = new Blob([csvContent], { type: 'text/csv' });
-  var url = URL.createObjectURL(blob);
-  var link = document.createElement('a');
-  link.href = url;
-  link.download = outName;
-  link.click();
+  if (!Array.isArray(rows) || !rows.length) {
+    if (typeof dbToast === 'function') dbToast('No data available to export.', 'warning');
+    return;
+  }
+  window.MusterExport.triggerRows({
+    button: btn,
+    reportType: String(filename || 'admin-export').toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+    format: 'xlsx',
+    sourcePortal: 'admin',
+    sourcePage: window.location.pathname,
+    title: filename || 'Admin Export',
+    fileName: outName,
+    headers: rows[0],
+    rows: rows.slice(1)
+  });
 }
 var dlcsv = downloadCSV; // alias
 

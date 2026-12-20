@@ -21,20 +21,20 @@ const { getNextTrackId } = require('../utils/requestIds');
  */
 function canEditDraft(req, deptId) {
   if (!req.user) return false;
-  if (isSudo(req) || isSudoAdmin(req.user) || req.user.role === 'admin') return true;
-  if (req.user.isHod || req.user.isTimeTableCoordinator) {
-    if (!deptId) return true;
-    return String(req.user.deptId || '') === String(deptId);
+  if (isSudo(req) || isSudoAdmin(req.user)) return true;
+  if (req.user.isHod || req.user.isTimeTableCoordinator || req.user.isSuperAdmin) {
+    if (!deptId) return Boolean(req.user.deptId);
+    return Boolean(req.user.deptId) && String(req.user.deptId) === String(deptId);
   }
   return false;
 }
 
 function canApproveOrLock(req, deptId) {
   if (!req.user) return false;
-  if (isSudo(req) || isSudoAdmin(req.user) || req.user.role === 'admin') return true;
-  if (req.user.isHod) {
-    if (!deptId) return true;
-    return String(req.user.deptId || '') === String(deptId);
+  if (isSudo(req) || isSudoAdmin(req.user)) return true;
+  if (req.user.isHod || req.user.isSuperAdmin) {
+    if (!deptId) return Boolean(req.user.deptId);
+    return Boolean(req.user.deptId) && String(req.user.deptId) === String(deptId);
   }
   return false;
 }
@@ -42,8 +42,16 @@ function canApproveOrLock(req, deptId) {
 // GET /api/semester-sets — list sets
 router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res, next) => {
   try {
+    if (req.user && req.user.role === 'student') {
+      return res.status(403).json({ error: 'Forbidden: Students cannot access semester subject sets' });
+    }
     const filter = {};
-    if (req.query.deptId) filter.deptId = sanitizeToString(req.query.deptId);
+    if (!isSudo(req) && !isSudoAdmin(req.user) && !req.user.isPrincipal) {
+      if (!req.user.deptId) return res.status(403).json({ error: 'Department scope is required' });
+      filter.deptId = String(req.user.deptId);
+    } else if (req.query.deptId) {
+      filter.deptId = sanitizeToString(req.query.deptId);
+    }
     if (req.query.batch) filter.batch = normalizeYearRange(req.query.batch);
     if (req.query.year) filter.year = sanitizeToString(req.query.year);
     if (req.query.semester) filter.semester = sanitizeToString(req.query.semester);

@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Muster Testing &amp; Audit Control</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">M</div>
+      <div>
+        <h1>Muster Testing &amp; Audit Control</h1>
+        <p class="subtitle">10-Ring Verification Engine · Localhost Isolated</p>
+      </div>
+    </div>
+    <div class="toolbar">
+      <button class="btn primary" data-action="fast">Run Fast (R0·R1·R4)</button>
+      <button class="btn" data-action="contracts">Contracts (R3)</button>
+      <button class="btn" data-action="domains">Domains (R5)</button>
+      <button class="btn" data-action="audit">Full Audit (R0–R9)</button>
+      <button class="btn danger" id="btnAbort" disabled>Stop</button>
+      <a class="btn ghost" id="btnExportHtml" href="#">Export HTML</a>
+      <a class="btn ghost" id="btnExportSarif" href="#">SARIF</a>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabBar" role="tablist">
+    <button class="tab active" data-tab="overview">1. Overview &amp; Scorecard</button>
+    <button class="tab" data-tab="console">2. Live Console</button>
+    <button class="tab" data-tab="routes">3. 1,000-Route Matrix</button>
+    <button class="tab" data-tab="coverage">4. Coverage &amp; Drift</button>
+    <button class="tab" data-tab="security">5. Security &amp; OWASP</button>
+    <button class="tab" data-tab="autogen">6. AutoGen 149-Rule</button>
+    <button class="tab" data-tab="realtime">7. WS &amp; 20 Jobs</button>
+    <button class="tab" data-tab="e2e">8. Desktop E2E (19 Portals)</button>
+    <button class="tab" data-tab="history">9. Perf &amp; Run Diff</button>
+  </nav>
+
+  <main class="workspace">
+    <section class="panel active" id="tab-overview"></section>
+    <section class="panel" id="tab-console">
+      <div class="panel-head">
+        <h2>Live Worker Stream</h2>
+        <span id="runStatusBadge" class="badge idle">IDLE</span>
+      </div>
+      <div id="liveLog" class="console-box"></div>
+    </section>
+    <section class="panel" id="tab-routes"></section>
+    <section class="panel" id="tab-coverage"></section>
+    <section class="panel" id="tab-security"></section>
+    <section class="panel" id="tab-autogen"></section>
+    <section class="panel" id="tab-realtime"></section>
+    <section class="panel" id="tab-e2e"></section>
+    <section class="panel" id="tab-history"></section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

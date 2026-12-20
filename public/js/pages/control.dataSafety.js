@@ -505,7 +505,7 @@
     if (drvSub) {
       drvSub.textContent = drv.connected
         ? ('Connected' + (drv.freeGB !== null ? ' · ' + drv.freeGB + ' GB free' : ''))
-        : 'Not connected · check Drive credentials';
+        : (drv.disabled ? 'Turned off in Settings › Google Drive Sync' : 'Not connected · check Drive credentials');
     }
     if (manageBtn) manageBtn.style.display = isSudo() ? 'inline-flex' : 'none';
 
@@ -553,7 +553,7 @@
             '<button type="button" class="ds-btn lt sm" data-bk-test="' + escapeHtml(r.backupId) + '" title="Run temporary DB restore test">Test</button>'
           : '');
       var driveBtn = (!failed && r.driveUrl)
-        ? '<a href="' + escapeHtml(r.driveUrl) + '" target="_blank" rel="noopener noreferrer" class="ds-btn lt sm" aria-label="Open in Google Drive" style="width:32px;padding:0;" title="Open in Drive">↗</a>'
+        ? '<a href="' + escapeHtml(typeof safeHref === 'function' ? safeHref(r.driveUrl) : '#') + '" target="_blank" rel="noopener noreferrer" class="ds-btn lt sm" aria-label="Open in Google Drive" style="width:32px;padding:0;" title="Open in Drive">↗</a>'
         : '';
 
       return '<div class="ds-th ds-trw" style="grid-template-columns:1.5fr 1fr .8fr .9fr .8fr 1.2fr 1fr 170px;">' +
@@ -659,10 +659,16 @@
           var resCard = el('ds-bk-result-card');
           if (resCard) resCard.style.display = 'block';
           if (el('ds-bk-res-det')) {
-            el('ds-bk-res-det').textContent = (r.backupId || '') + ' · ' + Number(r.totalDocs || 0).toLocaleString('en-IN') + ' docs · ' + (r.zipSizeMB || '0') + ' MB · Report mailed to ' + (r.adminEmail || 'Sudo Admin');
+            var mailPart = r.emailDispatched
+              ? (' · Report mailed to ' + (r.adminEmail || 'Sudo Admin'))
+              : (r.emailDisabled ? ' · Email report skipped (off in Settings)' : ' · Report logged');
+            el('ds-bk-res-det').textContent = (r.backupId || '') + ' · ' + Number(r.totalDocs || 0).toLocaleString('en-IN') + ' docs · ' + (r.zipSizeMB || '0') + ' MB' + mailPart;
+          }
+          if (r.driveDisabled && typeof window.dbToast === 'function') {
+            window.dbToast('Google Drive Sync is turned off in Settings › Google Drive Sync. Backup was saved locally without uploading to Drive.', 'warn', '', { key: 'drive-sync-off' });
           }
           if (el('ds-bk-res-drive')) {
-            if (r.driveUrl) { el('ds-bk-res-drive').href = r.driveUrl; el('ds-bk-res-drive').style.display = 'inline-flex'; }
+            if (r.driveUrl) { el('ds-bk-res-drive').href = (typeof safeHref === 'function' ? safeHref(r.driveUrl) : '#'); el('ds-bk-res-drive').style.display = 'inline-flex'; }
             else el('ds-bk-res-drive').style.display = 'none';
           }
           if (el('ds-bk-res-restore')) {
@@ -1561,22 +1567,18 @@
     }
 
     var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[data-exp-run="' + type + '"]');
-    withBtn(btn, {
-      busy: 'Preparing Export…',
-      done: 'Export Downloaded'
-    }, function() {
-      return req('POST', '/api/system/export', body).then(function (d) {
-        var blob = new Blob([JSON.stringify(d.payload, null, 2)], { type: 'application/json' });
-        var url = URL.createObjectURL(blob);
-        var a = document.createElement('a');
-        a.href = url;
-        var stamp = typeof window.todayIST === 'function' ? window.todayIST() : new Date().toISOString().slice(0, 10);
-        a.download = 'muster_export_' + type + '_' + format + '_' + stamp + '.json';
-        a.click();
-        URL.revokeObjectURL(url);
-        loadExportTab();
-        return d;
-      });
+    if (!window.MusterExport || typeof window.MusterExport.trigger !== 'function') {
+      if (typeof window.dbToast === 'function') window.dbToast('Export authorization service is unavailable.', 'error');
+      return;
+    }
+    window.MusterExport.trigger({
+      button: btn,
+      reportType: 'control-system-export',
+      format: 'json',
+      sourcePortal: 'control',
+      sourcePage: window.location.pathname,
+      title: 'Protected System Export (' + type + ')',
+      options: body
     }).catch(function () {
       var errMap = {
         students: 'We couldn’t prepare the export just now. Please try again.',

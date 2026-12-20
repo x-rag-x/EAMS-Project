@@ -158,7 +158,11 @@ async function verifyAttendanceGeofence({ latitude, longitude, accuracy, session
   const sessionLng = hasSessionLng ? Number(rawSessionLng) : NaN;
 
   if (Number.isFinite(sessionLat) && Number.isFinite(sessionLng)) {
-    const maxRadiusM = Number(session?.maxRadiusMeters) || Number(settings.attendanceMaxRadiusM) || 200;
+    const ceilingRadiusM = Number(settings.attendanceMaxRadiusM) || 200;
+    const rawSessionRadius = Number(session?.maxRadiusMeters);
+    const maxRadiusM = (Number.isFinite(rawSessionRadius) && rawSessionRadius > 0)
+      ? Math.min(rawSessionRadius, ceilingRadiusM)
+      : ceilingRadiusM;
     const distance = haversineDistanceMeters(latNum, lngNum, sessionLat, sessionLng);
     if (!Number.isFinite(distance) || distance > maxRadiusM) {
       return {

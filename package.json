@@ -1,12 +1,31 @@
 {
   "name": "muster",
-  "version": "3.8",
+  "version": "3.9",
   "description": "Muster Attendance Management System",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "dev": "node scripts/dev-runner.js",
-    "test": "node tests/index.js",
+    "test": "node tests/_tool/cli.js run --ring 0,1,2,3,4,5,6,7",
+    "test:fast": "node tests/_tool/cli.js run --ring 0,1,4",
+    "test:changed": "node tests/_tool/cli.js changed",
+    "test:watch": "node tests/_tool/cli.js watch",
+    "test:static": "node tests/_tool/cli.js run --ring 0",
+    "test:unit": "node tests/_tool/cli.js run --ring 1",
+    "test:db": "node tests/_tool/cli.js run --ring 2",
+    "test:contracts": "node tests/_tool/cli.js run --ring 3",
+    "test:middleware": "node tests/_tool/cli.js run --ring 4",
+    "test:domains": "node tests/_tool/cli.js run --ring 5",
+    "test:realtime": "node tests/_tool/cli.js run --ring 6",
+    "test:security": "node tests/_tool/cli.js run --ring 7",
+    "test:e2e": "node tests/_tool/cli.js run --ring 8",
+    "test:perf": "node tests/_tool/cli.js run --ring 9",
+    "test:coverage": "node tests/_tool/cli.js run --ring 1,2,3,4,5,6,7 --coverage",
+    "test:audit": "node tests/_tool/cli.js audit",
+    "test:ui": "node tests/_tool/cli.js ui",
+    "test:doctor": "node tests/_tool/cli.js doctor",
+    "test:discover": "node tests/_tool/cli.js discover --strict",
+    "test:clean": "node tests/_tool/cli.js clean",
     "setup": "node scripts/start.js",
     "memory": "node scripts/memory.js",
     "track:chat": "node scripts/track_chat.js",
@@ -42,11 +61,13 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.0.0",
     "acorn": "^8.19.0",
     "acorn-walk": "^8.3.5",
     "eslint": "^10.15.0",
     "globals": "^17.14.0",
+    "mongodb-memory-server": "^12.1.0",
     "supertest": "^7.3.2"
   }
 }

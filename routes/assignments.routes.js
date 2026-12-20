@@ -1,4 +1,5 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
 const { registerParamChecks } = require('../middleware/paramChecks');
@@ -13,6 +14,11 @@ const { syncClassSubjectSet } = require('../services/subjectSetService');
 
 router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res) => {
   const filter = {};
+  if (req.user.role === 'student') {
+    if (!req.user.classId && !req.user.class) return res.json([]);
+    filter.classId = req.user.classId || req.user.class;
+    return res.json(await M.Assignment.find(filter).sort({ teacherName: 1 }));
+  }
   if (req.query.subjectId) filter.subjectId = sanitizeToString(req.query.subjectId);
   if (req.query.teacherId) filter.teacherId = sanitizeToString(req.query.teacherId);
   else if (!req.query.subjectId && !req.query.classId && req.user.role === 'teacher')
@@ -29,6 +35,15 @@ router.post('/', authMiddleware, validate(S['POST /']), requirePage('admin', 'cr
 
     if (!teacherId || !classId || !subjectId) {
       return res.status(400).json({ error: 'teacherId, classId, and subjectId are required' });
+    }
+    if (mongoose.isValidObjectId(classId)) {
+      const clsQuery = M.Class.findById(classId);
+      const targetCls = clsQuery && typeof clsQuery.select === 'function'
+        ? await clsQuery.select('deptId').lean()
+        : await clsQuery;
+      if (targetCls && !req.user?.isSudoAdmin && req.scope?.deptId && String(targetCls.deptId) !== String(req.scope.deptId)) {
+        return res.status(403).json({ error: 'Access denied: class is outside your department scope' });
+      }
     }
 
     const existing = await M.Assignment.findOne({ teacherId, classId, subjectId });
@@ -187,8 +202,16 @@ router.post('/bulk', authMiddleware, validate(S['POST /bulk']), requirePage('adm
       if (uniqueKeys.size !== comboKeys.length)
         return res.status(409).json({ error: 'Duplicate assignment detected — each class section and subject must appear only once' });
 
-      // Replace: delete old assignments for this teacher
-      const deleted = await M.Assignment.deleteMany({ teacherId });
+    if (!req.user?.isSudoAdmin && req.scope?.deptId) {
+      if (mongoose.isValidObjectId(teacherId)) {
+        const targetTeacher = await M.Teacher.findById(teacherId).select('deptId').lean();
+        if (targetTeacher && String(targetTeacher.deptId) !== String(req.scope.deptId)) {
+          return res.status(403).json({ error: 'Access denied: teacher is outside your department scope' });
+        }
+      }
+    }
+    // Replace: delete old assignments for this teacher
+    const deleted = await M.Assignment.deleteMany({ teacherId });
 
       // Insert all new rows in one shot
       const saved = await M.Assignment.insertMany(prepared);
@@ -217,6 +240,12 @@ router.delete('/:id', authMiddleware, validate(S['DELETE /:id']), requirePage('a
   try {
     const asgn = await M.Assignment.findById(req.params.id).lean();
     if (asgn) {
+      if (!req.user?.isSudoAdmin && req.scope?.deptId && asgn.classId && mongoose.isValidObjectId(asgn.classId)) {
+        const clsChk = await M.Class.findById(asgn.classId).select('deptId').lean();
+        if (clsChk && String(clsChk.deptId) !== String(req.scope.deptId)) {
+          return res.status(403).json({ error: 'Access denied: assignment is outside your department scope' });
+        }
+      }
       await M.UndoLog.create({
         collectionName: 'assignments',
         label: `Assignment: ${asgn.subjectName || asgn.subjectId || 'Subject'} (${asgn.className || asgn.classId || 'Class'})`,

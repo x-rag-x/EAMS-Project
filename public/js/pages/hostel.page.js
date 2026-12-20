@@ -534,7 +534,7 @@ async function loadRoomsOccupancy() {
           <div style="display:flex;gap:4px;margin-top:8px;">
             ${(r.beds || []).map(b => {
               const isTaken = (r.takenBeds || []).includes(b);
-              return `<span style="padding:2px 7px;border-radius:4px;font-size:10px;font-weight:700;background:${isTaken ? '#cbd5e1' : '#dcfce7'};color:${isTaken ? '#475569' : '#166534'};">${b}</span>`;
+              return `<span style="padding:2px 7px;border-radius:4px;font-size:10px;font-weight:700;background:${isTaken ? '#cbd5e1' : '#dcfce7'};color:${isTaken ? '#475569' : '#166534'};">${esc(b)}</span>`;
             }).join('')}
           </div>
         </div>
@@ -544,10 +544,11 @@ async function loadRoomsOccupancy() {
 }
 
 async function approveAllocation(id) {
-  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector(`[onclick*="approveAllocation('${id}')"]`);
+  const safeSelId = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(String(id || '')) : String(id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector(`[data-alloc-approve="${safeSelId}"]`);
   try {
     await withBtn(btn, { busy: 'Approving…', done: 'Approved' }, async () => {
-      const res = await apiCall('POST', `/hostel/allocations/${id}/approve`);
+      const res = await apiCall('POST', `/hostel/allocations/${encodeURIComponent(id)}/approve`);
       if (res && res.ok) {
         loadRoomsOccupancy();
       }
@@ -559,10 +560,11 @@ async function approveAllocation(id) {
 }
 
 async function rejectAllocation(id) {
-  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector(`[onclick*="rejectAllocation('${id}')"]`);
+  const safeSelId = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(String(id || '')) : String(id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector(`[data-alloc-reject="${safeSelId}"]`);
   try {
     await withBtn(btn, { busy: 'Rejecting…', done: 'Rejected' }, async () => {
-      const res = await apiCall('POST', `/hostel/allocations/${id}/reject`, { reason: 'Rejected by warden' });
+      const res = await apiCall('POST', `/hostel/allocations/${encodeURIComponent(id)}/reject`, { reason: 'Rejected by warden' });
       if (res && res.ok) {
         loadRoomsOccupancy();
       }

@@ -137,6 +137,9 @@ function checkFiles(files = [], evCfg = null) {
 /** Files go to a private Drive folder; they are only ever served through the ticket's own route. */
 async function storeFiles(checked) {
   if (!checked.length) return [];
+  if (typeof drive.isDriveSyncEnabled === 'function' && !(await drive.isDriveSyncEnabled())) {
+    throw new DeskError(403, 'DRIVE_SYNC_DISABLED', drive.DRIVE_DISABLED_MSG || 'Google Drive Sync is turned off in Settings › Google Drive Sync.');
+  }
   const folder = await drive.ensureDriveFolderPath(['EAMS_PROJECT', 'GRIEVANCES']);
   const stored = [];
   for (const file of checked) {

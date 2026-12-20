@@ -33,7 +33,7 @@
     if (!m) return h + (window.MusterSkeleton ? window.MusterSkeleton.list(4) : '<div class="loadp" role="status"><span class="spin" aria-hidden="true"></span>Loading…</div>') + '</div></div>';
     h += '<div class="inf flush ' + (S.mailEnabled ? 'grn' : 'amb') + '">' + B.ic(S.mailEnabled ? 'mail' : 'mailoff', 's') + '<span>' + esc(S.mailEnabled
       ? 'Mail is on, so logins go out as soon as advisors approve students. Anything that couldn’t be sent waits here.'
-      : 'Mail notifications are off in Settings › Mail, so logins approved by advisors are held here. Send them whenever you’re ready, today or any later day.') + '</span></div>';
+      : 'Mail notifications are off in Settings › Mail Notifications, so logins approved by advisors are held here. Turn Mail on in Settings before sending them.') + '</span></div>';
     h += '<div class="sect mb16"><div class="sect-h"><b>Waiting to be sent</b><small>' + esc(util.plural(m.total || 0, 'login') + ' from ' + util.plural((m.queue || []).length, 'import')) + '</small></div>';
     (m.queue || []).forEach(function (q) {
       var verifiers = (q.verifiers || []).map(util.firstName);
@@ -65,14 +65,30 @@
       h += '<div class="mq"><span class="av ' + cfg.tone(r.who) + '">' + esc(util.ini(r.who)) + '</span><span><b>' + esc(r.title) + '</b><small>' + esc(r.who + ' · ' + r.sub) + '</small></span><span class="stp ' + r.cls + '">' + esc(r.st) + '</span><span></span></div>';
     });
     if (!log.length) h += '<p class="mq-empty">Nothing scheduled or sent yet.</p>';
-    h += '</div><p class="small-note">Sending from here uses the mail server in Settings › Mail once. It doesn’t turn on mail notifications for anything else.</p>';
+    h += '</div><p class="small-note">Sending queued login emails requires Mail Notifications to be turned on in Settings › Mail Notifications.</p>';
     return h + '</div></div>';
   }
 
   function after(p) { return p.then(function (r) { if (r && r.message) B.toast(r.message); picking = null; return load(); }); }
 
-  B.on('mq-send', function (el) { B.busy(el, function () { return after(api.sendMail([el.getAttribute('data-id')])); }); });
-  B.on('mq-send-all', function (el) { B.busy(el, function () { return after(api.sendMail()); }); });
+  function warnIfMailOff() {
+    if (S.mailEnabled === false) {
+      if (typeof window.dbToast === 'function') {
+        window.dbToast('Mail notifications are turned off in Settings › Mail Notifications. Turn Mail on to send queued login emails.', 'warn', '', { key: 'mail-off' });
+      }
+      return true;
+    }
+    return false;
+  }
+
+  B.on('mq-send', function (el) {
+    if (warnIfMailOff()) return;
+    B.busy(el, function () { return after(api.sendMail([el.getAttribute('data-id')])); });
+  });
+  B.on('mq-send-all', function (el) {
+    if (warnIfMailOff()) return;
+    B.busy(el, function () { return after(api.sendMail()); });
+  });
   B.on('mq-pick', function (el) { var id = el.getAttribute('data-id'); picking = picking === id ? null : id; store.render(); });
   B.on('mq-schedule', function (el) {
     var v = document.getElementById('mq-when');

@@ -29,6 +29,7 @@ const ipConnections = new Map();       // ip -> count
 const MAX_CONCURRENT_PER_IP = 10;
 const deviceAttempts = new Map();      // deviceId -> [timestamps]
 const MAX_DEVICE_ATTEMPTS_PER_MIN = 20;
+const MAX_DEVICE_ATTEMPT_KEYS = 2000;
 
 function checkDeviceRateLimit(deviceId) {
   if (!deviceId) return true;
@@ -41,6 +42,16 @@ function checkDeviceRateLimit(deviceId) {
     return false;
   }
   timestamps.push(now);
+  if (!deviceAttempts.has(deviceId) && deviceAttempts.size >= MAX_DEVICE_ATTEMPT_KEYS) {
+    for (const [k, tsList] of deviceAttempts.entries()) {
+      const fresh = tsList.filter(t => t > windowStart);
+      if (fresh.length === 0) deviceAttempts.delete(k);
+    }
+    if (deviceAttempts.size >= MAX_DEVICE_ATTEMPT_KEYS) {
+      const oldestKey = deviceAttempts.keys().next().value;
+      if (oldestKey) deviceAttempts.delete(oldestKey);
+    }
+  }
   deviceAttempts.set(deviceId, timestamps);
   return true;
 }
@@ -257,7 +268,7 @@ async function handleBoardConnection(ws, req) {
   let tokenValid = false;
   if (token) {
     try {
-      const decoded = jwt.verify(token, cfg.BOARD_JWT_SECRET);
+      const decoded = jwt.verify(token, cfg.BOARD_JWT_SECRET, { algorithms: ['HS256'] });
       if (decoded && decoded.deviceId === rawDeviceId && decoded.aud === 'board') {
         tokenValid = true;
       }
@@ -553,8 +564,12 @@ async function handleBoardConnection(ws, req) {
     }
   });
 
-  // Handle Socket Closure
+  // Handle Socket Closure (only mark offline if this ws is still the active socket for deviceId)
   ws.on('close', async (code, reason) => {
+    const currentEntry = activeBoardSockets.get(deviceId);
+    if (currentEntry && currentEntry.ws !== ws) {
+      return;
+    }
     activeBoardSockets.delete(deviceId);
     const closeTime = new Date();
 

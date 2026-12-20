@@ -22,10 +22,30 @@
     return document.getElementById(id);
   }
 
-  function say(msg, type) {
+  var DRIVE_OFF_MSG = 'Google Drive Sync is turned off in Settings › Google Drive Sync. Enable it to connect and manage Drive files.';
+
+  function say(msg, type, opts) {
     if (typeof dbToast === 'function') {
-      dbToast(msg, type || 'info');
+      dbToast(msg, type || 'info', '', opts);
     }
+  }
+
+  function isDriveDisabledErr(err) {
+    if (!err) return false;
+    if (err.code === 'DRIVE_SYNC_DISABLED') return true;
+    if (err.data && err.data.code === 'DRIVE_SYNC_DISABLED') return true;
+    var msg = String((err.data && err.data.error) || err.message || '');
+    return /drive.*(sync|backup).*(turned off|disabled).*settings/i.test(msg);
+  }
+
+  function toastDriveErr(fallback, err) {
+    if (typeof dbToast !== 'function') return;
+    if (isDriveDisabledErr(err)) {
+      var msg = (err && err.data && err.data.error) || (err && err.message) || DRIVE_OFF_MSG;
+      dbToast(msg, 'warn', '', { key: 'drive-sync-off' });
+      return;
+    }
+    dbToast(fallback, 'error', err);
   }
 
   function fmtBytes(bytes) {
@@ -159,7 +179,7 @@
       }, function () {
         return Promise.resolve(opts.onConfirm(val));
       }).catch(function (_dbErr) {
-        if (typeof dbToast === 'function') dbToast('We couldn’t complete that Drive action just now', 'error', _dbErr);
+        toastDriveErr('We couldn’t complete that Drive action just now', _dbErr);
       });
     });
 
@@ -177,10 +197,17 @@
       var d = res && res.data ? res.data : {};
       if (!d.connected) {
         if (pill) {
-          pill.textContent = 'Drive Disconnected';
-          pill.style.background = '#fef2f2';
-          pill.style.borderColor = '#fecaca';
-          pill.style.color = '#b91c1c';
+          if (d.disabled) {
+            pill.textContent = 'Drive Sync Off (Settings)';
+            pill.style.background = '#fffbeb';
+            pill.style.borderColor = '#fde68a';
+            pill.style.color = '#92400e';
+          } else {
+            pill.textContent = 'Drive Disconnected';
+            pill.style.background = '#fef2f2';
+            pill.style.borderColor = '#fecaca';
+            pill.style.color = '#b91c1c';
+          }
         }
         el('drv-stat-used').textContent = '—';
         el('drv-stat-drive').textContent = '—';
@@ -188,6 +215,9 @@
         el('drv-stat-free').textContent = '—';
         el('drv-quota-label').textContent = d.error || 'Not connected';
         el('drv-quota-bar').style.width = '0%';
+        if (d.disabled) {
+          say(d.error || DRIVE_OFF_MSG, 'warn', { key: 'drive-sync-off' });
+        }
         return;
       }
 
@@ -217,8 +247,8 @@
         el('drv-quota-bar').style.width = '15%';
       }
     } catch (_) {
-      if (pill) pill.textContent = 'Drive Error';
-      if (typeof dbToast === 'function') dbToast('Unable to load Google Drive storage info right now', 'error', _);
+      if (pill) pill.textContent = isDriveDisabledErr(_) ? 'Drive Sync Off (Settings)' : 'Drive Error';
+      toastDriveErr('Unable to load Google Drive storage info right now', _);
     }
   }
 
@@ -357,7 +387,7 @@
           withBtn(clearBtn, { busy: 'Reverting…', done: 'Reverted' }, function () {
             return saveAssignment(a.role, '');
           }).catch(function (_dbErr) {
-            if (typeof dbToast === 'function') dbToast('Couldn’t update the folder assignment', 'error', _dbErr);
+            toastDriveErr('Couldn’t update the folder assignment', _dbErr);
           });
         });
         actions.appendChild(clearBtn);
@@ -480,7 +510,7 @@
             return res;
           });
         }).catch(function (_dbErr) {
-          if (typeof dbToast === 'function') dbToast('Couldn’t restore the Drive item', 'error', _dbErr);
+          toastDriveErr('Couldn’t restore the Drive item', _dbErr);
         });
       });
       addBtn('Delete Forever', 'trash2', function () {
@@ -528,7 +558,7 @@
       });
 
       var ext = document.createElement('a');
-      ext.href = item.webViewLink;
+      ext.href = (typeof safeHref === 'function' ? safeHref(item.webViewLink) : '#');
       ext.target = '_blank';
       ext.rel = 'noopener noreferrer';
       ext.className = 'btn btn-out';
@@ -614,8 +644,12 @@
       }
     } catch (_) {
       var errList = el('drv-files-list');
-      if (errList) errList.textContent = 'Unable to load this Google Drive folder. Please try again.';
-      if (typeof dbToast === 'function') dbToast('Unable to load this Google Drive folder', 'error', _);
+      if (errList) {
+        errList.textContent = isDriveDisabledErr(_)
+          ? ((_ && _.data && _.data.error) || DRIVE_OFF_MSG)
+          : 'Unable to load this Google Drive folder. Please try again.';
+      }
+      toastDriveErr('Unable to load this Google Drive folder', _);
     }
   }
 
@@ -624,7 +658,14 @@
       var res = await fetch(API + '/items/' + encodeURIComponent(item.id) + '/download', {
         headers: { Authorization: 'Bearer ' + getToken() }
       });
-      if (!res.ok) throw new Error('Download failed (' + res.status + ')');
+      if (!res.ok) {
+        var errPayload = null;
+        try { errPayload = await res.json(); } catch (_) {}
+        var dlErr = new Error((errPayload && errPayload.error) || ('Download failed (' + res.status + ')'));
+        dlErr.status = res.status;
+        dlErr.data = errPayload;
+        throw dlErr;
+      }
       var blob = await res.blob();
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
@@ -635,7 +676,7 @@
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
     }).catch(function (_dbErr) {
-      if (typeof dbToast === 'function') dbToast('Couldn’t download the file', 'error', _dbErr);
+      toastDriveErr('Couldn’t download the file', _dbErr);
     });
   }
 
@@ -651,10 +692,15 @@
         body: fd
       });
       var payload = await res.json();
-      if (!res.ok) throw new Error(payload.error || 'Upload failed');
+      if (!res.ok) {
+        var upErr = new Error(payload.error || 'Upload failed');
+        upErr.status = res.status;
+        upErr.data = payload;
+        throw upErr;
+      }
       refreshExplorerAndStorage();
     } catch (_) {
-      if (typeof dbToast === 'function') dbToast('Couldn’t upload the file', 'error', _);
+      toastDriveErr('Couldn’t upload the file', _);
     }
   }
 

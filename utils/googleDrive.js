@@ -15,6 +15,50 @@ const BACKUP_FOLDER_ID = cfg.GDRIVE_BACKUP_FOLDER_ID || process.env.GDRIVE_BACKU
 const BULK_BACKUP_FOLDER_ID = cfg.GDRIVE_BULK_FOLDER_ID || process.env.GDRIVE_BULK_FOLDER_ID || '';
 const { getSettings } = require('./settingsCache');
 
+const DRIVE_DISABLED_MSG = 'Google Drive Sync is turned off in Settings › Google Drive Sync. Enable it to sync or manage Drive files.';
+
+/**
+ * Checks whether Google Drive Sync is enabled in institutional Settings.
+ * @param {'backup'|'attendance'|''} [role]
+ * @returns {Promise<boolean>}
+ */
+async function isDriveSyncEnabled(role = '') {
+  try {
+    const s = await getSettings(['driveSync']);
+    const ds = (s && s.driveSync) || {};
+    if (ds.enabled === false) return false;
+    if (role === 'backup' && ds.syncSystemBackups === false) return false;
+    if (role === 'attendance' && ds.syncAttendanceReports === false) return false;
+    return true;
+  } catch (_) {
+    return true;
+  }
+}
+
+function makeDriveDisabledError(role = '') {
+  let msg = DRIVE_DISABLED_MSG;
+  let disabledSettings = [{ key: 'driveSync.enabled', label: 'Enable Google Drive Sync (driveSync.enabled)' }];
+  if (role === 'backup') {
+    msg = 'Google Drive backup sync is turned off in Settings › Google Drive Sync. Enable Google Drive Sync and Sync System Backups to upload backups.';
+    disabledSettings = [
+      { key: 'driveSync.enabled', label: 'Enable Google Drive Sync (driveSync.enabled)' },
+      { key: 'driveSync.syncSystemBackups', label: 'Sync System Backups (driveSync.syncSystemBackups)' }
+    ];
+  } else if (role === 'attendance') {
+    msg = 'Google Drive attendance report sync is turned off in Settings › Google Drive Sync. Enable it to export reports to Drive.';
+    disabledSettings = [
+      { key: 'driveSync.enabled', label: 'Enable Google Drive Sync (driveSync.enabled)' },
+      { key: 'driveSync.syncAttendanceReports', label: 'Sync Attendance Reports (driveSync.syncAttendanceReports)' }
+    ];
+  }
+  const err = new Error(msg);
+  err.status = 403;
+  err.code = 'DRIVE_SYNC_DISABLED';
+  err.featureDisabled = true;
+  err.disabledSettings = disabledSettings;
+  return err;
+}
+
 /**
  * Resolves the active Google Drive folder ID for a given app role.
  * Prioritizes DB Settings (driveSync / evidence) for instant runtime updates,
@@ -76,7 +120,7 @@ async function getDriveAccessToken() {
   let clientSecret = process.env.GDRIVE_CLIENT_SECRET;
   let refreshToken = process.env.GDRIVE_REFRESH_TOKEN;
 
-  if (!clientId || !clientSecret || !refreshToken) {
+  if ((!clientId || !clientSecret || !refreshToken) && process.env.NODE_ENV === 'development' && process.env.ALLOW_MCP_FALLBACK === 'true') {
     const localTokenPath = path.join(os.homedir(), '.gemini', 'antigravity', 'plugin_data', 'gdrive', 'token.json');
     if (fs.existsSync(localTokenPath)) {
       try {
@@ -124,6 +168,9 @@ async function getDriveAccessToken() {
  * Uploads a file directly to Google Drive via Google Drive REST API v3 (Multipart).
  */
 async function uploadViaDriveApi(localFilePath, folderId) {
+  if (!(await isDriveSyncEnabled())) {
+    return { success: false, skipped: true, disabled: true, code: 'DRIVE_SYNC_DISABLED', error: DRIVE_DISABLED_MSG };
+  }
   try {
     const accessToken = await getDriveAccessToken();
     if (!accessToken) return null;
@@ -189,6 +236,11 @@ async function uploadViaDriveApi(localFilePath, folderId) {
  * @returns {Promise<{ success: boolean, fileId: string, driveUrl: string, error?: string }>}
  */
 async function uploadFileToDrive(localFilePath, options = {}) {
+  const role = options.role || '';
+  if (!(await isDriveSyncEnabled(role))) {
+    const err = makeDriveDisabledError(role);
+    return { success: false, skipped: true, disabled: true, code: 'DRIVE_SYNC_DISABLED', fileId: null, driveUrl: null, error: err.message };
+  }
   const folderId = options.parentFolderId || (await resolveDriveFolderId('backup'));
 
   // Attempt direct upload via Google Drive REST API v3
@@ -264,12 +316,16 @@ function parseUploadOutput(stdout) {
  * Retrieves or creates the 'Uploads' folder inside bulk backup folder.
  */
 async function getOrCreateBulkUploadsFolder() {
+  if (!(await isDriveSyncEnabled())) {
+    return { folderId: null, disabled: true, code: 'DRIVE_SYNC_DISABLED', error: DRIVE_DISABLED_MSG };
+  }
   const bulkRootId = await resolveDriveFolderId('bulk');
   const token = await getDriveAccessToken();
   if (!token) return { folderId: bulkRootId };
 
   try {
-    const q = encodeURIComponent(`'${bulkRootId}' in parents and name = 'Uploads' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`);
+    const safeBulkRootId = String(bulkRootId || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const q = encodeURIComponent(`'${safeBulkRootId}' in parents and name = 'Uploads' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`);
     const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)`, {
       headers: { Authorization: `Bearer ${token}` }
     });
@@ -303,6 +359,9 @@ async function getOrCreateBulkUploadsFolder() {
  * under the bulk Uploads/ folder.
  */
 async function createBatchFolder(folderName) {
+  if (!(await isDriveSyncEnabled())) {
+    return { folderId: null, disabled: true, code: 'DRIVE_SYNC_DISABLED', error: DRIVE_DISABLED_MSG };
+  }
   try {
     const bulkRootId = await resolveDriveFolderId('bulk');
     const token = await getDriveAccessToken();
@@ -341,7 +400,12 @@ async function createBatchFolder(folderName) {
 /**
  * Uploads a file buffer directly to a Google Drive folder.
  */
-async function uploadBufferToDrive(buffer, fileName, mimeType, parentFolderId) {
+async function uploadBufferToDrive(buffer, fileName, mimeType, parentFolderId, options = {}) {
+  const role = options && options.role ? options.role : '';
+  if (!(await isDriveSyncEnabled(role))) {
+    const err = makeDriveDisabledError(role);
+    return { success: false, skipped: true, disabled: true, code: 'DRIVE_SYNC_DISABLED', fileId: null, driveUrl: null, error: err.message };
+  }
   try {
     const token = await getDriveAccessToken();
     if (!token) return null;
@@ -476,6 +540,7 @@ function validateEvidenceSecurity({ buffer, originalName, mimeType }) {
  * EAMS_PROJECT / STUDENTS / {dept} / {class} / {trackId}
  */
 async function ensureDriveFolderPath(pathSegments, rootParentId = null) {
+  if (!(await isDriveSyncEnabled())) return null;
   const token = await getDriveAccessToken();
   if (!token) return null;
 
@@ -534,16 +599,25 @@ async function uploadODEvidence({ buffer, originalName, mimeType, dept, classNam
     return { success: false, error: sec.error };
   }
 
-  const ext = path.extname(originalName) || (sec.cleanExt ? `.${sec.cleanExt}` : '.pdf');
-  const targetFileName = `OD_EvidenceFile_${odTrackId}${ext}`;
+  const sanitizeSegment = (val, fallback) => {
+    const s = path.basename(String(val || '')).replace(/[^A-Za-z0-9_-]/g, '_').replace(/^_+$/, '').slice(0, 64);
+    return s || fallback;
+  };
+  const safeDept = sanitizeSegment(dept, 'general');
+  const safeClass = sanitizeSegment(className, 'class');
+  const safeStudentTrack = sanitizeSegment(studentTrackId, 'student');
+  const safeOdTrack = sanitizeSegment(odTrackId, 'od');
+  const rawExt = path.extname(String(originalName || '')).replace(/[^.A-Za-z0-9]/g, '').toLowerCase();
+  const ext = (rawExt && rawExt.length <= 10 ? rawExt : '') || (sec.cleanExt ? `.${String(sec.cleanExt).replace(/[^A-Za-z0-9]/g, '')}` : '.pdf');
+  const targetFileName = `OD_EvidenceFile_${safeOdTrack}${ext}`;
   const md5Checksum = crypto.createHash('md5').update(buffer).digest('hex');
 
   const pathSegments = [
     'EAMS_PROJECT',
     'STUDENTS',
-    dept || 'GENERAL',
-    className || 'CLASS',
-    studentTrackId || 'STUDENT'
+    safeDept.toUpperCase(),
+    safeClass,
+    safeStudentTrack
   ];
 
   let driveCfg = {};
@@ -564,15 +638,19 @@ async function uploadODEvidence({ buffer, originalName, mimeType, dept, classNam
     }
   }
 
-  // Local fallback storage if drive is offline / unconfigured
+  // Local fallback storage if drive is offline / unconfigured (stored outside public/ to prevent unauthenticated access)
   let localUrl = null;
   if (!driveResult || !driveResult.fileId) {
     try {
-      const uploadDir = path.join(process.cwd(), 'public', 'uploads', 'od-evidence', dept || 'general', className || 'class', studentTrackId || 'student');
+      const baseDir = path.resolve(process.cwd(), 'storage', 'od-evidence');
+      const uploadDir = path.resolve(baseDir, safeDept, safeClass, safeStudentTrack);
+      const localFilePath = path.resolve(uploadDir, targetFileName);
+      if (!uploadDir.startsWith(baseDir + path.sep) || !localFilePath.startsWith(uploadDir + path.sep)) {
+        throw new Error('Invalid OD evidence storage path');
+      }
       fs.mkdirSync(uploadDir, { recursive: true });
-      const localFilePath = path.join(uploadDir, targetFileName);
       fs.writeFileSync(localFilePath, buffer);
-      localUrl = `/uploads/od-evidence/${dept || 'general'}/${className || 'class'}/${studentTrackId || 'student'}/${targetFileName}`;
+      localUrl = `private://od-evidence/${safeDept}/${safeClass}/${safeStudentTrack}/${targetFileName}`;
     } catch (fsErr) {
       console.warn('[GoogleDrive] Local file fallback save error:', fsErr.message);
     }
@@ -581,10 +659,13 @@ async function uploadODEvidence({ buffer, originalName, mimeType, dept, classNam
   const fileId = driveResult?.fileId || `local_${Date.now()}`;
   const driveUrl = driveResult?.driveUrl || localUrl || '';
 
+  const driveDisabled = driveCfg.enabled === false;
   return {
     success: true,
     fileId,
     driveUrl,
+    driveDisabled,
+    warning: driveDisabled ? DRIVE_DISABLED_MSG : undefined,
     fileName: targetFileName,
     mimeType: sec.cleanMime || mimeType,
     sizeBytes: buffer.length,
@@ -600,6 +681,7 @@ async function uploadODEvidence({ buffer, originalName, mimeType, dept, classNam
  * @param {number} [maxBytes] refuse anything larger (default 200 MB)
  */
 async function downloadDriveFile(fileId, maxBytes = 200 * 1024 * 1024) {
+  if (!(await isDriveSyncEnabled())) return null;
   if (!/^[A-Za-z0-9_-]{10,200}$/.test(String(fileId || ''))) return null;
   try {
     const token = await getDriveAccessToken();
@@ -630,5 +712,8 @@ module.exports = {
   BACKUP_FOLDER_ID,
   BULK_BACKUP_FOLDER_ID,
   resolveDriveFolderId,
-  getDriveAccessToken
+  getDriveAccessToken,
+  isDriveSyncEnabled,
+  makeDriveDisabledError,
+  DRIVE_DISABLED_MSG
 };

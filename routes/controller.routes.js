@@ -5271,9 +5271,10 @@ router.post('/defaulters/warn-batch', authMiddleware, controllerAuth, validate(S
 
       if (sendEmail && s.email && typeof mailer.sendGenericMail === 'function') {
         try {
-          await mailer.sendGenericMail({
+          const mailRes = await mailer.sendGenericMail({
             to: s.email,
             subject: `Muster Attendance Shortage Warning (${pct}%)`,
+            eventKey: 'notifyOnAbsence',
             text: `Dear ${s.fullName || 'Student'},
 
 ${msg}
@@ -5281,7 +5282,9 @@ ${msg}
 Regards,
 ${actorName}`
           });
-          emailCount++;
+          if (mailRes && mailRes.sent && !mailRes.disabled && !mailRes.simulated) {
+            emailCount++;
+          }
         } catch (_) {}
       }
     }

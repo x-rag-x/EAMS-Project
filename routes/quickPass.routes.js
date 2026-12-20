@@ -362,17 +362,20 @@ router.post('/mark', authMiddleware, checkQuickPassGuard, validate(S['POST /mark
       return res.status(403).json({ error: 'Must connect via College Wi-Fi network' });
     }
 
-    // Find active QuickPassSession for this student's class
+    // Find active QuickPassSession for this student's class (fail closed if student has no assigned class)
     const studentClassId = student.classId || student.class;
-    const sessionQueries = [{ active: true }];
-    if (studentClassId) {
-      sessionQueries.push({
+    if (!studentClassId) {
+      return res.status(403).json({ error: 'No class assigned to your student profile' });
+    }
+    const sessionQueries = [
+      { active: true },
+      {
         $or: [
           { classId: studentClassId },
           ...(isValidObjId(studentClassId) ? [{ classId: new mongoose.Types.ObjectId(studentClassId) }] : [])
         ]
-      });
-    }
+      }
+    ];
 
     const session = await M.QuickPassSession.findOne({ $and: mongoose.trusted(sessionQueries) }, null, { sanitizeFilter: true });
     if (!session) {
@@ -671,6 +674,9 @@ router.post('/save-draft/:sessionId', authMiddleware, validate(S['POST /save-dra
 
     if (!verifySessionOwner(session, req.user)) {
       return res.status(403).json({ error: 'You can only save drafts for your own Quick Pass sessions' });
+    }
+    if (session.isFinalSaved === true) {
+      return res.status(409).json({ error: 'Cannot save draft on an already finalized Quick Pass session' });
     }
 
     session.isFinalSaved = false;

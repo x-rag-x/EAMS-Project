@@ -113,23 +113,39 @@
 
   async function runBtnWork(btn, busyText, doneText, fn) {
     if (!btn) return fn();
-    const origHtml = btn.innerHTML;
-    const origDisabled = btn.disabled;
+    if (btn._mxmRevertTimer) {
+      clearTimeout(btn._mxmRevertTimer);
+      btn._mxmRevertTimer = null;
+    }
+    if (!btn._mxmIdleState) {
+      btn._mxmIdleState = {
+        html: btn.innerHTML,
+        disabled: btn.disabled,
+        title: btn.getAttribute('title')
+      };
+    }
+    const idle = btn._mxmIdleState;
     btn.disabled = true;
     btn.textContent = busyText;
     try {
       const res = await fn();
       btn.textContent = doneText;
+      btn._mxmIdleState = null;
       return res;
     } catch (err) {
-      btn.textContent = 'Failed';
+      btn.textContent = 'Failed — Retry';
+      btn.disabled = false;
       btn.title = (err && err.message) ? err.message : 'Action failed';
-      setTimeout(() => {
+      btn._mxmRevertTimer = setTimeout(() => {
+        btn._mxmRevertTimer = null;
+        btn._mxmIdleState = null;
         if (btn.isConnected) {
-          btn.innerHTML = origHtml;
-          btn.disabled = origDisabled;
+          btn.innerHTML = idle.html;
+          btn.disabled = idle.disabled;
+          if (idle.title === null) btn.removeAttribute('title');
+          else btn.setAttribute('title', idle.title);
         }
-      }, 1400);
+      }, 5000);
       throw err;
     }
   }
@@ -843,7 +859,7 @@
             </div>
             <div class="mt-dept-note">
               ${svgIcon('info', 15)}
-              <span>Only supportive departments will be listed.</span>
+              <span>Only programme departments that you have access will be listed.</span>
             </div>
           </section>
 

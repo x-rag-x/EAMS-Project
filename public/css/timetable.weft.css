@@ -610,6 +610,17 @@ html:not(.msb-collapsed) .msb .msb-brand {
   color: var(--wf-coral-ink);
   border: 1px solid var(--wf-coral-edge);
 }
+.tt-ws-export-btn {
+  border-color: var(--gM, #2d5a47);
+  background: var(--gLt, #edf5f1);
+  color: var(--gD, #132a1e);
+}
+.tt-ws-export-btn:hover,
+.tt-ws-export-btn:focus-visible {
+  background: var(--gD, #132a1e);
+  border-color: var(--gD, #132a1e);
+  color: #ffffff;
+}
 .tt-ws-details-btn {
   border-color: var(--wf-coral-edge);
   background: var(--wf-coral-tint);

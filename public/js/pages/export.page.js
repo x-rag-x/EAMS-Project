@@ -19,6 +19,8 @@ var historyTotal = 0;
 var historyLimit = 15;
 var filterOptions = { departments: [], years: [], sections: [], subjects: [], students: [] };
 var activeConfig = null;
+var ACTIVE_REPORT_STORAGE_KEY = 'muster_export_active_report';
+var LEGACY_MODAL_DRAFT_KEY = 'muster_modal_draft:export:modal-report-config:new';
 
 // ─── INIT
 document.addEventListener('DOMContentLoaded', async function () {
@@ -30,11 +32,27 @@ document.addEventListener('DOMContentLoaded', async function () {
   setInterval(updateTopDate, 30000);
 
   attachEventListeners();
+  renderReportCards();
   setupDateRangeButtons();
 
   var urlParams = window.MusterRoute.legacyParams();
   var exportType = urlParams.get('type');
   var initialTab = urlParams.get('tab') || 'dash';
+  var initParsed = window.MusterRoute && window.MusterRoute.parse(window.location.pathname, window.location.search);
+  var isAuthzRoute = Boolean(initParsed && initParsed.legacyTab === 'authorize');
+  var isReportPopRefresh = Boolean(initParsed && initParsed.pop === 'b86f9m' && exportType !== 'timetable');
+
+  // Remove stale cross-report modal draft saved under the shared #modal-report-config key
+  try { window.sessionStorage.removeItem(LEGACY_MODAL_DRAFT_KEY); } catch (_) {}
+
+  var filterPromise = null;
+  if (!isAuthzRoute) {
+    filterPromise = buildFilterOptions();
+    if (isReportPopRefresh) {
+      await filterPromise;
+    }
+  }
+
   if (exportType === 'timetable') {
     applyTimetableExportLock();
   } else if (window.PageRoutes) {
@@ -45,7 +63,7 @@ document.addEventListener('DOMContentLoaded', async function () {
 
   if (window._currentPage !== 'authorize') {
     await Promise.allSettled([
-      buildFilterOptions(),
+      filterPromise || buildFilterOptions(),
       loadDashboard(),
       loadTemplates(),
       loadHistory(1)
@@ -116,10 +134,13 @@ var PAGE_NAMES = ['dash', 'student', 'class', 'subject', 'teacher', 'dept', 'bul
 
 function nav(pageName) {
   if (window.isTimetableScoped) {
-    var allowedTabs = ['class', 'teacher', 'tt', 'scheduled', 'templates', 'history', 'authorize'];
+    var allowedTabs = ['class', 'teacher', 'tt', 'templates', 'history', 'authorize'];
     if (allowedTabs.indexOf(pageName) === -1) {
       pageName = 'tt';
     }
+  }
+  if (pageName === 'scheduled') {
+    pageName = window.isTimetableScoped ? 'tt' : 'bulk';
   }
   if (PAGE_NAMES.indexOf(pageName) === -1) pageName = 'dash';
   window._currentPage = pageName;
@@ -479,477 +500,1326 @@ function openUserProfile() {
 window.openUserProfile = openUserProfile;
 
 // ─── EVENT LISTENERS ─
-function attachEventListeners() {
-  // Search input with instant card filtering
-  var searchInput = document.getElementById('export-search');
-  if (searchInput) {
-    searchInput.addEventListener('input', function (e) {
-      clearTimeout(this._debounce);
-      this._debounce = setTimeout(function () {
-        currentFilters.search = e.target.value.trim();
-        filterReportCards();
-      }, 200);
-    });
-  }
+// ═══════════════════════════════════════════════════════════════════════════
+// EAMS v3.8 ADAPTIVE EXPORT CENTER ENGINE (24 Non-Timetable Cards · Zero CSV)
+// ═══════════════════════════════════════════════════════════════════════════
 
-  // Report type filter
-  var typeFilter = document.getElementById('filter-type');
-  if (typeFilter) {
-    typeFilter.addEventListener('change', function () {
-      currentFilters.reportType = this.value;
-      filterReportCards();
-      historyPage = 1;
-      loadHistory(1);
-    });
-  }
+var historyTotalPages = 1;
+function setupDateRangeButtons() { /* Adaptive per-card date controls bind in buildAdaptiveModalUI */ }
 
-  // Date range filters
-  var dateFrom = document.getElementById('filter-date-from');
-  var dateTo = document.getElementById('filter-date-to');
-  if (dateFrom) {
-    dateFrom.addEventListener('change', function () {
-      currentFilters.dateFrom = this.value;
-      historyPage = 1;
-      loadHistory(1);
-    });
-  }
-  if (dateTo) {
-    dateTo.addEventListener('change', function () {
-      currentFilters.dateTo = this.value;
-      historyPage = 1;
-      loadHistory(1);
-    });
-  }
+var V38_FORMAT_META = {
+  pdf:  { value: 'pdf',  name: 'PDF Document', sub: 'Formatted & Printable', icon: 'file-text' },
+  xlsx: { value: 'xlsx', name: 'Excel (.xlsx)', sub: 'Multi-Sheet & Formulas', icon: 'grid' },
+  zip:  { value: 'zip',  name: 'ZIP Package',  sub: 'Bundled Files + Manifest', icon: 'folder' }
+};
 
-  // Scope filters
-  var deptSelect = document.getElementById('filter-department');
-  if (deptSelect) {
-    deptSelect.addEventListener('change', function () {
-      currentFilters.department = this.value;
-      historyPage = 1;
-      loadHistory(1);
-    });
-  }
+var LEGACY_REPORT_TITLES = {
+  'dept-subject-comparison': 'Department Subject Comparison',
+  'scheduled-monthly-defaulters': 'Monthly Defaulters Dispatch'
+};
 
-  var yearSelect = document.getElementById('filter-year');
-  if (yearSelect) {
-    yearSelect.addEventListener('change', function () {
-      currentFilters.year = this.value;
-      historyPage = 1;
-      loadHistory(1);
-    });
-  }
+var DASH_SHORTCUT_KEYS = ['student-complete', 'class-daily-register', 'class-defaulters', 'bulk-hod-pack'];
 
-  var sectionSelect = document.getElementById('filter-section');
-  if (sectionSelect) {
-    sectionSelect.addEventListener('change', function () {
-      currentFilters.section = this.value;
-      historyPage = 1;
-      loadHistory(1);
-    });
-  }
+var REPORT_SCHEMAS = {
+  // ── TAB 1: STUDENT REPORTS (4) ──
+  'student-complete': {
+    tab: 'student',
+    icon: 'clipboard-list',
+    title: 'Complete Student Report',
+    subtitle: 'Full student dossier with subject breakdown, approved OD/Leave log, primary guardian name, and trust status.',
+    headerTier: 1,
+    formats: ['pdf'],
+    defaultFormat: 'pdf',
+    dateMode: 'none',
+    fields: ['department', 'class', 'student', 'semester'],
+    required: ['student'],
+    textInputs: [
+      { key: 'reportingPeriod', label: 'Reporting Period Label (optional)', placeholder: 'e.g. Semester V / December 2026' }
+    ],
+    toggles: [
+      { key: 'includeGuardians', label: 'Include Guardian Name & Relation', default: true },
+      { key: 'includeOdLeave',   label: 'Include Approved OD & Leave Log', default: true },
+      { key: 'includeTrust',     label: 'Include Trust Score & Device Band', default: true }
+    ]
+  },
+  'student-summary': {
+    tab: 'student',
+    icon: 'grid',
+    title: 'Student Attendance Summary',
+    subtitle: 'Scoped student roster with period counts, OD/Leave days, adjustments, and eligibility standing.',
+    headerTier: 2,
+    formats: ['xlsx', 'pdf'],
+    defaultFormat: 'xlsx',
+    dateMode: 'none',
+    fields: ['department', 'year', 'batch', 'class', 'semester'],
+    selects: [
+      { key: 'studentStatus', label: 'Student Status', options: [['all', 'All Students'], ['active', 'Active Only'], ['arrear', 'Arrear Only']] },
+      { key: 'sortBy', label: 'Sort Order', options: [['registerNo', 'Register No (Asc)'], ['pct_asc', 'Attendance % (Lowest First)'], ['pct_desc', 'Attendance % (Highest First)']] }
+    ],
+    columns: [
+      { key: 'residency',     label: 'Residency (Hosteller/Day Scholar)' },
+      { key: 'gender',        label: 'Gender' },
+      { key: 'trustBand',     label: 'Trust Band' }
+    ]
+  },
+  'student-subject-history': {
+    tab: 'student',
+    icon: 'book-open',
+    title: 'Student Subject-Wise History',
+    subtitle: 'Chronological period-by-period audit with faculty, substitution, marking method, and OD/Leave source.',
+    headerTier: 2,
+    formats: ['xlsx', 'pdf'],
+    defaultFormat: 'xlsx',
+    dateMode: 'range',
+    fields: ['department', 'class', 'student', 'subject'],
+    required: ['student'],
+    selects: [
+      { key: 'attendanceStatus', label: 'Session Filter', options: [['all', 'All Logged Periods'], ['absent', 'Absent Periods Only'], ['od_leave', 'OD & Leave Periods Only']] }
+    ],
+    toggles: [
+      { key: 'showMethodAndTopic', label: 'Show Marking Method (QR/QuickPass/Manual) & Topic Covered', default: true }
+    ]
+  },
+  'student-parent-report': {
+    tab: 'student',
+    icon: 'users',
+    title: 'Parent Official Attendance Report',
+    subtitle: 'Formal institutional letter addressed to primary guardian with subject breakdown and acknowledgement slip.',
+    headerTier: 1,
+    formats: ['pdf'],
+    defaultFormat: 'pdf',
+    dateMode: 'none',
+    fields: ['department', 'class', 'student', 'semester'],
+    required: ['student'],
+    threshold: { default: 75, label: 'Minimum Required Attendance (%)' },
+    textInputs: [
+      { key: 'reportingPeriod', label: 'Reporting Period Label', placeholder: 'e.g. Internal Assessment I / December 2026' }
+    ],
+    toggles: [
+      { key: 'includeRemarks', label: 'Include Class Advisor Remarks Box', default: true },
+      { key: 'includeAckSlip', label: 'Include Tear-Off Parent Acknowledgement Slip', default: true }
+    ]
+  },
 
-  var subjectSelect = document.getElementById('filter-subject');
-  if (subjectSelect) {
-    subjectSelect.addEventListener('change', function () {
-      currentFilters.subject = this.value;
-      historyPage = 1;
-      loadHistory(1);
-    });
-  }
+  // ── TAB 2: CLASS REPORTS (5) ──
+  'class-daily-register': {
+    tab: 'class',
+    icon: 'calendar',
+    title: 'Daily Attendance Register',
+    subtitle: 'Traditional period-wise daily muster grid (P / AB / OD / L) with period schedule key.',
+    headerTier: 1,
+    formats: ['pdf', 'xlsx'],
+    defaultFormat: 'pdf',
+    dateMode: 'single',
+    fields: ['department', 'class'],
+    required: ['class'],
+    toggles: [
+      { key: 'showPeriodMetadata', label: 'Include Period Subject, Faculty & Marking Method Key', default: true },
+      { key: 'absenteesOnly',      label: 'Show Absentees Only', default: false }
+    ]
+  },
+  'class-monthly-register': {
+    tab: 'class',
+    icon: 'calendar',
+    title: 'Monthly Attendance Register',
+    subtitle: 'Working-day attendance grid (1–31) aligned with live Attendance Registry totals and cumulative semester %.',
+    headerTier: 1,
+    formats: ['xlsx'],
+    defaultFormat: 'xlsx',
+    dateMode: 'month',
+    fields: ['department', 'class'],
+    required: ['class'],
+    toggles: [
+      { key: 'includeSemPct', label: 'Include Cumulative Semester % Column', default: true }
+    ]
+  },
+  'class-semester': {
+    tab: 'class',
+    icon: 'book-open',
+    title: 'Semester Consolidated Class Report',
+    subtitle: 'Master subject-wise attendance matrix across the full semester with exam eligibility bands.',
+    headerTier: 1,
+    formats: ['xlsx', 'pdf'],
+    defaultFormat: 'xlsx',
+    dateMode: 'none',
+    fields: ['department', 'class', 'semester'],
+    required: ['class'],
+    threshold: { default: 75, label: 'Exam Eligibility Cutoff (%)' },
+    toggles: [
+      { key: 'includeAdjustments', label: 'Apply Approved Attendance Adjustments (Adj. %)', default: true },
+      { key: 'includeEligibility', label: 'Include Exam Eligibility Column (Eligible / Condonation / Detained)', default: true }
+    ]
+  },
+  'class-defaulters': {
+    tab: 'class',
+    icon: 'alert-triangle',
+    title: 'Low Attendance Defaulters List',
+    subtitle: 'Students below threshold with shortage %, recovery classes needed, lowest subjects, and primary guardian name.',
+    headerTier: 1,
+    formats: ['pdf', 'xlsx'],
+    defaultFormat: 'pdf',
+    dateMode: 'none',
+    fields: ['department', 'year', 'batch', 'class', 'semester'],
+    threshold: { default: 75, label: 'Shortage Threshold (%)' },
+    selects: [
+      { key: 'severity', label: 'Severity Tier', options: [['all', 'All Below Threshold'], ['condonation', 'Condonation Band Only (65–74%)'], ['critical', 'Critical Detention Only (<65%)']] }
+    ],
+    textInputs: [
+      { key: 'reportingPeriod', label: 'Notice Month / Period Label (optional)', placeholder: 'e.g. December 2026 Monthly Notice' }
+    ],
+    toggles: [
+      { key: 'includeRecovery',      label: 'Calculate Exact Classes Needed to Recover', default: true },
+      { key: 'includeWorstSubjects', label: 'Include Lowest 2 Subjects per Student', default: true },
+      { key: 'includeGuardian',      label: 'Include Primary Guardian Name', default: true }
+    ]
+  },
+  'class-perfect-attendance': {
+    tab: 'class',
+    icon: 'trophy',
+    title: 'Perfect Attendance & Honor Roll',
+    subtitle: 'Merit commendation roll distinguishing pure physical presence vs. approved OD.',
+    headerTier: 1,
+    formats: ['pdf'],
+    defaultFormat: 'pdf',
+    dateMode: 'none',
+    fields: ['department', 'year', 'batch', 'class', 'semester'],
+    threshold: { default: 100, label: 'Minimum Honor Cutoff (%)' },
+    toggles: [
+      { key: 'countOdAsPresent', label: 'Count Approved On-Duty (OD) as Present', default: true }
+    ]
+  },
 
-  // Clear filters button
-  var clearBtn = document.getElementById('btn-clear-filters');
-  if (clearBtn) {
-    clearBtn.addEventListener('click', clearFilters);
-  }
+  // ── TAB 3: SUBJECT REPORTS (3) ──
+  'subject-summary': {
+    tab: 'subject',
+    icon: 'file-text',
+    title: 'Subject Attendance Summary',
+    subtitle: 'Delivery progress, planned vs. conducted periods, component filter, and attendance ranking across subjects.',
+    headerTier: 2,
+    formats: ['xlsx', 'pdf'],
+    defaultFormat: 'xlsx',
+    dateMode: 'range',
+    fields: ['department', 'semester', 'subject'],
+    selects: [
+      { key: 'component', label: 'Subject Component', options: [['all', 'All Components'], ['theory', 'Theory Only'], ['lab', 'Lab Only'], ['blend', 'Blended Only']] },
+      { key: 'sortBy', label: 'Sort Order', options: [['course_code', 'Course Code (A–Z)'], ['avg_asc', 'Lowest Attendance % First'], ['sessions_desc', 'Sessions Conducted (Desc)']] }
+    ]
+  },
+  'subject-performance': {
+    tab: 'subject',
+    icon: 'trend-up',
+    title: 'Subject Performance & Section Comparison',
+    subtitle: 'Cross-section attendance distribution bands and lowest-performing student roster for a subject.',
+    headerTier: 2,
+    formats: ['xlsx', 'pdf'],
+    defaultFormat: 'xlsx',
+    dateMode: 'range',
+    fields: ['department', 'semester', 'subject'],
+    required: ['subject'],
+    toggles: [
+      { key: 'includeBands',        label: 'Include Student Distribution Bands (≥90 / 75–89 / 65–74 / <65)', default: true },
+      { key: 'includeTopAbsentees', label: 'Include Student Roster (Lowest Attendance First)', default: true }
+    ]
+  },
+  'subject-trend': {
+    tab: 'subject',
+    icon: 'trend-up',
+    title: 'Subject Attendance Trend',
+    subtitle: 'Time-series attendance trajectory grouped by day, week, or month with topic and substitution flags.',
+    headerTier: 2,
+    formats: ['pdf', 'xlsx'],
+    defaultFormat: 'pdf',
+    dateMode: 'range',
+    fields: ['department', 'subject', 'class'],
+    required: ['subject'],
+    selects: [
+      { key: 'grouping', label: 'Time Bucket Grouping', options: [['weekly', 'Weekly Buckets'], ['daily', 'Daily Breakdown'], ['monthly', 'Monthly Summary']] }
+    ],
+    toggles: [
+      { key: 'flagSubstitutions', label: 'Track & Flag Substitution Periods', default: true },
+      { key: 'includeTopics',     label: 'Include Period Topics Covered', default: true }
+    ]
+  },
 
-  // History Pagination
-  var prevBtn = document.getElementById('btn-history-prev');
-  var nextBtn = document.getElementById('btn-history-next');
-  if (prevBtn) {
-    prevBtn.addEventListener('click', function () {
-      if (historyPage > 1) loadHistory(historyPage - 1);
-    });
+  // ── TAB 4: TEACHER REPORTS (3) ──
+  'teacher-summary': {
+    tab: 'teacher',
+    icon: 'graduation-cap',
+    title: 'Faculty Profile & Workload Summary',
+    subtitle: 'Assigned theory/lab workload checked against WorkloadPolicy limits, plus substitutions and approved leaves.',
+    headerTier: 1,
+    formats: ['xlsx', 'pdf'],
+    defaultFormat: 'xlsx',
+    dateMode: 'range',
+    fields: ['department', 'teacher', 'semester'],
+    toggles: [
+      { key: 'compareWorkloadPolicy', label: 'Compare Against Designation WorkloadPolicy Limits', default: true },
+      { key: 'includeLeaveAndSubs',   label: 'Include Faculty Leave & Substitution Counts', default: true }
+    ]
+  },
+  'teacher-classes': {
+    tab: 'teacher',
+    icon: 'grid',
+    title: 'Class & Subject Allocation Log',
+    subtitle: 'Detailed class-subject assignments with room numbers, scheduled vs. marked counts, and compliance %.',
+    headerTier: 2,
+    formats: ['xlsx', 'pdf'],
+    defaultFormat: 'xlsx',
+    dateMode: 'range',
+    fields: ['department', 'teacher', 'semester'],
+    toggles: [
+      { key: 'includeRooms',      label: 'Include Hall / Room Numbers', default: true },
+      { key: 'includeCompliance', label: 'Include Marking Compliance %', default: true }
+    ]
+  },
+  'teacher-attendance-analysis': {
+    tab: 'teacher',
+    icon: 'file-text',
+    title: 'Faculty Marking Method Audit',
+    subtitle: 'Breakdown of Live QR, QuickPass, Manual, Rep Share, Admin Edit, substitutions, and unfinalized sessions.',
+    headerTier: 2,
+    formats: ['pdf'],
+    defaultFormat: 'pdf',
+    dateMode: 'range',
+    fields: ['department', 'teacher'],
+    selects: [
+      { key: 'markingMethod', label: 'Marking Method Filter', options: [['all', 'All Methods'], ['qr', 'Live QR Only'], ['quickpass', 'QuickPass Code Only'], ['manual', 'Manual Only'], ['admin', 'Admin Edit Only']] }
+    ],
+    toggles: [
+      { key: 'includeSubstitutionAudit', label: 'Include Direct vs. Substitution & Drift Columns', default: true },
+      { key: 'includeUnfinalized',       label: 'Attach Unfinalized / Flagged Sessions Sheet', default: true }
+    ]
+  },
+
+  // ── TAB 5: DEPARTMENT REPORTS (3) ──
+  'dept-summary': {
+    tab: 'dept',
+    icon: 'building2',
+    title: 'Department Executive Summary',
+    subtitle: 'HOD/Principal executive briefing with intake demographics, attendance bands, OD/Leave volume, and class rollup.',
+    headerTier: 1,
+    formats: ['pdf', 'xlsx'],
+    defaultFormat: 'pdf',
+    dateMode: 'none',
+    fields: ['department', 'semester'],
+    threshold: { default: 75, label: 'Shortage Benchmark (%)' },
+    textInputs: [
+      { key: 'reportingPeriod', label: 'Review Period Label (optional)', placeholder: 'e.g. Odd Semester 2026–27' }
+    ]
+  },
+  'dept-class-comparison': {
+    tab: 'dept',
+    icon: 'grid',
+    title: 'Department Class Comparison',
+    subtitle: 'Side-by-side 18-column ranking of classes across attendance average, finalization compliance, and defaulter rate.',
+    headerTier: 1,
+    formats: ['xlsx'],
+    defaultFormat: 'xlsx',
+    dateMode: 'range',
+    fields: ['department', 'year', 'batch', 'semester'],
+    threshold: { default: 75, label: 'Defaulter Threshold (%)' },
+    selects: [
+      { key: 'sortBy', label: 'Ranking Sort Order', options: [['avg_desc', 'Average Attendance % (Highest First)'], ['defaulters_desc', 'Defaulter Count (Highest First)'], ['year_section', 'Year & Section Order']] }
+    ]
+  },
+  'scheduled-weekly-attendance': {
+    tab: 'dept',
+    icon: 'timer',
+    title: 'Weekly Operations Digest',
+    subtitle: '7-day attendance KPIs, unfinalized sessions alert, and newly at-risk students for HODs and coordinators.',
+    headerTier: 2,
+    formats: ['pdf', 'xlsx'],
+    defaultFormat: 'pdf',
+    dateMode: 'single',
+    dateLabel: 'Week Ending Date',
+    fields: ['department', 'class'],
+    threshold: { default: 75, label: 'At-Risk Threshold (%)' }
+  },
+
+  // ── TAB 6: BULK PACKS & ARCHIVES (4) ──
+  'bulk-parent-pack': {
+    tab: 'bulk',
+    icon: 'folder',
+    title: 'Bulk Parent Reports Pack',
+    subtitle: 'Generate individualized parent letters for an entire class as a ZIP + Dispatch Index or a single combined PDF.',
+    headerTier: 1,
+    formats: ['zip', 'pdf'],
+    defaultFormat: 'zip',
+    dateMode: 'none',
+    fields: ['department', 'class', 'semester'],
+    required: ['class'],
+    threshold: { default: 75, label: 'Shortage Cutoff (%)' },
+    selects: [
+      { key: 'studentScope', label: 'Target Students', options: [['all', 'All Students in Class'], ['defaulters', 'Defaulters Only (< Cutoff)']] }
+    ],
+    textInputs: [
+      { key: 'reportingPeriod', label: 'Reporting Period Label', placeholder: 'e.g. Monthly Review — Dec 2026' }
+    ]
+  },
+  'bulk-class-pack': {
+    tab: 'bulk',
+    icon: 'folder',
+    title: 'Bulk Class Registers Pack',
+    subtitle: 'Bundle monthly registers, semester matrices, and defaulter lists across scoped classes in one ZIP or multi-tab workbook.',
+    headerTier: 1,
+    formats: ['zip', 'xlsx'],
+    defaultFormat: 'zip',
+    dateMode: 'month',
+    fields: ['department', 'year', 'batch'],
+    packModules: [
+      { key: 'monthly',    label: 'Monthly Attendance Registers', default: true },
+      { key: 'semester',   label: 'Semester Consolidated Matrices', default: true },
+      { key: 'defaulters', label: 'Low Attendance Defaulters Lists', default: true }
+    ],
+    selects: [
+      { key: 'innerFormat', label: 'File Format Inside ZIP', options: [['xlsx', 'Excel (.xlsx)'], ['pdf', 'PDF Documents'], ['both', 'Both Excel & PDF']] }
+    ]
+  },
+  'bulk-hod-pack': {
+    tab: 'bulk',
+    icon: 'file-text',
+    title: 'HOD Department Executive Pack',
+    subtitle: 'Governance bundle combining dept summary, class/subject benchmarks, defaulters, workload, and marking audit.',
+    headerTier: 1,
+    formats: ['zip', 'pdf', 'xlsx'],
+    defaultFormat: 'zip',
+    dateMode: 'range',
+    fields: ['department', 'semester'],
+    packModules: [
+      { key: 'dept-summary',       label: 'Department Executive Summary', default: true },
+      { key: 'class-comparison',   label: 'Class Comparison & Ranking', default: true },
+      { key: 'subject-comparison', label: 'Subject Comparison', default: true },
+      { key: 'defaulters',         label: 'Consolidated Defaulters List', default: true },
+      { key: 'teacher-workload',   label: 'Faculty Workload Summary', default: true },
+      { key: 'teacher-audit',      label: 'Faculty Marking Compliance Audit', default: true }
+    ]
+  },
+  'scheduled-semester-archive': {
+    tab: 'bulk',
+    icon: 'save',
+    title: 'Semester End Compliance Archive',
+    subtitle: 'Signed end-of-term ZIP bundle with dept summary, exam eligibility, faculty audits, semester matrices, and SHA-256 manifest.',
+    headerTier: 1,
+    formats: ['zip', 'xlsx'],
+    defaultFormat: 'zip',
+    dateMode: 'none',
+    fields: ['department', 'academicYear', 'semester'],
+    packModules: [
+      { key: 'dept-summary',      label: 'Department Executive Summary', default: true },
+      { key: 'eligibility-list',  label: 'Final Exam Eligibility & Defaulters', default: true },
+      { key: 'faculty-workload',  label: 'Faculty Workload Summary', default: true },
+      { key: 'marking-audit',     label: 'Faculty Marking Compliance Log', default: true },
+      { key: 'semester-matrices', label: 'All Class Semester Matrices', default: true }
+    ]
   }
-  if (nextBtn) {
-    nextBtn.addEventListener('click', function () {
-      var totalPages = Math.ceil(historyTotal / historyLimit);
-      if (historyPage < totalPages) loadHistory(historyPage + 1);
-    });
-  }
+};
+
+function getDateBasisLabel(dateMode) {
+  if (dateMode === 'single') return 'Single Date';
+  if (dateMode === 'month') return 'Monthly';
+  if (dateMode === 'range') return 'Date Range';
+  return 'Cumulative Sem';
 }
 
-// ─── FILTER REPORT CARDS ON PAGE ─
-function filterReportCards() {
-  var searchTerm = (currentFilters.search || '').toLowerCase().trim();
+function getRequiredChipLabel(required) {
+  var reqs = Array.isArray(required) ? required : [];
+  if (!reqs.length) return 'Optional Scope';
+  var map = { student: 'Student *', class: 'Class *', subject: 'Subject *', teacher: 'Faculty *', department: 'Dept *' };
+  return reqs.map(function (r) { return map[r] || (r + ' *'); }).join(', ');
+}
 
-  // If on dashboard and search term is provided, populate search-results-grid
-  var searchResultsSection = document.getElementById('dashboard-search-results');
-  var searchResultsGrid = document.getElementById('search-results-grid');
-  var searchCountEl = document.getElementById('search-results-count');
+function buildReportCardHtml(reportType, schema) {
+  var fmts = Array.isArray(schema.formats) && schema.formats.length ? schema.formats : ['pdf'];
+  var fmtPills = fmts.map(function (f) {
+    var up = String(f).toUpperCase();
+    var cls = f === 'pdf' ? 'badge-pdf' : (f === 'zip' ? 'badge-zip' : 'badge-excel');
+    return '<span class="card-badge ' + cls + '">' + escHtml(up) + '</span>';
+  }).join('');
+  var tierLabel = schema.headerTier === 1 ? 'Tier 1 Official' : 'Tier 2 Compact';
+  var basisLabel = getDateBasisLabel(schema.dateMode);
+  var reqLabel = getRequiredChipLabel(schema.required);
+  var hasReq = Array.isArray(schema.required) && schema.required.length > 0;
+  return '' +
+    '<article class="ec-report-card" data-report="' + escHtml(reportType) + '">' +
+      '<div class="card-top">' +
+        '<div class="report-icon"><re-icon icon="' + escHtml(schema.icon || 'file-text') + '"></re-icon></div>' +
+        '<div class="ec-fmt-pills">' + fmtPills + '</div>' +
+      '</div>' +
+      '<h4 class="report-name">' + escHtml(schema.title) + '</h4>' +
+      '<p class="report-desc">' + escHtml(schema.subtitle) + '</p>' +
+      '<div class="ec-card-meta">' +
+        '<span class="ec-meta-chip ec-meta-tier">' + escHtml(tierLabel) + '</span>' +
+        '<span class="ec-meta-chip">' + escHtml(basisLabel) + '</span>' +
+        '<span class="ec-meta-chip' + (hasReq ? ' ec-meta-req' : '') + '">' + escHtml(reqLabel) + '</span>' +
+      '</div>' +
+      '<div class="card-footer">' +
+        '<button type="button" class="btn-generate" onclick="openReportConfig(\'' + escHtml(reportType) + '\')">Configure &amp; Export <re-icon icon="arrow-right"></re-icon></button>' +
+      '</div>' +
+    '</article>';
+}
 
-  if (searchResultsSection && searchResultsGrid) {
-    if (searchTerm) {
-      // Find all report cards across all module pages
-      var allCards = document.querySelectorAll('.main-content .pg:not(#pg-dash) .ec-report-card[data-report]');
-      var matches = [];
-      allCards.forEach(function (card) {
-        var reportType = (card.getAttribute('data-report') || '').toLowerCase();
-        var title = (card.querySelector('.report-name')?.textContent || '').toLowerCase();
-        var desc = (card.querySelector('.report-desc')?.textContent || '').toLowerCase();
+function renderReportCards() {
+  var tabs = ['student', 'class', 'subject', 'teacher', 'dept', 'bulk'];
+  var grouped = {};
+  tabs.forEach(function (t) { grouped[t] = []; });
 
-        if (reportType.includes(searchTerm) || title.includes(searchTerm) || desc.includes(searchTerm)) {
-          matches.push(card.cloneNode(true));
-        }
-      });
-
-      searchResultsGrid.innerHTML = '';
-      if (matches.length > 0) {
-        matches.forEach(function (clone) {
-          var report = clone.getAttribute('data-report');
-          clone.onclick = function () { openReportConfig(report); };
-          var genBtn = clone.querySelector('.btn-generate');
-          if (genBtn) {
-            genBtn.onclick = function (e) {
-              e.stopPropagation();
-              openReportConfig(report);
-            };
-          }
-          searchResultsGrid.appendChild(clone);
-        });
-        if (searchCountEl) searchCountEl.textContent = matches.length + ' matching report' + (matches.length > 1 ? 's' : '') + ' found';
-      } else {
-        searchResultsGrid.innerHTML = '<div class="ec-empty-state" style="grid-column:1/-1;">No reports found matching "' + escHtml(searchTerm) + '". Try searching "defaulter", "student", "class", "register", or "teacher".</div>';
-        if (searchCountEl) searchCountEl.textContent = '0 matching reports';
-      }
-      searchResultsSection.style.display = 'block';
-    } else {
-      searchResultsSection.style.display = 'none';
-      searchResultsGrid.innerHTML = '';
-    }
-  }
-
-  // Also filter cards within all module pages
-  var cards = document.querySelectorAll('.ec-report-card[data-report]');
-  cards.forEach(function (card) {
-    var reportType = (card.getAttribute('data-report') || '').toLowerCase();
-    var title = (card.querySelector('.report-name')?.textContent || '').toLowerCase();
-    var desc = (card.querySelector('.report-desc')?.textContent || '').toLowerCase();
-
-    var matchSearch = !searchTerm ||
-      reportType.includes(searchTerm) ||
-      title.includes(searchTerm) ||
-      desc.includes(searchTerm);
-
-    card.style.display = matchSearch ? '' : 'none';
+  Object.keys(REPORT_SCHEMAS).forEach(function (key) {
+    var sc = REPORT_SCHEMAS[key];
+    if (sc && sc.tab && grouped[sc.tab]) grouped[sc.tab].push(buildReportCardHtml(key, sc));
   });
+
+  tabs.forEach(function (t) {
+    var grid = document.getElementById('grid-' + t);
+    if (grid) grid.innerHTML = grouped[t].join('');
+  });
+
+  var dashGrid = document.getElementById('dash-shortcuts-grid');
+  if (dashGrid) {
+    dashGrid.innerHTML = DASH_SHORTCUT_KEYS
+      .filter(function (k) { return Boolean(REPORT_SCHEMAS[k]); })
+      .map(function (k) { return buildReportCardHtml(k, REPORT_SCHEMAS[k]); })
+      .join('');
+  }
 }
 
-// ─── DASHBOARD METRICS ───
+// ─── EVENT LISTENERS ────────────────────────────────────────────────────────
+function attachEventListeners() {
+  var searchInput = document.getElementById('export-search');
+  if (searchInput) searchInput.addEventListener('input', filterReportCards);
+
+  var btnClear = document.getElementById('btn-clear-filters');
+  if (btnClear) btnClear.addEventListener('click', clearFilters);
+
+  var histSearch = document.getElementById('history-search');
+  if (histSearch) histSearch.addEventListener('input', applyHistorySearchFilter);
+  ['history-filter-format', 'history-filter-status'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener('change', function () { loadHistory(1); });
+  });
+  var histReset = document.getElementById('btn-history-filter-reset');
+  if (histReset) {
+    histReset.addEventListener('click', function () {
+      var sEl = document.getElementById('history-search');
+      var fEl = document.getElementById('history-filter-format');
+      var stEl = document.getElementById('history-filter-status');
+      if (sEl) sEl.value = '';
+      if (fEl) fEl.value = 'all';
+      if (stEl) stEl.value = 'all';
+      loadHistory(1);
+    });
+  }
+
+  var btnPrev = document.getElementById('btn-history-prev');
+  var btnNext = document.getElementById('btn-history-next');
+  if (btnPrev) btnPrev.addEventListener('click', function () { if (historyPage > 1) loadHistory(historyPage - 1); });
+  if (btnNext) btnNext.addEventListener('click', function () { if (historyPage < historyTotalPages) loadHistory(historyPage + 1); });
+
+  var btnRefresh = document.getElementById('btn-refresh-dashboard');
+  if (btnRefresh) {
+    btnRefresh.addEventListener('click', function () {
+      loadDashboard();
+      if (window._currentPage === 'history') loadHistory(historyPage);
+      if (window._currentPage === 'templates') loadTemplates();
+    });
+  }
+
+  document.querySelectorAll('.modal-bg').forEach(function (bg) {
+    bg.addEventListener('click', function (e) {
+      if (e.target === bg) closeModal(bg.id);
+    });
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      document.querySelectorAll('.modal-bg.open').forEach(function (m) { closeModal(m.id); });
+    }
+  });
+
+  // Close any fixed-position SearchableDropdown popover & clear remembered reportType when #modal-report-config closes
+  var cfgModalBg = document.getElementById('modal-report-config');
+  if (cfgModalBg && window.MutationObserver) {
+    var cfgWasOpen = cfgModalBg.classList.contains('open');
+    new MutationObserver(function () {
+      var isOpen = cfgModalBg.classList.contains('open');
+      if (cfgWasOpen && !isOpen) {
+        if (window.SearchableDropdown) window.SearchableDropdown.closeAll();
+        try { window.sessionStorage.removeItem(ACTIVE_REPORT_STORAGE_KEY); } catch (_) {}
+      }
+      cfgWasOpen = isOpen;
+    }).observe(cfgModalBg, { attributes: true, attributeFilter: ['class'] });
+  }
+}
+
+// ─── SEARCH & DASHBOARD CARD FILTERING ──────────────────────────────────────
+function filterReportCards() {
+  var query = (document.getElementById('export-search')?.value || '').trim().toLowerCase();
+  var resultsSection = document.getElementById('dashboard-search-results');
+  var resultsGrid = document.getElementById('search-results-grid');
+  var resultsCount = document.getElementById('search-results-count');
+  var recentSection = document.getElementById('section-recent-exports');
+
+  if (!resultsSection || !resultsGrid) return;
+
+  if (!query) {
+    resultsSection.style.display = 'none';
+    if (recentSection) recentSection.style.display = 'block';
+    return;
+  }
+
+  if (recentSection) recentSection.style.display = 'none';
+  resultsSection.style.display = 'block';
+  resultsGrid.innerHTML = '';
+
+  // Search canonically over REPORT_SCHEMAS (zero duplicate dashboard shortcut matches)
+  var matched = 0;
+  var html = [];
+
+  Object.keys(REPORT_SCHEMAS).forEach(function (key) {
+    var sc = REPORT_SCHEMAS[key];
+    var hay = [
+      sc.title || '',
+      sc.subtitle || '',
+      key,
+      sc.tab || '',
+      (sc.formats || []).join(' ')
+    ].join(' ').toLowerCase();
+    if (hay.indexOf(query) !== -1) {
+      html.push(buildReportCardHtml(key, sc));
+      matched++;
+    }
+  });
+
+  resultsGrid.innerHTML = matched
+    ? html.join('')
+    : '<div class="ec-empty-state"><div class="empty-title">No matching reports</div><div class="empty-desc">Try searching by student, class, defaulter, faculty, department, or archive.</div></div>';
+
+  if (resultsCount) {
+    resultsCount.textContent = matched + ' matching report' + (matched === 1 ? '' : 's') + ' found for "' + query + '"';
+  }
+}
+
+// ─── DASHBOARD STATS & RECENT EXPORTS ───────────────────────────────────────
 async function loadDashboard() {
   try {
     var res = await apiCall('GET', '/export/dashboard');
     var data = res.data || res;
     var stats = data.stats || {};
 
-    var totalEl = document.getElementById('stat-total-exports');
-    var monthEl = document.getElementById('stat-exports-month');
-    var templEl = document.getElementById('stat-templates');
-    var popEl = document.getElementById('stat-popular-type');
+    var elMonth = document.getElementById('stat-exports-month') || document.getElementById('stat-this-month');
+    var elTotal = document.getElementById('stat-total-exports');
+    var elTemplates = document.getElementById('stat-templates') || document.getElementById('stat-templates-count');
+    var elPopular = document.getElementById('stat-popular-type') || document.getElementById('stat-popular-report');
 
-    if (totalEl) totalEl.textContent = stats.totalExports || 0;
-    if (monthEl) monthEl.textContent = stats.exportsThisMonth || 0;
-    if (templEl) templEl.textContent = stats.templatesCount || 0;
-    if (popEl) popEl.textContent = stats.popularReportType ? formatReportName(stats.popularReportType) : '—';
+    if (elMonth) elMonth.textContent = stats.exportsThisMonth ?? 0;
+    if (elTotal) elTotal.textContent = stats.totalExports ?? 0;
+    if (elTemplates) elTemplates.textContent = stats.templatesCount ?? 0;
+    if (elPopular) elPopular.textContent = stats.popularReportType ? formatReportName(stats.popularReportType) : '—';
 
     renderRecentExports(data.recentExports || []);
-  } catch (e) {
-    console.error('Failed to load dashboard:', e);
+  } catch (err) {
+    console.warn('Dashboard load error:', err);
   }
 }
 
 function renderRecentExports(exports) {
-  var container = document.getElementById('recent-exports-list');
-  if (!container) return;
+  var list = document.getElementById('recent-exports-list');
+  if (!list) return;
 
-  if (!exports || exports.length === 0) {
-    container.innerHTML = '<div class="ec-empty-state">No recent exports.</div>';
+  if (!exports || !exports.length) {
+    list.innerHTML = '<div class="ec-empty-state"><div class="empty-title">No recent exports</div><div class="empty-desc">Select any report card to configure and download your first v3.8 tracked document.</div></div>';
     return;
   }
 
-  container.innerHTML = exports.slice(0, 8).map(function (exp) {
-    var trackId = exp.exportTrackId || exp._id;
-    var name = formatReportName(exp.reportType || 'Export');
-    var format = (exp.format || 'pdf').toUpperCase();
-    var dateStr = exp.generatedAt || exp.createdAt ? formatDate(exp.generatedAt || exp.createdAt) : '';
-
-    return '<div class="export-card">' +
-      '<div class="export-card-header">' +
-        '<span class="export-type">' + escHtml(name) + '</span>' +
-        '<span class="export-date">' + dateStr + '</span>' +
-      '</div>' +
-      '<div class="export-card-body">' +
-        '<span class="export-format">' + escHtml(format) + '</span>' +
-        '<span class="export-records">' + (exp.recordCount || 0) + ' records</span>' +
-      '</div>' +
-      '<div class="export-card-footer" style="margin-top:8px;">' +
-        '<button class="btn-download" style="width:100%;justify-content:center;" onclick="downloadExport(\'' + trackId + '\')"><re-icon icon="download"></re-icon> Re-Download</button>' +
-      '</div>' +
-    '</div>';
+  list.innerHTML = exports.map(function (item) {
+    var fmt = String(item.format || 'pdf').toUpperCase();
+    var badgeCls = fmt === 'PDF' ? 'badge-pdf' : (fmt === 'ZIP' ? 'badge-zip' : 'badge-excel');
+    var track = item.exportTrackId || item._id;
+    return '' +
+      '<div class="ec-recent-item">' +
+        '<div class="recent-info">' +
+          '<div class="recent-title">' + escHtml(formatReportName(item.reportType)) + '</div>' +
+          '<div class="recent-meta">' +
+            '<code>' + escHtml(track) + '</code> · ' +
+            '<span class="card-badge ' + badgeCls + '">' + escHtml(fmt) + '</span> · ' +
+            escHtml(formatDate(item.generatedAt)) + ' · ' + (item.recordCount || 0) + ' records' +
+          '</div>' +
+        '</div>' +
+        '<button type="button" class="btn-secondary" onclick="downloadExport(\'' + escHtml(track) + '\')"><re-icon icon="download" size="14"></re-icon> Download</button>' +
+      '</div>';
   }).join('');
 }
 
-// ─── FILTER OPTIONS ──
+// ─── LIVE v3.8 FILTER OPTIONS LOADER ────────────────────────────────────────
 async function buildFilterOptions() {
   try {
     var res = await apiCall('GET', '/export/filter-options');
-    var data = res.data || res;
+    var data = res.data || res || {};
+    filterOptions = {
+      departments: data.departments || [],
+      years: data.years || [1, 2, 3, 4],
+      batches: data.batches || [],
+      semesters: data.semesters || [1, 2, 3, 4, 5, 6, 7, 8],
+      sections: data.sections || ['A', 'B', 'C'],
+      academicYears: data.academicYears || [],
+      classes: data.classes || [],
+      teachers: data.teachers || [],
+      subjects: data.subjects || [],
+      students: data.students || []
+    };
 
-    if (data.departments) filterOptions.departments = data.departments;
-    if (data.years) filterOptions.years = data.years;
-    if (data.sections) filterOptions.sections = data.sections;
-    if (data.subjects) filterOptions.subjects = data.subjects;
-    if (data.students) filterOptions.students = data.students;
-
-    // Populate search bar selects
-    populateSelect('filter-department', filterOptions.departments, currentFilters.department, 'All Departments');
-    populateSelect('filter-year', filterOptions.years, currentFilters.year, 'All Years');
-    populateSelect('filter-section', filterOptions.sections, currentFilters.section, 'All Sections');
-    populateSelect('filter-subject', filterOptions.subjects, currentFilters.subject, 'All Subjects');
-
-    // Populate modal selects
-    populateSelect('config-department', filterOptions.departments, '', 'All Departments');
-    populateSelect('config-year', filterOptions.years, '', 'All Years');
-    populateSelect('config-section', filterOptions.sections, '', 'All Sections');
-    populateSelect('config-subject', filterOptions.subjects, '', 'All Subjects');
-    populateSelect('config-student', filterOptions.students, '', '— Select Student —');
-
-    if (typeof window.SearchableDropdown !== 'undefined') {
-      [
-        { id: 'filter-department', kind: 'dept', placeholder: 'All Departments' },
-        { id: 'filter-year', kind: 'year', placeholder: 'All Years' },
-        { id: 'filter-section', kind: 'sec', placeholder: 'All Sections' },
-        { id: 'filter-subject', kind: 'subject', placeholder: 'All Subjects' },
-        { id: 'config-department', kind: 'dept', placeholder: 'All Departments' },
-        { id: 'config-year', kind: 'year', placeholder: 'All Years' },
-        { id: 'config-section', kind: 'sec', placeholder: 'All Sections' },
-        { id: 'config-subject', kind: 'subject', placeholder: 'All Subjects' },
-        { id: 'config-student', kind: 'student', placeholder: '— Select Student —' },
-      ].forEach(function (cfg) {
-        var el = document.getElementById(cfg.id);
-        if (!el) return;
-        if (window.SearchableDropdown.get(el)) window.SearchableDropdown.sync(el);
-        else window.SearchableDropdown.attach(el, cfg);
-      });
+    // If the report config modal is already open while options finish loading, hydrate its dropdowns immediately
+    var cfgModal = document.getElementById('modal-report-config');
+    if (cfgModal && (cfgModal.classList.contains('open') || cfgModal.style.display === 'flex')) {
+      populateConfigScopeSelects(null);
+      refreshCascadingOptions(true);
+      if (window.SearchableDropdown) {
+        cfgModal.querySelectorAll('select').forEach(function (sel) {
+          window.SearchableDropdown.sync(sel);
+        });
+      }
     }
-  } catch (e) {
-    console.error('Failed to load filter options:', e);
+  } catch (err) {
+    console.warn('Could not load v3.8 export filter options:', err);
   }
+}
+
+function populateConfigScopeSelects(presetFilters) {
+  var pf = presetFilters || {};
+  var pick = function (id, presetVal) {
+    if (presetVal !== undefined && presetVal !== null && presetVal !== '') return presetVal;
+    var el = document.getElementById(id);
+    return el ? (el.value || '') : '';
+  };
+  var depts = filterOptions.departments || [];
+  var deptVal = pick('config-department', pf.departmentId);
+  if (!deptVal && depts.length === 1) deptVal = String(depts[0]._id || '');
+  populateSelect('config-department', depts.map(function (d) {
+    return { value: d._id, label: d.label || d.name, code: d.code || '' };
+  }), deptVal, 'All Departments');
+  populateSelect('config-year', (filterOptions.years || []).map(function (y) {
+    return { value: String(y), label: 'Year ' + y };
+  }), pick('config-year', pf.year), 'All Years');
+  populateSelect('config-batch', (filterOptions.batches || []).map(function (b) {
+    return { value: b, label: b };
+  }), pick('config-batch', pf.batch), 'All Batches');
+  populateSelect('config-semester', (filterOptions.semesters || []).map(function (s) {
+    return { value: String(s), label: 'Semester ' + s };
+  }), pick('config-semester', pf.semester), 'All Semesters');
+  populateSelect('config-academic-year', (filterOptions.academicYears || []).map(function (a) {
+    return { value: String(a), label: String(a) };
+  }), pick('config-academic-year', pf.academicYear), 'Current Academic Year');
 }
 
 function populateSelect(elementId, options, selectedValue, defaultLabel) {
   var el = document.getElementById(elementId);
   if (!el) return;
-
-  var html = '<option value="">' + (defaultLabel || 'All') + '</option>';
-  if (Array.isArray(options)) {
-    html += options.map(function (opt) {
-      var val = opt._id || opt.code || opt.value || opt.name || opt;
-      var label = opt.label || opt.name || opt.code || opt;
-      var isSel = String(val) === String(selectedValue);
-      return '<option value="' + escHtml(val) + '"' + (isSel ? ' selected' : '') + '>' + escHtml(label) + '</option>';
-    }).join('');
-  }
+  var html = defaultLabel !== null ? '<option value="">' + escHtml(defaultLabel || 'All') + '</option>' : '';
+  (options || []).forEach(function (o) {
+    var val = typeof o === 'object' ? String(o.value ?? o._id ?? '') : String(o);
+    var lbl = typeof o === 'object' ? String(o.label ?? o.name ?? val) : String(o);
+    var sel = (selectedValue && String(selectedValue) === val) ? ' selected' : '';
+    var attrs = '';
+    if (o && typeof o === 'object') {
+      if (o.badge) attrs += ' data-badge="' + escHtml(o.badge) + '"';
+      if (o.sub) attrs += ' data-sub="' + escHtml(o.sub) + '"';
+      if (o.name) attrs += ' data-name="' + escHtml(o.name) + '"';
+      if (o.code) attrs += ' data-code="' + escHtml(o.code) + '"';
+    }
+    html += '<option value="' + escHtml(val) + '"' + attrs + sel + '>' + escHtml(lbl) + '</option>';
+  });
   el.innerHTML = html;
-  if (selectedValue) el.value = selectedValue;
 }
 
-// ─── DATE RANGE PRESET BUTTONS ───
-function setupDateRangeButtons() {
-  var buttons = document.querySelectorAll('.btn-daterange');
-  buttons.forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      buttons.forEach(function (b) { b.classList.remove('active'); });
-      btn.classList.add('active');
-
-      var range = btn.getAttribute('data-range');
-      applyDatePreset(range);
-    });
-  });
+function todayYmd() {
+  var d = new Date();
+  var m = String(d.getMonth() + 1).padStart(2, '0');
+  var day = String(d.getDate()).padStart(2, '0');
+  return d.getFullYear() + '-' + m + '-' + day;
 }
 
 function applyDatePreset(range) {
-  var endStr = todayIST();
-  var todayParts = endStr.split('-').map(Number);
-  var today = new Date(todayParts[0], todayParts[1] - 1, todayParts[2]);
-  var startStr = '';
-  // endStr initialized above
+  var now = new Date();
+  var end = new Date(now);
+  var start = new Date(now);
 
   if (range === 'today') {
-    startStr = endStr;
+    // same day
   } else if (range === 'week') {
-    var d = new Date(today);
-    var day = d.getDay() || 7;
-    d.setDate(d.getDate() - day + 1);
-    startStr = todayIST(d);
+    start.setDate(now.getDate() - 6);
   } else if (range === 'month') {
-    var start = new Date(today.getFullYear(), today.getMonth(), 1);
-    startStr = todayIST(start);
+    start = new Date(now.getFullYear(), now.getMonth(), 1);
   } else if (range === 'semester') {
-    var semMonth = today.getMonth() >= 6 ? 6 : 0;
-    var start = new Date(today.getFullYear(), semMonth, 1);
-    startStr = todayIST(start);
+    start.setMonth(now.getMonth() - 5);
+    start.setDate(1);
   } else if (range === 'year') {
-    var start = new Date(today.getFullYear(), 0, 1);
-    startStr = todayIST(start);
-  } else if (range === 'custom') {
-    var fromEl = document.getElementById('config-date-from');
-    if (fromEl) fromEl.focus();
-    return;
+    start = new Date(now.getFullYear(), 0, 1);
   }
 
-  var fromInput = document.getElementById('config-date-from');
-  var toInput = document.getElementById('config-date-to');
-  if (fromInput && startStr) fromInput.value = startStr;
-  if (toInput && endStr) toInput.value = endStr;
+  var fmt = function (dt) {
+    return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+  };
+
+  var fromEl = document.getElementById('config-date-from');
+  var toEl = document.getElementById('config-date-to');
+  if (range !== 'custom') {
+    if (fromEl) fromEl.value = fmt(start);
+    if (toEl) toEl.value = fmt(end);
+  }
+  document.querySelectorAll('#cfg-daterange-buttons .btn-daterange').forEach(function (b) {
+    b.classList.toggle('active', b.getAttribute('data-range') === range);
+  });
 }
 
-// ─── REPORT CONFIG MODAL ─
-function openReportConfig(reportType) {
-  var modal = document.getElementById('modal-report-config');
-  if (!modal) return;
+// ─── ADAPTIVE PER-CARD MODAL RENDERER ───────────────────────────────────────
+function refreshCascadingOptions(autoSelectSingle) {
+  var deptId = document.getElementById('config-department')?.value || '';
+  var yearVal = document.getElementById('config-year')?.value || '';
+  var batchVal = document.getElementById('config-batch')?.value || '';
+  var classId = document.getElementById('config-class')?.value || '';
 
-  var typeInput = document.getElementById('config-report-type');
-  if (typeInput) typeInput.value = reportType;
-
-  var titleEl = document.getElementById('config-report-title');
-  if (titleEl) titleEl.textContent = formatReportName(reportType) + ' Configuration';
-
-  var subEl = document.getElementById('config-report-subtitle');
-  if (subEl) subEl.textContent = 'Configure parameters, scope, and output format.';
-
-  // Show / hide contextual fields
-  var studentGroup = document.getElementById('group-student-select');
-  var subjectGroup = document.getElementById('group-subject-select');
-  var thresholdGroup = document.getElementById('group-threshold');
-
-  var isStudentReport = reportType.indexOf('student') !== -1;
-  var isSubjectReport = reportType.indexOf('subject') !== -1;
-  var isDefaulterReport = reportType.indexOf('defaulter') !== -1 || reportType.indexOf('shortage') !== -1;
-
-  if (studentGroup) studentGroup.style.display = isStudentReport ? 'block' : 'none';
-  if (subjectGroup) subjectGroup.style.display = (isSubjectReport || isDefaulterReport) ? 'block' : 'none';
-  if (thresholdGroup) thresholdGroup.style.display = isDefaulterReport ? 'block' : 'none';
-
-  // Apply default date preset if not set
-  var fromInput = document.getElementById('config-date-from');
-  var toInput = document.getElementById('config-date-to');
-  if (fromInput && !fromInput.value) {
-    applyDatePreset('month');
+  // Filter classes by dept / year / batch
+  var classEl = document.getElementById('config-class');
+  if (classEl) {
+    var curCls = classEl.value;
+    var filteredClasses = (filterOptions.classes || []).filter(function (c) {
+      if (deptId && c.deptId && c.deptId !== deptId) return false;
+      if (yearVal && String(c.year) !== String(yearVal)) return false;
+      if (batchVal && c.batch !== batchVal) return false;
+      return true;
+    });
+    if (autoSelectSingle && !curCls && filteredClasses.length === 1) {
+      curCls = String(filteredClasses[0]._id || '');
+    }
+    populateSelect('config-class', filteredClasses.map(function (c) {
+      return { value: c._id, label: c.label || c.name, badge: c.batch || (c.section ? 'Sec ' + c.section : '') };
+    }), curCls, '— Select Class —');
+    classId = classEl.value || '';
+    if (window.SearchableDropdown) window.SearchableDropdown.sync(classEl);
   }
 
-  // Set default format to PDF
-  var defaultFormat = document.querySelector('input[name="format"][value="pdf"]');
-  if (defaultFormat) defaultFormat.checked = true;
+  // Filter students by class -> dept
+  var studentEl = document.getElementById('config-student');
+  if (studentEl) {
+    var curStu = studentEl.value;
+    var filteredStudents = (filterOptions.students || []).filter(function (s) {
+      if (classId) return s.classId === classId;
+      if (deptId) return s.deptId === deptId;
+      return true;
+    });
+    populateSelect('config-student', filteredStudents.map(function (s) {
+      return { value: s._id, label: s.label, name: s.name || '', sub: s.registerNo || '' };
+    }), curStu, '— Select Student —');
+    if (window.SearchableDropdown) window.SearchableDropdown.sync(studentEl);
+  }
 
-  // Clear template name input
+  // Filter subjects by dept
+  var subjEl = document.getElementById('config-subject');
+  if (subjEl) {
+    var curSub = subjEl.value;
+    var filteredSubjects = (filterOptions.subjects || []).filter(function (s) {
+      if (deptId && s.deptId && s.deptId !== deptId) return false;
+      return true;
+    });
+    populateSelect('config-subject', filteredSubjects.map(function (s) {
+      var lbl = s.code ? (s.code + ' - ' + (s.name || s.label || '')) : (s.label || s.name);
+      return { value: s._id, label: lbl, badge: s.code || '' };
+    }), curSub, 'All Subjects');
+    if (window.SearchableDropdown) window.SearchableDropdown.sync(subjEl);
+  }
+
+  // Filter teachers by dept
+  var teacherEl = document.getElementById('config-teacher');
+  if (teacherEl) {
+    var curTea = teacherEl.value;
+    var filteredTeachers = (filterOptions.teachers || []).filter(function (t) {
+      if (deptId && t.deptId && t.deptId !== deptId) return false;
+      return true;
+    });
+    populateSelect('config-teacher', filteredTeachers.map(function (t) {
+      return { value: t._id, label: t.label, name: t.name || '', sub: t.employeeNo || '' };
+    }), curTea, 'All Faculty');
+    if (window.SearchableDropdown) window.SearchableDropdown.sync(teacherEl);
+  }
+}
+
+function destroyConfigModalSearchableDropdowns() {
+  if (typeof window.SearchableDropdown === 'undefined') return;
+  window.SearchableDropdown.closeAll();
+  var modal = document.getElementById('modal-report-config');
+  if (!modal) return;
+  modal.querySelectorAll('select').forEach(function (sel) {
+    var inst = window.SearchableDropdown.get(sel);
+    if (inst && typeof inst.destroy === 'function') inst.destroy();
+  });
+}
+
+function attachConfigModalSearchableDropdowns() {
+  if (typeof window.SearchableDropdown === 'undefined') return;
+  var baseCfg = [
+    { id: 'config-department', kind: 'dept', search: true, placeholder: 'All Departments', searchPlaceholder: 'Search department name, code…' },
+    { id: 'config-academic-year', kind: 'auto', search: true, placeholder: 'Current Academic Year', searchPlaceholder: 'Search academic year…' },
+    { id: 'config-year', kind: 'year', search: false, placeholder: 'All Years' },
+    { id: 'config-batch', kind: 'batch', search: true, placeholder: 'All Batches', searchPlaceholder: 'Search batch…' },
+    { id: 'config-semester', kind: 'sem', search: true, placeholder: 'All Semesters', searchPlaceholder: 'Search semester…' },
+    { id: 'config-class', kind: 'class', search: true, placeholder: '— Select Class —', searchPlaceholder: 'Search class, section, batch…' },
+    { id: 'config-student', kind: 'student', search: true, placeholder: '— Select Student —', searchPlaceholder: 'Search student name, register no…' },
+    { id: 'config-subject', kind: 'subject', search: true, placeholder: 'All Subjects', searchPlaceholder: 'Search subject name, code…' },
+    { id: 'config-teacher', kind: 'teacher', search: true, placeholder: 'All Faculty', searchPlaceholder: 'Search faculty name, emp ID…' },
+    { id: 'cfg-sched-day', kind: 'auto', search: false, placeholder: 'Select Day' },
+    { id: 'cfg-sched-mode', kind: 'auto', search: false, placeholder: 'Select Execution Mode' }
+  ];
+  baseCfg.forEach(function (cfg) {
+    var el = document.getElementById(cfg.id);
+    if (!el) return;
+    var opts = Object.assign({ display: 'block', matchTriggerWidth: true }, cfg);
+    if (window.SearchableDropdown.get(el)) {
+      window.SearchableDropdown.sync(el);
+    } else {
+      window.SearchableDropdown.attach(el, opts);
+    }
+  });
+  document.querySelectorAll('#cfg-adaptive-options select[data-opt-select]').forEach(function (el) {
+    if (window.SearchableDropdown.get(el)) {
+      window.SearchableDropdown.sync(el);
+    } else {
+      window.SearchableDropdown.attach(el, {
+        kind: 'auto',
+        search: el.options.length > 5,
+        display: 'block',
+        matchTriggerWidth: true,
+        searchPlaceholder: 'Search options…'
+      });
+    }
+  });
+}
+
+function buildAdaptiveModalUI(reportType, presetConfig) {
+  destroyConfigModalSearchableDropdowns();
+  var schema = REPORT_SCHEMAS[reportType] || {
+    title: formatReportName(reportType),
+    subtitle: 'Configure scope, options, and output format.',
+    headerTier: 2,
+    formats: ['pdf', 'xlsx'],
+    defaultFormat: 'pdf',
+    dateMode: 'range',
+    fields: ['department', 'class']
+  };
+
+  var titleEl = document.getElementById('config-report-title');
+  var subEl = document.getElementById('config-report-subtitle');
+  if (titleEl) titleEl.textContent = schema.title;
+  if (subEl) subEl.textContent = schema.subtitle;
+
+  var tierTextEl = document.getElementById('cfg-header-tier-text');
+  var tierPillEl = document.getElementById('cfg-header-tier-pill');
+  if (schema.headerTier === 1) {
+    if (tierTextEl) tierTextEl.innerHTML = '<strong>Official Institutional Header (TT-Style)</strong> · College + Muster Logos · Signature Block · <code>TR-EXP</code>';
+    if (tierPillEl) { tierPillEl.textContent = 'Tier 1 Official'; tierPillEl.className = 'card-badge badge-pdf'; }
+  } else {
+    if (tierTextEl) tierTextEl.innerHTML = '<strong>Compact Muster Header</strong> · Muster Logo · Optimized Dense Table · <code>TR-EXP</code>';
+    if (tierPillEl) { tierPillEl.textContent = 'Tier 2 Compact'; tierPillEl.className = 'card-badge badge-excel'; }
+  }
+
+  var reqSet = new Set(schema.required || []);
+  var star = function (k) { return reqSet.has(k) ? ' <span class="req-star">*</span>' : ''; };
+  var fieldsHtml = '';
+  var fList = schema.fields || [];
+
+  // Scope selectors
+  if (fList.includes('department')) {
+    fieldsHtml += '<div class="form-group"><label for="config-department">Department Scope' + star('department') + '</label><select id="config-department" class="form-control"></select></div>';
+  }
+
+  // Pair year/batch/semester/academicYear cleanly in form-row
+  var metaPair = [];
+  if (fList.includes('academicYear')) metaPair.push('<div class="form-group"><label for="config-academic-year">Academic Year' + star('academicYear') + '</label><select id="config-academic-year" class="form-control"></select></div>');
+  if (fList.includes('year')) metaPair.push('<div class="form-group"><label for="config-year">Year Level' + star('year') + '</label><select id="config-year" class="form-control"></select></div>');
+  if (fList.includes('batch')) metaPair.push('<div class="form-group"><label for="config-batch">Batch' + star('batch') + '</label><select id="config-batch" class="form-control"></select></div>');
+  if (fList.includes('semester')) metaPair.push('<div class="form-group"><label for="config-semester">Semester' + star('semester') + '</label><select id="config-semester" class="form-control"></select></div>');
+  for (var i = 0; i < metaPair.length; i += 2) {
+    if (metaPair[i + 1]) fieldsHtml += '<div class="form-row">' + metaPair[i] + metaPair[i + 1] + '</div>';
+    else fieldsHtml += metaPair[i];
+  }
+
+  if (fList.includes('class')) {
+    fieldsHtml += '<div class="form-group"><label for="config-class">Target Class' + star('class') + '</label><select id="config-class" class="form-control"></select></div>';
+  }
+  if (fList.includes('student')) {
+    fieldsHtml += '<div class="form-group"><label for="config-student">Target Student' + star('student') + '</label><select id="config-student" class="form-control"></select></div>';
+  }
+  if (fList.includes('subject')) {
+    fieldsHtml += '<div class="form-group"><label for="config-subject">Target Subject' + star('subject') + '</label><select id="config-subject" class="form-control"></select></div>';
+  }
+  if (fList.includes('teacher')) {
+    fieldsHtml += '<div class="form-group"><label for="config-teacher">Target Faculty' + star('teacher') + '</label><select id="config-teacher" class="form-control"></select></div>';
+  }
+
+  // Date controls tailored to card's dateMode
+  if (schema.dateMode === 'single') {
+    fieldsHtml += '<div class="form-group"><label for="config-single-date">' + escHtml(schema.dateLabel || 'Target Date') + ' <span class="req-star">*</span></label><input type="date" id="config-single-date" class="form-control" value="' + todayYmd() + '"></div>';
+  } else if (schema.dateMode === 'month') {
+    fieldsHtml += '<div class="form-group"><label for="config-month">Target Month <span class="req-star">*</span></label><input type="month" id="config-month" class="form-control" value="' + todayYmd().slice(0, 7) + '"></div>';
+  } else if (schema.dateMode === 'range') {
+    fieldsHtml += '' +
+      '<div class="form-group">' +
+        '<label>Date Range Period</label>' +
+        '<div class="daterange-buttons" id="cfg-daterange-buttons">' +
+          '<button type="button" class="btn-daterange" data-range="today">Today</button>' +
+          '<button type="button" class="btn-daterange" data-range="week">This Week</button>' +
+          '<button type="button" class="btn-daterange active" data-range="month">This Month</button>' +
+          '<button type="button" class="btn-daterange" data-range="semester">Semester</button>' +
+          '<button type="button" class="btn-daterange" data-range="year">Academic Year</button>' +
+          '<button type="button" class="btn-daterange" data-range="custom">Custom</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="form-row">' +
+        '<div class="form-group"><label for="config-date-from">From Date</label><input type="date" id="config-date-from" class="form-control"></div>' +
+        '<div class="form-group"><label for="config-date-to">To Date</label><input type="date" id="config-date-to" class="form-control"></div>' +
+      '</div>';
+  } else if (schema.dateMode === 'none') {
+    fieldsHtml += '<div class="cfg-basis-note"><re-icon icon="info-circle" size="14"></re-icon><span><strong>Period Basis:</strong> Figures reflect live cumulative semester totals (select Semester above to filter).</span></div>';
+  }
+
+  // Threshold input if card supports it
+  if (schema.threshold) {
+    fieldsHtml += '' +
+      '<div class="form-group">' +
+        '<label for="config-threshold">' + escHtml(schema.threshold.label || 'Threshold (%)') + '</label>' +
+        '<div style="display:flex;align-items:center;gap:12px;">' +
+          '<input type="number" id="config-threshold" class="form-control" value="' + schema.threshold.default + '" min="1" max="100" style="max-width:120px;">' +
+          '<span style="font-size:12px;color:var(--tmu);">Default institutional policy threshold</span>' +
+        '</div>' +
+      '</div>';
+  }
+
+  document.getElementById('cfg-adaptive-fields').innerHTML = fieldsHtml;
+
+  // Card-specific selects, text inputs, toggles, columns, packModules
+  var optsHtml = '';
+  (schema.selects || []).forEach(function (sel) {
+    optsHtml += '<div class="form-group"><label for="cfg-sel-' + sel.key + '">' + escHtml(sel.label) + '</label><select id="cfg-sel-' + sel.key + '" class="form-control" data-opt-select="' + sel.key + '">';
+    sel.options.forEach(function (pair) {
+      optsHtml += '<option value="' + escHtml(pair[0]) + '">' + escHtml(pair[1]) + '</option>';
+    });
+    optsHtml += '</select></div>';
+  });
+
+  (schema.textInputs || []).forEach(function (ti) {
+    optsHtml += '<div class="form-group"><label for="cfg-txt-' + ti.key + '">' + escHtml(ti.label) + '</label><input type="text" id="cfg-txt-' + ti.key + '" class="form-control" data-opt-text="' + ti.key + '" placeholder="' + escHtml(ti.placeholder || '') + '"></div>';
+  });
+
+  if (Array.isArray(schema.packModules) && schema.packModules.length) {
+    optsHtml += '<div class="form-group"><label>Included Bundle Modules</label><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;padding:10px 12px;border:1px solid var(--br,#e2e8f0);border-radius:10px;background:#fff;">';
+    schema.packModules.forEach(function (m) {
+      optsHtml += '<label style="display:flex;align-items:center;gap:8px;font-size:12.5px;margin:0;cursor:pointer;"><input type="checkbox" data-pack-mod="' + escHtml(m.key) + '"' + (m.default ? ' checked' : '') + '> ' + escHtml(m.label) + '</label>';
+    });
+    optsHtml += '</div></div>';
+  }
+
+  if (Array.isArray(schema.columns) && schema.columns.length) {
+    optsHtml += '<div class="form-group"><label>Optional Extra Columns</label><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;padding:10px 12px;border:1px solid var(--br,#e2e8f0);border-radius:10px;background:#fff;">';
+    schema.columns.forEach(function (c) {
+      optsHtml += '<label style="display:flex;align-items:center;gap:8px;font-size:12.5px;margin:0;cursor:pointer;"><input type="checkbox" data-extra-col="' + escHtml(c.key) + '"> ' + escHtml(c.label) + '</label>';
+    });
+    optsHtml += '</div></div>';
+  }
+
+  if (Array.isArray(schema.toggles) && schema.toggles.length) {
+    optsHtml += '<div class="form-group"><label>Report Options</label><div style="display:flex;flex-direction:column;gap:7px;padding:10px 12px;border:1px solid var(--br,#e2e8f0);border-radius:10px;background:#fff;">';
+    schema.toggles.forEach(function (t) {
+      optsHtml += '<label style="display:flex;align-items:center;gap:8px;font-size:12.5px;margin:0;cursor:pointer;"><input type="checkbox" data-opt-toggle="' + escHtml(t.key) + '"' + (t.default ? ' checked' : '') + '> ' + escHtml(t.label) + '</label>';
+    });
+    optsHtml += '</div></div>';
+  }
+
+  document.getElementById('cfg-adaptive-options').innerHTML = optsHtml;
+
+  // No automated cron scheduler exists yet — keep schedule UI hidden
+  var schedBox = document.getElementById('cfg-adaptive-schedule');
+  if (schedBox) {
+    schedBox.style.display = 'none';
+    schedBox.innerHTML = '';
+  }
+
+  // Dynamic Format Cards (PDF / XLSX / ZIP only — ZERO CSV)
+  var fmts = schema.formats || ['pdf', 'xlsx'];
+  var defFmt = (presetConfig && presetConfig.format && fmts.includes(presetConfig.format)) ? presetConfig.format : (schema.defaultFormat || fmts[0]);
+  var fmtHtml = fmts.map(function (fKey) {
+    var m = V38_FORMAT_META[fKey] || V38_FORMAT_META.pdf;
+    var checked = fKey === defFmt ? ' checked' : '';
+    return '' +
+      '<label class="format-option">' +
+        '<input type="radio" name="format" value="' + m.value + '"' + checked + '>' +
+        '<span class="format-card">' +
+          '<span class="format-icon"><re-icon icon="' + m.icon + '"></re-icon></span>' +
+          '<span class="format-name">' + m.name + '</span>' +
+          '<span class="format-sub">' + m.sub + '</span>' +
+        '</span>' +
+      '</label>';
+  }).join('');
+  document.getElementById('cfg-adaptive-formats').innerHTML = fmtHtml;
+
+  // Conditional ZIP inner format toggle for bulk-class-pack
+  var syncInnerFormatVisibility = function () {
+    var innerSel = document.getElementById('cfg-sel-innerFormat');
+    if (!innerSel) return;
+    var wrap = innerSel.closest('.form-group');
+    if (!wrap) return;
+    var curFmt = document.querySelector('#cfg-adaptive-formats input[name="format"]:checked')?.value || defFmt;
+    wrap.style.display = (reportType === 'bulk-class-pack' && curFmt !== 'zip') ? 'none' : '';
+  };
+  document.querySelectorAll('#cfg-adaptive-formats input[name="format"]').forEach(function (r) {
+    r.addEventListener('change', syncInnerFormatVisibility);
+  });
+  syncInnerFormatVisibility();
+
+  // Populate live v3.8 dropdowns
+  populateConfigScopeSelects(presetConfig && presetConfig.filters ? presetConfig.filters : null);
+
+  refreshCascadingOptions(true);
+
+  // Wire cascading change handlers & clear validation highlights on selection change
+  ['config-department', 'config-year', 'config-batch', 'config-class'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener('change', function () {
+      markFieldInvalid(id, false);
+      refreshCascadingOptions(false);
+    });
+  });
+  ['config-student', 'config-subject', 'config-teacher'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener('change', function () { markFieldInvalid(id, false); });
+  });
+
+  // Wire date range buttons
+  if (schema.dateMode === 'range') {
+    document.querySelectorAll('#cfg-daterange-buttons .btn-daterange').forEach(function (btn) {
+      btn.addEventListener('click', function () { applyDatePreset(btn.getAttribute('data-range')); });
+    });
+    if (presetConfig?.dateRange?.start) {
+      var fEl = document.getElementById('config-date-from');
+      var tEl = document.getElementById('config-date-to');
+      if (fEl) fEl.value = presetConfig.dateRange.start;
+      if (tEl) tEl.value = presetConfig.dateRange.end || todayYmd();
+    } else {
+      applyDatePreset('month');
+    }
+  }
+
+  // Apply preset values if loaded from Saved Template
+  if (presetConfig) {
+    var pf = presetConfig.filters || {};
+    var po = presetConfig.options || {};
+    if (pf.classId && document.getElementById('config-class')) {
+      document.getElementById('config-class').value = pf.classId;
+      refreshCascadingOptions();
+    }
+    if ((pf.studentId || po.studentId) && document.getElementById('config-student')) {
+      document.getElementById('config-student').value = pf.studentId || po.studentId;
+    }
+    if ((pf.teacherId || po.teacherId) && document.getElementById('config-teacher')) {
+      document.getElementById('config-teacher').value = pf.teacherId || po.teacherId;
+    }
+    if (pf.subjectId && document.getElementById('config-subject')) {
+      document.getElementById('config-subject').value = pf.subjectId;
+    }
+    if (po.threshold && document.getElementById('config-threshold')) {
+      document.getElementById('config-threshold').value = po.threshold;
+    }
+  }
+
+  attachConfigModalSearchableDropdowns();
+}
+
+function openReportConfig(reportType, presetConfig) {
+  var modal = document.getElementById('modal-report-config');
+  if (!modal) return false;
+
+  var resolvedType = reportType;
+  if (!resolvedType) {
+    try {
+      var savedType = window.sessionStorage.getItem(ACTIVE_REPORT_STORAGE_KEY);
+      if (savedType && REPORT_SCHEMAS[savedType]) resolvedType = savedType;
+    } catch (_) {}
+  }
+  if (!resolvedType || !REPORT_SCHEMAS[resolvedType]) {
+    // Avoid opening a broken generic "Report" modal when a stale ?pop=b86f9m URL is opened without report context
+    return false;
+  }
+
+  try { window.sessionStorage.setItem(ACTIVE_REPORT_STORAGE_KEY, resolvedType); } catch (_) {}
+
+  var typeInput = document.getElementById('config-report-type');
+  if (typeInput) typeInput.value = resolvedType;
   var tmplName = document.getElementById('config-template-name');
   if (tmplName) tmplName.value = '';
 
+  buildAdaptiveModalUI(resolvedType, presetConfig || null);
   openModal('modal-report-config');
+  return true;
 }
 window.openReportConfig = openReportConfig;
 
 function getActiveConfigFromModal() {
-  var typeEl = document.getElementById('config-report-type');
-  var reportType = typeEl ? typeEl.value : '';
+  var reportType = document.getElementById('config-report-type')?.value || '';
+  var schema = REPORT_SCHEMAS[reportType] || {};
+  var format = document.querySelector('input[name="format"]:checked')?.value || schema.defaultFormat || 'pdf';
 
-  var formatEl = document.querySelector('input[name="format"]:checked');
-  var format = formatEl ? formatEl.value : 'pdf';
-
-  var dateFrom = document.getElementById('config-date-from')?.value || '';
-  var dateTo = document.getElementById('config-date-to')?.value || '';
-  var department = document.getElementById('config-department')?.value || '';
-  var year = document.getElementById('config-year')?.value || '';
-  var section = document.getElementById('config-section')?.value || '';
-  var subject = document.getElementById('config-subject')?.value || '';
+  var departmentId = document.getElementById('config-department')?.value || '';
+  var classId = document.getElementById('config-class')?.value || '';
   var studentId = document.getElementById('config-student')?.value || '';
-  var threshold = parseInt(document.getElementById('config-threshold')?.value || '75', 10);
+  var teacherId = document.getElementById('config-teacher')?.value || '';
+  var subjectId = document.getElementById('config-subject')?.value || '';
+  var year = document.getElementById('config-year')?.value || '';
+  var batch = document.getElementById('config-batch')?.value || '';
+  var semester = document.getElementById('config-semester')?.value || '';
+  var academicYear = document.getElementById('config-academic-year')?.value || '';
+  var singleDate = document.getElementById('config-single-date')?.value || '';
+  var month = document.getElementById('config-month')?.value || '';
+  var dateFrom = document.getElementById('config-date-from')?.value || singleDate || '';
+  var dateTo = document.getElementById('config-date-to')?.value || singleDate || '';
+  var thresholdEl = document.getElementById('config-threshold');
+  var threshold = thresholdEl ? (parseInt(thresholdEl.value, 10) || schema.threshold?.default || 75) : 75;
   var templateName = document.getElementById('config-template-name')?.value.trim() || '';
+
+  var options = {
+    studentId: studentId,
+    teacherId: teacherId,
+    threshold: threshold,
+    date: singleDate,
+    month: month,
+    academicYear: academicYear,
+    semester: semester,
+    toggles: {},
+    columns: [],
+    packModules: []
+  };
+
+  document.querySelectorAll('[data-opt-select]').forEach(function (el) {
+    options[el.getAttribute('data-opt-select')] = el.value;
+  });
+  document.querySelectorAll('[data-opt-text]').forEach(function (el) {
+    options[el.getAttribute('data-opt-text')] = el.value.trim();
+  });
+  document.querySelectorAll('[data-opt-toggle]').forEach(function (el) {
+    options.toggles[el.getAttribute('data-opt-toggle')] = Boolean(el.checked);
+  });
+  document.querySelectorAll('[data-extra-col]:checked').forEach(function (el) {
+    options.columns.push(el.getAttribute('data-extra-col'));
+  });
+  document.querySelectorAll('[data-pack-mod]:checked').forEach(function (el) {
+    options.packModules.push(el.getAttribute('data-pack-mod'));
+  });
+
+  var schedule = null;
 
   return {
     reportType: reportType,
     format: format,
-    dateFrom: dateFrom,
-    dateTo: dateTo,
-    department: department,
-    year: year,
-    section: section,
-    subject: subject,
-    studentId: studentId,
-    threshold: threshold,
+    dateRange: { start: dateFrom, end: dateTo },
+    filters: {
+      departmentId: departmentId,
+      deptId: departmentId,
+      classId: classId,
+      studentId: studentId,
+      teacherId: teacherId,
+      subjectId: subjectId,
+      year: year,
+      batch: batch,
+      semester: semester,
+      academicYear: academicYear,
+      date: singleDate,
+      month: month
+    },
+    options: options,
+    schedule: schedule,
     templateName: templateName
   };
 }
 
-// ─── PREVIEW FEATURE ─
+function markFieldInvalid(selectId, invalid) {
+  var sel = document.getElementById(selectId);
+  var trig = document.getElementById('cdd-trig-' + selectId);
+  if (sel) sel.classList.toggle('is-invalid', Boolean(invalid));
+  if (trig) {
+    trig.classList.toggle('is-invalid', Boolean(invalid));
+    var wrap = trig.closest('.tt-custom-dropdown');
+    if (wrap) wrap.classList.toggle('is-invalid', Boolean(invalid));
+  }
+}
+
+function validateAdaptiveConfig(config) {
+  var schema = REPORT_SCHEMAS[config.reportType];
+  if (!schema) return true;
+  ['config-student', 'config-class', 'config-subject'].forEach(function (id) { markFieldInvalid(id, false); });
+  var reqs = schema.required || [];
+  if (reqs.includes('student') && !config.filters.studentId) {
+    markFieldInvalid('config-student', true);
+    dbToast('Please select a target student for this report', 'error');
+    (document.getElementById('cdd-trig-config-student') || document.getElementById('config-student'))?.focus();
+    return false;
+  }
+  if (reqs.includes('class') && !config.filters.classId) {
+    markFieldInvalid('config-class', true);
+    dbToast('Please select a target class for this report', 'error');
+    (document.getElementById('cdd-trig-config-class') || document.getElementById('config-class'))?.focus();
+    return false;
+  }
+  if (reqs.includes('subject') && !config.filters.subjectId) {
+    markFieldInvalid('config-subject', true);
+    dbToast('Please select a target subject for this report', 'error');
+    (document.getElementById('cdd-trig-config-subject') || document.getElementById('config-subject'))?.focus();
+    return false;
+  }
+  if (Array.isArray(schema.packModules) && schema.packModules.length && !config.options.packModules.length) {
+    dbToast('Please select at least one module to include in the pack', 'error');
+    return false;
+  }
+  return true;
+}
+
+// ─── PREVIEW FEATURE ────────────────────────────────────────────────────────
 async function handlePreviewClick() {
   var config = getActiveConfigFromModal();
-  if (!config.reportType) {
-    dbToast('Please select a report type first', 'error');
-    return;
-  }
-
-  var isStudentReport = config.reportType.indexOf('student') !== -1;
-  if (isStudentReport && !config.studentId) {
-    var studentSelect = document.getElementById('config-student');
-    if (studentSelect && studentSelect.options.length > 1) {
-      dbToast('Please choose a student for this report', 'error');
-      studentSelect.focus();
-      return;
-    }
-  }
+  if (!config.reportType) { dbToast('Please select a report type first', 'error'); return; }
+  if (!validateAdaptiveConfig(config)) return;
 
   var btn = document.getElementById('btn-preview');
-
   try {
     await withBtn(btn, {
       busy: 'Counting…',
       done: 'Counted',
-      doneMs: 400,
+      doneMs: 350,
       onDone: function () { openModal('modal-preview-counts'); }
     }, async function () {
       var res = await apiCall('POST', '/export/preview', {
         reportType: config.reportType,
         config: {
-          dateRange: { start: config.dateFrom, end: config.dateTo },
-          filters: {
-            departmentId: config.department,
-            year: config.year,
-            section: config.section,
-            subjectId: config.subject
-          }
+          dateRange: config.dateRange,
+          filters: config.filters,
+          options: config.options,
+          format: config.format
         }
       });
 
       var preview = res.data?.preview || res.preview || {};
+      var tierLabel = (preview.headerTier === 1 || REPORT_SCHEMAS[config.reportType]?.headerTier === 1) ? 'Tier 1 Official Header' : 'Tier 2 Compact Header';
 
       var previewTypeEl = document.getElementById('preview-type');
       var previewRecordsEl = document.getElementById('preview-records');
       var previewDaterangeEl = document.getElementById('preview-daterange');
       var previewSizeEl = document.getElementById('preview-size');
 
-      if (previewTypeEl) previewTypeEl.textContent = formatReportName(config.reportType);
+      if (previewTypeEl) previewTypeEl.textContent = formatReportName(config.reportType) + ' (' + config.format.toUpperCase() + ' · ' + tierLabel + ')';
       if (previewRecordsEl) previewRecordsEl.textContent = (preview.estimatedRecords ?? '—') + ' records';
-      if (previewDaterangeEl) previewDaterangeEl.textContent = (config.dateFrom || 'N/A') + ' to ' + (config.dateTo || 'N/A');
-      if (previewSizeEl) previewSizeEl.textContent = preview.estimatedSize || '~25 KB';
+      if (previewDaterangeEl) previewDaterangeEl.textContent = config.filters.month || config.filters.date || ((config.dateRange.start || 'Full') + ' to ' + (config.dateRange.end || 'Current'));
+      if (previewSizeEl) previewSizeEl.textContent = preview.estimatedSize || '~35 KB';
 
       activeConfig = config;
       return res;
     });
   } catch (err) {
-    if (typeof window.dbToast === 'function') window.dbToast('We couldn’t count the records for this report just now', 'error', err);
+    if (typeof window.dbToast === 'function') window.dbToast('We couldn’t estimate records for this report right now', 'error', err);
   }
 }
 window.handlePreviewClick = handlePreviewClick;
@@ -957,76 +1827,63 @@ window.handlePreviewClick = handlePreviewClick;
 function executeGenerateFromModal() {
   if (!activeConfig) activeConfig = getActiveConfigFromModal();
   closeModal('modal-preview-counts');
-  closeModal('modal-report-config');
-  executeGenerate(activeConfig);
+  executeGenerate(activeConfig, activeConfig.templateName || '');
 }
 window.executeGenerateFromModal = executeGenerateFromModal;
 
-// ─── GENERATE & DOWNLOAD ─
+// ─── GENERATE & DOWNLOAD ────────────────────────────────────────────────────
 async function handleConfigFormSubmit(event) {
   if (event) event.preventDefault();
-
   var config = getActiveConfigFromModal();
-  if (!config.reportType) {
-    dbToast('Please choose a report to export', 'error');
-    return;
-  }
+  if (!config.reportType) { dbToast('Please choose a report to export', 'error'); return; }
+  if (!validateAdaptiveConfig(config)) return;
 
-  var isStudentReport = config.reportType.indexOf('student') !== -1;
-  if (isStudentReport && !config.studentId) {
-    var studentSelect = document.getElementById('config-student');
-    if (studentSelect && studentSelect.options.length > 1) {
-      dbToast('Please select a student for this report', 'error');
-      studentSelect.focus();
-      return;
-    }
-  }
-
-  // Save template if user specified a name
-  if (config.templateName) {
-    await saveTemplate({
-      templateName: config.templateName,
-      reportType: config.reportType,
-      config: {
-        filters: {
-          departmentId: config.department,
-          year: config.year,
-          section: config.section,
-          subjectId: config.subject
-        },
-        dateRange: { start: config.dateFrom, end: config.dateTo },
-        format: config.format,
-        options: { studentId: config.studentId, threshold: config.threshold }
-      }
-    });
-  }
-
-  closeModal('modal-report-config');
-  await executeGenerate(config);
+  // Keep modal open while trigger() runs so Authorizing… / Failed — Retry stays visible on #btn-generate
+  await executeGenerate(config, config.templateName || '');
 }
 window.handleConfigFormSubmit = handleConfigFormSubmit;
 
-async function executeGenerate(config) {
+async function executeGenerate(config, autoTmplName) {
   var genBtn = document.getElementById('btn-generate');
+  var schema = REPORT_SCHEMAS[config.reportType] || {};
+  var persistTemplateIfNeeded = async function () {
+    if (!autoTmplName) return;
+    await saveTemplate({
+      templateName: autoTmplName,
+      reportType: config.reportType,
+      config: {
+        filters: config.filters,
+        dateRange: config.dateRange,
+        format: config.format,
+        options: config.options,
+        schedule: null
+      }
+    });
+  };
 
   if (window.MusterExport && typeof window.MusterExport.trigger === 'function') {
     await withBtn(genBtn, {
       busy: 'Authorizing ' + config.format.toUpperCase() + '…',
-      done: 'Redirecting…'
+      done: 'Redirecting…',
+      failMs: 5000
     }, async function () {
       return window.MusterExport.trigger({
+        button: genBtn,
+        manageButton: false,
         reportType: config.reportType,
         format: config.format,
         sourcePortal: 'export',
         sourcePage: window.location.pathname,
-        dateRange: { start: config.dateFrom, end: config.dateTo },
-        filters: {
-          departmentId: config.department,
-          year: config.year,
-          section: config.section,
-          subjectId: config.subject,
-          studentId: config.studentId,
-          threshold: config.threshold
+        title: schema.title || formatReportName(config.reportType),
+        dateRange: config.dateRange,
+        filters: config.filters,
+        options: config.options,
+        studentId: config.filters.studentId || '',
+        teacherId: config.filters.teacherId || '',
+        threshold: config.options.threshold || 75,
+        onAuthorized: async function () {
+          await persistTemplateIfNeeded();
+          closeModal('modal-report-config');
         }
       });
     }).catch(function (err) {
@@ -1038,372 +1895,269 @@ async function executeGenerate(config) {
 
   await withBtn(genBtn, {
     busy: 'Generating ' + config.format.toUpperCase() + '…',
-    done: 'Generated'
-  }, async function() {
-    var payload = {
+    done: 'Generated',
+    failMs: 5000
+  }, async function () {
+    var res = await apiCall('POST', '/export/generate', {
       reportType: config.reportType,
       format: config.format,
-      dateRange: { start: config.dateFrom, end: config.dateTo },
-      filters: {
-        departmentId: config.department,
-        year: config.year,
-        section: config.section,
-        subjectId: config.subject
-      },
-      studentId: config.studentId,
-      threshold: config.threshold
-    };
-
-    var res = await apiCall('POST', '/export/generate', payload);
+      dateRange: config.dateRange,
+      filters: config.filters,
+      options: config.options,
+      studentId: config.filters.studentId || '',
+      teacherId: config.filters.teacherId || '',
+      threshold: config.options.threshold || 75
+    });
     var data = res.data || res;
-
     var downloadUrl = data.downloadUrl || ('/api/export/download/' + data.exportTrackId);
-    var ext = config.format === 'excel' ? 'xlsx' : (config.format === 'csv' ? 'csv' : 'pdf');
+    var ext = config.format === 'excel' ? 'xlsx' : config.format;
     var filename = 'Muster_' + config.reportType + '_' + (data.exportTrackId || 'doc') + '.' + ext;
 
     await triggerAuthenticatedDownload(downloadUrl, filename);
-
-    // Refresh history and stats
+    await persistTemplateIfNeeded();
+    closeModal('modal-report-config');
     await loadHistory(1);
     await loadDashboard();
-
     return data;
-  }).catch(function(err) {
+  }).catch(function (err) {
     console.error('Generation failed:', err);
     if (typeof window.dbToast === 'function') window.dbToast('Preparing the report didn’t work', 'error', err);
   });
 }
 
-// ─── AUTHENTICATED FILE DOWNLOAD ─
+// ─── AUTHENTICATED FILE DOWNLOAD ────────────────────────────────────────────
 async function triggerAuthenticatedDownload(url, defaultFilename) {
   try {
     var token = typeof getToken === 'function' ? getToken() : sessionStorage.getItem('eams_token');
     var headers = {};
     if (token) headers['Authorization'] = 'Bearer ' + token;
 
-    var response = await fetch(url, { headers: headers });
-    if (!response.ok) {
-      var errText = await response.text();
-      var parsedErrMsg = '';
-      try {
-        var errObj = JSON.parse(errText);
-        parsedErrMsg = errObj.error || '';
-      } catch (e) {}
-      throw new Error(parsedErrMsg || errText || ('HTTP error ' + response.status));
+    var resp = await fetch(url, { headers: headers, credentials: 'include' });
+    if (!resp.ok) {
+      var errTxt = 'Download failed (' + resp.status + ')';
+      try { var j = await resp.json(); if (j && j.error) errTxt = j.error; } catch (_) {}
+      throw new Error(errTxt);
     }
 
-    var disposition = response.headers.get('content-disposition') || '';
-    var filename = defaultFilename || 'report_export.dat';
-    var match = disposition.match(/filename="?([^";]+)"?/i);
-    if (match && match[1]) filename = match[1].trim();
+    var blob = await resp.blob();
+    var disp = resp.headers.get('Content-Disposition') || '';
+    var fnMatch = disp.match(/filename="?([^"]+)"?/i);
+    var filename = (fnMatch && fnMatch[1]) ? fnMatch[1] : (defaultFilename || 'Muster_Export.pdf');
 
-    var blob = await response.blob();
-    var blobUrl = window.URL.createObjectURL(blob);
+    var blobUrl = URL.createObjectURL(blob);
     var a = document.createElement('a');
     a.href = blobUrl;
     a.download = filename;
     document.body.appendChild(a);
     a.click();
-    setTimeout(function () {
-      document.body.removeChild(a);
-      window.URL.revokeObjectURL(blobUrl);
-    }, 400);
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(blobUrl); }, 2500);
   } catch (err) {
-    console.error('Download error:', err);
-    if (typeof window.dbToast === 'function') dbToast('The file wasn’t downloaded', 'error', err);
+    console.error('Download failed:', err);
+    if (typeof window.dbToast === 'function') window.dbToast(err.message || 'Could not download file', 'error');
   }
 }
 
 async function downloadExport(idOrTrackId) {
-  var url = '/api/export/download/' + idOrTrackId;
-  await triggerAuthenticatedDownload(url, 'export_' + idOrTrackId + '.html');
+  if (!idOrTrackId) return;
+  await triggerAuthenticatedDownload('/api/export/download/' + encodeURIComponent(idOrTrackId), 'Muster_' + idOrTrackId);
 }
 window.downloadExport = downloadExport;
 
-// ─── TEMPLATES ───
+// ─── SAVED TEMPLATES & SCHEDULES ────────────────────────────────────────────
 async function loadTemplates() {
   try {
     var res = await apiCall('GET', '/export/templates');
-    var data = res.data || res;
-    savedTemplates = data.templates || [];
-
-    var badge = document.getElementById('templates-count-badge');
-    if (badge) badge.textContent = savedTemplates.length + ' Saved';
-
-    var statEl = document.getElementById('stat-templates');
-    if (statEl) statEl.textContent = savedTemplates.length;
-
-    var sbBadge = document.getElementById('sb-tmpl-count');
-    if (sbBadge) sbBadge.textContent = savedTemplates.length;
-
-    renderTemplates(savedTemplates);
+    var templates = res.data?.templates || res.templates || [];
+    window._savedTemplatesCache = templates;
+    renderTemplates(templates);
   } catch (err) {
-    console.error('Failed to load templates:', err);
+    console.warn('Templates load error:', err);
   }
 }
 
 function renderTemplates(templates) {
-  var container = document.getElementById('templates-list');
-  if (!container) return;
+  var list = document.getElementById('templates-list');
+  if (!list) return;
 
-  if (!templates || templates.length === 0) {
-    container.innerHTML =
-      '<div class="ec-empty-state">' +
-        '<div class="empty-icon"><re-icon icon="sparkles"></re-icon></div>' +
-        '<div class="empty-title">No saved templates yet</div>' +
-        '<div class="empty-desc">Configure any report and provide a template name to quickly regenerate it anytime.</div>' +
-      '</div>';
+  if (!templates || !templates.length) {
+    list.innerHTML = '<div class="ec-empty-state"><div class="empty-icon"><re-icon icon="sparkles"></re-icon></div><div class="empty-title">No saved templates yet</div><div class="empty-desc">Configure any report and enter a template name (or save a recurring schedule) to reuse it in one click.</div></div>';
     return;
   }
 
-  container.innerHTML = templates.map(function (tmpl) {
-    var filterCount = tmpl.config && tmpl.config.filters ? Object.keys(tmpl.config.filters).length : 0;
-    return '<div class="template-card" data-id="' + tmpl._id + '">' +
-      '<div class="template-card-header">' +
-        '<span class="template-name">' + escHtml(tmpl.templateName || tmpl.name || 'Unnamed Template') + '</span>' +
-        '<span class="template-type">' + escHtml(formatReportName(tmpl.reportType || 'Custom')) + '</span>' +
-      '</div>' +
-      '<div class="template-card-body">' +
-        '<span class="template-meta">' + filterCount + ' preset filters</span>' +
-        '<span class="template-date">' + (tmpl.updatedAt || tmpl.createdAt ? formatDate(tmpl.updatedAt || tmpl.createdAt) : 'N/A') + '</span>' +
-      '</div>' +
-      '<div class="template-card-footer">' +
-        '<button class="btn-sm btn-load-template" onclick="loadTemplate(\'' + tmpl._id + '\')"><re-icon icon="bolt"></re-icon> Load Preset</button>' +
-        '<button class="btn-sm btn-delete-template" onclick="deleteTemplate(\'' + tmpl._id + '\')"><re-icon icon="trash2"></re-icon> Delete</button>' +
-      '</div>' +
-    '</div>';
+  list.innerHTML = templates.map(function (t) {
+    var fmt = String(t.config?.format || 'pdf').toUpperCase();
+    var fmtCls = fmt === 'PDF' ? 'badge-pdf' : (fmt === 'ZIP' ? 'badge-zip' : 'badge-excel');
+    var sc = REPORT_SCHEMAS[t.reportType] || {};
+    var tierLabel = sc.headerTier === 1 ? 'Tier 1' : (sc.headerTier === 2 ? 'Tier 2' : '');
+    var tierBadge = tierLabel ? '<span class="ec-meta-chip ec-meta-tier">' + escHtml(tierLabel) + '</span>' : '';
+    var presetBadge = (t.config?.schedule && t.config.schedule.enabled)
+      ? '<span class="ec-meta-chip">Preset</span>'
+      : '';
+    return '' +
+      '<div class="ec-template-card">' +
+        '<div class="template-info">' +
+          '<h4 class="template-name">' + escHtml(t.templateName) +
+            '<span class="ec-template-badges">' +
+              '<span class="card-badge ' + fmtCls + '">' + escHtml(fmt) + '</span>' +
+              tierBadge + presetBadge +
+            '</span>' +
+          '</h4>' +
+          '<div class="template-meta">' +
+            escHtml(formatReportName(t.reportType)) + ' · Used ' + (t.useCount || 0) + '×' +
+          '</div>' +
+        '</div>' +
+        '<div class="template-actions">' +
+          '<button type="button" class="btn-pri" onclick="loadTemplate(\'' + escHtml(t._id) + '\')">Load &amp; Export</button>' +
+          '<button type="button" class="btn-secondary" onclick="deleteTemplate(\'' + escHtml(t._id) + '\')"><re-icon icon="trash2" size="14"></re-icon></button>' +
+        '</div>' +
+      '</div>';
   }).join('');
 }
 
 async function saveTemplate(payload) {
-  var btn = document.getElementById('btn-generate');
   try {
-    await withBtn(btn, { busy: 'Saving…', done: 'Saved' }, async function() {
-      await apiCall('POST', '/export/templates', payload);
-      await loadTemplates();
-    });
-  } catch (e) {
-    if (typeof window.dbToast === 'function') dbToast('Unable to save the template right now', 'error', e);
+    await apiCall('POST', '/export/templates', payload);
+    dbToast('Configuration saved to Templates', 'success');
+    loadTemplates();
+  } catch (err) {
+    console.warn('Save template failed:', err);
   }
 }
 
 async function loadTemplate(id) {
-  var tmpl = savedTemplates.find(function (t) { return t._id === id; });
+  var list = window._savedTemplatesCache || [];
+  var tmpl = list.find(function (t) { return String(t._id) === String(id); });
   if (!tmpl) {
-    dbToast('Template not found', 'error');
-    return;
+    await loadTemplates();
+    tmpl = (window._savedTemplatesCache || []).find(function (t) { return String(t._id) === String(id); });
   }
-
-  openReportConfig(tmpl.reportType);
-
-  var cfg = tmpl.config || {};
-  if (cfg.dateRange) {
-    var fromInput = document.getElementById('config-date-from');
-    var toInput = document.getElementById('config-date-to');
-    if (fromInput && cfg.dateRange.start) fromInput.value = cfg.dateRange.start.split('T')[0];
-    if (toInput && cfg.dateRange.end) toInput.value = cfg.dateRange.end.split('T')[0];
-  }
-  if (cfg.filters) {
-    if (cfg.filters.departmentId) {
-      var deptSel = document.getElementById('config-department');
-      if (deptSel) deptSel.value = cfg.filters.departmentId;
-    }
-    if (cfg.filters.year) {
-      var yrSel = document.getElementById('config-year');
-      if (yrSel) yrSel.value = cfg.filters.year;
-    }
-    if (cfg.filters.section) {
-      var secSel = document.getElementById('config-section');
-      if (secSel) secSel.value = cfg.filters.section;
-    }
-    if (cfg.filters.subjectId) {
-      var subjSel = document.getElementById('config-subject');
-      if (subjSel) subjSel.value = cfg.filters.subjectId;
-    }
-  }
-  if (cfg.format) {
-    var radio = document.querySelector('input[name="format"][value="' + cfg.format + '"]');
-    if (radio) radio.checked = true;
-  }
-  if (cfg.options) {
-    if (cfg.options.studentId) {
-      var stSel = document.getElementById('config-student');
-      if (stSel) stSel.value = cfg.options.studentId;
-    }
-    if (cfg.options.threshold) {
-      var thEl = document.getElementById('config-threshold');
-      if (thEl) thEl.value = cfg.options.threshold;
-    }
-  }
-
-  if (typeof window.SearchableDropdown !== 'undefined') {
-    ['config-department', 'config-year', 'config-section', 'config-subject', 'config-student'].forEach(function (sid) {
-      window.SearchableDropdown.sync(sid);
-    });
-  }
-
-  dbToast('Loaded preset: ' + (tmpl.templateName || 'Template'), 'info');
+  if (!tmpl) { dbToast('Template not found', 'error'); return; }
+  openReportConfig(tmpl.reportType, tmpl.config || {});
 }
 window.loadTemplate = loadTemplate;
 
-var pendingDeleteTemplateId = null;
-
+var _pendingDeleteTemplateId = null;
 function deleteTemplate(id) {
-  pendingDeleteTemplateId = id;
-  var tmpl = savedTemplates.find(function (t) { return t._id === id; });
+  _pendingDeleteTemplateId = id;
+  var tmpl = (window._savedTemplatesCache || []).find(function (t) { return String(t._id) === String(id); });
   var nameEl = document.getElementById('delete-template-name');
-  if (nameEl) {
-    nameEl.textContent = tmpl ? '"' + (tmpl.templateName || tmpl.name || 'Template') + '"' : 'this template';
-  }
+  if (nameEl) nameEl.textContent = tmpl ? tmpl.templateName : 'this template';
   openModal('modal-delete-template');
 }
 window.deleteTemplate = deleteTemplate;
 
 async function confirmDeleteTemplateAction() {
-  if (!pendingDeleteTemplateId) return;
-  var id = pendingDeleteTemplateId;
-  pendingDeleteTemplateId = null;
-
-  var confirmBtn = document.getElementById('btn-confirm-delete-template');
-
-  await withBtn(confirmBtn, {
-    busy: 'Deleting Template…',
-    done: 'Template Deleted',
-    doneMs: 700,
-    onDone: function() { closeModal('modal-delete-template'); }
-  }, async function() {
-    await apiCall('DELETE', '/export/templates/' + id);
-    savedTemplates = savedTemplates.filter(function (t) { return t._id !== id; });
-    await loadTemplates();
-    return { id: id };
-  }).catch(function(_dbErr) {
-    if (typeof window.dbToast === 'function') dbToast('Couldn’t delete the template', 'error', _dbErr);
-  });
+  if (!_pendingDeleteTemplateId) return;
+  var btn = document.getElementById('btn-confirm-delete-template');
+  try {
+    await withBtn(btn, { busy: 'Deleting…', done: 'Deleted' }, async function () {
+      await apiCall('DELETE', '/export/templates/' + encodeURIComponent(_pendingDeleteTemplateId));
+      closeModal('modal-delete-template');
+      _pendingDeleteTemplateId = null;
+      dbToast('Template deleted', 'success');
+      await loadTemplates();
+      await loadDashboard();
+    });
+  } catch (err) {
+    dbToast('Could not delete template', 'error', err);
+  }
 }
 window.confirmDeleteTemplateAction = confirmDeleteTemplateAction;
 
-// ─── EXPORT HISTORY ──
+// ─── EXPORT HISTORY ─────────────────────────────────────────────────────────
 async function loadHistory(page) {
-  page = page || 1;
-  historyPage = page;
-
-  var tbody = document.getElementById('history-list');
-  if (tbody) {
-    tbody.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.tableRows(7, 4) : '<tr><td colspan="7" class="ec-empty-state">Loading history…</td></tr>';
-  }
-
+  historyPage = page || 1;
+  var fmtVal = document.getElementById('history-filter-format')?.value || 'all';
+  var statusVal = document.getElementById('history-filter-status')?.value || 'all';
+  var qs = 'page=' + historyPage + '&limit=20';
+  if (fmtVal && fmtVal !== 'all') qs += '&format=' + encodeURIComponent(fmtVal);
+  if (statusVal && statusVal !== 'all') qs += '&status=' + encodeURIComponent(statusVal);
   try {
-    var queryParts = ['page=' + page, 'limit=' + historyLimit];
-    if (currentFilters.reportType) queryParts.push('reportType=' + encodeURIComponent(currentFilters.reportType));
-    if (currentFilters.format) queryParts.push('format=' + encodeURIComponent(currentFilters.format));
-
-    var res = await apiCall('GET', '/export/history?' + queryParts.join('&'));
+    var res = await apiCall('GET', '/export/history?' + qs);
     var data = res.data || res;
-
-    exportHistory = data.history || [];
-    var pagination = data.pagination || {};
-    historyTotal = pagination.total || exportHistory.length;
-
-    var sbHistBadge = document.getElementById('sb-hist-count');
-    if (sbHistBadge) sbHistBadge.textContent = historyTotal;
-
-    renderHistory(exportHistory);
-    updateHistoryPagination(pagination);
+    window._historyItemsCache = data.history || [];
+    applyHistorySearchFilter();
+    updateHistoryPagination(data.pagination || { page: 1, pages: 1 });
   } catch (err) {
-    console.error('Failed to load history:', err);
-    if (tbody) {
-      tbody.innerHTML = '<tr><td colspan="7" class="ec-empty-state" style="color:#dc2626;">Failed to load history: ' + escHtml(err.message) + '</td></tr>';
-    }
+    console.warn('History load error:', err);
   }
+}
+
+function applyHistorySearchFilter() {
+  var all = window._historyItemsCache || [];
+  var q = (document.getElementById('history-search')?.value || '').trim().toLowerCase();
+  if (!q) {
+    renderHistory(all);
+    return;
+  }
+  var filtered = all.filter(function (item) {
+    var hay = [
+      item.exportTrackId || '',
+      item.reportType || '',
+      formatReportName(item.reportType)
+    ].join(' ').toLowerCase();
+    return hay.indexOf(q) !== -1;
+  });
+  renderHistory(filtered);
 }
 
 function renderHistory(items) {
   var tbody = document.getElementById('history-list');
   if (!tbody) return;
-
-  if (!items || items.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="7" class="ec-empty-state">No export history records found.</td></tr>';
+  if (!items || !items.length) {
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--tmu);">No matching export history records found.</td></tr>';
     return;
   }
 
-  tbody.innerHTML = items.map(function (exp) {
-    var trackId = exp.exportTrackId || exp._id || '—';
-    var status = (exp.status || 'completed').toLowerCase();
-    var statusBadge = '<span class="status-badge status-' + status + '">' + status + '</span>';
-    var dateStr = exp.generatedAt || exp.createdAt ? formatDate(exp.generatedAt || exp.createdAt) : '—';
-    var format = (exp.format || 'pdf').toUpperCase();
-
-    return '<tr>' +
-      '<td>' + dateStr + '</td>' +
-      '<td><code style="font-weight:700;color:var(--gD,#1b5e20);">' + escHtml(trackId) + '</code></td>' +
-      '<td>' + escHtml(formatReportName(exp.reportType || '—')) + '</td>' +
-      '<td><span class="export-format">' + escHtml(format) + '</span></td>' +
-      '<td>' + (exp.recordCount ?? '—') + '</td>' +
-      '<td>' + statusBadge + '</td>' +
-      '<td style="text-align:right;">' +
-        '<button class="btn-download" onclick="downloadExport(\'' + trackId + '\')">' +
-          '<re-icon icon="download"></re-icon> Download' +
-        '</button>' +
-      '</td>' +
-    '</tr>';
+  tbody.innerHTML = items.map(function (item) {
+    var track = item.exportTrackId || item._id;
+    var fmt = String(item.format || 'pdf').toUpperCase();
+    var badgeCls = fmt === 'PDF' ? 'badge-pdf' : (fmt === 'ZIP' ? 'badge-zip' : 'badge-excel');
+    var st = String(item.status || 'completed');
+    var canDl = st === 'completed';
+    var canRerun = Boolean(REPORT_SCHEMAS[item.reportType]);
+    return '' +
+      '<tr>' +
+        '<td>' + escHtml(formatDate(item.generatedAt || item.createdAt)) + '</td>' +
+        '<td><code>' + escHtml(track) + '</code></td>' +
+        '<td>' + escHtml(formatReportName(item.reportType)) + '</td>' +
+        '<td><span class="card-badge ' + badgeCls + '">' + escHtml(fmt) + '</span></td>' +
+        '<td>' + (item.recordCount || 0) + '</td>' +
+        '<td><span class="status-pill status-' + escHtml(st) + '">' + escHtml(st) + '</span></td>' +
+        '<td style="text-align:right;">' +
+          '<div class="ec-history-actions">' +
+            (canRerun ? '<button type="button" class="btn-secondary" onclick="openReportConfig(\'' + escHtml(item.reportType) + '\')">Re-open</button>' : '') +
+            (canDl ? '<button type="button" class="btn-secondary" onclick="downloadExport(\'' + escHtml(track) + '\')"><re-icon icon="download" size="13"></re-icon> Download</button>' : '') +
+            (!canDl && !canRerun ? '—' : '') +
+          '</div>' +
+        '</td>' +
+      '</tr>';
   }).join('');
 }
 
 function updateHistoryPagination(pagination) {
-  var totalPages = pagination.pages || Math.max(1, Math.ceil(historyTotal / historyLimit));
-  var pageInfo = document.getElementById('history-page-info');
-  if (pageInfo) pageInfo.textContent = 'Page ' + historyPage + ' of ' + totalPages + ' (' + historyTotal + ' total)';
-
-  var badge = document.getElementById('history-count-badge');
-  if (badge) badge.textContent = 'Page ' + historyPage + ' of ' + totalPages;
-
-  var prevBtn = document.getElementById('btn-history-prev');
-  var nextBtn = document.getElementById('btn-history-next');
-  if (prevBtn) prevBtn.disabled = historyPage <= 1;
-  if (nextBtn) nextBtn.disabled = historyPage >= totalPages;
+  historyTotalPages = Math.max(1, Number(pagination.pages) || 1);
+  var info = document.getElementById('history-page-info');
+  var btnPrev = document.getElementById('btn-history-prev');
+  var btnNext = document.getElementById('btn-history-next');
+  if (info) info.textContent = 'Page ' + historyPage + ' of ' + historyTotalPages;
+  if (btnPrev) btnPrev.disabled = historyPage <= 1;
+  if (btnNext) btnNext.disabled = historyPage >= historyTotalPages;
 }
 
-// ─── CLEAR FILTERS ───
 function clearFilters() {
-  currentFilters = {
-    search: '',
-    reportType: '',
-    department: '',
-    year: '',
-    section: '',
-    subject: '',
-    dateFrom: '',
-    dateTo: ''
-  };
-
-  var searchEl = document.getElementById('export-search');
-  if (searchEl) searchEl.value = '';
-
-  var typeEl = document.getElementById('filter-type');
-  if (typeEl) typeEl.value = '';
-
-  var fromEl = document.getElementById('filter-date-from');
-  if (fromEl) fromEl.value = '';
-
-  var toEl = document.getElementById('filter-date-to');
-  if (toEl) toEl.value = '';
-
-  populateSelect('filter-department', filterOptions.departments, '', '<re-icon icon="building2"></re-icon> All Departments');
-  populateSelect('filter-year', filterOptions.years, '', '<re-icon icon="graduation-cap"></re-icon> All Years');
-  populateSelect('filter-section', filterOptions.sections, '', '<re-icon icon="tag"></re-icon> All Sections');
-  populateSelect('filter-subject', filterOptions.subjects, '', '<re-icon icon="book-open"></re-icon> All Subjects');
-
+  var el = document.getElementById('export-search');
+  if (el) el.value = '';
   filterReportCards();
-  historyPage = 1;
-  loadHistory(1);
 }
 
-// ─── UTILITY HELPERS ─
+// ─── FORMATTERS & HELPERS ───────────────────────────────────────────────────
 function formatReportName(code) {
   if (!code) return 'Report';
-  return code
-    .replace(/[-_]/g, ' ')
-    .replace(/\b\w/g, function (l) { return l.toUpperCase(); });
+  if (REPORT_SCHEMAS[code] && REPORT_SCHEMAS[code].title) return REPORT_SCHEMAS[code].title;
+  if (LEGACY_REPORT_TITLES[code]) return LEGACY_REPORT_TITLES[code];
+  return String(code).replace(/[-_]+/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
 }
 
 function escHtml(str) {
@@ -1420,53 +2174,18 @@ function formatDate(isoDate) {
   if (!isoDate) return '—';
   try {
     var d = new Date(isoDate);
-    if (isNaN(d.getTime())) return '—';
-    return d.toLocaleDateString('en-IN', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
-  } catch (e) {
-    return '—';
+    if (isNaN(d.getTime())) return String(isoDate);
+    return d.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true });
+  } catch (_) {
+    return String(isoDate);
   }
 }
 
-// Provide fallback if toast.js isn't loaded; do not shadow/recursively call window.showToast
 if (typeof window.showToast !== 'function') {
   window.showToast = function (msg, type) {
-    if (typeof window.showPopup === 'function') {
-      window.showPopup(msg, 'Export Center', type || 'info');
-    } else {
-      console.log('[' + (type || 'info') + '] ' + msg);
-    }
+    if (typeof window.dbToast === 'function') window.dbToast(msg, type);
   };
 }
-
-// ══ TIME TABLE EXPORT CENTER INTEGRATION ═════════════════════════════════
-var ttState = {
-  env: 'production',
-  classes: [],
-  masterData: null,
-  timingSets: [],
-  publicSettings: null,
-  slotSourceByEnv: { production: null, development: null },
-  periods: [
-    ['P1', '08:30', '09:15', 'Period 1'],
-    ['P2', '09:15', '10:00', 'Period 2'],
-    ['P3', '10:15', '11:00', 'Period 3'],
-    ['P4', '11:00', '11:45', 'Period 4'],
-    ['P5', '11:45', '12:30', 'Period 5'],
-    ['P6', '12:30', '13:15', 'Period 6'],
-    ['P7', '14:00', '14:45', 'Period 7'],
-    ['P8', '14:45', '15:30', 'Period 8'],
-    ['P9', '15:45', '16:30', 'Period 9']
-  ],
-  days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
-  loading: false,
-  initialized: false
-};
 
 function format12hTime(time24) {
   if (!time24) return '';
@@ -1571,6 +2290,7 @@ async function initTTExportTab() {
           bulkType: bulkBtn.dataset.ttBulkExport || 'batch',
           copy: bulkBtn.dataset.ttExportCopy || 'sharable',
           format: bulkBtn.dataset.ttExportFormat || 'xlsx',
+          button: bulkBtn
         });
         return;
       }
@@ -1583,7 +2303,7 @@ async function initTTExportTab() {
         var target = '';
         if (kind === 'faculty') target = document.getElementById('tt-export-faculty-select')?.value || '';
         else target = document.getElementById('tt-export-class-select')?.value || '';
-        runTTPageExport(kind, copy, format, target);
+        runTTPageExport(kind, copy, format, target, directBtn);
       }
     });
   }
@@ -2057,7 +2777,7 @@ async function fetchTTPageSectionFallback(classId, secName) {
   }
 }
 
-async function runTTPageExport(kind, copy, format, target) {
+async function runTTPageExport(kind, copy, format, target, triggerBtn) {
   if (!window.TimetableExport || typeof window.TimetableExport.exportTimetable !== 'function') {
     return dbToast('Export library is still loading. Please try again in a moment.', 'warn');
   }
@@ -2070,8 +2790,9 @@ async function runTTPageExport(kind, copy, format, target) {
   }
   if (!data.slots || !data.slots.length) return dbToast('No timetable slots found for ' + data.title + '.', 'warn');
 
-  try {
+  var execExport = async function () {
     var out = await window.TimetableExport.exportTimetable({
+      button: triggerBtn,
       copy: copy === 'executive' ? 'executive' : 'sharable',
       format: format === 'pdf' ? 'pdf' : 'xlsx',
       data: data,
@@ -2082,6 +2803,15 @@ async function runTTPageExport(kind, copy, format, target) {
       dbToast('Downloaded ' + out.fileName + ' (' + out.trackId + ')', 'success');
     }
     loadTTExportHistory();
+    return out;
+  };
+
+  try {
+    if (typeof window.withBtn === 'function' && triggerBtn) {
+      await window.withBtn(triggerBtn, { busy: 'Preparing…', done: 'Redirecting…', failMs: 5000 }, execExport);
+    } else {
+      await execExport();
+    }
   } catch (err) {
     dbToast((err && err.message) || 'Could not export timetable.', 'error');
   }
@@ -2236,8 +2966,9 @@ async function runTTPageBulkExport(opts) {
     return dbToast('No timetable slots found to export.', 'warn');
   }
 
-  try {
+  var execBulk = async function () {
     var result = await window.TimetableExport.exportBulkTimetable({
+      button: opts.button,
       bulkType: resolvedBulkType,
       copy: copy,
       format: format,
@@ -2253,6 +2984,15 @@ async function runTTPageBulkExport(opts) {
       dbToast('Downloaded ' + result.fileName + ' (' + result.count + ' items · ' + result.trackId + ')', 'success');
     }
     loadTTExportHistory();
+    return result;
+  };
+
+  try {
+    if (typeof window.withBtn === 'function' && opts.button) {
+      await window.withBtn(opts.button, { busy: 'Preparing…', done: 'Redirecting…', failMs: 5000 }, execBulk);
+    } else {
+      await execBulk();
+    }
   } catch (err) {
     dbToast((err && err.message) || 'Bulk export failed.', 'error');
   }

@@ -68,7 +68,7 @@ function extractUpgradeToken(req) {
       const k = parts[0];
       const v = parts.slice(1).join('=');
       if (k === 'token' || k === 'eams_token' || k === 'authToken' || k === 'jwt') {
-        return decodeURIComponent(v);
+        try { return decodeURIComponent(v); } catch (_) { return v; }
       }
     }
   }
@@ -227,6 +227,28 @@ function handleTimetableUpgrade(req, socket, head) {
     return;
   }
 
+  // CSWSH protection: validate Origin against request Host / CORS_ORIGIN when browser sends Origin or cookie auth
+  const originHeader = req.headers.origin;
+  const hostHeader = String(req.headers.host || '').trim().toLowerCase();
+  const hasCookieAuth = !req.headers.authorization && !(req.headers['sec-websocket-protocol'] || '').includes('bearer.') && Boolean(req.headers.cookie);
+  if (originHeader || hasCookieAuth) {
+    let originOk = false;
+    if (originHeader) {
+      try {
+        const originUrl = new URL(originHeader);
+        const allowedList = String(cfg.CORS_ORIGIN || '').split(',').map(s => s.trim().replace(/\/+$/, '').toLowerCase()).filter(Boolean);
+        if ((hostHeader && originUrl.host.toLowerCase() === hostHeader) || allowedList.includes(originUrl.origin.toLowerCase())) {
+          originOk = true;
+        }
+      } catch (_) {}
+    }
+    if (!originOk) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\nForbidden: Invalid WebSocket origin');
+      socket.destroy();
+      return;
+    }
+  }
+
   const token = extractUpgradeToken(req);
   if (!token) {
     socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\nUnauthorized: Missing token');
@@ -236,7 +258,7 @@ function handleTimetableUpgrade(req, socket, head) {
 
   let decoded = null;
   try {
-    decoded = jwt.verify(token, cfg.JWT_SECRET);
+    decoded = jwt.verify(token, cfg.JWT_SECRET, { algorithms: ['HS256'] });
   } catch (_) {
     socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\nUnauthorized: Invalid token');
     socket.destroy();

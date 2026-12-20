@@ -15,10 +15,23 @@ const { getSettings } = require('./settingsCache');
  * @param {string} [params.geoStatus]
  * @returns {Promise<Object>} Updated session and geofence result
  */
-async function onStartClass({ sessionId, teacherTrackId, lat = null, lng = null, geoStatus = null }) {
+async function onStartClass({ sessionId, teacherTrackId, isAdmin = false, lat = null, lng = null, geoStatus = null }) {
   const session = await M.ClassSession.findById(sessionId);
   if (!session) {
-    throw new Error('Class session not found');
+    const err = new Error('Class session not found');
+    err.status = 404;
+    throw err;
+  }
+
+  if (!isAdmin) {
+    const callerId = String(teacherTrackId || '').trim();
+    const scheduled = String(session.scheduledTeacher || '').trim();
+    const actual = String(session.actualTeacher || '').trim();
+    if (!callerId || (callerId !== scheduled && callerId !== actual)) {
+      const err = new Error('Forbidden: You are not assigned to start this class session');
+      err.status = 403;
+      throw err;
+    }
   }
 
   // Verify campus geofence

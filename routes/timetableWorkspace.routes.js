@@ -527,7 +527,27 @@ router.get('/commits', authMiddleware, validate(S['GET /commits']), ttAccess.req
     if (type) filter.type = type;
     if (classId) filter.classIds = sanitizeToObjectId(classId);
 
-    if (deptId) {
+    const caller = await resolveCallerContext(req).catch(() => null);
+    const isSudoOrPriv = ttAccess.isRealSudoUser(req.user) || isSudoAdmin(req.user) || req.user.role === 'sudo' || Boolean(req.user.isPrincipal);
+    if (!isSudoOrPriv) {
+      const callerDeptId = caller?.deptId || req.user?.deptId;
+      if (!callerDeptId) {
+        return res.status(403).json({ error: 'Department scope is required to list commits', code: 'DEPT_SCOPE_REQUIRED' });
+      }
+      if (deptId && String(deptId) !== String(callerDeptId)) {
+        return res.status(403).json({ error: 'Forbidden: department outside your scope', code: 'DEPT_FORBIDDEN' });
+      }
+      const scopedClasses = await M.Class.find({ deptId: sanitizeToObjectId(callerDeptId) }).select('_id').lean();
+      const sIds = scopedClasses.map(c => c._id);
+      filter.$and = (filter.$and || []).concat([{
+        $or: [
+          { classIds: { $in: sIds } },
+          { 'approvals.deptId': sanitizeToObjectId(callerDeptId) },
+          { 'notified.deptId': sanitizeToObjectId(callerDeptId) },
+          { 'author.id': req.user._id }
+        ]
+      }]);
+    } else if (deptId) {
       const classes = await M.Class.find({ deptId: sanitizeToObjectId(deptId) }).select('_id').lean();
       const cIds = classes.map(c => c._id);
       filter.classIds = { $in: cIds };
@@ -567,7 +587,7 @@ router.get('/commits', authMiddleware, validate(S['GET /commits']), ttAccess.req
 router.get('/commits/pending', authMiddleware, validate(S['GET /commits/pending']), ttAccess.requireFullTimetableAccess('submissions'), asyncHandler(async (req, res, next) => {
   try {
     const caller = await resolveCallerContext(req).catch(() => null);
-    const isSudoUser = isSudo(req || req.user) || isSudoAdmin(req.user) || req.user.role === 'sudo' || req.user.role === 'admin' || req.user.isPrincipal;
+    const isSudoUser = ttAccess.isRealSudoUser(req.user) || isSudoAdmin(req.user) || req.user.role === 'sudo' || Boolean(req.user.isPrincipal);
 
     const query = { status: 'pending_approval' };
     if (!isSudoUser && (caller.deptId || caller.teacherId || req.user?._id)) {
@@ -1301,7 +1321,8 @@ async function canManageMaintenanceWindow(windowDoc, req) {
   if (!req?.user) return false;
   const isSudo = ttAccess.isRealSudoUser(req.user) || Boolean(req.user?.isSudoAdmin || req.access?.flags?.isSudo || req.access?.isSudoAdmin);
   const isSuper = Boolean(req.user?.isSuperAdmin || req.access?.flags?.isSuper || req.access?.isSuperAdmin);
-  if (isSudo || isSuper) return true;
+  if (isSudo) return true;
+  if (isSuper && windowDoc && req.user?.deptId && windowDoc.departmentId && String(windowDoc.departmentId) === String(req.user.deptId)) return true;
   if (!windowDoc) return false;
   if (maintenanceWindowService.isUserCoordinatorForWindow({ user: req.user, access: req.access, win: windowDoc })) {
     return true;
@@ -1831,6 +1852,21 @@ router.post('/deploys/:runId/retry', authMiddleware, validate(S['POST /deploys/:
     const stageKey = parseInt(req.body.stage, 10);
     if (isNaN(stageKey) || stageKey < 2 || stageKey > 6) {
       return res.status(400).json({ error: 'Invalid or non-retryable stage key (must be 2, 3, 4, 5, or 6)' });
+    }
+    if (!ttAccess.isRealSudoUser(req.user) && !isSudoAdmin(req.user) && !req.user.isPrincipal && M.DeployRun) {
+      const runDoc = await M.DeployRun.findOne({ $or: [{ runId: req.params.runId }, ...(mongoose.isValidObjectId(req.params.runId) ? [{ _id: req.params.runId }] : [])] }).lean();
+      if (!runDoc) return res.status(404).json({ error: 'Deploy run not found' });
+      const caller = await resolveCallerContext(req).catch(() => null);
+      const runDeptId = runDoc.deptId || runDoc.departmentId;
+      if (runDeptId && (!caller?.deptId || String(runDeptId) !== String(caller.deptId))) {
+        return res.status(403).json({ error: 'Forbidden: Deploy run belongs to another department' });
+      }
+      if (!runDeptId && runDoc.commitId && M.TimetableCommit) {
+        const cm = await M.TimetableCommit.findById(runDoc.commitId).select('deptId classIds').lean();
+        if (cm && cm.deptId && (!caller?.deptId || String(cm.deptId) !== String(caller.deptId))) {
+          return res.status(403).json({ error: 'Forbidden: Deploy run commit belongs to another department' });
+        }
+      }
     }
 
     const result = await retryStage(req.params.runId, stageKey, req.user);
@@ -5686,8 +5722,8 @@ router.post('/workspaces/:id/shares/:shareId/done', authMiddleware, validate(S['
     const share = await M.WorkspaceShare.findOne({ _id: req.params.shareId, workspaceId: ws._id });
     if (!share) return res.status(404).json({ error: 'Share not found' });
 
-    // Must be caller from the sharee department
-    if (caller.deptId && String(share.toDeptId) !== String(caller.deptId)) {
+    // Must be caller from the sharee department (fail closed if deptId missing)
+    if (!caller || !caller.deptId || !share.toDeptId || String(share.toDeptId) !== String(caller.deptId)) {
       return res.status(403).json({ error: 'Only the sharee department can mark a share as done' });
     }
 

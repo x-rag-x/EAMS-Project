@@ -480,7 +480,7 @@ router.post('/register/key', validate(S['POST /register/key']), deviceClaimIpLim
 
     let decoded;
     try {
-      decoded = jwt.verify(token, cfg.JWT_SECRET);
+      decoded = jwt.verify(token, cfg.JWT_SECRET, { algorithms: ['HS256'] });
     } catch (e) {
       return res.status(401).json({ error: 'Invalid or expired registration token', code: 'TOKEN_EXPIRED' });
     }
@@ -707,17 +707,21 @@ router.post('/register/key', validate(S['POST /register/key']), deviceClaimIpLim
 router.get('/register/status', validate(S['GET /register/status']), asyncHandler(async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : req.query.regToken;
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
 
     if (!token) {
-      return res.status(401).json({ error: 'Token required' });
+      return res.status(401).json({ error: 'Bearer registration token required in Authorization header' });
     }
 
     let decoded;
     try {
-      decoded = jwt.verify(token, cfg.JWT_SECRET);
+      decoded = jwt.verify(token, cfg.JWT_SECRET, { algorithms: ['HS256'] });
     } catch (e) {
       return res.status(401).json({ error: 'Invalid or expired token' });
+    }
+
+    if (decoded.type !== 'device_registration' || !decoded.ticketId) {
+      return res.status(403).json({ error: 'Invalid registration token payload' });
     }
 
     const ticket = await M.DeviceRegistrationTicket.findOne({ ticketId: decoded.ticketId }).lean();
@@ -810,14 +814,20 @@ router.post('/tickets/:id/verify', authMiddleware, validate(S['POST /tickets/:id
     }
 
     const inputHash = sha256(String(code).trim());
-    if (inputHash !== ticket.verifyCodeHash) {
-      ticket.verifyAttempts = (ticket.verifyAttempts || 0) + 1;
-      if (ticket.verifyAttempts >= maxVerifyAttempts) {
-        ticket.stage = 'LOCKED';
+    const hashBufA = Buffer.from(String(inputHash || ''), 'utf8');
+    const hashBufB = Buffer.from(String(ticket.verifyCodeHash || ''), 'utf8');
+    const codeMatched = hashBufA.length === hashBufB.length && hashBufA.length > 0 && crypto.timingSafeEqual(hashBufA, hashBufB);
+    if (!codeMatched) {
+      const updated = await M.DeviceRegistrationTicket.findOneAndUpdate(
+        { _id: ticket._id, verifyAttempts: { $lt: maxVerifyAttempts } },
+        { $inc: { verifyAttempts: 1 } },
+        { returnDocument: 'after' }
+      );
+      const attempts = updated ? (updated.verifyAttempts || 0) : maxVerifyAttempts;
+      if (attempts >= maxVerifyAttempts) {
+        await M.DeviceRegistrationTicket.updateOne({ _id: ticket._id }, { $set: { stage: 'LOCKED' } });
       }
-      await ticket.save();
-
-      const remaining = Math.max(0, maxVerifyAttempts - ticket.verifyAttempts);
+      const remaining = Math.max(0, maxVerifyAttempts - attempts);
       return res.status(400).json({
         error: `Invalid verification code. Attempts remaining: ${remaining}`,
         attemptsRemaining: remaining
@@ -1015,6 +1025,18 @@ router.post('/windows', authMiddleware, validate(S['POST /windows']), asyncHandl
     const targetDeptId = isSudoUser ? (deptId || null) : req.user.deptId;
     if (!isSudoUser && !targetDeptId) {
       return res.status(403).json({ error: 'Super Admin must belong to a department to create a registration window' });
+    }
+    if (scope === 'class') {
+      if (!classId || !mongoose.Types.ObjectId.isValid(String(classId))) {
+        return res.status(400).json({ error: 'Valid classId is required for class-scoped registration window' });
+      }
+      const targetClass = await M.Class.findById(classId).select('deptId').lean();
+      if (!targetClass) {
+        return res.status(404).json({ error: 'Target class not found' });
+      }
+      if (!isSudoUser && (!targetClass.deptId || String(targetClass.deptId) !== String(targetDeptId))) {
+        return res.status(403).json({ error: 'Cannot create registration window for a class in another department' });
+      }
     }
 
     const windowDoc = await M.RegistrationWindow.create({
@@ -1547,9 +1569,8 @@ router.post('/replacement-requests/:id/forward', authMiddleware, validate(S['POS
       if (student) {
         const isAdvisor = (student.advisorId && String(student.advisorId) === String(req.user._id)) ||
                           (student.advisorTrackId && student.advisorTrackId === req.user.trackId);
-        const isDeptStaff = student.deptId && req.user.deptId && String(student.deptId) === String(req.user.deptId);
-        if (!isAdvisor && !isDeptStaff) {
-          return res.status(403).json({ error: 'Access denied: You are not authorized to forward requests for this student' });
+        if (!isAdvisor) {
+          return res.status(403).json({ error: 'Access denied: Only the assigned class advisor can forward requests for this student' });
         }
       }
     }
@@ -1586,7 +1607,7 @@ router.post('/replacement-requests/:id/forward', authMiddleware, validate(S['POS
   }
 }));
 
-router.post('/replacement-requests/:id/issue', authMiddleware, validate(S['POST /replacement-requests/:id/issue']), asyncHandler(async (req, res, next) => {
+router.post('/replacement-requests/:id/issue', authMiddleware, deviceTicketGenerateLimiter, validate(S['POST /replacement-requests/:id/issue']), asyncHandler(async (req, res, next) => {
   try {
     const isSudoUser = isSudo(req);
     const isSuper = isSuperAdmin(req.user);

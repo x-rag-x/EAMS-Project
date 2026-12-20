@@ -20,8 +20,11 @@ async function sweep(now = new Date()) {
   let failed = 0;
   let batches = 0;
   try {
-    const { sendWaiting } = require('../services/bulk/mail');
+    const { sendWaiting, isMailEnabled } = require('../services/bulk/mail');
     const { postEvent } = require('../services/bulk/messages');
+    if (!(await isMailEnabled())) {
+      return { batches: 0, sent: 0, failed: 0, skipped: true, disabled: true };
+    }
     const due = await M.BulkImportBatch.find({ 'mail.sendAt': { $ne: null, $lte: now } }).select('_id mail').limit(50).lean();
     for (const b of due) {
       // Claim it so two servers never send the same batch twice.

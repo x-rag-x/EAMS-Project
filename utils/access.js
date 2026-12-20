@@ -7,7 +7,7 @@
  * - Sub-admin: staff with specific pageRights.
  */
 
-const ALLOWED_PAGES = ['*', 'control', 'manage', 'bulk', 'settings', 'timetable', 'export', 'logs'];
+const ALLOWED_PAGES = ['*', 'admin', 'control', 'controller', 'manage', 'bulk', 'settings', 'timetable', 'export', 'logs', 'rooms', 'teacher'];
 const ALLOWED_ACTIONS = ['view', 'create', 'edit', 'delete', 'approve', 'export', 'download', 'assign', 'publish'];
 const ALLOWED_ROLES = ['sudoAdmin', 'superAdmin', 'principal', 'hod', 'classAdvisor', 'ttCoordinator', 'examCoordinator', 'placementCoordinator', 'warden', 'staff'];
 const ALLOWED_SCOPES = ['institution', 'department', 'assigned', 'own'];
@@ -56,9 +56,18 @@ function normalizePageRights(entries) {
   }
   if (!Array.isArray(list)) return [];
   const valid = [];
+  const now = Date.now();
 
   for (const raw of list) {
     if (!raw || typeof raw !== 'object') continue;
+    if (raw.validFrom) {
+      const fromMs = new Date(raw.validFrom).getTime();
+      if (!Number.isFinite(fromMs) || fromMs > now) continue;
+    }
+    if (raw.validTo) {
+      const toMs = new Date(raw.validTo).getTime();
+      if (!Number.isFinite(toMs) || toMs <= now) continue;
+    }
     const page = typeof raw.page === 'string' ? raw.page.trim().toLowerCase() : '';
     if (!page) continue;
 
@@ -104,7 +113,9 @@ function normalizePageRights(entries) {
       scope,
       deptId,
       actions,
-      enabled: raw.enabled !== false
+      enabled: raw.enabled !== false,
+      ...(raw.validFrom ? { validFrom: raw.validFrom } : {}),
+      ...(raw.validTo ? { validTo: raw.validTo } : {})
     });
   }
 
@@ -124,7 +135,8 @@ function isSudoAdmin(u) {
   }
   if (!isAdminUser(u)) return false;
   if (u.pageRights && typeof u.pageRights === 'object' && !Array.isArray(u.pageRights) && u.pageRights.accessRole === 'sudoAdmin') {
-    return true;
+    const objGrants = Array.isArray(u.pageRights.grants) ? u.pageRights.grants : null;
+    if (!objGrants || objGrants.length === 0) return true;
   }
   const pageRights = normalizePageRights(u.pageRights);
   return pageRights.some(entry =>
@@ -272,6 +284,8 @@ function hasPageRight(u, page, action = 'view', { module = '*', deptId = null } 
     // Scope check
     if (entry.scope === 'department') {
       if (!deptId || String(entry.deptId) !== String(deptId)) return false;
+    } else if (entry.scope === 'own' || entry.scope === 'assigned') {
+      return false;
     }
 
     return true;

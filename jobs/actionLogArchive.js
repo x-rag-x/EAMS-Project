@@ -20,8 +20,15 @@ const ALGORITHM = 'aes-256-gcm';
 const DEFAULT_RETENTION_DAYS = 365;
 let archiveTimer = null;
 
+function escapeRegexLocal(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function deriveArchiveKey(rawKey) {
-  const keySource = rawKey || process.env.ARCHIVE_KEY || process.env.ENCRYPTION_KEY || process.env.JWT_SECRET || 'muster-secure-archive-key-default';
+  const keySource = rawKey || process.env.ARCHIVE_KEY || process.env.ENCRYPTION_KEY || process.env.JWT_SECRET;
+  if (!keySource || !String(keySource).trim()) {
+    throw new Error('[FATAL] Missing ARCHIVE_KEY / ENCRYPTION_KEY / JWT_SECRET for action log archiving.');
+  }
   return crypto.createHash('sha256').update(String(keySource), 'utf8').digest();
 }
 
@@ -79,7 +86,7 @@ async function archiveDepartmentActionLogs(options = {}) {
   if (deptStr && deptStr !== 'all') {
     query.$or = [
       { module: deptStr },
-      { 'details': { $regex: deptStr, $options: 'i' } },
+      { 'details': { $regex: escapeRegexLocal(deptStr), $options: 'i' } },
       { 'changes.deptId': deptStr }
     ];
   }

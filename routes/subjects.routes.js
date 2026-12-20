@@ -531,14 +531,14 @@ router.delete('/:id', authMiddleware, requireSubjectAccess('delete'), validate(S
   try {
     const subj = await M.Subject.findById(req.params.id).lean();
     if (subj) {
+      if (!assertInScope(req, subj.deptId)) {
+        return res.status(403).json({ error: 'Access denied: subject is outside your department scope' });
+      }
       if (subj.labComponentId) {
         await M.Subject.findByIdAndUpdate(subj.labComponentId, { theoryComponentId: null, isBlend: false }).catch(() => {});
       }
       if (subj.theoryComponentId) {
         await M.Subject.findByIdAndUpdate(subj.theoryComponentId, { labComponentId: null, isBlend: false }).catch(() => {});
-      }
-      if (!assertInScope(req, subj.deptId)) {
-        return res.status(403).json({ error: 'Access denied: subject is outside your department scope' });
       }
       await M.UndoLog.create({
         collectionName: 'subjects', label: `Subject: ${subj.name} (${subj.code || ''})`,

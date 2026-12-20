@@ -1403,8 +1403,12 @@ router.get('/boards/pairing-code', validate(S['GET /boards/pairing-code']), boar
     }
 
     let isAuthorizedCaller = false;
+    let isStaffJwtCaller = false;
+    let staffUserForScope = null;
     if (req.user && req.user.role !== 'student') {
       isAuthorizedCaller = true;
+      isStaffJwtCaller = true;
+      staffUserForScope = req.user;
     }
     if (!isAuthorizedCaller && selfCookie && String(selfCookie.deviceId || '').toUpperCase() === deviceId) {
       isAuthorizedCaller = true;
@@ -1419,13 +1423,19 @@ router.get('/boards/pairing-code', validate(S['GET /boards/pairing-code']), boar
         }
       } catch (_) {}
 
-      // 2) Try authenticated staff user JWT
+      // 2) Try authenticated staff user JWT (verify LoginSession.active === true & not logged out)
       if (!isAuthorizedCaller) {
         try {
           const uDec = jwt.verify(bearerToken, cfg.JWT_SECRET, { algorithms: ['HS256'] });
           if (uDec && uDec.sessionId && uDec.role !== 'student') {
-            const sess = M.LoginSession ? await M.LoginSession.findOne({ sessionId: uDec.sessionId, isActive: { $ne: false } }).select('_id').lean() : { _id: true };
-            if (sess) isAuthorizedCaller = true;
+            const sess = M.LoginSession
+              ? await M.LoginSession.findOne({ sessionId: uDec.sessionId, active: true, logoutAt: null }).select('_id trackId').lean()
+              : null;
+            if (sess) {
+              isAuthorizedCaller = true;
+              isStaffJwtCaller = true;
+              staffUserForScope = uDec;
+            }
           }
         } catch (_) {}
       }
@@ -1441,6 +1451,16 @@ router.get('/boards/pairing-code', validate(S['GET /boards/pairing-code']), boar
 
     if (!isAuthorizedCaller) {
       return res.status(401).json({ error: 'Unauthorized: Valid board key, board token, or staff session required.' });
+    }
+    // For staff JWT callers (not the board itself), require manager privilege & department scope
+    if (isStaffJwtCaller && !headerBoardKey && (!selfCookie || String(selfCookie.deviceId || '').toUpperCase() !== deviceId)) {
+      const callerIsPrivileged = Boolean(staffUserForScope && (staffUserForScope.isSudoAdmin || staffUserForScope.role === 'sudo' || staffUserForScope.isPrincipal || staffUserForScope.role === 'principal'));
+      if (!callerIsPrivileged && (!req.user || !canManage(req))) {
+        return res.status(403).json({ error: 'Forbidden: Only managers or the board itself can retrieve pairing codes.' });
+      }
+      if (board && req.user && !callerIsPrivileged) {
+        if (!(await assertBoardRoomDeptScope(req, res, board, 'smart board'))) return;
+      }
     }
 
     if (!board) {
@@ -1678,8 +1698,14 @@ router.get('/master-data', authMiddleware, validate(S['GET /master-data']), asyn
 router.get('/', validate(S['GET /']), asyncHandler(async (req, res, next) => {
   try {
     const filter = {};
-    if (req.query.teacherId) filter.teacherId = sanitizeToString(req.query.teacherId);
-    else if (req.user.role === 'teacher' && !canManage(req)) filter.teacherId = req.user._id;
+    if (req.user.role === 'student') {
+      return res.status(403).json({ error: 'Forbidden: Students cannot query arbitrary teacher timetable slots' });
+    }
+    if (req.query.teacherId && (canManage(req) || String(req.query.teacherId) === String(req.user._id))) {
+      filter.teacherId = sanitizeToString(req.query.teacherId);
+    } else if (!canManage(req)) {
+      filter.teacherId = req.user._id;
+    }
     res.json(await M.Timetable.find(filter).sort({ day: 1, start: 1 }));
   } catch (err) {
     if (typeof next === 'function') return next(err);
@@ -1858,6 +1884,14 @@ router.put('/:id', validate(S['PUT /:id']), requireManager, requireTimetableCont
       if (req.body && req.body[f] !== undefined) safeData[f] = req.body[f];
     }
     const before = await M.Timetable.findById(req.params.id).lean();
+    if (!before) return res.status(404).json({ error: 'Timetable slot not found' });
+    if (!isInstPrivilegedReader(req) && before.classId) {
+      const cls = await M.Class.findById(before.classId).select('deptId').lean();
+      const userDeptId = req.user?.deptId || req.scope?.deptId;
+      if (!cls || !userDeptId || String(cls.deptId) !== String(userDeptId)) {
+        return res.status(403).json({ error: 'Forbidden: timetable slot belongs to another department' });
+      }
+    }
     const slot = await M.Timetable.findByIdAndUpdate(req.params.id, safeData, { returnDocument: 'after' });
     if (!slot) return res.status(404).json({ error: 'Timetable slot not found' });
     await logAction(
@@ -1880,6 +1914,13 @@ router.delete('/:id', validate(S['DELETE /:id']), requireManager, requireTimetab
   try {
     const before = await M.Timetable.findById(req.params.id).lean();
     if (!before) return res.status(404).json({ error: 'Timetable slot not found' });
+    if (!isInstPrivilegedReader(req) && before.classId) {
+      const cls = await M.Class.findById(before.classId).select('deptId').lean();
+      const userDeptId = req.user?.deptId || req.scope?.deptId;
+      if (!cls || !userDeptId || String(cls.deptId) !== String(userDeptId)) {
+        return res.status(403).json({ error: 'Forbidden: timetable slot belongs to another department' });
+      }
+    }
     await M.UndoLog.create({
       collectionName: 'timetable',
       label: `Timetable Slot: ${before.day || ''} ${before.start || ''} (${before.subjectName || before.subjectCode || 'Slot'})`,
@@ -4130,6 +4171,16 @@ router.get('/boards/:id/telemetry', validate(S['GET /boards/:id/telemetry']), re
 router.post('/boards/broadcast', validate(S['POST /boards/broadcast']), requireManager, asyncHandler(async (req, res, next) => {
   try {
     const { scope = 'all', buildingId, roomId, label, message, category, emergency, active = true, durationMin = 10 } = req.body || {};
+    if (!isInstPrivilegedReader(req)) {
+      if (scope === 'all' || scope === 'building') {
+        return res.status(403).json({ error: 'Forbidden: campus-wide or building-wide board broadcasts require institution-wide privilege.' });
+      }
+      if (roomId) {
+        if (!(await assertBoardRoomDeptScope(req, res, { roomId }, 'room'))) return;
+      } else {
+        return res.status(403).json({ error: 'Forbidden: roomId within your department is required.' });
+      }
+    }
     if (active !== false && !String(message || '').trim()) {
       return res.status(400).json({ error: 'Broadcast message is required.' });
     }
@@ -4167,6 +4218,9 @@ router.post('/boards/broadcast', validate(S['POST /boards/broadcast']), requireM
 // POST /boards/bulk-command — Bulk reload or resync across all online Smart Boards
 router.post('/boards/bulk-command', validate(S['POST /boards/bulk-command']), requireManager, asyncHandler(async (req, res, next) => {
   try {
+    if (!isInstPrivilegedReader(req)) {
+      return res.status(403).json({ error: 'Forbidden: bulk commands across Smart Boards require institution-wide privilege.' });
+    }
     const { command, deviceIds } = req.body || {};
     const result = bulkCommandBoards(command, deviceIds);
     await logAction(

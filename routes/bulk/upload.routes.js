@@ -213,7 +213,16 @@ router.post('/batches/:id/rescan', authMiddleware, validate(S['POST /batches/:id
 router.post('/batches/:id/retry-drive', authMiddleware, validate(S['POST /batches/:id/retry-drive']), requireBulk('create'), loadBatch('ownerOrSudo'), asyncHandler(async (req, res, next) => {
   try {
     const batch = req.batch;
-    const { createBatchFolder, uploadBufferToDrive } = require('../../utils/googleDrive');
+    const { createBatchFolder, uploadBufferToDrive, isDriveSyncEnabled, makeDriveDisabledError } = require('../../utils/googleDrive');
+    if (!(await isDriveSyncEnabled())) {
+      const dErr = makeDriveDisabledError();
+      return res.status(403).json({
+        error: dErr.message,
+        code: dErr.code,
+        featureDisabled: true,
+        disabledSettings: dErr.disabledSettings
+      });
+    }
     let buffer = null;
     if (batch.fileRef && batch.fileRef.gridFsId) {
       buffer = await storage.get(batch.fileRef.gridFsId);
@@ -224,12 +233,24 @@ router.post('/batches/:id/retry-drive', authMiddleware, validate(S['POST /batche
 
     const folderName = `${batch.batchTrackId}_${batch.type.toUpperCase()}`;
     const driveFolder = await createBatchFolder(folderName);
+    if (!driveFolder || !driveFolder.folderId) {
+      return res.status(driveFolder?.disabled ? 403 : 502).json({
+        error: driveFolder?.error || 'Could not create Google Drive folder.',
+        ...(driveFolder?.disabled ? { code: 'DRIVE_SYNC_DISABLED', featureDisabled: true, disabledSettings: [{ key: 'driveSync.enabled', label: 'Enable Google Drive Sync (driveSync.enabled)' }] } : {})
+      });
+    }
     const driveFile = await uploadBufferToDrive(
       buffer,
       batch.originalFileName || `${batch.batchTrackId}.xlsx`,
       batch.mimeType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       driveFolder.folderId
     );
+    if (!driveFile || !driveFile.fileId) {
+      return res.status(driveFile?.disabled ? 403 : 502).json({
+        error: driveFile?.error || 'Could not upload spreadsheet to Google Drive.',
+        ...(driveFile?.disabled ? { code: 'DRIVE_SYNC_DISABLED', featureDisabled: true, disabledSettings: [{ key: 'driveSync.enabled', label: 'Enable Google Drive Sync (driveSync.enabled)' }] } : {})
+      });
+    }
 
     batch.drive = {
       folderId: driveFolder.folderId,
@@ -250,10 +271,13 @@ router.post('/batches/:id/retry-drive', authMiddleware, validate(S['POST /batche
 }));
 
 // ── DEPRECATED / LEGACY BLOCKING STAGE WRAPPER (FOR OLD UI) ──
-router.post('/stage', authMiddleware, requirePage('bulk', 'create'), upload.single('file'), validate(S['POST /stage']), asyncHandler(async (req, res, next) => {
+router.post('/stage', authMiddleware, requireBulk('create'), upload.single('file'), validate(S['POST /stage']), asyncHandler(async (req, res, next) => {
   try {
     validateFile(req.file);
     const type = req.body.type || 'dept';
+    if (type === 'dept' && !(req.user && req.user.isSudoAdmin)) {
+      return res.status(403).json({ error: 'Only Sudo Admin can import departments' });
+    }
 
     // Create draft
     const batchTrackId = require('./batches.routes').generateBatchTrackId();

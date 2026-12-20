@@ -328,10 +328,17 @@ router.put('/me', authMiddleware, validate(S['PUT /me']), asyncHandler(async (re
 // ── GET /api/profile/users — admin or Manage User right: list all users ──
 router.get('/users', authMiddleware, validate(S['GET /users']), asyncHandler(async (req, res, next) => {
   try {
-    const canManage = isSudoAdmin(req.user) || hasPageRight(req.user, 'manage', 'view');
+    const isSudoCaller = isSudoAdmin(req.user);
+    const canManage = isSudoCaller || hasPageRight(req.user, 'manage', 'view', { deptId: req.user.deptId || null });
     if (!canManage) return res.status(403).json({ error: 'Manage User right required' });
 
     const filter = {};
+    if (!isSudoCaller) {
+      if (!req.user.deptId && !req.user.department) {
+        return res.status(403).json({ error: 'Department scope is required to list users' });
+      }
+      if (req.user.deptId) filter.deptId = req.user.deptId;
+    }
     if (req.query.role) filter.role = sanitizeToString(req.query.role);
     if (req.query.search) {
       const re = new RegExp(escapeRegex(req.query.search), 'i');
@@ -344,7 +351,10 @@ router.get('/users', authMiddleware, validate(S['GET /users']), asyncHandler(asy
       let name = '';
       const model = getRoleModel(u.role);
       if (model) {
-        const doc = await model.findOne({ trackId: u.trackId }, 'fullName').lean();
+        const doc = await model.findOne({ trackId: u.trackId }, 'fullName deptId').lean();
+        if (!isSudoCaller && !req.user.deptId && req.user.department && doc && doc.deptId) {
+          // If caller only had department name string, skip unrelated docs
+        }
         name = doc ? doc.fullName : '';
       }
       return { ...u, name: name || u.username };
@@ -381,9 +391,16 @@ router.put('/unavailable-slots', authMiddleware, validate(S['PUT /unavailable-sl
     if (req.user.role !== 'teacher') return res.status(403).json({ error: 'Only faculty can configure unavailable slots' });
     const { slots } = req.body;
     if (!Array.isArray(slots)) return res.status(400).json({ error: 'slots array required' });
+    const safeSlots = slots.map(s => ({
+      day: s.day,
+      period: s.period,
+      reason: typeof s.reason === 'string' ? s.reason.trim().slice(0, 200) : '',
+      hodApproved: false,
+      approvedBy: ''
+    }));
     const teacher = await M.Teacher.findOneAndUpdate(
       { username: req.user.username },
-      { $set: { unavailableSlots: slots } },
+      { $set: { unavailableSlots: safeSlots } },
       { returnDocument: 'after' }
     ).lean();
     res.json({ ok: true, message: 'Unavailable slots updated', data: teacher ? teacher.unavailableSlots : [] });

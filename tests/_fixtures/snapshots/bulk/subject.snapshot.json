@@ -1,0 +1,67 @@
+{
+  "type": "subject",
+  "totalRows": 3,
+  "eligibleCount": 1,
+  "skippedCount": 2,
+  "eligibleRows": [
+    {
+      "rowNumber": 2,
+      "data": {
+        "name": "Data Structures",
+        "code": "CS201",
+        "courseCode": "CS201",
+        "shortForm": "DS",
+        "shortName": "DS",
+        "subjectCode": "CS201-DS",
+        "credits": 4,
+        "type": "Theory",
+        "regulation": "2025",
+        "blockLength": 1,
+        "slotsMin": 1,
+        "slotsTarget": 3,
+        "slotsMax": 6,
+        "category": "easy",
+        "isBlend": false,
+        "blendTheorySlots": 0,
+        "blendLabSlots": 0,
+        "component": "theory",
+        "deptId": "60d5ec49f1b2c8b1f8e4e1a1",
+        "deptName": "Computer Science & Engineering",
+        "deptCode": "CSE"
+      },
+      "isVerified": true
+    }
+  ],
+  "skippedRows": [
+    {
+      "rowNumber": 3,
+      "name": "Algorithms Laboratory",
+      "issues": [
+        "CourseCode missing"
+      ],
+      "data": {
+        "name": "Algorithms Laboratory",
+        "code": "",
+        "credits": "2",
+        "type": "Practical",
+        "department": "Computer Science & Engineering"
+      },
+      "kind": "invalid"
+    },
+    {
+      "rowNumber": 4,
+      "name": "Database Systems",
+      "issues": [
+        "Department missing"
+      ],
+      "data": {
+        "name": "Database Systems",
+        "code": "CS202",
+        "credits": "3",
+        "type": "Theory",
+        "department": ""
+      },
+      "kind": "invalid"
+    }
+  ]
+}

@@ -133,6 +133,8 @@
   const argb   = (hex) => ({ argb: 'FF' + hex });
   const fill   = (hex) => ({ type: 'pattern', pattern: 'solid', fgColor: argb(hex) });
   const side   = (style, hex) => ({ style, color: argb(hex) });
+  const txtArgb = (exec, hex) => argb(exec ? '000000' : hex);
+  const txtHex  = (exec, hex) => (exec ? '#000000' : hex);
   const dayKey = (d) => String(d || '').trim().slice(0, 3).toLowerCase();
   const toNum  = (p) => parseInt(String(p).replace(/\D/g, ''), 10);
   const join   = (set) => [...set].join(' / ') || '—';
@@ -744,7 +746,7 @@
           });
         }
         const rec = roomAllocMap.get(rKey);
-        const facDisp = formatFacultyForTable(s);
+        const facDisp = formatFacultyDisplayName(s);
         if (facDisp && facDisp !== '—') rec.faculties.add(facDisp);
         rec.hours += (s.p2 - s.p1 + 1);
       });
@@ -885,25 +887,17 @@
 
     const ws = wb.addWorksheet(sheetName, {
       views: [{ showGridLines: false }],
-      pageSetup: exec
-        ? {
-            paperSize: 9,
-            orientation: 'portrait',
-            fitToPage: true,
-            fitToWidth: 1,
-            fitToHeight: 0,
-            horizontalCentered: true,
-            margins: { left: 0.5, right: 0.45, top: 0.35, bottom: 0.35, header: 0.0, footer: 0.0 },
-          }
-        : {
-            paperSize: 9,
-            orientation: 'landscape',
-            fitToPage: true,
-            fitToWidth: 1,
-            fitToHeight: 1,
-            horizontalCentered: true,
-            margins: { left: 0.35, right: 0.35, top: 0.45, bottom: 0.5, header: 0.0, footer: 0.0 },
-          },
+      pageSetup: {
+        paperSize: 9,
+        orientation: 'portrait',
+        fitToPage: true,
+        fitToWidth: 1,
+        fitToHeight: 0,
+        horizontalCentered: true,
+        margins: exec
+          ? { left: 0.5, right: 0.45, top: 0.35, bottom: 0.35, header: 0.0, footer: 0.0 }
+          : { left: 0.35, right: 0.35, top: 0.45, bottom: 0.5, header: 0.0, footer: 0.0 },
+      },
     });
 
     // Exact column widths (A=8.71, B=14, C..K=16.71, L=8.71)
@@ -975,7 +969,6 @@
       const deptCell = mergeRow(r, DAY_COL, LAST_COL);
       deptCell.value = M.deptUpper || '';
       deptCell.font = { name: FONT_TNR, size: 15, bold: true, color: argb('000000') };
-      deptCell.fill = WHITE;
       deptCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: false };
       r++;
 
@@ -1052,7 +1045,7 @@
 
     const cHall = mergeRow(r, meta2Spans.hall[0], meta2Spans.hall[1]);
     cHall.value = `Hall: ${M.homeRoom || '—'}`;
-    cHall.font = { name: FONT_CAMBRIA, size: 13, bold: true, color: argb('000000') };
+    cHall.font = { name: FONT_CAMBRIA, size: 12, bold: true, color: argb('000000') };
     cHall.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     boxBorders(r, meta2Spans.hall[0], meta2Spans.hall[1], !exec);
     r++;
@@ -1174,7 +1167,7 @@
       tCols.forEach((tc) => {
         const cell = mergeRow(r, tc.c1, tc.c2);
         cell.value = tc.label;
-        cell.font = { name: FONT_CALIBRI, size: headFontSize, bold: true, color: argb('1E1B4B') };
+        cell.font = { name: FONT_CALIBRI, size: headFontSize, bold: true, color: txtArgb(exec, '1E1B4B') };
         cell.alignment = { horizontal: 'center', vertical: 'middle' };
         if (!exec) cell.fill = fill('E0E7FF');
         cell.border = THIN_BLACK;
@@ -1188,19 +1181,19 @@
 
         const cSno = ws.getCell(row, 2);
         cSno.value = i + 1;
-        cSno.font = { name: FONT_CALIBRI, size: 13, bold: true, color: argb('1F2937') };
+        cSno.font = { name: FONT_CALIBRI, size: 13, bold: true, color: txtArgb(exec, '1F2937') };
         cSno.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
         cSno.border = THIN_BLACK;
 
         const cCode = ws.getCell(row, 3);
         cCode.value = sub.code || '—';
-        cCode.font = { name: FONT_CALIBRI, size: 13, bold: true, color: argb('1F2937') };
+        cCode.font = { name: FONT_CALIBRI, size: 13, bold: true, color: txtArgb(exec, '1F2937') };
         cCode.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
         cCode.border = THIN_BLACK;
 
         const cTitle = mergeRow(row, 4, 6);
         cTitle.value = sub.title || sub.name || '—';
-        cTitle.font = { name: FONT_CALIBRI, size: 13, bold: false, color: argb('1F2937') };
+        cTitle.font = { name: FONT_CALIBRI, size: 13, bold: false, color: txtArgb(exec, '1F2937') };
         cTitle.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
         boxBorders(row, 4, 6, true);
 
@@ -1213,7 +1206,7 @@
 
           const cCred = ws.getCell(row, 8);
           cCred.value = (sub.credits != null && sub.credits !== '') ? Number(sub.credits) : '—';
-          cCred.font = { name: FONT_CALIBRI, size: 13, bold: false, color: argb('1F2937') };
+          cCred.font = { name: FONT_CALIBRI, size: 13, bold: false, color: txtArgb(exec, '1F2937') };
           cCred.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
           cCred.border = THIN_BLACK;
 
@@ -1228,13 +1221,13 @@
 
         const cFac = mergeRow(row, 9, 10);
         cFac.value = join(sub.faculty);
-        cFac.font = { name: FONT_CALIBRI, size: 12, bold: false, color: argb('000000') };
+        cFac.font = { name: FONT_CAMBRIA, size: 12, bold: false, color: argb('000000') };
         cFac.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
         boxBorders(row, 9, 10, true);
 
         const cHrs = mergeRow(row, 11, LAST_COL);
         cHrs.value = sub.hours;
-        cHrs.font = { name: FONT_CALIBRI, size: 13, bold: false, color: argb('1F2937') };
+        cHrs.font = { name: FONT_CALIBRI, size: 13, bold: false, color: txtArgb(exec, '1F2937') };
         cHrs.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
         boxBorders(row, 11, LAST_COL, true);
       });
@@ -1451,7 +1444,7 @@
       ws.getRow(r).height = 19;
       const subCell = mergeRow(r, DAY_COL, LAST_COL);
       subCell.value = 'INDIVIDUAL FACULTY WEEKLY TIMETABLE (EXECUTIVE COPY)';
-      subCell.font = { name: FONT_TNR, size: 11.5, bold: true, color: argb('1F2937') };
+      subCell.font = { name: FONT_TNR, size: 11.5, bold: true, color: txtArgb(exec, '1F2937') };
       subCell.alignment = { horizontal: 'center', vertical: 'middle' };
       r++;
     } else {
@@ -1524,7 +1517,7 @@
     ws.getRow(r).height = 46;
     const dayHead = ws.getCell(r, DAY_COL);
     dayHead.value = 'DAY /\nPERIOD';
-    dayHead.font = { name: FONT_TNR, size: 11.5, bold: true, color: argb('1E1B4B') };
+    dayHead.font = { name: FONT_TNR, size: 11.5, bold: true, color: txtArgb(exec, '1E1B4B') };
     dayHead.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     if (!exec) dayHead.fill = fill('E0E7FF');
     dayHead.border = THIN_BLACK;
@@ -1532,7 +1525,7 @@
     (M.facultyPeriodHeaders || []).forEach((ph) => {
       const pc = ws.getCell(r, colOf(ph.no));
       pc.value = ph.headerText;
-      pc.font = { name: FONT_CAMBRIA, size: ph.isDual ? 9.5 : 10.5, bold: true, color: argb('1E1B4B') };
+      pc.font = { name: FONT_CAMBRIA, size: ph.isDual ? 9.5 : 10.5, bold: true, color: txtArgb(exec, '1E1B4B') };
       pc.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
       if (!exec) pc.fill = ph.isDual ? fill('EEF2FF') : fill('E0E7FF');
       pc.border = THIN_BLACK;
@@ -1540,7 +1533,7 @@
 
     const hrsHead = ws.getCell(r, HRS_COL);
     hrsHead.value = 'Hrs /\nDay';
-    hrsHead.font = { name: FONT_TNR, size: 11, bold: true, color: argb('1E1B4B') };
+    hrsHead.font = { name: FONT_TNR, size: 11, bold: true, color: txtArgb(exec, '1E1B4B') };
     hrsHead.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     if (!exec) hrsHead.fill = fill('E0E7FF');
     hrsHead.border = THIN_BLACK;
@@ -1574,7 +1567,7 @@
 
       const hc = ws.getCell(row, HRS_COL);
       hc.value = dayHours[di];
-      hc.font = { name: FONT_CALIBRI, size: 12, bold: dayHours[di] > 0, color: argb(dayHours[di] > 0 ? '1F2937' : '9CA3AF') };
+      hc.font = { name: FONT_CALIBRI, size: 12, bold: dayHours[di] > 0, color: txtArgb(exec, dayHours[di] > 0 ? '1F2937' : '9CA3AF') };
       hc.alignment = { horizontal: 'center', vertical: 'middle' };
       if (!exec) hc.fill = fill('F8FAFC');
       hc.border = THIN_BLACK;
@@ -1601,10 +1594,10 @@
         { font: { name: FONT_CAMBRIA, size: 13.5, bold: true, color: argb('000000') }, text: subjLabel },
       ];
       if (secLabel) {
-        runs.push({ font: { name: FONT_CAMBRIA, size: 11.5, bold: false, color: argb('1F2937') }, text: `\n${secLabel}` });
+        runs.push({ font: { name: FONT_CAMBRIA, size: 12, bold: false, color: txtArgb(exec, '1F2937') }, text: `\n${secLabel}` });
       }
       if (line3) {
-        runs.push({ font: { name: FONT_CAMBRIA, size: 9.5, bold: false, color: argb('334155') }, text: `\n${line3}` });
+        runs.push({ font: { name: FONT_CAMBRIA, size: 12, bold: false, color: txtArgb(exec, '334155') }, text: `\n${line3}` });
       }
       cell.value = { richText: runs };
       cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
@@ -1626,7 +1619,7 @@
     ws.getRow(r).height = 22;
     const secTitle = mergeRow(r, DAY_COL, LAST_COL);
     secTitle.value = 'SUBJECT & SECTION ALLOCATION DETAILS';
-    secTitle.font = { name: FONT_CALIBRI, size: 13, bold: true, color: argb('1E1B4B') };
+    secTitle.font = { name: FONT_CALIBRI, size: 13, bold: true, color: txtArgb(exec, '1E1B4B') };
     secTitle.alignment = { horizontal: 'left', vertical: 'middle' };
     r++;
 
@@ -1643,7 +1636,7 @@
     tCols.forEach((tc) => {
       const cell = mergeRow(r, tc.c1, tc.c2);
       cell.value = tc.label;
-      cell.font = { name: FONT_CALIBRI, size: 12, bold: true, color: argb('1E1B4B') };
+      cell.font = { name: FONT_CALIBRI, size: 12, bold: true, color: txtArgb(exec, '1E1B4B') };
       cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
       if (!exec) cell.fill = fill('E0E7FF');
       boxBorders(r, tc.c1, tc.c2);
@@ -1662,43 +1655,43 @@
 
         const cSno = ws.getCell(row, 2);
         cSno.value = idx + 1;
-        cSno.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: argb('1F2937') };
+        cSno.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: txtArgb(exec, '1F2937') };
         cSno.alignment = { horizontal: 'center', vertical: 'middle' };
         cSno.border = THIN_BLACK;
 
         const cCode = ws.getCell(row, 3);
         cCode.value = al.code || '—';
-        cCode.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: argb('1F2937') };
+        cCode.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: txtArgb(exec, '1F2937') };
         cCode.alignment = { horizontal: 'center', vertical: 'middle' };
         cCode.border = THIN_BLACK;
 
         const cTitle = mergeRow(row, 4, 7);
         cTitle.value = al.title || al.name || '—';
-        cTitle.font = { name: FONT_CALIBRI, size: 11.5, color: argb('1F2937') };
+        cTitle.font = { name: FONT_CALIBRI, size: 11.5, color: txtArgb(exec, '1F2937') };
         cTitle.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
         boxBorders(row, 4, 7);
 
         const cType = ws.getCell(row, 8);
         cType.value = al.type;
-        cType.font = { name: FONT_CALIBRI, size: 11.5, color: argb('1F2937') };
+        cType.font = { name: FONT_CALIBRI, size: 11.5, color: txtArgb(exec, '1F2937') };
         cType.alignment = { horizontal: 'center', vertical: 'middle' };
         cType.border = THIN_BLACK;
 
         const cSec = mergeRow(row, 9, 10);
         cSec.value = al.section;
-        cSec.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: argb('1F2937') };
+        cSec.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: txtArgb(exec, '1F2937') };
         cSec.alignment = { horizontal: 'center', vertical: 'middle' };
         boxBorders(row, 9, 10);
 
         const cRm = ws.getCell(row, 11);
         cRm.value = al.room;
-        cRm.font = { name: FONT_CALIBRI, size: 11.5, color: argb('1F2937') };
+        cRm.font = { name: FONT_CALIBRI, size: 11.5, color: txtArgb(exec, '1F2937') };
         cRm.alignment = { horizontal: 'center', vertical: 'middle' };
         cRm.border = THIN_BLACK;
 
         const cHr = ws.getCell(row, HRS_COL);
         cHr.value = al.hours;
-        cHr.font = { name: FONT_CALIBRI, size: 12, bold: true, color: argb('1F2937') };
+        cHr.font = { name: FONT_CALIBRI, size: 12, bold: true, color: txtArgb(exec, '1F2937') };
         cHr.alignment = { horizontal: 'center', vertical: 'middle' };
         cHr.border = THIN_BLACK;
       });
@@ -1707,7 +1700,7 @@
       ws.getRow(r).height = 24;
       const emptyCell = mergeRow(r, DAY_COL, LAST_COL);
       emptyCell.value = 'No teaching slots assigned.';
-      emptyCell.font = { name: FONT_CALIBRI, size: 11.5, italic: true, color: argb('6B7280') };
+      emptyCell.font = { name: FONT_CALIBRI, size: 11.5, italic: true, color: txtArgb(exec, '6B7280') };
       emptyCell.alignment = { horizontal: 'center', vertical: 'middle' };
       boxBorders(r, DAY_COL, LAST_COL);
       r++;
@@ -1723,7 +1716,7 @@
     cThSum.value = allocs.length
       ? { formula: `"Theory Load: "&SUMIF(H${firstAllocRow}:H${totRow - 1},"Theory",${hrsColLet}${firstAllocRow}:${hrsColLet}${totRow - 1})&" hrs"`, result: `Theory Load: ${theoryHoursComputed} hrs` }
       : 'Theory Load: 0 hrs';
-    cThSum.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: argb('1F2937') };
+    cThSum.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: txtArgb(exec, '1F2937') };
     cThSum.alignment = { horizontal: 'center', vertical: 'middle' };
     boxBorders(totRow, 2, 4);
 
@@ -1731,7 +1724,7 @@
     cLabSum.value = allocs.length
       ? { formula: `"Lab Load: "&SUMIF(H${firstAllocRow}:H${totRow - 1},"Lab",${hrsColLet}${firstAllocRow}:${hrsColLet}${totRow - 1})&" hrs"`, result: `Lab Load: ${labHoursComputed} hrs` }
       : 'Lab Load: 0 hrs';
-    cLabSum.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: argb('1F2937') };
+    cLabSum.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: txtArgb(exec, '1F2937') };
     cLabSum.alignment = { horizontal: 'center', vertical: 'middle' };
     boxBorders(totRow, 5, 7);
 
@@ -1741,7 +1734,7 @@
       formula: `"Total Load: "&${hrsColLet}${totRow}&" / ${maxH} hrs ("&IF(${hrsColLet}${totRow}<=${maxH},"Within Range","Overloaded")&")"`,
       result: `Total Load: ${totalHoursComputed} / ${maxH} hrs (${rangeTag})`,
     };
-    cStat.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: argb(totalHoursComputed <= maxH ? '166534' : '991B1B') };
+    cStat.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: txtArgb(exec, totalHoursComputed <= maxH ? '166534' : '991B1B') };
     cStat.alignment = { horizontal: 'center', vertical: 'middle' };
     if (!exec) cStat.fill = fill(totalHoursComputed <= maxH ? 'DCFCE7' : 'FEE2E2');
     boxBorders(totRow, 8, HRS_COL - 1);
@@ -1750,7 +1743,7 @@
     cTotHr.value = allocs.length
       ? { formula: `SUM(${hrsColLet}${firstAllocRow}:${hrsColLet}${totRow - 1})`, result: totalHoursComputed }
       : 0;
-    cTotHr.font = { name: FONT_CALIBRI, size: 12, bold: true, color: argb('1E1B4B') };
+    cTotHr.font = { name: FONT_CALIBRI, size: 12, bold: true, color: txtArgb(exec, '1E1B4B') };
     cTotHr.alignment = { horizontal: 'center', vertical: 'middle' };
     if (!exec) cTotHr.fill = fill('E0E7FF');
     cTotHr.border = THIN_BLACK;
@@ -1787,7 +1780,7 @@
       sigSpecs.forEach((sg) => {
         const c = mergeRow(r, sg.c1, sg.c2);
         c.value = sg.name;
-        c.font = { name: FONT_CALIBRI, size: 11, color: argb('374151') };
+        c.font = { name: FONT_CALIBRI, size: 11, color: txtArgb(exec, '374151') };
         c.alignment = { horizontal: 'center', vertical: 'middle' };
       });
       r++;
@@ -1803,12 +1796,12 @@
       : `${COPY_LABEL[mode] || 'Sharable Copy'} · Track ID ${M.trackId || '—'}`;
     const fl = mergeRow(r, 2, 6);
     fl.value = dualNote;
-    fl.font = { name: FONT_CALIBRI, size: 10, italic: true, color: argb('6B7280') };
+    fl.font = { name: FONT_CALIBRI, size: 10, italic: true, color: txtArgb(exec, '6B7280') };
     fl.alignment = { horizontal: 'left', vertical: 'middle' };
 
     const fr = mergeRow(r, 7, LAST_COL);
     fr.value = `Generated from Muster on ${M.stamp}` + (M.isPub ? `  ·  ${exec ? 'EXECUTIVE COPY' : 'SHAREABLE COPY'}` : '  ·  DRAFT — for review only');
-    fr.font = { name: FONT_CALIBRI, size: 10, italic: true, color: argb('6B7280') };
+    fr.font = { name: FONT_CALIBRI, size: 10, italic: true, color: txtArgb(exec, '6B7280') };
     fr.alignment = { horizontal: 'right', vertical: 'middle' };
 
     ws.pageSetup.printArea = `A1:${ws.getColumn(LAST_COL).letter}${r}`;
@@ -1931,7 +1924,7 @@
       ws.getRow(r).height = 19;
       const subCell = mergeRow(r, DAY_COL, LAST_COL);
       subCell.value = 'ROOM UTILIZATION WEEKLY TIMETABLE (EXECUTIVE COPY)';
-      subCell.font = { name: FONT_TNR, size: 11.5, bold: true, color: argb('1F2937') };
+      subCell.font = { name: FONT_TNR, size: 11.5, bold: true, color: txtArgb(exec, '1F2937') };
       subCell.alignment = { horizontal: 'center', vertical: 'middle' };
       r++;
     } else {
@@ -2003,7 +1996,7 @@
     ws.getRow(r).height = 46;
     const dayHead = ws.getCell(r, DAY_COL);
     dayHead.value = 'DAY /\nPERIOD';
-    dayHead.font = { name: FONT_TNR, size: 11.5, bold: true, color: argb('1E1B4B') };
+    dayHead.font = { name: FONT_TNR, size: 11.5, bold: true, color: txtArgb(exec, '1E1B4B') };
     dayHead.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     if (!exec) dayHead.fill = fill('E0E7FF');
     dayHead.border = THIN_BLACK;
@@ -2011,7 +2004,7 @@
     (M.facultyPeriodHeaders || []).forEach((ph) => {
       const pc = ws.getCell(r, colOf(ph.no));
       pc.value = ph.headerText;
-      pc.font = { name: FONT_CAMBRIA, size: ph.isDual ? 9.5 : 10.5, bold: true, color: argb('1E1B4B') };
+      pc.font = { name: FONT_CAMBRIA, size: ph.isDual ? 9.5 : 10.5, bold: true, color: txtArgb(exec, '1E1B4B') };
       pc.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
       if (!exec) pc.fill = ph.isDual ? fill('EEF2FF') : fill('E0E7FF');
       pc.border = THIN_BLACK;
@@ -2019,7 +2012,7 @@
 
     const hrsHead = ws.getCell(r, HRS_COL);
     hrsHead.value = 'Hrs /\nDay';
-    hrsHead.font = { name: FONT_TNR, size: 11, bold: true, color: argb('1E1B4B') };
+    hrsHead.font = { name: FONT_TNR, size: 11, bold: true, color: txtArgb(exec, '1E1B4B') };
     hrsHead.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     if (!exec) hrsHead.fill = fill('E0E7FF');
     hrsHead.border = THIN_BLACK;
@@ -2053,7 +2046,7 @@
 
       const hc = ws.getCell(row, HRS_COL);
       hc.value = dayHours[di];
-      hc.font = { name: FONT_CALIBRI, size: 12, bold: dayHours[di] > 0, color: argb(dayHours[di] > 0 ? '1F2937' : '9CA3AF') };
+      hc.font = { name: FONT_CALIBRI, size: 12, bold: dayHours[di] > 0, color: txtArgb(exec, dayHours[di] > 0 ? '1F2937' : '9CA3AF') };
       hc.alignment = { horizontal: 'center', vertical: 'middle' };
       if (!exec) hc.fill = fill('F8FAFC');
       hc.border = THIN_BLACK;
@@ -2080,10 +2073,10 @@
         { font: { name: FONT_CAMBRIA, size: 13.5, bold: true, color: argb('000000') }, text: subjLabel },
       ];
       if (secLabel) {
-        runs.push({ font: { name: FONT_CAMBRIA, size: 11.5, bold: false, color: argb('1F2937') }, text: `\n${secLabel}` });
+        runs.push({ font: { name: FONT_CAMBRIA, size: 12, bold: false, color: txtArgb(exec, '1F2937') }, text: `\n${secLabel}` });
       }
       if (line3) {
-        runs.push({ font: { name: FONT_CAMBRIA, size: 9.5, bold: false, color: argb('334155') }, text: `\n${line3}` });
+        runs.push({ font: { name: FONT_CAMBRIA, size: 12, bold: false, color: txtArgb(exec, '334155') }, text: `\n${line3}` });
       }
       cell.value = { richText: runs };
       cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
@@ -2104,7 +2097,7 @@
     ws.getRow(r).height = 22;
     const secTitle = mergeRow(r, DAY_COL, LAST_COL);
     secTitle.value = 'SUBJECT & SECTION UTILIZATION DETAILS';
-    secTitle.font = { name: FONT_CALIBRI, size: 13, bold: true, color: argb('1E1B4B') };
+    secTitle.font = { name: FONT_CALIBRI, size: 13, bold: true, color: txtArgb(exec, '1E1B4B') };
     secTitle.alignment = { horizontal: 'left', vertical: 'middle' };
     r++;
 
@@ -2121,7 +2114,7 @@
     tCols.forEach((tc) => {
       const cell = mergeRow(r, tc.c1, tc.c2);
       cell.value = tc.label;
-      cell.font = { name: FONT_CALIBRI, size: 12, bold: true, color: argb('1E1B4B') };
+      cell.font = { name: FONT_CALIBRI, size: 12, bold: true, color: txtArgb(exec, '1E1B4B') };
       cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
       if (!exec) cell.fill = fill('E0E7FF');
       boxBorders(r, tc.c1, tc.c2);
@@ -2140,43 +2133,43 @@
 
         const cSno = ws.getCell(row, 2);
         cSno.value = idx + 1;
-        cSno.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: argb('1F2937') };
+        cSno.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: txtArgb(exec, '1F2937') };
         cSno.alignment = { horizontal: 'center', vertical: 'middle' };
         cSno.border = THIN_BLACK;
 
         const cCode = ws.getCell(row, 3);
         cCode.value = al.code || '—';
-        cCode.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: argb('1F2937') };
+        cCode.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: txtArgb(exec, '1F2937') };
         cCode.alignment = { horizontal: 'center', vertical: 'middle' };
         cCode.border = THIN_BLACK;
 
         const cTitle = mergeRow(row, 4, 7);
         cTitle.value = al.title || al.name || '—';
-        cTitle.font = { name: FONT_CALIBRI, size: 11.5, color: argb('1F2937') };
+        cTitle.font = { name: FONT_CALIBRI, size: 11.5, color: txtArgb(exec, '1F2937') };
         cTitle.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
         boxBorders(row, 4, 7);
 
         const cType = ws.getCell(row, 8);
         cType.value = al.type;
-        cType.font = { name: FONT_CALIBRI, size: 11.5, color: argb('1F2937') };
+        cType.font = { name: FONT_CALIBRI, size: 11.5, color: txtArgb(exec, '1F2937') };
         cType.alignment = { horizontal: 'center', vertical: 'middle' };
         cType.border = THIN_BLACK;
 
         const cSec = ws.getCell(row, 9);
         cSec.value = al.section;
-        cSec.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: argb('1F2937') };
+        cSec.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: txtArgb(exec, '1F2937') };
         cSec.alignment = { horizontal: 'center', vertical: 'middle' };
         cSec.border = THIN_BLACK;
 
         const cFac = mergeRow(row, 10, 11);
         cFac.value = al.faculty;
-        cFac.font = { name: FONT_CALIBRI, size: 11.5, color: argb('1F2937') };
+        cFac.font = { name: FONT_CALIBRI, size: 11.5, color: txtArgb(exec, '1F2937') };
         cFac.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
         boxBorders(row, 10, 11);
 
         const cHr = ws.getCell(row, HRS_COL);
         cHr.value = al.hours;
-        cHr.font = { name: FONT_CALIBRI, size: 12, bold: true, color: argb('1F2937') };
+        cHr.font = { name: FONT_CALIBRI, size: 12, bold: true, color: txtArgb(exec, '1F2937') };
         cHr.alignment = { horizontal: 'center', vertical: 'middle' };
         cHr.border = THIN_BLACK;
       });
@@ -2185,7 +2178,7 @@
       ws.getRow(r).height = 24;
       const emptyCell = mergeRow(r, DAY_COL, LAST_COL);
       emptyCell.value = 'No classes scheduled in this room.';
-      emptyCell.font = { name: FONT_CALIBRI, size: 11.5, italic: true, color: argb('6B7280') };
+      emptyCell.font = { name: FONT_CALIBRI, size: 11.5, italic: true, color: txtArgb(exec, '6B7280') };
       emptyCell.alignment = { horizontal: 'center', vertical: 'middle' };
       boxBorders(r, DAY_COL, LAST_COL);
       r++;
@@ -2203,7 +2196,7 @@
     cThSum.value = allocs.length
       ? { formula: `"Theory Used: "&SUMIF(H${firstAllocRow}:H${totRow - 1},"Theory",${hrsColLet}${firstAllocRow}:${hrsColLet}${totRow - 1})&" hrs"`, result: `Theory Used: ${theoryHoursComputed} hrs` }
       : 'Theory Used: 0 hrs';
-    cThSum.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: argb('1F2937') };
+    cThSum.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: txtArgb(exec, '1F2937') };
     cThSum.alignment = { horizontal: 'center', vertical: 'middle' };
     boxBorders(totRow, 2, 4);
 
@@ -2211,7 +2204,7 @@
     cLabSum.value = allocs.length
       ? { formula: `"Lab Used: "&SUMIF(H${firstAllocRow}:H${totRow - 1},"Lab",${hrsColLet}${firstAllocRow}:${hrsColLet}${totRow - 1})&" hrs"`, result: `Lab Used: ${labHoursComputed} hrs` }
       : 'Lab Used: 0 hrs';
-    cLabSum.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: argb('1F2937') };
+    cLabSum.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: txtArgb(exec, '1F2937') };
     cLabSum.alignment = { horizontal: 'center', vertical: 'middle' };
     boxBorders(totRow, 5, 7);
 
@@ -2221,7 +2214,7 @@
       result: `Room Utilization: ${totalHoursComputed} / ${maxSlots} hrs (${utilPct}% · Free: ${freeHrs} hrs)`,
     };
     const highLoad = utilPct > 85;
-    cStat.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: argb(highLoad ? '92400E' : '166534') };
+    cStat.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: txtArgb(exec, highLoad ? '92400E' : '166534') };
     cStat.alignment = { horizontal: 'center', vertical: 'middle' };
     if (!exec) cStat.fill = fill(highLoad ? 'FEF3C7' : 'DCFCE7');
     boxBorders(totRow, 8, HRS_COL - 1);
@@ -2230,7 +2223,7 @@
     cTotHr.value = allocs.length
       ? { formula: `SUM(${hrsColLet}${firstAllocRow}:${hrsColLet}${totRow - 1})`, result: totalHoursComputed }
       : 0;
-    cTotHr.font = { name: FONT_CALIBRI, size: 12, bold: true, color: argb('1E1B4B') };
+    cTotHr.font = { name: FONT_CALIBRI, size: 12, bold: true, color: txtArgb(exec, '1E1B4B') };
     cTotHr.alignment = { horizontal: 'center', vertical: 'middle' };
     if (!exec) cTotHr.fill = fill('E0E7FF');
     cTotHr.border = THIN_BLACK;
@@ -2267,7 +2260,7 @@
       sigSpecs.forEach((sg) => {
         const c = mergeRow(r, sg.c1, sg.c2);
         c.value = sg.name;
-        c.font = { name: FONT_CALIBRI, size: 11, color: argb('374151') };
+        c.font = { name: FONT_CALIBRI, size: 11, color: txtArgb(exec, '374151') };
         c.alignment = { horizontal: 'center', vertical: 'middle' };
       });
       r++;
@@ -2283,12 +2276,12 @@
       : `${COPY_LABEL[mode] || 'Sharable Copy'} · Track ID ${M.trackId || '—'}`;
     const fl = mergeRow(r, 2, 6);
     fl.value = dualNote;
-    fl.font = { name: FONT_CALIBRI, size: 10, italic: true, color: argb('6B7280') };
+    fl.font = { name: FONT_CALIBRI, size: 10, italic: true, color: txtArgb(exec, '6B7280') };
     fl.alignment = { horizontal: 'left', vertical: 'middle' };
 
     const fr = mergeRow(r, 7, LAST_COL);
     fr.value = `Generated from Muster on ${M.stamp}` + (M.isPub ? `  ·  ${exec ? 'EXECUTIVE COPY' : 'SHAREABLE COPY'}` : '  ·  DRAFT — for review only');
-    fr.font = { name: FONT_CALIBRI, size: 10, italic: true, color: argb('6B7280') };
+    fr.font = { name: FONT_CALIBRI, size: 10, italic: true, color: txtArgb(exec, '6B7280') };
     fr.alignment = { horizontal: 'right', vertical: 'middle' };
 
     ws.pageSetup.printArea = `A1:${ws.getColumn(LAST_COL).letter}${r}`;
@@ -2382,8 +2375,8 @@
       vLineColor: () => '#000000',
       paddingTop: () => (isPortrait ? (compactRows ? 1.5 : 2.0) : (compactRows ? 1.8 : 2.5)),
       paddingBottom: () => (isPortrait ? (compactRows ? 1.5 : 2.0) : (compactRows ? 1.8 : 2.5)),
-      paddingLeft: () => (isPortrait ? 2.0 : 3.5),
-      paddingRight: () => (isPortrait ? 2.0 : 3.5),
+      paddingLeft: () => (isPortrait ? 1.5 : 3.5),
+      paddingRight: () => (isPortrait ? 1.5 : 3.5),
     };
 
     pushFirst({
@@ -2418,23 +2411,22 @@
         margin: [0, 0, 0, 4],
       });
 
-      // 9-period dual-set grid with Hrs / Day (Portrait Fit-to-Page)
-      const dayW = isPortrait ? 34 : 50;
-      const hrsW = isPortrait ? 24 : 34;
-      const perW = Math.max(36, (W - dayW - hrsW - (nP + 3) * 0.6) / nP);
-      const widths = [dayW, ...periods.map(() => perW), hrsW];
+      // 9-period dual-set grid with Hrs / Day (Portrait Fit-to-Width)
+      const dayW = isPortrait ? 32 : 50;
+      const hrsW = isPortrait ? 22 : 34;
+      const widths = [dayW, ...periods.map(() => '*'), hrsW];
       const headRow = [
-        { text: 'DAY /\nPERIOD', bold: true, fontSize: isPortrait ? 5.8 : 7, alignment: 'center', color: '#1E1B4B', fillColor: exec ? undefined : '#E0E7FF', margin: [0, 1.5, 0, 1.5] },
+        { text: 'DAY /\nPERIOD', bold: true, fontSize: isPortrait ? 5.8 : 7, alignment: 'center', color: txtHex(exec, '#1E1B4B'), fillColor: exec ? undefined : '#E0E7FF', margin: [0, 1.5, 0, 1.5] },
         ...(M.facultyPeriodHeaders || []).map((ph) => ({
           text: ph.headerText,
           bold: true,
           fontSize: isPortrait ? (ph.isDual ? 5.0 : 5.6) : (ph.isDual ? 6.2 : 6.8),
           alignment: 'center',
-          color: '#1E1B4B',
+          color: txtHex(exec, '#1E1B4B'),
           fillColor: exec ? undefined : (ph.isDual ? '#EEF2FF' : '#E0E7FF'),
           margin: [0, 1.5, 0, 1.5],
         })),
-        { text: 'Hrs /\nDay', bold: true, fontSize: isPortrait ? 5.8 : 7, alignment: 'center', color: '#1E1B4B', fillColor: exec ? undefined : '#E0E7FF', margin: [0, 1.5, 0, 1.5] },
+        { text: 'Hrs /\nDay', bold: true, fontSize: isPortrait ? 5.8 : 7, alignment: 'center', color: txtHex(exec, '#1E1B4B'), fillColor: exec ? undefined : '#E0E7FF', margin: [0, 1.5, 0, 1.5] },
       ];
       const gridBody = [headRow];
       days.forEach((dayName, di) => {
@@ -2442,7 +2434,7 @@
         const dayHrs = daySegs.reduce((acc, s) => acc + (s.p2 - s.p1 + 1), 0);
         const row = Array.from({ length: nP + 2 }, (_, i) => {
           if (i === 0) return { text: dayName, bold: true, fontSize: isPortrait ? 6.4 : 7.5, alignment: 'center', margin: [0, compactRows ? 3 : 5, 0, compactRows ? 3 : 5] };
-          if (i === nP + 1) return { text: String(dayHrs), bold: dayHrs > 0, fontSize: isPortrait ? 6.4 : 7.5, alignment: 'center', color: dayHrs > 0 ? '#1F2937' : '#9CA3AF', fillColor: exec ? undefined : '#F8FAFC', margin: [0, compactRows ? 3 : 5, 0, compactRows ? 3 : 5] };
+          if (i === nP + 1) return { text: String(dayHrs), bold: dayHrs > 0, fontSize: isPortrait ? 6.4 : 7.5, alignment: 'center', color: txtHex(exec, dayHrs > 0 ? '#1F2937' : '#9CA3AF'), fillColor: exec ? undefined : '#F8FAFC', margin: [0, compactRows ? 3 : 5, 0, compactRows ? 3 : 5] };
           return { text: '' };
         });
         daySegs.forEach(({ slot: s, p1, p2 }) => {
@@ -2456,9 +2448,9 @@
           if (thirdBase) parts3.push(thirdBase);
           if (s.timeRange && (span > 1 || touchesDual)) parts3.push(s.timeRange);
           const line3 = parts3.join(' · ');
-          const runs = [{ text: subjLabel, bold: true, fontSize: isPortrait ? 6.5 : 8 }];
-          if (secLabel) runs.push({ text: `\n${secLabel}`, fontSize: isPortrait ? 5.6 : 6.8, color: '#1F2937' });
-          if (line3) runs.push({ text: `\n${line3}`, fontSize: isPortrait ? 5.0 : 6, color: '#334155' });
+          const runs = [{ text: subjLabel, bold: true, font: FONT_CAMBRIA, fontSize: 13.5, color: '#000000' }];
+          if (secLabel) runs.push({ text: `\n${secLabel}`, font: FONT_CAMBRIA, fontSize: 12, color: txtHex(exec, '#1F2937') });
+          if (line3) runs.push({ text: `\n${line3}`, font: FONT_CAMBRIA, fontSize: 12, color: txtHex(exec, '#334155') });
           const cell = {
             text: runs,
             alignment: 'center',
@@ -2482,14 +2474,14 @@
         text: isRm ? 'SUBJECT & SECTION UTILIZATION DETAILS' : 'SUBJECT & SECTION ALLOCATION DETAILS',
         bold: true,
         fontSize: 8.5,
-        color: '#1E1B4B',
+        color: txtHex(exec, '#1E1B4B'),
         margin: [0, 1, 0, 3],
       });
       const thLabels = isRm
         ? ['S.No', 'Course Code', 'Course Title', 'Type', 'Section', 'Faculty', 'Hrs/Wk']
         : ['S.No', 'Course Code', 'Course Title', 'Type', 'Section Handled', 'Room / Lab', 'Hrs/Wk'];
       const dh = thLabels.map((lbl) => ({
-        text: lbl, bold: true, fontSize: 7.5, alignment: 'center', color: '#1E1B4B', fillColor: exec ? undefined : '#E0E7FF',
+        text: lbl, bold: true, fontSize: 7.5, alignment: 'center', color: txtHex(exec, '#1E1B4B'), fillColor: exec ? undefined : '#E0E7FF',
       }));
       const dRows = allocs.length
         ? allocs.map((al, i) => [
@@ -2501,7 +2493,7 @@
             { text: isRm ? al.faculty : al.room, fontSize: 7.5, alignment: isRm ? 'left' : 'center' },
             { text: String(al.hours), bold: true, fontSize: 7.5, alignment: 'center' },
           ])
-        : [[{ text: isRm ? 'No classes scheduled in this room.' : 'No teaching slots assigned.', colSpan: 7, italics: true, alignment: 'center', fontSize: 7.5, color: '#6B7280' }, {}, {}, {}, {}, {}, {}]];
+        : [[{ text: isRm ? 'No classes scheduled in this room.' : 'No teaching slots assigned.', colSpan: 7, italics: true, alignment: 'center', fontSize: 7.5, color: txtHex(exec, '#6B7280') }, {}, {}, {}, {}, {}, {}]];
 
       const thHrs = allocs.filter((a) => a.type === 'Theory').reduce((s, a) => s + Number(a.hours || 0), 0);
       const lbHrs = allocs.filter((a) => a.type === 'Lab').reduce((s, a) => s + Number(a.hours || 0), 0);
@@ -2564,16 +2556,15 @@
           { text: `Class: ${M.className || '—'}`, bold: true, fontSize: 8.5, alignment: 'center' },
           { text: `AY & SEM: ${exec ? M.semInfo.aySemExec : M.semInfo.aySemSharable}`, bold: true, fontSize: 8.5, alignment: 'center' },
           { text: `Class Advisor: ${M.advisor || '—'}`, bold: true, fontSize: 8.5, alignment: 'center' },
-          { text: `Hall: ${M.homeRoom || '—'}`, bold: true, fontSize: 8.5, alignment: 'center' },
+          { text: `Hall: ${M.homeRoom || '—'}`, bold: true, font: FONT_CAMBRIA, fontSize: 12, alignment: 'center' },
         ]],
       },
       layout: thinLayout,
       margin: [0, 0, 0, 5],
     });
 
-    const dayW = isPortrait ? 38 : (exec ? 46 : 58);
-    const perW = Math.max(40, (W - dayW - (nP + 2) * 0.6) / nP);
-    const widths = [dayW, ...periods.map(() => perW)];
+    const dayW = isPortrait ? 36 : (exec ? 46 : 58);
+    const widths = [dayW, ...periods.map(() => '*')];
     const headRow = [
       { text: 'DAY / TIME', bold: true, fontSize: isPortrait ? 6.5 : 7.5, alignment: 'center', margin: [0, 2.5, 0, 2.5] },
       ...periods.map((p) => ({ text: `${p.start} – ${p.end}`, bold: true, fontSize: isPortrait ? 6.2 : 7.5, alignment: 'center', margin: [0, 2.5, 0, 2.5] })),
@@ -2586,13 +2577,13 @@
       M.segments.filter((s) => s.di === di).forEach(({ slot: s, p1, p2 }) => {
         const { line1Bold, line1Meta, line2 } = gridSlotLines(s, M);
         const cellText = [
-          { text: line1Meta ? line1Bold : (line2 ? `${line1Bold}\n` : line1Bold), bold: true, fontSize: exec ? 7.6 : 8.4 },
+          { text: line1Meta ? line1Bold : (line2 ? `${line1Bold}\n` : line1Bold), bold: true, font: FONT_CAMBRIA, fontSize: 13.5, color: '#000000' },
         ];
         if (line1Meta) {
-          cellText.push({ text: line2 ? `${line1Meta}\n` : line1Meta, bold: false, fontSize: exec ? 6.6 : 7.4 });
+          cellText.push({ text: line2 ? `${line1Meta}\n` : line1Meta, bold: false, font: FONT_CAMBRIA, fontSize: 12, color: '#000000' });
         }
         if (line2) {
-          cellText.push({ text: line2, bold: false, fontSize: exec ? 6.6 : 7.4 });
+          cellText.push({ text: line2, bold: false, font: FONT_CAMBRIA, fontSize: 12, color: '#000000' });
         }
         const cell = {
           text: cellText,
@@ -2616,7 +2607,7 @@
     if (M.subjects.length) {
       content.push({ text: 'SUBJECT & FACULTY DETAILS', fontSize: 9, margin: [0, 1, 0, 3] });
       const dh = ['S.No', 'Course Code', 'Course Title', 'Type', 'Credits', 'Faculty', 'Hours / Week'].map((lbl) => ({
-        text: lbl, bold: true, fontSize: 7.8, alignment: 'center', color: '#1E1B4B', fillColor: exec ? undefined : '#E0E7FF',
+        text: lbl, bold: true, fontSize: 7.8, alignment: 'center', color: txtHex(exec, '#1E1B4B'), fillColor: exec ? undefined : '#E0E7FF',
       }));
       const dRows = M.subjects.map((sub, i) => {
         const typeCell = sub._blendChild
@@ -2626,13 +2617,13 @@
           ? {}
           : Object.assign({ text: (sub.credits != null && sub.credits !== '') ? String(sub.credits) : '—', fontSize: 7.8, alignment: 'center' }, sub._blendSpan > 1 ? { rowSpan: sub._blendSpan } : {});
         return [
-          { text: String(i + 1), bold: true, fontSize: 7.8, alignment: 'center', color: '#1F2937' },
-          { text: sub.code || '—', bold: true, fontSize: 7.8, alignment: 'center', color: '#1F2937' },
-          { text: sub.title || sub.name || '—', fontSize: 7.8, alignment: 'left', color: '#1F2937' },
+          { text: String(i + 1), bold: true, fontSize: 7.8, alignment: 'center', color: txtHex(exec, '#1F2937') },
+          { text: sub.code || '—', bold: true, fontSize: 7.8, alignment: 'center', color: txtHex(exec, '#1F2937') },
+          { text: sub.title || sub.name || '—', fontSize: 7.8, alignment: 'left', color: txtHex(exec, '#1F2937') },
           typeCell,
           credCell,
           { text: join(sub.faculty), fontSize: 7.4, alignment: 'left' },
-          { text: String(sub.hours), fontSize: 7.8, alignment: 'center', color: '#1F2937' },
+          { text: String(sub.hours), fontSize: 7.8, alignment: 'center', color: txtHex(exec, '#1F2937') },
         ];
       });
       content.push({
@@ -2671,9 +2662,10 @@
   }
 
   function renderPdf(M) {
+    const exec = M.copy === 'executive';
     const orientation = 'portrait';
     const PW = 595;
-    const MX = 16, MT = 14, MB = 20, W = PW - 2 * MX;
+    const MX = 12, MT = 12, MB = 18, W = PW - 2 * MX;
     const content = renderPdfPageContent(M, W, true);
 
     return {
@@ -2686,13 +2678,13 @@
         subject: `${COPY_LABEL[M.copy] || 'Timetable'} · ${M.trackId}`,
         keywords: M.trackId,
       },
-      defaultStyle: { font: 'Roboto', fontSize: 8, color: '#000000' },
+      defaultStyle: { font: FONT_CAMBRIA, fontSize: 8.5, color: '#000000' },
       content,
       footer: (currentPage, pageCount) => ({
         margin: [MX, 4, MX, 0],
         columns: [
-          { text: `${COPY_LABEL[M.copy] || 'Sharable Copy'}   ·   Track ID ${M.trackId || '—'}`, italics: true, fontSize: 7.5 },
-          { text: `Page ${currentPage} of ${pageCount}   ·   Generated from Muster on ${M.stamp}` + (M.isPub ? '' : '   ·   DRAFT'), italics: true, fontSize: 7.5, color: '#6B7280', alignment: 'right' },
+          { text: `${COPY_LABEL[M.copy] || 'Sharable Copy'}   ·   Track ID ${M.trackId || '—'}`, italics: true, fontSize: 7.5, color: '#000000' },
+          { text: `Page ${currentPage} of ${pageCount}   ·   Generated from Muster on ${M.stamp}` + (M.isPub ? '' : '   ·   DRAFT'), italics: true, fontSize: 7.5, color: txtHex(exec, '#6B7280'), alignment: 'right' },
         ],
       }),
     };
@@ -2741,7 +2733,55 @@
     return tid;
   }
 
+  function ensurePdfCambriaFont(pm) {
+    if (!pm) return false;
+    const vfs = pm.vfs || (pm.pdfMake && pm.pdfMake.vfs) || (root.pdfMake && root.pdfMake.vfs);
+    const cambriaVfs = root.MusterCambriaVfs || null;
+    if (cambriaVfs && vfs) {
+      Object.keys(cambriaVfs).forEach((k) => {
+        if (!vfs[k]) vfs[k] = cambriaVfs[k];
+      });
+    }
+    const hasCambriaVfs = !!(vfs && vfs['Cambria-Regular.ttf'] && vfs['Cambria-Bold.ttf']);
+    if (hasCambriaVfs) {
+      pm.fonts = Object.assign({}, pm.fonts || {
+        Roboto: {
+          normal: 'Roboto-Regular.ttf',
+          bold: 'Roboto-Medium.ttf',
+          italics: 'Roboto-Italic.ttf',
+          bolditalics: 'Roboto-MediumItalic.ttf',
+        },
+      }, {
+        Cambria: {
+          normal: 'Cambria-Regular.ttf',
+          bold: 'Cambria-Bold.ttf',
+          italics: 'Cambria-Italic.ttf',
+          bolditalics: 'Cambria-BoldItalic.ttf',
+        },
+      });
+      return true;
+    }
+    return false;
+  }
+
+  function replacePdfFontRecursive(node, fromFont, toFont) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      node.forEach((n) => replacePdfFontRecursive(n, fromFont, toFont));
+      return;
+    }
+    if (node.font === fromFont) node.font = toFont;
+    Object.keys(node).forEach((k) => {
+      if (k !== 'image' && typeof node[k] === 'object' && node[k] !== null) {
+        replacePdfFontRecursive(node[k], fromFont, toFont);
+      }
+    });
+  }
+
   async function pdfBlobFromDoc(pm, docDef) {
+    if (!ensurePdfCambriaFont(pm) && docDef) {
+      replacePdfFontRecursive(docDef, FONT_CAMBRIA, 'Roboto');
+    }
     const docObj = pm.createPdf(docDef);
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -2893,7 +2933,7 @@
       : `#${seqNo}  ·  Faculty: ${M.className || '—'}${M.facultyDeptCode ? ' (' + M.facultyDeptCode + ')' : ''}`;
     const cEnt = mergeRow(r, 2, 5);
     cEnt.value = titleLabel;
-    cEnt.font = { name: FONT_TNR, size: 12.5, bold: true, color: argb(exec ? '000000' : '1E1B4B') };
+    cEnt.font = { name: FONT_TNR, size: 12.5, bold: true, color: txtArgb(exec, exec ? '000000' : '1E1B4B') };
     cEnt.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
     if (!exec) cEnt.fill = fill('DBEAFE');
     boxBorders(r, 2, 5);
@@ -2902,13 +2942,13 @@
     cMid.value = isRoom
       ? `Block: ${M.roomBuilding || '—'}  ·  Capacity: ${M.roomCapacity || '—'}  ·  AY & SEM: ${exec ? M.semInfo.aySemExec : M.semInfo.aySemSharable}`
       : `Designation: ${M.facultyDesignation || 'Faculty'}  ·  AY & SEM: ${exec ? M.semInfo.aySemExec : M.semInfo.aySemSharable}`;
-    cMid.font = { name: FONT_CAMBRIA, size: 11, bold: true, color: argb('1F2937') };
+    cMid.font = { name: FONT_CAMBRIA, size: 11, bold: true, color: txtArgb(exec, '1F2937') };
     cMid.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     if (!exec) cMid.fill = fill('EFF6FF');
     boxBorders(r, 6, LAST_COL - 2);
 
     const cMetaLoad = mergeRow(r, LAST_COL - 1, LAST_COL);
-    cMetaLoad.font = { name: FONT_CAMBRIA, size: 11.5, bold: true, color: argb('1E1B4B') };
+    cMetaLoad.font = { name: FONT_CAMBRIA, size: 11.5, bold: true, color: txtArgb(exec, '1E1B4B') };
     cMetaLoad.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     if (!exec) cMetaLoad.fill = fill('DBEAFE');
     boxBorders(r, LAST_COL - 1, LAST_COL);
@@ -2918,7 +2958,7 @@
     ws.getRow(r).height = 44;
     const dayHead = ws.getCell(r, DAY_COL);
     dayHead.value = 'DAY /\nPERIOD';
-    dayHead.font = { name: FONT_TNR, size: 11, bold: true, color: argb('1E1B4B') };
+    dayHead.font = { name: FONT_TNR, size: 11, bold: true, color: txtArgb(exec, '1E1B4B') };
     dayHead.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     if (!exec) dayHead.fill = fill('E0E7FF');
     dayHead.border = THIN_BLACK;
@@ -2926,7 +2966,7 @@
     (M.facultyPeriodHeaders || []).forEach((ph) => {
       const pc = ws.getCell(r, colOf(ph.no));
       pc.value = ph.headerText;
-      pc.font = { name: FONT_CAMBRIA, size: ph.isDual ? 9.5 : 10.5, bold: true, color: argb('1E1B4B') };
+      pc.font = { name: FONT_CAMBRIA, size: ph.isDual ? 9.5 : 10.5, bold: true, color: txtArgb(exec, '1E1B4B') };
       pc.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
       if (!exec) pc.fill = ph.isDual ? fill('EEF2FF') : fill('E0E7FF');
       pc.border = THIN_BLACK;
@@ -2934,7 +2974,7 @@
 
     const hrsHead = ws.getCell(r, HRS_COL);
     hrsHead.value = 'Hrs /\nDay';
-    hrsHead.font = { name: FONT_TNR, size: 11, bold: true, color: argb('1E1B4B') };
+    hrsHead.font = { name: FONT_TNR, size: 11, bold: true, color: txtArgb(exec, '1E1B4B') };
     hrsHead.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     if (!exec) hrsHead.fill = fill('E0E7FF');
     hrsHead.border = THIN_BLACK;
@@ -2965,7 +3005,7 @@
 
       const hc = ws.getCell(row, HRS_COL);
       hc.value = dayHours[di];
-      hc.font = { name: FONT_CALIBRI, size: 11.5, bold: dayHours[di] > 0, color: argb(dayHours[di] > 0 ? '1F2937' : '9CA3AF') };
+      hc.font = { name: FONT_CALIBRI, size: 11.5, bold: dayHours[di] > 0, color: txtArgb(exec, dayHours[di] > 0 ? '1F2937' : '9CA3AF') };
       hc.alignment = { horizontal: 'center', vertical: 'middle' };
       if (!exec) hc.fill = fill('F8FAFC');
       hc.border = THIN_BLACK;
@@ -2991,8 +3031,8 @@
       const runs = [
         { font: { name: FONT_CAMBRIA, size: 13.5, bold: true, color: argb('000000') }, text: subjLabel },
       ];
-      if (secLabel) runs.push({ font: { name: FONT_CAMBRIA, size: 11, bold: false, color: argb('1F2937') }, text: `\n${secLabel}` });
-      if (line3) runs.push({ font: { name: FONT_CAMBRIA, size: 9.5, bold: false, color: argb('334155') }, text: `\n${line3}` });
+      if (secLabel) runs.push({ font: { name: FONT_CAMBRIA, size: 12, bold: false, color: txtArgb(exec, '1F2937') }, text: `\n${secLabel}` });
+      if (line3) runs.push({ font: { name: FONT_CAMBRIA, size: 12, bold: false, color: txtArgb(exec, '334155') }, text: `\n${line3}` });
       cell.value = { richText: runs };
       cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
       if (!exec) cell.fill = fill(s.combined ? 'EDE9FE' : (s.lab ? 'E8E8FB' : 'E6F4EA'));
@@ -3030,7 +3070,7 @@
     tCols.forEach((tc) => {
       const cell = mergeRow(r, tc.c1, tc.c2);
       cell.value = tc.label;
-      cell.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: argb('1E1B4B') };
+      cell.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: txtArgb(exec, '1E1B4B') };
       cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
       if (!exec) cell.fill = fill('E0E7FF');
       boxBorders(r, tc.c1, tc.c2);
@@ -3048,57 +3088,57 @@
         ws.getRow(row).height = 22;
         const cSno = ws.getCell(row, 2);
         cSno.value = idx + 1;
-        cSno.font = { name: FONT_CALIBRI, size: 11, bold: true, color: argb('1F2937') };
+        cSno.font = { name: FONT_CALIBRI, size: 11, bold: true, color: txtArgb(exec, '1F2937') };
         cSno.alignment = { horizontal: 'center', vertical: 'middle' };
         cSno.border = THIN_BLACK;
 
         const cCode = ws.getCell(row, 3);
         cCode.value = al.code || '—';
-        cCode.font = { name: FONT_CALIBRI, size: 11, bold: true, color: argb('1F2937') };
+        cCode.font = { name: FONT_CALIBRI, size: 11, bold: true, color: txtArgb(exec, '1F2937') };
         cCode.alignment = { horizontal: 'center', vertical: 'middle' };
         cCode.border = THIN_BLACK;
 
         const cTitle = mergeRow(row, 4, 7);
         cTitle.value = al.title || al.name || '—';
-        cTitle.font = { name: FONT_CALIBRI, size: 11, color: argb('1F2937') };
+        cTitle.font = { name: FONT_CALIBRI, size: 11, color: txtArgb(exec, '1F2937') };
         cTitle.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
         boxBorders(row, 4, 7);
 
         const cType = ws.getCell(row, 8);
         cType.value = al.type;
-        cType.font = { name: FONT_CALIBRI, size: 11, color: argb('1F2937') };
+        cType.font = { name: FONT_CALIBRI, size: 11, color: txtArgb(exec, '1F2937') };
         cType.alignment = { horizontal: 'center', vertical: 'middle' };
         cType.border = THIN_BLACK;
 
         if (isRoom) {
           const cSec = ws.getCell(row, 9);
           cSec.value = al.section;
-          cSec.font = { name: FONT_CALIBRI, size: 11, bold: true, color: argb('1F2937') };
+          cSec.font = { name: FONT_CALIBRI, size: 11, bold: true, color: txtArgb(exec, '1F2937') };
           cSec.alignment = { horizontal: 'center', vertical: 'middle' };
           cSec.border = THIN_BLACK;
 
           const cFac = mergeRow(row, 10, 11);
           cFac.value = al.faculty;
-          cFac.font = { name: FONT_CALIBRI, size: 11, color: argb('1F2937') };
+          cFac.font = { name: FONT_CALIBRI, size: 11, color: txtArgb(exec, '1F2937') };
           cFac.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
           boxBorders(row, 10, 11);
         } else {
           const cSec = mergeRow(row, 9, 10);
           cSec.value = al.section;
-          cSec.font = { name: FONT_CALIBRI, size: 11, bold: true, color: argb('1F2937') };
+          cSec.font = { name: FONT_CALIBRI, size: 11, bold: true, color: txtArgb(exec, '1F2937') };
           cSec.alignment = { horizontal: 'center', vertical: 'middle' };
           boxBorders(row, 9, 10);
 
           const cRm = ws.getCell(row, 11);
           cRm.value = al.room;
-          cRm.font = { name: FONT_CALIBRI, size: 11, color: argb('1F2937') };
+          cRm.font = { name: FONT_CALIBRI, size: 11, color: txtArgb(exec, '1F2937') };
           cRm.alignment = { horizontal: 'center', vertical: 'middle' };
           cRm.border = THIN_BLACK;
         }
 
         const cHr = ws.getCell(row, HRS_COL);
         cHr.value = al.hours;
-        cHr.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: argb('1F2937') };
+        cHr.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: txtArgb(exec, '1F2937') };
         cHr.alignment = { horizontal: 'center', vertical: 'middle' };
         cHr.border = THIN_BLACK;
       });
@@ -3107,7 +3147,7 @@
       ws.getRow(r).height = 22;
       const emptyCell = mergeRow(r, DAY_COL, LAST_COL);
       emptyCell.value = isRoom ? 'No classes scheduled in this room.' : 'No teaching slots assigned.';
-      emptyCell.font = { name: FONT_CALIBRI, size: 11, italic: true, color: argb('6B7280') };
+      emptyCell.font = { name: FONT_CALIBRI, size: 11, italic: true, color: txtArgb(exec, '6B7280') };
       emptyCell.alignment = { horizontal: 'center', vertical: 'middle' };
       boxBorders(r, DAY_COL, LAST_COL);
       r++;
@@ -3122,7 +3162,7 @@
     cThSum.value = allocs.length
       ? { formula: `"${isRoom ? 'Theory Used' : 'Theory Load'}: "&SUMIF(H${firstAllocRow}:H${totRow - 1},"Theory",${hrsColLet}${firstAllocRow}:${hrsColLet}${totRow - 1})&" hrs"`, result: `${isRoom ? 'Theory Used' : 'Theory Load'}: ${theoryHoursComputed} hrs` }
       : `${isRoom ? 'Theory Used' : 'Theory Load'}: 0 hrs`;
-    cThSum.font = { name: FONT_CALIBRI, size: 11, bold: true, color: argb('1F2937') };
+    cThSum.font = { name: FONT_CALIBRI, size: 11, bold: true, color: txtArgb(exec, '1F2937') };
     cThSum.alignment = { horizontal: 'center', vertical: 'middle' };
     boxBorders(totRow, 2, 4);
 
@@ -3130,7 +3170,7 @@
     cLabSum.value = allocs.length
       ? { formula: `"${isRoom ? 'Lab Used' : 'Lab Load'}: "&SUMIF(H${firstAllocRow}:H${totRow - 1},"Lab",${hrsColLet}${firstAllocRow}:${hrsColLet}${totRow - 1})&" hrs"`, result: `${isRoom ? 'Lab Used' : 'Lab Load'}: ${labHoursComputed} hrs` }
       : `${isRoom ? 'Lab Used' : 'Lab Load'}: 0 hrs`;
-    cLabSum.font = { name: FONT_CALIBRI, size: 11, bold: true, color: argb('1F2937') };
+    cLabSum.font = { name: FONT_CALIBRI, size: 11, bold: true, color: txtArgb(exec, '1F2937') };
     cLabSum.alignment = { horizontal: 'center', vertical: 'middle' };
     boxBorders(totRow, 5, 7);
 
@@ -3144,7 +3184,7 @@
         result: `Room Utilization: ${totalHoursComputed} / ${maxSlots} hrs (${utilPct}% · Free: ${freeHrs} hrs)`,
       };
       const highLoad = utilPct > 85;
-      cStat.font = { name: FONT_CALIBRI, size: 11, bold: true, color: argb(highLoad ? '92400E' : '166534') };
+      cStat.font = { name: FONT_CALIBRI, size: 11, bold: true, color: txtArgb(exec, highLoad ? '92400E' : '166534') };
       if (!exec) cStat.fill = fill(highLoad ? 'FEF3C7' : 'DCFCE7');
       cMetaLoad.value = {
         formula: `"Used: "&${hrsColLet}${totRow}&" / ${maxSlots} hrs ("&ROUND(${hrsColLet}${totRow}/${maxSlots}*100,0)&"%)"`,
@@ -3157,7 +3197,7 @@
         formula: `"Total Load: "&${hrsColLet}${totRow}&" / ${maxH} hrs ("&IF(${hrsColLet}${totRow}<=${maxH},"Within Range","Overloaded")&")"`,
         result: `Total Load: ${totalHoursComputed} / ${maxH} hrs (${rangeTag})`,
       };
-      cStat.font = { name: FONT_CALIBRI, size: 11, bold: true, color: argb(totalHoursComputed <= maxH ? '166534' : '991B1B') };
+      cStat.font = { name: FONT_CALIBRI, size: 11, bold: true, color: txtArgb(exec, totalHoursComputed <= maxH ? '166534' : '991B1B') };
       if (!exec) cStat.fill = fill(totalHoursComputed <= maxH ? 'DCFCE7' : 'FEE2E2');
       cMetaLoad.value = {
         formula: `"Load: "&${hrsColLet}${totRow}&" / ${maxH} hrs"`,
@@ -3171,7 +3211,7 @@
     cTotHr.value = allocs.length
       ? { formula: `SUM(${hrsColLet}${firstAllocRow}:${hrsColLet}${totRow - 1})`, result: totalHoursComputed }
       : 0;
-    cTotHr.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: argb('1E1B4B') };
+    cTotHr.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: txtArgb(exec, '1E1B4B') };
     cTotHr.alignment = { horizontal: 'center', vertical: 'middle' };
     if (!exec) cTotHr.fill = fill('E0E7FF');
     cTotHr.border = THIN_BLACK;
@@ -3280,7 +3320,7 @@
     ws.getRow(r).height = 24;
     const headTitle = mergeRow(r, DAY_COL, LAST_COL);
     headTitle.value = String(headerTitle || (isRoom ? 'ROOM UTILIZATION & WEEKLY MATRICES' : 'ALL FACULTY WORKLOAD & WEEKLY MATRICES')).toUpperCase();
-    headTitle.font = { name: FONT_TNR, size: 14, bold: true, color: argb('1E1B4B') };
+    headTitle.font = { name: FONT_TNR, size: 14, bold: true, color: txtArgb(exec, '1E1B4B') };
     headTitle.alignment = { horizontal: 'center', vertical: 'middle' };
     r++;
 
@@ -3340,7 +3380,7 @@
       stackedSigs.forEach((sg) => {
         const c = mergeRow(r, sg.c1, sg.c2);
         c.value = sg.name;
-        c.font = { name: FONT_CALIBRI, size: 11, color: argb('374151') };
+        c.font = { name: FONT_CALIBRI, size: 11, color: txtArgb(exec, '374151') };
         c.alignment = { horizontal: 'center', vertical: 'middle' };
       });
       r++;
@@ -3353,12 +3393,12 @@
     fl.value = dualList.length
       ? `Note: ${dualList.join(', ')} follow ${refM.dualTimingSets[0]?.name || 'Set 1 (Yr I & IV)'} / ${refM.dualTimingSets[1]?.name || 'Set 2 (Yr II & III)'} timings.`
       : `${COPY_LABEL[mode]} · Track ID ${refM.trackId || '—'}`;
-    fl.font = { name: FONT_CALIBRI, size: 10, italic: true, color: argb('6B7280') };
+    fl.font = { name: FONT_CALIBRI, size: 10, italic: true, color: txtArgb(exec, '6B7280') };
     fl.alignment = { horizontal: 'left', vertical: 'middle' };
 
     const fr = mergeRow(r, 7, LAST_COL);
     fr.value = `Generated from Muster on ${refM.stamp}` + (refM.isPub ? `  ·  ${exec ? 'EXECUTIVE COPY' : 'SHAREABLE COPY'}` : '  ·  DRAFT — for review only');
-    fr.font = { name: FONT_CALIBRI, size: 10, italic: true, color: argb('6B7280') };
+    fr.font = { name: FONT_CALIBRI, size: 10, italic: true, color: txtArgb(exec, '6B7280') };
     fr.alignment = { horizontal: 'right', vertical: 'middle' };
 
     ws.pageSetup.printArea = `A1:${ws.getColumn(LAST_COL).letter}${r}`;
@@ -3427,7 +3467,7 @@
     ws.getRow(r).height = 24;
     const ttl = mergeRow(r, 2, LAST_COL);
     ttl.value = `${opt.department ? String(opt.department).toUpperCase() + ' — ' : ''}FACULTY WORKLOAD OVERVIEW`;
-    ttl.font = { name: FONT_TNR, size: 14, bold: true, color: argb('1E1B4B') };
+    ttl.font = { name: FONT_TNR, size: 14, bold: true, color: txtArgb(exec, '1E1B4B') };
     ttl.alignment = { horizontal: 'center', vertical: 'middle' };
     r++;
 
@@ -3444,7 +3484,7 @@
     headers.forEach((h, i) => {
       const c = ws.getCell(r, 2 + i);
       c.value = h;
-      c.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: argb('1E1B4B') };
+      c.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: txtArgb(exec, '1E1B4B') };
       c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
       if (!exec) c.fill = fill('E0E7FF');
       c.border = THIN_BLACK;
@@ -3483,7 +3523,7 @@
       vals.forEach((v, i) => {
         const c = ws.getCell(row, 2 + i);
         c.value = v;
-        c.font = { name: FONT_CALIBRI, size: 11, bold: i === 0 || i === 1 || i === 7 || i === 10, color: argb(i === 10 ? (totHrs > maxH ? '991B1B' : (totHrs === 0 ? '6B7280' : '166534')) : '1F2937') };
+        c.font = { name: FONT_CALIBRI, size: 11, bold: i === 0 || i === 1 || i === 7 || i === 10, color: txtArgb(exec, i === 10 ? (totHrs > maxH ? '991B1B' : (totHrs === 0 ? '6B7280' : '166534')) : '1F2937') };
         c.alignment = { horizontal: (i === 1 || i === 2 || i === 3 || i === 4) ? 'left' : 'center', vertical: 'middle', wrapText: true };
         if (!exec && i === 10) c.fill = fill(totHrs > maxH ? 'FEE2E2' : (totHrs === 0 ? 'F3F4F6' : 'DCFCE7'));
         c.border = THIN_BLACK;
@@ -3495,7 +3535,7 @@
     ws.getRow(totRow).height = 26;
     const cTotLbl = mergeRow(totRow, 2, 6);
     cTotLbl.value = `DEPARTMENT TOTALS (${facultyModels.length} Faculty)`;
-    cTotLbl.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: argb('1E1B4B') };
+    cTotLbl.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: txtArgb(exec, '1E1B4B') };
     cTotLbl.alignment = { horizontal: 'right', vertical: 'middle' };
     if (!exec) cTotLbl.fill = fill('E0E7FF');
     boxBorders(totRow, 2, 6);
@@ -3512,7 +3552,7 @@
     totCells.forEach(({ col, val }) => {
       const c = ws.getCell(totRow, col);
       c.value = val;
-      c.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: argb('1E1B4B') };
+      c.font = { name: FONT_CALIBRI, size: 11.5, bold: true, color: txtArgb(exec, '1E1B4B') };
       c.alignment = { horizontal: 'center', vertical: 'middle' };
       if (!exec) c.fill = fill('E0E7FF');
       c.border = THIN_BLACK;
@@ -3584,7 +3624,7 @@
     }
     pushOvFirst({
       text: `${opt.department ? String(opt.department).toUpperCase() + ' — ' : ''}FACULTY WORKLOAD OVERVIEW`,
-      fontSize: 12, bold: true, alignment: 'center', color: '#1E1B4B', margin: [0, 0, 0, 4],
+      fontSize: 12, bold: true, alignment: 'center', color: txtHex(exec, '#1E1B4B'), margin: [0, 0, 0, 4],
     });
     content.push({
       table: {
@@ -3600,7 +3640,7 @@
     });
 
     const dh = ['S.No', 'Faculty Name', 'Designation', 'Sections', 'Subjects', 'Theory', 'Lab', 'Total', 'Max', 'Util %', 'Status'].map((h) => ({
-      text: h, bold: true, fontSize: 7.5, alignment: 'center', color: '#1E1B4B', fillColor: exec ? undefined : '#E0E7FF',
+      text: h, bold: true, fontSize: 7.5, alignment: 'center', color: txtHex(exec, '#1E1B4B'), fillColor: exec ? undefined : '#E0E7FF',
     }));
     let sumTh = 0, sumLab = 0, sumTot = 0, sumMax = 0;
     const rows = facultyModels.map((M, idx) => {
@@ -3623,7 +3663,7 @@
         { text: String(totHrs), bold: true, fontSize: 7.2, alignment: 'center' },
         { text: String(maxH), fontSize: 7.2, alignment: 'center' },
         { text: `${pct}%`, fontSize: 7.2, alignment: 'center' },
-        { text: statusStr, bold: true, fontSize: 7, alignment: 'center', color: totHrs > maxH ? '#991B1B' : (totHrs === 0 ? '#6B7280' : '#166534'), fillColor: exec ? undefined : (totHrs > maxH ? '#FEE2E2' : (totHrs === 0 ? '#F3F4F6' : '#DCFCE7')) },
+        { text: statusStr, bold: true, fontSize: 7, alignment: 'center', color: txtHex(exec, totHrs > maxH ? '#991B1B' : (totHrs === 0 ? '#6B7280' : '#166534')), fillColor: exec ? undefined : (totHrs > maxH ? '#FEE2E2' : (totHrs === 0 ? '#F3F4F6' : '#DCFCE7')) },
       ];
     });
     const avgPct = Math.round((sumTot / Math.max(1, sumMax)) * 100);
@@ -3647,9 +3687,10 @@
   function buildBulkTimetablePdf(bulkType, payload, opt) {
     opt = opt || {};
     const copy = opt.copy === 'executive' ? 'executive' : 'sharable';
+    const exec = copy === 'executive';
     const orientation = 'portrait';
     const PW = 595;
-    const MX = 16, MT = 14, MB = 20, W = PW - 2 * MX;
+    const MX = 12, MT = 12, MB = 18, W = PW - 2 * MX;
     const content = [];
     let pageIdx = 0;
 
@@ -3694,13 +3735,13 @@
         subject: `${COPY_LABEL[copy]} · ${opt.trackId || ''}`,
         keywords: opt.trackId || '',
       },
-      defaultStyle: { font: 'Roboto', fontSize: 8, color: '#000000' },
+      defaultStyle: { font: FONT_CAMBRIA, fontSize: 8.5, color: '#000000' },
       content,
       footer: (currentPage, pageCount) => ({
         margin: [MX, 4, MX, 0],
         columns: [
-          { text: `${COPY_LABEL[copy]}   ·   Track ID ${opt.trackId || '—'}`, italics: true, fontSize: 7.5 },
-          { text: `Page ${currentPage} of ${pageCount}   ·   Generated from Muster on ${stamp}`, italics: true, fontSize: 7.5, color: '#6B7280', alignment: 'right' },
+          { text: `${COPY_LABEL[copy]}   ·   Track ID ${opt.trackId || '—'}`, italics: true, fontSize: 7.5, color: '#000000' },
+          { text: `Page ${currentPage} of ${pageCount}   ·   Generated from Muster on ${stamp}`, italics: true, fontSize: 7.5, color: txtHex(exec, '#6B7280'), alignment: 'right' },
         ],
       }),
     };

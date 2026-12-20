@@ -84,9 +84,15 @@ async function resolveVerifiedShareByCode(shareCode, user, caller, { workspaceId
   if (share.status !== 'active' || ttAccess.isShareExpired(share)) {
     return { ok: false, status: 403, code: 'SHR-4', reason: 'This share link has expired or been revoked.' };
   }
-  const isCoord = await ttAccess.isCoordinatorForAnyDept(user, caller);
   const isPrivileged = ttAccess.isRealSudoUser(user) || ttAccess.isPrincipalUser(user);
-  if (!shareMatchesCaller(share, user, caller) && !isPrivileged && !isCoord) {
+  let isCoordForShareDept = false;
+  if (!isPrivileged && !shareMatchesCaller(share, user, caller) && share.workspaceId) {
+    const wsDoc = await M.TimetableWorkspace.findById(share.workspaceId).select('deptId').lean();
+    if (wsDoc && wsDoc.deptId) {
+      isCoordForShareDept = await ttAccess.isCoordinatorForDept(wsDoc.deptId, user, caller);
+    }
+  }
+  if (!shareMatchesCaller(share, user, caller) && !isPrivileged && !isCoordForShareDept) {
     return { ok: false, status: 403, code: 'SHR-USER-MISMATCH', reason: 'This share link belongs to another user.' };
   }
   if (workspaceId && String(share.workspaceId) !== String(workspaceId)) {

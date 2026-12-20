@@ -231,6 +231,7 @@ router.get('/data-safety/overview', authMiddleware, validate(S['GET /data-safety
 
     const recent24hOk = Boolean(latestCompleted && new Date(latestCompleted.createdAt) >= day24Ago);
     const driveConnected = Boolean(driveOverview && driveOverview.connected);
+    const driveDisabled = Boolean(driveOverview && driveOverview.disabled);
     const driveFreeBytes = driveOverview?.quota?.free ?? null;
     const driveFreeGB = driveFreeBytes !== null ? (driveFreeBytes / (1024 * 1024 * 1024)).toFixed(1) : null;
 
@@ -252,10 +253,14 @@ router.get('/data-safety/overview', authMiddleware, validate(S['GET /data-safety
       {
         key: 'drive',
         ok: driveConnected,
-        title: driveConnected ? 'Google Drive is connected' : 'Google Drive not connected',
+        title: driveConnected
+          ? 'Google Drive is connected'
+          : (driveDisabled ? 'Google Drive Sync is turned off' : 'Google Drive not connected'),
         detail: driveConnected
           ? `${driveFreeGB !== null ? driveFreeGB + ' GB free' : 'Connected'} in the backup folder`
-          : (driveOverview?.error || 'Check Google Drive OAuth credentials')
+          : (driveDisabled
+            ? 'Enable in Settings › Google Drive Sync'
+            : (driveOverview?.error || 'Check Google Drive OAuth credentials'))
       },
       {
         key: 'restoreTest',
@@ -290,6 +295,7 @@ router.get('/data-safety/overview', authMiddleware, validate(S['GET /data-safety
         },
         drive: {
           connected: driveConnected,
+          disabled: driveDisabled,
           freeGB: driveFreeGB,
           accountEmail: driveOverview?.user?.emailAddress || ''
         },
@@ -664,6 +670,7 @@ router.post('/export', authMiddleware, validate(S['POST /export']), requirePage(
     };
 
     let mailSent = false;
+    let mailDisabled = false;
     try {
       const sudoAdmin = await resolveSudoAdminContact();
       const mailRes = await sendExportPasswordMail({
@@ -675,7 +682,8 @@ router.post('/export', authMiddleware, validate(S['POST /export']), requirePage(
         exportPassword,
         requestedBy: req.user.name
       });
-      mailSent = Boolean(mailRes && mailRes.sent);
+      mailDisabled = Boolean(mailRes && mailRes.disabled);
+      mailSent = Boolean(mailRes && mailRes.sent && !mailRes.disabled && !mailRes.simulated);
     } catch (_) {}
 
     await logAction(
@@ -688,9 +696,9 @@ router.post('/export', authMiddleware, validate(S['POST /export']), requirePage(
       'info',
       req.ip,
       req.user.sessionId,
-      { module: 'control', subType: 'export', trackId: req.user.trackId, dataset: type, datasetLabel, format, rows: rowCount, mailSent }
+      { module: 'control', subType: 'export', trackId: req.user.trackId, dataset: type, datasetLabel, format, rows: rowCount, mailSent, mailDisabled }
     );
-    res.json({ ok: true, payload: encryptedPayload, exportPassword, totalStudents: studentCount, rowCount, format, mailSent });
+    res.json({ ok: true, payload: encryptedPayload, exportPassword, totalStudents: studentCount, rowCount, format, mailSent, mailDisabled });
   } catch (err) { return next(err); }
 }));
 

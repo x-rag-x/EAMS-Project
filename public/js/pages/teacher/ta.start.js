@@ -179,7 +179,7 @@
       (enf ? '<div class="ban g" role="note">' + TA.icon('info', 18) + '<span><b>Timetable enforced.</b> You can mark only your scheduled slots and approved substitutions. Classes, subjects and periods come from your timetable.</span></div>' : '') +
       (kind === 'miss' && sel ? '<div class="ban a" role="note">' + TA.icon('alert-triangle', 16) + '<span><b>Late marking.</b> ' + esc(sel.className) + ' ' + esc(L.periodLabel(sel.periodNumbers)) + ' on ' + esc(L.dmy(sel.date)) + ' was not marked. You can mark it with roll call.</span></div>' : '') +
       (locked ? '<div class="ban r" role="alert">' + TA.icon('lock', 16) + '<span><b>Attendance marking is locked by the administrator.</b> You can still view saved attendance. Ask the admin office to unlock marking.</span></div>' : '') +
-      scheduleCard() + manualToggle() + (S.manual ? manualCard(notIn) : '') + summary(sel) + topicBlock() + methodsBlock(av, sel) + takenToday();
+      scheduleCard() + manualToggle() + (S.manual ? manualCard(notIn) : '') + summary(sel) + methodsBlock(av, sel) + topicBlock() + takenToday();
     root.innerHTML = html;
   }
 

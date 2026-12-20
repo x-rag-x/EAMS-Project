@@ -293,17 +293,21 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, ki
   const backupCfg = settingsMap.backup || {};
 
   // Upload directly to Google Drive (backup folder) from memory buffer (zero local disk writes)
-  let driveResult = { success: false, driveUrl: '', fileId: '' };
-  if (driveCfg.enabled !== false && driveCfg.syncSystemBackups !== false) {
+  const driveDisabled = driveCfg.enabled === false || driveCfg.syncSystemBackups === false;
+  let driveResult = { success: false, driveUrl: '', fileId: '', disabled: driveDisabled };
+  if (!driveDisabled) {
     try {
       const targetFolderId = String(driveCfg.backupFolderId || '').trim() || BACKUP_FOLDER_ID;
       const gResult = await uploadBufferToDrive(
         zipBuffer,
         `${backupId}.zip`,
         'application/zip',
-        targetFolderId
+        targetFolderId,
+        { role: 'backup' }
       );
       if (gResult && gResult.fileId) {
+        driveResult = gResult;
+      } else if (gResult && gResult.disabled) {
         driveResult = gResult;
       }
     } catch (driveErr) {
@@ -315,7 +319,11 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, ki
   _emitJob(jobId, {
     step: 4,
     pct: 80,
-    uploadDetail: driveResult.fileId ? `${zipSizeMBNum} MB uploaded` : `${zipSizeMBNum} MB archive built`,
+    uploadDetail: driveResult.fileId
+      ? `${zipSizeMBNum} MB uploaded`
+      : (driveDisabled || driveResult.disabled
+        ? 'Skipped (Google Drive Sync is off in Settings)'
+        : `${zipSizeMBNum} MB archive built`),
     stepLabel: 'Verifying archive seal and hashes…',
     verifyDetail: 'Checking archive & hashes',
     etaText: 'about 10 s left'
@@ -412,7 +420,8 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, ki
 
   // Dispatch rich email via Google Mail
   let mailResult = { sent: false };
-  const shouldEmail = backupCfg.emailReport !== false && mailCfg.enabled !== false && mailCfg.provider !== 'none' && mailCfg.notifySudoOnBackup !== false;
+  const emailDisabled = !(backupCfg.emailReport !== false && mailCfg.enabled !== false && mailCfg.provider !== 'none' && mailCfg.notifySudoOnBackup !== false);
+  const shouldEmail = !emailDisabled;
   if (shouldEmail) {
     try {
       mailResult = await sendBackupNotificationMail({
@@ -431,6 +440,9 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, ki
       console.warn('[BackupService] Mail dispatch warning:', mailErr.message);
     }
   }
+  const mailDispatched = Boolean(mailResult && mailResult.sent && !mailResult.disabled && !mailResult.simulated);
+  const finalDriveDisabled = Boolean(driveDisabled || driveResult.disabled);
+  const finalEmailDisabled = Boolean(emailDisabled || mailResult.disabled);
 
   // Add audit log
   await logAction(
@@ -438,7 +450,7 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, ki
     user?.name || 'Administrator',
     user?.role || 'sudo',
     'System Backup Created',
-    `Full encrypted backup (${totalDocs} docs, ${zipSizeMBNum.toFixed(2)} MB) ${driveUploaded ? 'created & uploaded to Google Drive' : 'created locally (Google Drive upload skipped or failed)'}.${mailResult.sent ? ` Notification mailed to Sudo Admin (${sudoAdmin.email}).` : ''}`,
+    `Full encrypted backup (${totalDocs} docs, ${zipSizeMBNum.toFixed(2)} MB) ${driveUploaded ? 'created & uploaded to Google Drive' : (finalDriveDisabled ? 'created locally (Google Drive Sync is off in Settings)' : 'created locally (Google Drive upload skipped or failed)')}.${mailDispatched ? ` Notification mailed to Sudo Admin (${sudoAdmin.email}).` : (finalEmailDisabled ? ' Email report skipped (off in Settings).' : '')}`,
     'system',
     'info',
     ip,
@@ -450,8 +462,10 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, ki
       totalDocs,
       driveUrl: finalDriveUrl,
       driveFileId: driveResult.fileId,
+      driveDisabled: finalDriveDisabled,
       adminEmail: sudoAdmin.email,
-      mailDispatched: mailResult.sent,
+      mailDispatched,
+      emailDisabled: finalEmailDisabled,
       kind: normalizedKind,
       type: normalizedType,
       durationMs,
@@ -476,8 +490,10 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, ki
     driveUrl: finalDriveUrl,
     driveFileId: driveResult.fileId,
     driveUploadSuccess: driveResult.success,
+    driveDisabled: finalDriveDisabled,
     adminEmail: sudoAdmin.email,
-    emailDispatched: mailResult.sent,
+    emailDispatched: mailDispatched,
+    emailDisabled: finalEmailDisabled,
     zipSizeMB: zipSizeMBNum.toFixed(2),
     downloadUrl: finalDriveUrl || `/api/system/backup/download/${backupId}`
   };
@@ -487,7 +503,7 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, ki
     step: 5,
     pct: 100,
     stepLabel: 'Backup completed',
-    notifyDetail: mailResult.sent ? 'Report emailed' : 'Logged',
+    notifyDetail: mailDispatched ? 'Report emailed' : (finalEmailDisabled ? 'Email skipped (off in Settings)' : 'Logged'),
     etaText: 'Done',
     result
   });
@@ -555,7 +571,10 @@ async function runRestoreTest({ backupId = 'latest', backupPassword = '', user, 
     throw err;
   }
 
-  const { downloadDriveFile } = require('../utils/googleDrive');
+  const { downloadDriveFile, isDriveSyncEnabled, makeDriveDisabledError } = require('../utils/googleDrive');
+  if (!(await isDriveSyncEnabled())) {
+    throw makeDriveDisabledError();
+  }
   const buf = await downloadDriveFile(rec.driveFileId);
   if (!buf) {
     const err = new Error('Could not download the backup archive from Google Drive.');

@@ -1162,6 +1162,14 @@ router.post('/:id/override-period', validate(S['POST /:id/override-period']), as
     if (!dateStr || !periodNumber || !note) {
       return res.status(400).json({ error: 'Date, period number, and reason note are required' });
     }
+    const reqDates = Array.isArray(request.dates) ? request.dates.map(String) : [];
+    if (reqDates.length > 0 && !reqDates.includes(dateStr)) {
+      return res.status(403).json({ error: 'Requested date is outside the approved leave window' });
+    }
+    const reqPeriods = Array.isArray(request.periods) ? request.periods.map(Number).filter(Number.isFinite) : [];
+    if (reqPeriods.length > 0 && !reqPeriods.includes(periodNumber)) {
+      return res.status(403).json({ error: 'Requested period is outside the approved leave periods' });
+    }
 
     await reconcilePeriodOverride({
       classId: String(request.classId),

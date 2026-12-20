@@ -518,7 +518,7 @@
           '<br>Shared by ' + esc((s.sharedBy && s.sharedBy.name) || 'Coordinator') + ' · Expires ' + esc(formatDateShort(s.expiresAt)) +
         '</div>' +
         '<div>' +
-          '<a class="ts-btn ts-btn-primary" href="' + esc(s.shareUrl || '/timetable/share') + '">Open Timetable</a>' +
+          '<a class="ts-btn ts-btn-primary" href="' + esc(typeof safeHref === 'function' ? safeHref(s.shareUrl || '/timetable/share') : '/timetable/share') + '">Open Timetable</a>' +
         '</div>' +
       '</article>';
     }).join('');
