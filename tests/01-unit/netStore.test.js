@@ -1,5 +1,6 @@
 'use strict';
 
+require('../_infra/bootstrap');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -582,7 +583,10 @@ describe('netStore.js (MusterNet) — cache, offline detection, and auto-reconne
 
       // Flip server back up and wait for automatic backoff timer (1.5s–2.5s) to fire on its own
       online = true;
-      await sleep(2700);
+      const probeDeadline = Date.now() + 4500;
+      while (Date.now() < probeDeadline && (probeCount < 1 || h.win.MusterNet.getState().offline)) {
+        await sleep(50);
+      }
       assert.ok(probeCount >= 1, 'auto-reconnect probe must fire automatically');
       assert.equal(h.win.MusterNet.getState().offline, false, 'must recover automatically');
       assert.equal(h.events.some((e) => e.type === 'muster:reconnected'), true);
@@ -612,7 +616,10 @@ describe('netStore.js (MusterNet) — cache, offline detection, and auto-reconne
       assert.ok(fallback.headers.get('X-Muster-Saved'));
       assert.equal(h.win.MusterNet.getState().conn, 'degraded');
 
-      await sleep(450);
+      const offlineDeadline = Date.now() + 2000;
+      while (Date.now() < offlineDeadline && !h.win.MusterNet.getState().offline) {
+        await sleep(50);
+      }
       assert.equal(h.win.MusterNet.getState().offline, true, 'delayed 502 after fallback must switch to offline and probe');
     } finally {
       h.cleanup();

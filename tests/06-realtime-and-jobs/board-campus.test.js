@@ -5,6 +5,8 @@
 require('../_infra/bootstrap');
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
+const http = require('http');
+const crypto = require('crypto');
 const WebSocket = require('ws');
 const mongoose = require('mongoose');
 const { freezeIST } = require('../_infra/clock');
@@ -104,13 +106,47 @@ describe('Ring 6 · 75 smart boards on one address', () => {
     assert.equal(boardSocket.activeBoardSockets.size, BOARDS);
   });
 
+  /** 'open', or the status the server refused with (raw upgrade that holds the socket open without echoing close) */
+  const openRaw = (query) => new Promise((resolve, reject) => {
+    const req = http.request(`${srv.baseUrl}/ws/board${query}`, {
+      headers: {
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+        'Sec-WebSocket-Version': '13',
+        'Sec-WebSocket-Key': crypto.randomBytes(16).toString('base64')
+      }
+    });
+    req.on('upgrade', (_, socket) => {
+      socket.on('error', () => {});
+      socket.resume();
+      resolve(socket);
+    });
+    req.on('response', (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+
   it('whoever has no valid ticket still gets 10 connections, and takes none from the boards', async () => {
-    const strangers = await Promise.all(Array.from({ length: 14 }, () => connect('?ticket=made-up')));
-    assert.ok(strangers.filter(s => s === 429).length >= 4, `got ${strangers}`);
-    const again = await post(boards[0], '/api/timetable/boards/ws-ticket', { deviceId: boards[0].deviceId });
-    let isReady = false;
-    assert.equal(await connect(`?ticket=${again.body.ticket}`, (f) => { if (f.type === 'init_ack') isReady = true; }), 'open');
-    await until(() => isReady, 'the board that connected again');
+    // Hold 10 unauthenticated sockets open without replying to the WS close frame so the 10-per-IP cap is tested deterministically
+    const held = [];
+    try {
+      for (let i = 0; i < 10; i++) {
+        const res = await openRaw('?ticket=made-up');
+        assert.ok(typeof res === 'object' && res !== null, `expected socket #${i + 1} to upgrade, got ${res}`);
+        held.push(res);
+      }
+      const extra = await Promise.all(Array.from({ length: 4 }, () => connect('?ticket=made-up')));
+      assert.deepEqual(extra, [429, 429, 429, 429], `got ${extra}`);
+      const again = await post(boards[0], '/api/timetable/boards/ws-ticket', { deviceId: boards[0].deviceId });
+      let isReady = false;
+      assert.equal(await connect(`?ticket=${again.body.ticket}`, (f) => { if (f.type === 'init_ack') isReady = true; }), 'open');
+      await until(() => isReady, 'the board that connected again');
+    } finally {
+      held.forEach(s => s.destroy());
+    }
   });
 
   it('one board costs few queries, however many classes there are', async () => {
