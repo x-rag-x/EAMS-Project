@@ -76,5 +76,6 @@ function maskRegNo(regNo) {
 module.exports = {
   resolveSessionRoom,
   findRoomByName,
+  cleanRoomStr,
   maskRegNo
 };

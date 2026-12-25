@@ -4,8 +4,8 @@ const M = require('../../models');
 const { getSchema, findColumn, normalizeHeader } = require('./schema');
 const { isSudoCaller } = require('./access');
 const { assertInScope } = require('../../middleware/auth');
-const { normalizeYearRange, isValidYearRange, toBatchTrackId, buildStudentTrackId, buildTeacherTrackId } = require('../../utils/yearFormat');
-const { sanitizeFullName, splitFirstLastName } = require('../../utils/nameFormat');
+const { normalizeYearRange, buildStudentTrackId, buildTeacherTrackId } = require('../../utils/yearFormat');
+const { splitFirstLastName } = require('../../utils/nameFormat');
 const { todayIST } = require('../../utils/institutionTime');
 
 function isUnresolvedSharedString(cell) {

@@ -7,46 +7,41 @@
 
 const M = require('../models');
 
+const startOfUtcDay = (date) => {
+  const d = new Date(date);
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+};
+
+/** Each register's class and date only: read from the index once it exists, so a start never loads the registers. */
+async function listRegisterDays() {
+  const indexes = await M.ClassAttendance.collection.indexes();
+  const query = M.ClassAttendance.find({}, { _id: 0, classId: 1, date: 1 });
+  if (indexes.some(idx => idx.name === 'classId_1_date_1')) query.hint('classId_1_date_1');
+  return query.lean();
+}
+
 async function mergeDuplicateClassAttendance() {
   try {
     if (!M.ClassAttendance || !M.ClassAttendance.collection) return;
 
-    // Fetch all ClassAttendance documents sorted by createdAt asc
-    const allDocs = await M.ClassAttendance.find().sort({ createdAt: 1, _id: 1 }).lean();
-    if (!allDocs || allDocs.length === 0) {
-      await ensureUniqueIndex();
-      return;
-    }
-
-    // Group documents by classId and normalized UTC midnight date
+    // Group by classId and normalized UTC midnight date
     const groups = new Map();
-    for (const doc of allDocs) {
-      const d = new Date(doc.date);
-      const normalizedDateStr = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString();
-      const key = `${String(doc.classId)}_${normalizedDateStr}`;
-
-      if (!groups.has(key)) {
-        groups.set(key, {
-          classId: doc.classId,
-          normalizedDate: new Date(normalizedDateStr),
-          docs: []
-        });
-      }
-      groups.get(key).docs.push(doc);
+    for (const { classId, date } of await listRegisterDays()) {
+      const normalizedDate = startOfUtcDay(date);
+      const key = `${String(classId)}_${normalizedDate.getTime()}`;
+      if (!groups.has(key)) groups.set(key, { classId, normalizedDate, dates: [] });
+      groups.get(key).dates.push(new Date(date));
     }
 
     let mergedCount = 0;
     let deletedCount = 0;
 
-    for (const [key, group] of groups.entries()) {
-      const { docs, normalizedDate, classId } = group;
-
-      if (docs.length > 1) {
+    for (const { classId, normalizedDate, dates } of groups.values()) {
+      if (dates.length > 1) {
         // Merge duplicates into the earliest created document
-        const primaryDoc = docs[0];
-        const duplicateDocs = docs.slice(1);
+        const [primaryDoc, ...duplicateDocs] = await M.ClassAttendance.find({ classId, date: { $in: dates } })
+          .sort({ createdAt: 1, _id: 1 }).lean();
         const duplicateIds = duplicateDocs.map(d => d._id);
-
         const mergedPeriods = [...(primaryDoc.periods || [])];
 
         for (const dup of duplicateDocs) {
@@ -67,33 +62,16 @@ async function mergeDuplicateClassAttendance() {
           }
         }
 
-        // Update primary document with merged periods and normalized UTC midnight date
-        await M.ClassAttendance.updateOne(
-          { _id: primaryDoc._id },
-          {
-            $set: {
-              date: normalizedDate,
-              periods: mergedPeriods,
-              updatedAt: new Date()
-            }
-          }
-        );
-
-        // Delete duplicate documents
+        // Keep the periods first, then remove the duplicates: one of them may hold the date the unique index wants
+        await M.ClassAttendance.updateOne({ _id: primaryDoc._id }, { $set: { periods: mergedPeriods, updatedAt: new Date() } });
         await M.ClassAttendance.deleteMany({ _id: { $in: duplicateIds } });
+        await M.ClassAttendance.updateOne({ _id: primaryDoc._id }, { $set: { date: normalizedDate } });
         mergedCount++;
         deletedCount += duplicateIds.length;
-        console.log(`[Attendance Migration]: Merged ${docs.length} duplicate documents for class ${classId} on ${normalizedDate.toISOString()}`);
-      } else {
+        console.log(`[Attendance Migration]: Merged ${duplicateIds.length + 1} duplicate documents for class ${classId} on ${normalizedDate.toISOString()}`);
+      } else if (dates[0].getTime() !== normalizedDate.getTime()) {
         // Normalize single doc's date to UTC midnight if needed
-        const singleDoc = docs[0];
-        const docDate = new Date(singleDoc.date);
-        if (docDate.getTime() !== normalizedDate.getTime()) {
-          await M.ClassAttendance.updateOne(
-            { _id: singleDoc._id },
-            { $set: { date: normalizedDate } }
-          );
-        }
+        await M.ClassAttendance.updateOne({ classId, date: dates[0] }, { $set: { date: normalizedDate } });
       }
     }
 

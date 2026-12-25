@@ -1,3 +1,4 @@
+/* global getUserRoleCategory */ // js/core/session.js
 function escapeHtml(str) {
   if (str === null || str === undefined) return '';
   return String(str)
@@ -86,68 +87,6 @@ var _memStore = {};
   // ── SCHEDULE HEALTH STRIP & ROSTER LIVE JOINS ──
   var _activeRegisterTab = 'forensic';
   var _prevQuickPassTrackIds = new Set();
-
-  function renderScheduleHealthStrip(dayData, targetDate) {
-    var strip = document.getElementById('schedule-health-strip');
-    if (!strip) return;
-
-    var slots = (dayData && Array.isArray(dayData.slots)) ? dayData.slots : [];
-    var isHoliday = dayData ? dayData.isHoliday : false;
-    var holidayReason = dayData ? (dayData.holidayReason || 'Holiday') : '';
-    var onLeave = dayData ? dayData.onLeave : false;
-    var leaveSlot = dayData ? (dayData.leaveSlot || 'Full Day') : '';
-
-    var subInCount = 0;
-    var subOutCount = 0;
-    var roomChanges = [];
-    var markedCount = 0;
-    var allAttendance = (typeof DB !== 'undefined' && DB.get) ? DB.get('attendance') : null;
-    var dateISO = targetDate || todayISO();
-
-    slots.forEach(function(s) {
-      if (s.role === 'substitute') subInCount++;
-      if (s.status === 'substituted') subOutCount++;
-      if (s.room && s.originalRoom && s.room !== s.originalRoom) {
-        roomChanges.push(s);
-      }
-      var isMarked = (s.attendance && s.attendance.marked) || (typeof isSlotMarked === 'function' && isSlotMarked(s, dateISO, allAttendance));
-      if (isMarked) markedCount++;
-    });
-
-    var pills = [];
-    pills.push('<div class="sh-label"><re-icon icon="activity" size="13"></re-icon> Schedule Health:</div>');
-
-    if (isHoliday) {
-      pills.push('<div class="sh-pill sh-pill-holiday"><re-icon icon="sun" size="13"></re-icon> ' + escapeHtml(holidayReason || 'Holiday') + '</div>');
-    }
-    if (onLeave) {
-      pills.push('<div class="sh-pill sh-pill-leave"><re-icon icon="tree" size="13"></re-icon> On Leave (' + escapeHtml(leaveSlot) + ')</div>');
-    }
-    if (subInCount > 0) {
-      pills.push('<div class="sh-pill sh-pill-sub-in"><re-icon icon="repeat" size="13"></re-icon> Substitute Covering (' + subInCount + ' slot' + (subInCount > 1 ? 's' : '') + ')</div>');
-    }
-    if (subOutCount > 0) {
-      pills.push('<div class="sh-pill sh-pill-sub-out"><re-icon icon="arrow-right" size="13"></re-icon> Covered by Colleague (' + subOutCount + ')</div>');
-    }
-    if (roomChanges.length > 0) {
-      pills.push('<div class="sh-pill sh-pill-room"><re-icon icon="map-pin" size="13"></re-icon> Room Change (' + escapeHtml(roomChanges[0].room) + ')</div>');
-    }
-
-    if (!isHoliday && !onLeave) {
-      if (slots.length > 0) {
-        pills.push('<div class="sh-pill sh-pill-optimal"><re-icon icon="clipboard-check" size="13"></re-icon> ' + markedCount + '/' + slots.length + ' Slots Marked</div>');
-        if (subInCount === 0 && subOutCount === 0 && roomChanges.length === 0) {
-          pills.push('<div class="sh-pill sh-pill-optimal"><re-icon icon="check" size="13"></re-icon> All Slots Regular &amp; Active</div>');
-        }
-      } else {
-        pills.push('<div class="sh-pill sh-pill-optimal"><re-icon icon="calendar" size="13"></re-icon> No Scheduled Teaching Slots</div>');
-      }
-    }
-
-    strip.innerHTML = pills.join('');
-    strip.style.display = 'flex';
-  }
-  window.renderScheduleHealthStrip = renderScheduleHealthStrip;
 
   function toggleRoleToolsGroup() {
     var sub = document.getElementById('sb-sub-role-tools');
@@ -321,26 +260,17 @@ var _memStore = {};
       var classFilter = document.getElementById('slc') ? document.getElementById('slc').value : '';
       var myClassIds  = classFilter ? [classFilter] : getMyClasses().map(function(c) { return c.id; });
       var students = (typeof DB !== 'undefined' && DB.get) ? DB.get('students').filter(function(s) { return myClassIds.includes(s.classId); }) : [];
-      var allAttendance = (typeof DB !== 'undefined' && DB.get) ? (DB.get('attendance') || []) : [];
       var minAtt = (window._portalPolicy && window._portalPolicy.thresholds && window._portalPolicy.thresholds.minAttendance) || 75;
       var lowAtt = (window._portalPolicy && window._portalPolicy.thresholds && window._portalPolicy.thresholds.low) || 65;
 
       var rows = [['#', 'Register No', 'Student Name', 'Roll No', 'Class', 'Total Periods', 'Attended Periods', 'Attendance Percentage', 'Status Category']];
 
       students.forEach(function(s, idx) {
-        var sId = String(s._id || s.id || '');
-        var sTrack = String(s.trackId || '');
         var sReg = String(s.regNo || s.registerNo || '');
-
-        var stuRecords = allAttendance.filter(function(a) {
-          return (a.studentId && String(a.studentId) === sId) ||
-                 (a.studentTrackId && String(a.studentTrackId) === sTrack) ||
-                 (a.regNo && String(a.regNo) === sReg);
-        });
-
-        var total = stuRecords.length;
-        var present = stuRecords.filter(function(a) { return String(a.status || '').toLowerCase() === 'present'; }).length;
-        var pct = total > 0 ? Math.round((present / total) * 100) : 100;
+        var sum = studentTotals(s);
+        var total = sum.total;
+        var present = sum.present;
+        var pct = total > 0 ? sum.pct : 100;
         var status = pct >= minAtt ? 'Safe' : (pct >= lowAtt ? 'Condonation Band' : 'Defaulter');
 
         rows.push([
@@ -644,34 +574,66 @@ var _memStore = {};
   }
 
   // syncMyAttendance
-  // Fetches the last 90 days of this teacher's attendance from /api/attendance
-  // and stores it in the render cache for the dashboard chart, defaulters mini
-  // Fetches the last 90 days of this teacher's attendance from /api/attendance
-  // and stores it in the render cache for the dashboard chart, defaulters mini
-  // widget, and today's schedule "already marked" check.
-  // Report pages (renderAttendanceRecord, renderDefaultersList) call
-  // fetchAttendanceForReport independently so they can honour arbitrary filters.
+  // The totals of this teacher's registers of the last 90 days, counted by the server. The dashboard cards and chart,
+  // the defaulter lists, the class register and the "already marked" checks all read them from the render cache.
+  // Report pages call fetchAttendanceForReport independently so they can honour arbitrary filters.
   function syncMyAttendance() {
     var tok = getToken();
-    if (!tok) return Promise.resolve([]);
-    var to = todayISO();
+    if (!tok) return Promise.resolve(null);
     var from90 = new Date();
     from90.setDate(from90.getDate() - 90);
-    var from = localISO(from90);
-    // limit=0 <re-icon icon="arrow-right"></re-icon> unpaginated. The endpoint defaults to 50 rows, which silently
-    // truncated the dashboard chart, defaulters and "already marked" checks.
-    return api(
-      '/api/attendance?teacherId=' + encodeURIComponent(currentUser._id)
-        + '&from=' + from + '&to=' + to + '&limit=0',
-      { headers: { 'Authorization': 'Bearer ' + tok } }
-    )
-    .then(function(r) { return r.ok ? r.json() : []; })
-    .then(function(data) {
-      var rows = Array.isArray(data) ? data : [];
-      DB.set('attendance', rows);
-      return rows;
-    })
-    .catch(function() { return []; });
+    return api('/api/attendance/my-summary?from=' + localISO(from90) + '&to=' + todayISO(), { headers: { 'Authorization': 'Bearer ' + tok } })
+      .then(function(r) { return r.ok ? r.json() : null; })
+      .then(function(res) {
+        if (res && res.data) DB.set('attendance', res.data);
+        return res && res.data;
+      })
+      .catch(function() { return null; });
+  }
+
+  /** The cached totals: { classes, registers, students }. Empty lists until they have loaded. */
+  function mySummary() {
+    var kept = DB.get('attendance');
+    return kept && kept.registers ? kept : { classes: [], registers: [], students: [] };
+  }
+
+  /** One id per class, whichever of its ids or names the page holds. */
+  function summaryClassId(classId) {
+    var cls = mySummary().classes.find(function(c) { return c.ids.indexOf(String(classId)) !== -1; });
+    return cls ? cls.id : String(classId);
+  }
+
+  /** A student's classes with this teacher: { present, total, pct }. Without a class and subject, all of them together. */
+  function studentTotals(student, classId, subjectId) {
+    var ids = [student._id, student.id].filter(Boolean).map(String);
+    var trackId = String(student.trackId || '');
+    var wantedClass = classId ? summaryClassId(classId) : '';
+    var sum = { present: 0, total: 0, pct: null };
+    mySummary().students.forEach(function(row) {
+      if (ids.indexOf(row.studentId) === -1 && !(trackId && row.studentTrackId === trackId)) return;
+      if (wantedClass && row.classId !== wantedClass) return;
+      if (subjectId && String(row.subjectId) !== String(subjectId)) return;
+      sum.present += row.present;
+      sum.total += row.total;
+    });
+    if (sum.total) sum.pct = Math.round(sum.present / sum.total * 1000) / 10;
+    return sum;
+  }
+
+  /** Students below the threshold, one row per student and subject, lowest first. */
+  function findDefaulters(threshold, classFilter, subjectFilter) {
+    var rows = [];
+    getMyAssignments().forEach(function(assignment) {
+      if (classFilter && summaryClassId(assignment.classId) !== summaryClassId(classFilter)) return;
+      if (subjectFilter && String(assignment.subjectId) !== String(subjectFilter)) return;
+      DB.get('students').forEach(function(student) {
+        if (student.classId !== assignment.classId) return;
+        var sum = studentTotals(student, assignment.classId, assignment.subjectId);
+        if (!sum.total || sum.pct >= threshold) return;
+        rows.push(Object.assign({}, student, sum, { subjectName: assignment.subjectName, className: assignment.className }));
+      });
+    });
+    return rows.sort(function(a, b) { return a.pct - b.pct; });
   }
 
   // fetchAttendanceForReport
@@ -743,15 +705,7 @@ var _memStore = {};
 
     var pSchedule = Promise.all([fetchFacultyWeek(fromStr), fetchFacultyWeek(nextMonStr)])
     .then(function(weekArrays) {
-      var allDays = [].concat(weekArrays[0] || [], weekArrays[1] || []);
-      var existing = DB.get('schedule-days') || {};
-      allDays.forEach(function(dayObj) {
-        if (dayObj && dayObj.date) {
-          existing[dayObj.date] = dayObj;
-        }
-      });
-      DB.set('schedule-days', existing);
-      return existing;
+      return storeScheduleDays([].concat(weekArrays[0] || [], weekArrays[1] || []));
     })
     .catch(function() { failed = true; return DB.get('schedule-days') || {}; });
 
@@ -796,6 +750,18 @@ var _memStore = {};
   // Alias for backward compatibility
   var syncMyTimetable = syncMySchedule;
 
+  // The API gives the first period's end as `end`; a double or a lab ends with its last period (`blockEnd`)
+  function storeScheduleDays(dayDocs) {
+    var days = DB.get('schedule-days') || {};
+    dayDocs.forEach(function(day) {
+      if (!day || !day.date) return;
+      (day.slots || []).forEach(function(s) { if (s.blockEnd) s.end = s.blockEnd; });
+      days[day.date] = day;
+    });
+    DB.set('schedule-days', days);
+    return days;
+  }
+
   // Retrieve cached resolved schedule day or trigger on-demand fetch
   function getMyDay(dateISO) {
     if (!dateISO) return null;
@@ -816,14 +782,13 @@ var _memStore = {};
           var cur = DB.get('schedule-days') || {};
           var dayDoc = (res && res.ok && res.data && res.data.day) || (res && res.ok && res.data && Array.isArray(res.data.days) && res.data.days[0]) || null;
           if (dayDoc) {
-            cur[dateISO] = dayDoc;
-            DB.set('schedule-days', cur);
+            storeScheduleDays([dayDoc]);
             if (dateISO === todayISO()) {
               renderTodaySchedule(todayISO());
               renderTodayClassesChips();
             }
             if (currentSchedTab === 'week') renderSchedulePage();
-            else if (currentSchedTab === 'day') renderDayView();
+            else if (currentSchedTab === 'day') { renderDayView(); updateSchedControlsBar(); }
           } else {
             cur[dateISO] = { date: dateISO, slots: [] };
             DB.set('schedule-days', cur);
@@ -939,22 +904,8 @@ var _memStore = {};
     }
     populateAllFilters();
     initCalendar();
-    renderNotifications();
-    syncTeacherNotifications();
-    var _notifInterval = null;
-    function startNotifPolling() {
-      if (_notifInterval) clearInterval(_notifInterval);
-      _notifInterval = setInterval(function() {
-        if (!document.hidden) {
-          syncTeacherNotifications();
-        }
-      }, 30000);
-    }
-    startNotifPolling();
     document.addEventListener('visibilitychange', function() {
       if (!document.hidden) {
-        syncTeacherNotifications();
-        startNotifPolling();
         if (typeof HardOverduePrompt !== 'undefined' && typeof HardOverduePrompt.checkOverdue === 'function') {
           HardOverduePrompt.checkOverdue();
         }
@@ -968,8 +919,6 @@ var _memStore = {};
         if (dash && dash.classList.contains('act') && typeof renderTodaySchedule === 'function') {
           renderTodaySchedule(todayISO());
         }
-      } else {
-        if (_notifInterval) { clearInterval(_notifInterval); _notifInterval = null; }
       }
     });
     
@@ -985,8 +934,10 @@ var _memStore = {};
       nav(urlParams.get('tab') || urlParams.get('page') || 'dash');
     }
 
+    var myClassesOpen = function() { var el = document.getElementById('pg-my-classes'); return !!el && el.classList.contains('act'); };
     Promise.all([syncMyProfile(), syncMyAssignments()]).then(function() {
       populateAllFilters();
+      if (myClassesOpen()) initMyClassesPage(); // opened directly or refreshed: its Class and Subject lists were still empty
       return Promise.all([syncMyStudents(), syncMyAttendance(), syncMySchedule(0), fetchAllClassesAndSubjects()]);
     }).then(function() {
       populateAllFilters();
@@ -1002,6 +953,7 @@ var _memStore = {};
       if (isAct('pg-att'))     initAttendancePage();
       if (isAct('pg-rep-stu')) { populateStudentListFilters(); renderStudentList(); }
       if (isAct('pg-rep-def')) { populateDefaulterFilters(); renderDefaultersList(); }
+      if (myClassesOpen()) initMyClassesPage(); // now with the students too
       if (isAct('pg-od'))      loadTeacherODData();
       if (isAct('pg-profile') && window.MusterProfile) window.MusterProfile.show('profile-content');
       syncAdvisorClassUI().then(function() {
@@ -2073,12 +2025,14 @@ var _memStore = {};
   // NAVIGATION
   function nav(pageName, subtab) {
     const validTabs = ['dash', 'sched', 'att', 'my-classes', 'rep-att', 'rep-def', 'rep-stu', 'rep-insights', 'approvals', 'leaves', 'my-leaves', 'od', 'griev', 'profile', 'device-verify', 'workload', 'tt-verify', 'roster', 'registry', 'advisor-tt', 'notifications'];
+    if (pageName === 'materials') pageName = 'sched'; // Class Materials is part of My Schedule now
     if (validTabs.indexOf(pageName) === -1 || !isTabAllowed(pageName)) pageName = 'dash';
 
     if (window.MusterNotifications) {
       if (pageName === 'notifications') window.MusterNotifications.mount({ el: document.getElementById('pg-notifications'), portal: 'teacher' });
       else window.MusterNotifications.unmount();
     }
+    if (pageName !== 'sched' && window.TeacherMaterials) window.TeacherMaterials.flush(); // topic and notes still being typed
 
     // Route legacy approval queues into Unified Approvals Inbox
     var isApprovalsRoute = (pageName === 'approvals' || pageName === 'leaves' || pageName === 'od' || pageName === 'device-verify' || pageName === 'tt-verify');
@@ -2181,7 +2135,7 @@ var _memStore = {};
 
     const pageActions = {
       'dash':          initDashboard,
-      'sched':         function() { switchSchedTab(currentSchedTab || 'week'); },
+      'sched':         function() { if (openSlot && openSlot.auto) openSlot = null; switchSchedTab(currentSchedTab || 'week'); if (window.TeacherMaterials) window.TeacherMaterials.load(); },
       'att':           initAttendancePage,
       'my-classes':    function() { initMyClassesPage(); },
       'rep-att':       function() { initMyClassesPage(); switchMyClassesTab('att'); },
@@ -2202,7 +2156,7 @@ var _memStore = {};
       'advisor-tt':    function() {
         var el = document.getElementById('advisor-tt-root');
         if (el && window.MxmReadOnly && typeof window.MxmReadOnly.mount === 'function') {
-          window.MxmReadOnly.mount(el, { portal: 'teacher', defaultScreen: 'month' });
+          window.MxmReadOnly.mount(el, { portal: 'teacher', defaultScreen: window.matchMedia('(max-width: 768px)').matches ? 'day' : 'month' }); // a month does not fit a phone
         }
       }
     };
@@ -2543,7 +2497,6 @@ var _memStore = {};
     if (!containerEl) return;
 
     var dayData = getMyDay(dateISO);
-    renderScheduleHealthStrip(dayData, dateISO);
     if (!dayData) {
       if (sessionStorage.getItem('eams_mustChangePw') === '1') {
         containerEl.innerHTML = '<div class="est"><span class="ei"><re-icon icon="shield-lock"></re-icon></span><p style="font-size:13px;font-weight:700;color:var(--td);">Password update required</p><p style="font-size:12px;color:var(--tmu);">Please update your temporary password to access your schedule.</p></div>';
@@ -2570,9 +2523,12 @@ var _memStore = {};
     }
 
     var rawSlots = Array.isArray(dayData.slots) ? dayData.slots.slice() : [];
-    var slots = rawSlots.filter(function(s) {
+    var rawFiltered = rawSlots.filter(function(s) {
       return !s.isSpanContinuation && !(Number(s.spanIndex) > 0);
     });
+    var slots = (window.TaLogic && typeof window.TaLogic.mergeBlocks === 'function')
+      ? window.TaLogic.mergeBlocks(rawFiltered, { mergeCombined: true })
+      : rawFiltered;
     if (!slots.length) {
       if (dateLabelEl) {
         dateLabelEl.textContent = new Date(dateISO + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -2583,7 +2539,9 @@ var _memStore = {};
 
     // Sort by period number or start time
     slots.sort(function(a, b) {
-      if (a.periodNumber !== b.periodNumber) return a.periodNumber - b.periodNumber;
+      var pa = a.first != null ? a.first : a.periodNumber;
+      var pb = b.first != null ? b.first : b.periodNumber;
+      if (pa !== pb) return pa - pb;
       return String(a.start).localeCompare(String(b.start));
     });
 
@@ -2599,7 +2557,17 @@ var _memStore = {};
     var allCompleted = true;
 
     var html = slots.map(function(slot) {
+      var pNum = slot.first != null ? slot.first : slot.periodNumber;
+      var pNums = Array.isArray(slot.periodNumbers) && slot.periodNumbers.length
+        ? slot.periodNumbers
+        : (Array.isArray(slot.periods) && slot.periods.length ? slot.periods : [pNum]);
+      var subName = slot.subjectName || slot.subject || 'Subject';
+      var isComb = !!(slot.isCombined && Array.isArray(slot.combinedClasses) && slot.combinedClasses.length > 1);
+      var combBadge = isComb ? ' <span class="comb-badge">Combined · ' + slot.combinedClasses.length + '</span>' : '';
       var isDone = !!(slot.attendance && slot.attendance.marked);
+      var partialTxt = (isComb && slot.attendance && slot.attendance.partial)
+        ? (' (' + slot.attendance.savedCount + '/' + slot.attendance.classCount + ' saved)')
+        : '';
       var isInactive = ['cancelled', 'substituted', 'holiday', 'leave'].includes(slot.status);
       var isSubRole = (slot.role === 'substitute');
 
@@ -2643,12 +2611,12 @@ var _memStore = {};
 
       if (state === 'live') {
         cardClass += ' uc';
-        statusBadgeHtml = '<span class="badge-live">NOW</span>';
-        actionHtml = '<button class="btn-pri bsm" style="white-space:nowrap;padding:6px 14px;" onclick="navigateToAttendance(\'' + slot.classId + '\',\'' + (slot.subjectId || '') + '\',' + slot.periodNumber + ',\'' + dateISO + '\', ' + JSON.stringify(pNums) + ')">Take Attendance</button>';
+        statusBadgeHtml = '<span class="badge-live">NOW</span>' + (partialTxt ? '<span class="badge-pending">' + escapeHtml(partialTxt.trim()) + '</span>' : '');
+        actionHtml = '<button class="btn-pri bsm" style="white-space:nowrap;padding:6px 14px;" onclick="navigateToAttendance(\'' + slot.classId + '\',\'' + (slot.subjectId || '') + '\',' + pNum + ',\'' + dateISO + '\', ' + JSON.stringify(pNums) + ')">Take Attendance</button>';
       } else if (state === 'pending') {
         cardClass += ' uc';
-        statusBadgeHtml = '<span class="badge-pending"><re-icon icon="hourglass"></re-icon> Attendance pending</span>';
-        actionHtml = '<button class="btn-out bsm" style="white-space:nowrap;padding:5px 12px;" onclick="navigateToAttendance(\'' + slot.classId + '\',\'' + (slot.subjectId || '') + '\',' + slot.periodNumber + ',\'' + dateISO + '\', ' + JSON.stringify(pNums) + ')">Take Att.</button>';
+        statusBadgeHtml = '<span class="badge-pending"><re-icon icon="hourglass"></re-icon> Attendance pending' + escapeHtml(partialTxt) + '</span>';
+        actionHtml = '<button class="btn-out bsm" style="white-space:nowrap;padding:5px 12px;" onclick="navigateToAttendance(\'' + slot.classId + '\',\'' + (slot.subjectId || '') + '\',' + pNum + ',\'' + dateISO + '\', ' + JSON.stringify(pNums) + ')">Take Att.</button>';
       } else if (state === 'upcoming') {
         cardClass += ' uc';
         var minUntil = Math.ceil((sTime - now) / 60000);
@@ -2657,7 +2625,7 @@ var _memStore = {};
           : ('at ' + escapeHtml(slot.start));
         statusBadgeHtml = '<span style="font-size:11px;font-weight:600;color:var(--tmu);">' + timeLabel + '</span>';
         actionHtml = isToday
-          ? '<button class="btn-out bsm" style="white-space:nowrap;padding:5px 12px;opacity:0.85;" onclick="navigateToAttendance(\'' + slot.classId + '\',\'' + (slot.subjectId || '') + '\',' + slot.periodNumber + ',\'' + dateISO + '\', ' + JSON.stringify(pNums) + ')">Take Att.</button>'
+          ? '<button class="btn-out bsm" style="white-space:nowrap;padding:5px 12px;opacity:0.85;" onclick="navigateToAttendance(\'' + slot.classId + '\',\'' + (slot.subjectId || '') + '\',' + pNum + ',\'' + dateISO + '\', ' + JSON.stringify(pNums) + ')">Take Att.</button>'
           : '<div style="font-size:11px;color:var(--tdi);">–</div>';
       } else if (state === 'done') {
         cardClass += ' dn';
@@ -2680,9 +2648,8 @@ var _memStore = {};
         ? ' <span class="badge-sub-role"><re-icon icon="refresh"></re-icon> Substitute for ' + escapeHtml(slot.originalTeacher || 'Colleague') + '</span>'
         : '';
 
-      var pNums = Array.isArray(slot.periods) && slot.periods.length ? slot.periods : (slot.periodNumbers && slot.periodNumbers.length ? slot.periodNumbers : [slot.periodNumber]);
-      var periodText = pNums.length > 1 ? ('P' + pNums[0] + '–P' + pNums[pNums.length - 1]) : ('P' + slot.periodNumber);
-      var periodLabel = slot.periodNumber
+      var periodText = pNums.length > 1 ? ('P' + pNums[0] + '–P' + pNums[pNums.length - 1]) : ('P' + pNum);
+      var periodLabel = pNum
         ? ' <span style="font-weight:600;color:var(--tdi);font-size:11px;">· ' + periodText + '</span>'
         : '';
 
@@ -2691,11 +2658,12 @@ var _memStore = {};
         + '<div class="sinfo">'
         +   '<div class="scls" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">'
         +     '<span>' + escapeHtml(slot.className) + '</span>'
+        +     combBadge
         +     periodLabel
         +     roleBadgeHtml
         +   '</div>'
         +   '<div class="ssub" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">'
-        +     '<span>' + escapeHtml(slot.subjectName || slot.subject) + '</span>'
+        +     '<span>' + escapeHtml(subName) + '</span>'
         +     (statusBadgeHtml ? statusBadgeHtml : '')
         +   '</div>'
         + '</div>'
@@ -2728,17 +2696,18 @@ var _memStore = {};
   }
 
   // Has attendance already been recorded for this slot on this date?
-  function isSlotMarked(slot, dateISO, attendance) {
-    return (attendance || DB.get('attendance')).some(function(a) {
-      if (String(a.classId) !== String(slot.classId) || a.date !== dateISO) return false;
-      if (slot.subjectId && String(a.subjectId) !== String(slot.subjectId)) return false;
-      if (slot.periodNumber && a.periodNumber && Number(a.periodNumber) !== Number(slot.periodNumber)) return false;
-      return true;
+  function isSlotMarked(slot, dateISO) {
+    var classId = summaryClassId(slot.classId);
+    return mySummary().registers.some(function(r) {
+      if (r.classId !== classId || r.date !== dateISO) return false;
+      if (slot.subjectId && String(r.subjectId) !== String(slot.subjectId)) return false;
+      return !slot.periodNumber || r.periods.indexOf(Number(slot.periodNumber)) !== -1;
     });
   }
 
   // Coordinated slot selection and attendance roster hydration
   async function applyTargetAttendanceSlot(classId, subjectId, periodNumber, dateISO, periodNumbers, autoLoadSheet) {
+    if (window.TeacherMaterials) window.TeacherMaterials.freeBoard(dateISO, periodNumbers || [periodNumber]);
     var classTrackId = toClassTrackId(classId);
     window._pendingAttTarget = {
       classId: classTrackId || classId,
@@ -2770,14 +2739,17 @@ var _memStore = {};
       window.MusterRouter.legacy(url, { replace: true });
     }
 
+    // Redesigned Take Attendance (TeacherTA) already consumed window._pendingAttTarget during nav('att').
+    if (window.TeacherTA && typeof window.TeacherTA.show === 'function') {
+      return;
+    }
+
     if (typeof isForceTimetableSlots === 'function' && isForceTimetableSlots()) {
       if (typeof initAttendancePageStrict === 'function') {
-        initAttendancePageStrict(classId, periodNumber, subjectId, periodNumbers);
+        await initAttendancePageStrict(classId, periodNumber, subjectId, periodNumbers);
       }
-      if (autoLoadSheet) {
-        setTimeout(function() {
-          if (typeof loadAttendanceSheet === 'function') loadAttendanceSheet();
-        }, 350);
+      if (autoLoadSheet && typeof loadAttendanceSheet === 'function') {
+        loadAttendanceSheet();
       }
       return;
     }
@@ -2866,29 +2838,21 @@ var _memStore = {};
     return applyTargetAttendanceSlot(classId, subjectId, periodNumber, dateISO, periodNumbers, false);
   }
   window.navigateToAttendance = navigateToAttendance;
+
+  // Open attendance that is already saved: Take Attendance picks the class and opens its sheet
+  function openSavedAttendance(classId, subjectId, periodNumber, dateISO, periodNumbers) {
+    window._pendingAttTarget = { classId: classId, rawClassId: classId, subjectId: subjectId, periodNumber: periodNumber, periodNumbers: periodNumbers, dateISO: dateISO, autoLoadSheet: true };
+    nav('att');
+  }
+  window.openSavedAttendance = openSavedAttendance;
   var navAtt = navigateToAttendance;
   window.navAtt = navigateToAttendance;
 
   function renderDefaultersMini() {
-    const allAttendance = DB.get('attendance');
-    const allStudents   = DB.get('students');
-    const defaulterList = [];
+    const defaulterList = findDefaulters(75);
 
-    getMyAssignments().forEach(function(assignment) {
-      allStudents.filter(function(s) { return s.classId === assignment.classId; }).forEach(function(student) {
-        // allAttendance is already scoped to this teacher by the API. Records
-        // carry the teacher *trackId*, so comparing with currentUser._id
-        // (Mongo id) always failed and the widget never showed anyone.
-        const stuAtt = allAttendance.filter(function(a) {
-          return String(a.studentId) === String(student._id) && String(a.subjectId) === String(assignment.subjectId);
-        });
-        if (!stuAtt.length) return;
-        const pct = Math.round(stuAtt.filter(function(a) { return a.status === 'present'; }).length / stuAtt.length * 100);
-        if (pct < 75) defaulterList.push(Object.assign({}, student, { pct: pct, subjectName: assignment.subjectName }));
-      });
-    });
-
-    document.getElementById('defcnt').textContent = defaulterList.length;
+    // A student below in two subjects is still one student, as in Attendance Insights
+    document.getElementById('defcnt').textContent = new Set(defaulterList.map(function(d) { return String(d._id); })).size;
     const containerEl = document.getElementById('defmini');
 
     if (!defaulterList.length) {
@@ -2896,7 +2860,6 @@ var _memStore = {};
       return;
     }
 
-    defaulterList.sort(function(a, b) { return a.pct - b.pct; });
     containerEl.innerHTML = defaulterList.slice(0, 5).map(function(d) {
       return '<div class="defrow">'
         + '<div class="defav">' + escapeHtml((d.name || '?')[0]) + '</div>'
@@ -2951,19 +2914,15 @@ var _memStore = {};
     const fromDate      = document.getElementById('ff')  ? document.getElementById('ff').value  : '';
     const toDate        = document.getElementById('ft')  ? document.getElementById('ft').value  : '';
 
-    // Already teacher-scoped by the API (records carry the teacher trackId, so
-    // the old `a.teacherId === currentUser._id` filter emptied the chart).
-    let attendance = DB.get('attendance').slice();
-    if (classFilter)   attendance = attendance.filter(function(a) { return String(a.classId)   === String(classFilter); });
-    if (subjectFilter) attendance = attendance.filter(function(a) { return String(a.subjectId) === String(subjectFilter); });
-    if (fromDate)      attendance = attendance.filter(function(a) { return a.date >= fromDate; });
-    if (toDate)        attendance = attendance.filter(function(a) { return a.date <= toDate; });
-
     // Group by date
     const byDate = {};
-    attendance.forEach(function(a) {
-      if (!byDate[a.date]) byDate[a.date] = { present: 0, absent: 0 };
-      byDate[a.date][a.status === 'present' ? 'present' : 'absent']++;
+    mySummary().registers.forEach(function(r) {
+      if (classFilter   && r.classId !== summaryClassId(classFilter)) return;
+      if (subjectFilter && String(r.subjectId) !== String(subjectFilter)) return;
+      if ((fromDate && r.date < fromDate) || (toDate && r.date > toDate)) return;
+      if (!byDate[r.date]) byDate[r.date] = { present: 0, absent: 0 };
+      byDate[r.date].present += r.present;
+      byDate[r.date].absent  += r.total - r.present;
     });
 
     const sortedDates = Object.keys(byDate).sort().slice(-14);
@@ -3083,224 +3042,7 @@ var _memStore = {};
   }
   var selCal = selectCalendarDate;
 
-  // NOTIFICATIONS
   var _currentReviewLeaveId = null;
-  var _currentReviewNotifId = null;
-
-  function syncTeacherNotifications() {
-    var tok = getToken();
-    if (!tok) return Promise.resolve([]);
-    return api('/api/notifications', { headers: { 'Authorization': 'Bearer ' + tok, 'X-Background-Request': 'true' }, background: true })
-      .then(function(r) { return r.ok ? r.json() : []; })
-      .then(function(data) {
-        var rows = Array.isArray(data) ? data : [];
-        DB.set('teacher-notifications', rows);
-        renderNotifications();
-        return rows;
-      }).catch(function() { return []; });
-  }
-
-  window._notifFilter = 'all';
-
-  function filterNotifications(filterCategory, ev) {
-    if (ev) ev.stopPropagation();
-    window._notifFilter = filterCategory || 'all';
-    document.querySelectorAll('.nd-filter-btn').forEach(function(b) {
-      if (b.getAttribute('data-filter') === window._notifFilter) b.classList.add('act');
-      else b.classList.remove('act');
-    });
-    renderNotifications();
-  }
-  window.filterNotifications = filterNotifications;
-
-  function renderNotifications() {
-    var allNotifs = DB.get('teacher-notifications') || [];
-    const unreadCount = allNotifs.filter(function(n) { return !n.read; }).length;
-    var nbadge = null; // the shared Notifications module owns the bell count
-    if (nbadge) nbadge.textContent = unreadCount;
-
-    var unreadPill = document.getElementById('nd-unread-count-pill');
-    if (unreadPill) {
-      unreadPill.textContent = unreadCount + ' unread';
-      unreadPill.style.display = unreadCount > 0 ? 'inline-block' : 'none';
-    }
-
-    var unreadApprovalsCount = 0;
-    var unreadAlertsCount = 0;
-
-    allNotifs.forEach(function(n) {
-      const isTt = n.type === 'timetable-verification' || !!n.timetableVersionId || (n.message && n.message.toLowerCase().includes('timetable verification'));
-      const isLeave = (n.type === 'leave-request' || !!n.leaveRequestId);
-      const isAppr = isTt || isLeave || n.type === 'od-request' || n.type === 'device-verification';
-      const isAlt = n.type === 'attendance-alert' || n.type === 'alert' || n.priority === 'High' || n.priority === 'Urgent';
-      if (!n.read && isAppr) unreadApprovalsCount++;
-      if (!n.read && isAlt) unreadAlertsCount++;
-    });
-
-    var bAppr = document.getElementById('notif-badge-approvals');
-    if (bAppr) {
-      bAppr.textContent = unreadApprovalsCount;
-      bAppr.style.display = unreadApprovalsCount > 0 ? 'inline-block' : 'none';
-    }
-    var bAlt = document.getElementById('notif-badge-alerts');
-    if (bAlt) {
-      bAlt.textContent = unreadAlertsCount;
-      bAlt.style.display = unreadAlertsCount > 0 ? 'inline-block' : 'none';
-    }
-
-    const listEl = document.getElementById('ndlist');
-    if (!listEl) return;
-    if (!allNotifs.length) {
-      listEl.innerHTML = UIStates.empty({
-        icon: 'bell',
-        title: 'No notifications',
-        message: 'You are completely caught up.'
-      });
-      return;
-    }
-
-    // Filter by active category
-    var filtered = allNotifs.slice().reverse().filter(function(n) {
-      if (window._notifFilter === 'all') return true;
-      const isTt = n.type === 'timetable-verification' || !!n.timetableVersionId || (n.message && n.message.toLowerCase().includes('timetable verification'));
-      const isLeave = (n.type === 'leave-request' || !!n.leaveRequestId);
-      const isAppr = isTt || isLeave || n.type === 'od-request' || n.type === 'device-verification' || n.type === 'leave-approval';
-      const isAlt = n.type === 'attendance-alert' || n.type === 'alert' || n.priority === 'High' || n.priority === 'Urgent';
-      if (window._notifFilter === 'approvals') return isAppr;
-      if (window._notifFilter === 'alerts') return isAlt;
-      return true;
-    });
-
-    if (!filtered.length) {
-      listEl.innerHTML = UIStates.empty({
-        icon: 'bell',
-        title: 'No ' + window._notifFilter + ' notifications',
-        message: 'No notifications found in this category.'
-      });
-      return;
-    }
-
-    // Relative Date Grouping (Today, Yesterday, Earlier)
-    var todayStr = new Date().toDateString();
-    var yestDate = new Date();
-    yestDate.setDate(yestDate.getDate() - 1);
-    var yestStr = yestDate.toDateString();
-
-    var groups = { 'Today': [], 'Yesterday': [], 'Earlier': [] };
-
-    filtered.forEach(function(n) {
-      var d = new Date(n.time || n.createdAt || Date.now());
-      var dStr = d.toDateString();
-      if (dStr === todayStr) groups['Today'].push(n);
-      else if (dStr === yestStr) groups['Yesterday'].push(n);
-      else groups['Earlier'].push(n);
-    });
-
-    var renderItem = function(n) {
-      const isTtVerification = n.type === 'timetable-verification' || !!n.timetableVersionId || (n.message && n.message.toLowerCase().includes('timetable verification'));
-      const isLeaveReq = (n.type === 'leave-request' || !!n.leaveRequestId) && !isTtVerification;
-      const isLeaveStatus = (n.type === 'leave-approval' || n.type === 'leave-substitution' || n.type === 'leave-rejection') && !isTtVerification;
-      const isAlert    = (n.type === 'attendance-alert' || n.type === 'alert') && !isTtVerification;
-      const isAdminMsg = n.from === 'Administrator' && !isTtVerification;
-      const iconCode   = isTtVerification ? '<re-icon icon="grid"></re-icon>'
-                       : (isLeaveReq ? '<re-icon icon="clipboard"></re-icon>'
-                       : (isLeaveStatus ? '<re-icon icon="calendar"></re-icon>'
-                       : (isAlert ? '<re-icon icon="alert-triangle"></re-icon>'
-                       : (isAdminMsg ? '<re-icon icon="bell"></re-icon>' : '<re-icon icon="info"></re-icon>'))));
-      const iconBg     = isTtVerification ? 'background:rgba(217,119,6,.14);color:#b45309;'
-                       : (isLeaveReq ? 'background:rgba(16,185,129,.14);color:#059669;'
-                       : (isLeaveStatus ? 'background:rgba(99,102,241,.14);color:#4f46e5;'
-                       : (isAlert ? 'background:rgba(245,158,11,.12);color:#92400e;'
-                       : (isAdminMsg ? 'background:rgba(59,130,246,.1);color:#1d4ed8;'
-                       : 'background:var(--gLt);color:var(--gD);'))));
-      const priorityBadge = n.priority && n.priority !== 'Normal'
-        ? '<span style="background:#fef3c7;color:#92400e;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;margin-left:5px;">' + escapeHtml(n.priority) + '</span>'
-        : '';
-      const clickAction = isTtVerification
-        ? 'onclick="handleTtNotifClick(\x27' + (n.timetableVersionId || '') + '\x27,\x27' + n._id + '\x27)"'
-        : (isLeaveReq
-          ? 'onclick="openLeaveReviewModal(\x27' + (n.leaveRequestId || '') + '\x27,\x27' + n._id + '\x27)"'
-          : (isLeaveStatus
-            ? 'onclick="handleLeaveNotifClick(\x27' + n._id + '\x27)"'
-            : 'onclick="markNotificationRead(\x27' + n._id + '\x27)"'));
-
-      const footerAction = isTtVerification
-        ? ' &bull; <span style="color:#b45309;font-weight:700;">Click to Review Matrix</span>'
-        : (isLeaveReq
-          ? ' &bull; <span style="color:var(--gD);font-weight:700;">Click to Review</span>'
-          : (isLeaveStatus
-            ? ' &bull; <span style="color:var(--pD,#6366f1);font-weight:700;">View in Leaves</span>'
-            : ''));
-
-      const isRead = Boolean(n.read || n.status === 'Read');
-      const isSolved = n.status === 'Solved';
-      const statusBadge = isSolved
-        ? '<span style="background:#f0fdf4;color:#15803d;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;margin-left:auto;display:inline-flex;align-items:center;gap:3px;"><re-icon icon="check-check"></re-icon> Solved</span>'
-        : (isRead
-          ? '<span style="background:#f0fdf4;color:#15803d;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;margin-left:auto;display:inline-flex;align-items:center;gap:3px;"><re-icon icon="check-check"></re-icon> Read</span>'
-          : '<span style="background:rgba(59,130,246,.1);color:#1d4ed8;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;margin-left:auto;display:inline-flex;align-items:center;gap:3px;"><re-icon icon="check"></re-icon> Delivered</span>');
-
-      const ttButtons = (isTtVerification && !isSolved && n.status !== 'Cancelled')
-        ? '<div style="display:flex;gap:6px;margin-top:6px;align-items:center;flex-wrap:wrap;">'
-        + '<button type="button" class="btn btn-out btn-sm" onclick="event.stopPropagation();handleTtNotifClick(\x27' + (n.timetableVersionId || '') + '\x27,\x27' + n._id + '\x27)" style="font-size:11.5px;padding:3px 8px;"><re-icon icon="grid" size="12"></re-icon> View Matrix</button>'
-        + '<button type="button" class="btn btn-pri btn-sm" onclick="event.stopPropagation();notifReviewTt(\x27' + (n.timetableVersionId || '') + '\x27, \x27approve\x27, \x27' + n._id + '\x27)" style="background:#16a34a;font-weight:700;font-size:11.5px;padding:3px 10px;"><re-icon icon="check" size="12"></re-icon> Approve</button>'
-        + '<button type="button" class="btn btn-danger btn-sm" onclick="event.stopPropagation();notifReviewTt(\x27' + (n.timetableVersionId || '') + '\x27, \x27reject\x27, \x27' + n._id + '\x27)" style="font-size:11.5px;padding:3px 8px;"><re-icon icon="x" size="12"></re-icon> Reject</button>'
-        + '</div>'
-        : '';
-
-      const bcBadge = n.broadcastCategory
-        ? '<span class="muster-bc-chip" data-bc-type="' + escapeHtml(n.broadcastCategory) + '" data-bc-emergency="' + (n.broadcastEmergency ? 'true' : 'false') + '">' + escapeHtml(n.broadcastEmergency ? 'EMERGENCY' : String(n.broadcastCategory).toUpperCase()) + '</span>'
-        : '';
-      return '<div class="ndi ' + (n.read ? '' : 'unread') + '" ' + clickAction + ' style="cursor:pointer;" title="' + (!isRead ? 'Click to mark as read' : '') + '">'
-        + '<div class="ndic" style="' + iconBg + '">' + iconCode + '</div>'
-        + '<div style="flex:1;">'
-        + '<div style="font-size:13px;font-weight:700;color:var(--td);display:flex;align-items:center;gap:5px;flex-wrap:wrap;">' + escapeHtml(n.from) + bcBadge + priorityBadge + statusBadge + '</div>'
-        + '<div style="font-size:12px;color:var(--tmu);margin-top:3px;line-height:1.4;">' + escapeHtml(n.message) + '</div>'
-        + ttButtons
-        + '<div style="font-size:11px;color:var(--tdi);margin-top:5px;">' + timeAgo(n.time || n.createdAt) + footerAction + '</div>'
-        + '</div></div>';
-    };
-
-    var finalHtml = '';
-    ['Today', 'Yesterday', 'Earlier'].forEach(function(grp) {
-      if (groups[grp] && groups[grp].length) {
-        finalHtml += '<div class="nd-group-header">' + grp + ' (' + groups[grp].length + ')</div>'
-                   + groups[grp].map(renderItem).join('');
-      }
-    });
-
-    listEl.innerHTML = finalHtml;
-  }
-
-  function notifReviewTt() {
-    window.location.href = '/timetable/approvals';
-  }
-  window.notifReviewTt = notifReviewTt;
-
-  function handleTtNotifClick(_versionId, notifId) {
-    var btn = _clickedBtn('[onclick*="handleTtNotifClick"]');
-    return withBtn(btn, { busy: 'Opening…', done: 'Opened' }, function() {
-      if (isTeacherPortalFeatureHidden('pageTimeTable')) {
-        throw new Error('Timetable hidden');
-      }
-      if (notifId) markNotificationRead(notifId);
-      var dd = document.getElementById('ndrop') || document.getElementById('ndd');
-      if (dd) dd.classList.remove('open');
-      window.location.href = '/timetable/approvals';
-    }).catch(function() {
-      _dbErr('Unable to open the timetable right now. Wait a few seconds and try again.');
-    });
-  }
-  window.handleTtNotifClick = handleTtNotifClick;
-
-  function handleLeaveNotifClick(notifId) {
-    if (notifId) markNotificationRead(notifId);
-    var dd = document.getElementById('ndd');
-    if (dd) dd.classList.remove('open');
-    if (typeof navigateToTab === 'function') navigateToTab('my-leaves');
-    if (typeof loadMyTeacherLeaves === 'function') loadMyTeacherLeaves();
-  }
-  window.handleLeaveNotifClick = handleLeaveNotifClick;
 
   function _populateRequestHistory(history, sectionId, listId) {
     var section = document.getElementById(sectionId);
@@ -3366,10 +3108,9 @@ var _memStore = {};
     list.innerHTML = html;
   }
 
-  function openLeaveReviewModal(leaveRequestId, notifId, opts) {
+  function openLeaveReviewModal(leaveRequestId, _notifId, opts) {
     if (!leaveRequestId) return Promise.resolve();
     _currentReviewLeaveId = leaveRequestId;
-    _currentReviewNotifId = notifId;
 
     document.getElementById('lr-student-info').textContent = 'Loading student details…';
     document.getElementById('lr-stat-pct').textContent = '—%';
@@ -3450,9 +3191,6 @@ var _memStore = {};
         if (remarksSection) remarksSection.style.display = 'none';
       }
 
-      if (notifId) {
-        markNotificationRead(notifId);
-      }
     })
     .catch(function(err) {
       if (opts && opts.rethrow) throw err;
@@ -3482,7 +3220,6 @@ var _memStore = {};
           throw new Error(res.error);
         }
         closeModal('m-leave-review');
-        syncTeacherNotifications();
         if (document.getElementById('pg-leaves') && document.getElementById('pg-leaves').classList.contains('act')) {
           loadTeacherLeaveHistory();
         }
@@ -3753,67 +3490,10 @@ var _memStore = {};
   }
   window.submitAdvisorFileLeave = submitAdvisorFileLeave;
 
-  function markNotificationRead(id) {
-    var tok = getToken();
-    var all = DB.get('teacher-notifications') || [];
-    var existing = all.find(function(n) { return String(n._id) === String(id); });
-    if (existing && (existing.read || existing.status === 'Read')) return;
-    var prevRead = existing ? existing.read : false;
-    var prevStatus = existing ? existing.status : undefined;
-    var nextStatus = (prevStatus === 'Solved' || prevStatus === 'Cancelled') ? prevStatus : 'Read';
-    DB.update('teacher-notifications', id, { read: true, status: nextStatus, readAt: new Date().toISOString() });
-    renderNotifications();
-    if (tok) {
-      api('/api/notifications/' + id, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
-        body: JSON.stringify({ read: true })
-      }).then(function(r) {
-        if (r && r.ok === false) throw new Error('HTTP ' + r.status);
-      }).catch(function() {
-        if (existing) {
-          DB.update('teacher-notifications', id, { read: prevRead, status: prevStatus });
-          renderNotifications();
-        }
-      });
-    }
-  }
-  var markNR = markNotificationRead;
-  window.markNotificationRead = markNotificationRead;
-  window.markNR = markNotificationRead;
-
-  function clearAllNotifications(event) {
-    if (event) event.stopPropagation();
-    var updated = (DB.get('teacher-notifications') || []).map(function(n) {
-      var nextStatus = (n.status === 'Solved' || n.status === 'Cancelled') ? n.status : 'Read';
-      return Object.assign({}, n, { read: true, status: nextStatus, readAt: new Date().toISOString() });
-    });
-    DB.set('teacher-notifications', updated);
-    renderNotifications();
-    var tok = getToken();
-    if (tok) {
-      api('/api/notifications/read-all', {
-        method: 'PUT',
-        headers: { 'Authorization': 'Bearer ' + tok }
-      }).catch(function() {});
-    }
-  }
-  var clearNotifs = clearAllNotifications;
-  window.clearAllNotifications = clearAllNotifications;
-  window.clearNotifs = clearAllNotifications;
-
   function toggleNotificationDropdown() {
     window.nav('notifications');
   }
   var togNotif = toggleNotificationDropdown;
-
-  // Close dropdown on outside click
-  document.addEventListener('click', function(e) {
-    if (!e.target.closest('#ndrop') && !e.target.closest('.tb-icon')) {
-      var ndrop = document.getElementById('ndrop');
-      if (ndrop) ndrop.classList.remove('open');
-    }
-  });
 
   // Delegated action dispatcher for S5 CSP migration (data-action="functionName")
   document.addEventListener('click', function(e) {
@@ -3830,10 +3510,12 @@ var _memStore = {};
   let dayOffset = 0;
   let currentSchedTab = 'week';
 
-  // Tab switching for Week / Day / My Timetable
+  let openSlot = null; // class opened in Day view: { date, classId, period }, `auto` when the page chose it
+
+  // Tab switching for Timetable / Week / Day / Library
   function switchSchedTab(tab) {
     currentSchedTab = tab;
-    ['week','day','tt'].forEach(function(t) {
+    ['week','day','tt','library'].forEach(function(t) {
       var tabBtn = document.getElementById('stab-' + t);
       if (tabBtn) {
         tabBtn.classList.toggle('act', t === tab);
@@ -3842,10 +3524,16 @@ var _memStore = {};
       var viewEl = document.getElementById('sched-' + t + '-view');
       if (viewEl) viewEl.style.display = t === tab ? '' : 'none';
     });
-    // Navigation controls: always visible across Timetable, Week, and Day
+    // Navigation controls: always visible across Timetable, Week, and Day. The library has no dates.
     var navCtrl = document.getElementById('sched-nav-controls');
     if (navCtrl) navCtrl.style.display = 'flex';
+    var ctrlsBar = document.getElementById('sched-ctrls-bar');
+    if (ctrlsBar) ctrlsBar.hidden = tab === 'library';
 
+    if (tab === 'library') {
+      if (window.TeacherMaterials) window.TeacherMaterials.renderLibrary();
+      return;
+    }
     if (tab === 'week')     renderSchedulePage();
     else if (tab === 'day') renderDayView();
     else                    renderTimetableGrid();
@@ -3853,6 +3541,55 @@ var _memStore = {};
     updateSchedControlsBar();
   }
   window.switchSchedTab = switchSchedTab;
+
+  // ── ONE CLASS: opens in Day view, looked up by date (never by weekday, which mixed up weeks) ──
+  function openSlotPlan(dateISO, classId, periodNumber) {
+    openSlot = { date: dateISO, classId: String(classId || ''), period: Number(periodNumber) };
+    dayOffset = window.TaLogic.dayDiff(dateISO, todayISO());
+    window.switchSchedTab('day'); // through window: teacher.routes.js puts the view in the address
+    window.scrollTo(0, 0);
+  }
+  window.openSlotPlan = openSlotPlan;
+
+  // Draw the open view again when class plans, attendance or board status changed (teacher.materials.js)
+  window.refreshScheduleView = function() {
+    var pg = document.getElementById('pg-sched');
+    if (!pg || !pg.classList.contains('act')) return;
+    if (currentSchedTab === 'week') renderSchedulePage();
+    else if (currentSchedTab === 'day') renderDayView();
+  };
+  window.reloadSchedule = function() {
+    var weekOfDay = window.TaLogic.dayDiff(window.TaLogic.weekDates(window.TaLogic.addDays(todayISO(), dayOffset))[0], window.TaLogic.weekDates(todayISO())[0]);
+    return syncMySchedule(currentSchedTab === 'day' ? weekOfDay : scheduleWeekOffset).then(function() {
+      if (currentSchedTab === 'tt') renderTimetableGrid();
+      else window.refreshScheduleView();
+      updateSchedControlsBar();
+    });
+  };
+
+  // Date of a weekday ("Tue" or "Tuesday") in the week shown in Timetable and Week view
+  function shownWeekDate(dayName) {
+    var i = DAY_NAMES.indexOf(String(dayName || '').slice(0, 3));
+    return window.TaLogic.addDays(window.TaLogic.weekDates(todayISO())[0], scheduleWeekOffset + (i + 6) % 7);
+  }
+
+  // Slots of a date with extra classes added, and the same slots with back-to-back periods of one class merged
+  function withExtraClasses(dateISO, slots) {
+    return window.TeacherMaterials ? slots.concat(window.TeacherMaterials.extraSlots(dateISO, slots)).sort(bySlotStart) : slots;
+  }
+
+  (function() {
+    var pg = document.getElementById('pg-sched');
+    if (!pg) return;
+    pg.addEventListener('click', function(e) {
+      var att = e.target.closest('[data-att-go]');
+      if (att) { window.TeacherMaterials.takeAttendance(att.getAttribute('data-att-go')); return; }
+      var card = e.target.closest('[data-open-plan]');
+      if (!card) return;
+      var key = card.getAttribute('data-open-plan').split('|');
+      openSlotPlan(key[0], key[1], key[2]);
+    });
+  })();
 
   function scheduleNavigate(direction) {
     scheduleWeekOffset += direction * 7;
@@ -3956,11 +3693,17 @@ var _memStore = {};
       var dayData = (typeof getMyDay === 'function') ? getMyDay(dateISO) : null;
       var timetable = getMyTimetable().filter(function(t) { return t.day === ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][target.getDay()] || t.dayFull === dFull; });
       var rawSlots = dayData ? (dayData.slots || []) : timetable;
-      var slots = rawSlots.filter(function(s) { return !s.isSpanContinuation && !(Number(s.spanIndex) > 0); });
-      var allAttendance = DB.get('attendance');
+      var filteredDay = rawSlots.filter(function(s) { return !s.isSpanContinuation && !(Number(s.spanIndex) > 0); });
+      var slots = (window.TaLogic && typeof window.TaLogic.mergeBlocks === 'function')
+        ? window.TaLogic.mergeBlocks(filteredDay, { mergeCombined: true })
+        : filteredDay;
       var markedCount = 0;
       slots.forEach(function(s) {
-        if ((s.attendance && s.attendance.marked) || isSlotMarked(s, dateISO, allAttendance)) markedCount++;
+        var isComb = !!(s.isCombined && Array.isArray(s.combinedClasses) && s.combinedClasses.length > 1);
+        var sMarked = (s.attendance && s.attendance.marked) || (isComb
+          ? s.combinedClasses.every(function(c) { return (c.attendance && c.attendance.marked) || isSlotMarked((c.slots && c.slots[0]) || c, dateISO); })
+          : (s.slots && s.slots[0] ? isSlotMarked(s.slots[0], dateISO) : isSlotMarked(s, dateISO)));
+        if (sMarked) markedCount++;
       });
       if (markedTextEl) markedTextEl.textContent = markedCount + '/' + slots.length + ' slots marked';
     } else {
@@ -3984,11 +3727,17 @@ var _memStore = {};
       var todayData = (typeof getMyDay === 'function') ? getMyDay(todayISOStr) : null;
       var ttToday = getMyTimetable().filter(function(t) { return t.day === ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][today.getDay()]; });
       var rawTodaySlots = todayData ? (todayData.slots || []) : ttToday;
-      var todaySlots = rawTodaySlots.filter(function(s) { return !s.isSpanContinuation && !(Number(s.spanIndex) > 0); });
-      var allAtt = DB.get('attendance');
+      var filteredToday = rawTodaySlots.filter(function(s) { return !s.isSpanContinuation && !(Number(s.spanIndex) > 0); });
+      var todaySlots = (window.TaLogic && typeof window.TaLogic.mergeBlocks === 'function')
+        ? window.TaLogic.mergeBlocks(filteredToday, { mergeCombined: true })
+        : filteredToday;
       var markedToday = 0;
       todaySlots.forEach(function(s) {
-        if ((s.attendance && s.attendance.marked) || isSlotMarked(s, todayISOStr, allAtt)) markedToday++;
+        var isComb = !!(s.isCombined && Array.isArray(s.combinedClasses) && s.combinedClasses.length > 1);
+        var tMarked = (s.attendance && s.attendance.marked) || (isComb
+          ? s.combinedClasses.every(function(c) { return (c.attendance && c.attendance.marked) || isSlotMarked((c.slots && c.slots[0]) || c, todayISOStr); })
+          : (s.slots && s.slots[0] ? isSlotMarked(s.slots[0], todayISOStr) : isSlotMarked(s, todayISOStr)));
+        if (tMarked) markedToday++;
       });
       if (markedTextEl) markedTextEl.textContent = markedToday + '/' + todaySlots.length + ' slots marked';
     }
@@ -4070,8 +3819,6 @@ var _memStore = {};
   function renderSchedulePage() {
     renderTeacherTimetableNotice();
     renderWhatChangedForMe();
-    var todayData = (typeof getMyDay === 'function') ? getMyDay(todayISO()) : null;
-    renderScheduleHealthStrip(todayData, todayISO());
     var container = document.getElementById('schedbyday');
     var labelEl   = document.getElementById('weeklbl');
     var rangeEl   = document.getElementById('sched-range-label');
@@ -4096,8 +3843,9 @@ var _memStore = {};
     updateSchedControlsBar();
 
     var timetable  = getMyTimetable();
-    var attendance = DB.get('attendance');
     var todayStr   = todayISO();
+    var plans      = window.TeacherMaterials;
+    if (plans) plans.ensureWeek(localISO(weekDays[0]));
 
     container.innerHTML = weekDays.map(function(d) {
       var dateISO = localISO(d);
@@ -4111,9 +3859,12 @@ var _memStore = {};
       var leaveSlot = dayData ? dayData.leaveSlot : null;
 
       var rawSlots = dayData ? (dayData.slots || []) : timetable.filter(function(t) { return t.day === dayName || t.dayFull === dayName; }).sort(bySlotStart);
-      var slots = rawSlots.filter(function(s) {
+      var baseSlots = withExtraClasses(dateISO, rawSlots.filter(function(s) {
         return !s.isSpanContinuation && !(Number(s.spanIndex) > 0);
-      });
+      }));
+      var slots = (window.TaLogic && typeof window.TaLogic.mergeBlocks === 'function')
+        ? window.TaLogic.mergeBlocks(baseSlots, { mergeCombined: true })
+        : baseSlots;
 
       var bannerHtml = '';
       if (isHoliday) {
@@ -4122,12 +3873,56 @@ var _memStore = {};
         bannerHtml = '<div class="wk-holiday" style="margin-bottom:8px;background:#fef3c7;color:#b45309;border-color:#fde68a;"><re-icon icon="tree"></re-icon> On Leave (' + escapeHtml(leaveSlot || 'Full Day') + ')</div>';
       }
 
+      var nowObj = isToday ? new Date() : null;
+      var nowMin = nowObj ? (nowObj.getHours() * 60 + nowObj.getMinutes()) : -1;
+      var toMin = function(hhmm) {
+        var m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})/);
+        return m ? (parseInt(m[1], 10) * 60 + parseInt(m[2], 10)) : null;
+      };
+      var nextSlotKey = '';
+      var hasLiveToday = false;
+      if (isToday && slots.length) {
+        var earliestDiff = Infinity;
+        slots.forEach(function(s) {
+          if (s.status === 'cancelled' || s.status === 'substituted' || s.status === 'leave') return;
+          var sm = toMin(s.start), em = toMin(s.end);
+          if (sm === null) return;
+          var sp = s.first != null ? s.first : s.periodNumber;
+          if (em !== null && nowMin >= sm && nowMin < em) hasLiveToday = true;
+          else if (sm > nowMin && (sm - nowMin) < earliestDiff) {
+            earliestDiff = sm - nowMin;
+            nextSlotKey = s.classId + '|' + sp + '|' + s.start;
+          }
+        });
+      }
+
       var slotHtml = slots.length ? slots.map(function(slot) {
-        var marked = (slot.attendance && slot.attendance.marked) || isSlotMarked(slot, dateISO, attendance);
+        var pNum = slot.first != null ? slot.first : slot.periodNumber;
+        var isComb = !!(slot.isCombined && Array.isArray(slot.combinedClasses) && slot.combinedClasses.length > 1);
+        var marked = (slot.attendance && slot.attendance.marked) ||
+          (isComb
+            ? slot.combinedClasses.every(function(c) { return (c.attendance && c.attendance.marked) || isSlotMarked((c.slots && c.slots[0]) || c, dateISO); })
+            : isSlotMarked((slot.slots && slot.slots[0]) || slot, dateISO));
         var isCancelled = slot.status === 'cancelled';
         var isSubstituted = slot.status === 'substituted';
         var isSubIn = slot.role === 'substitute';
         var isLeave = slot.status === 'leave';
+
+        var timingChip = '';
+        var timingClass = '';
+        if (isToday && !isCancelled && !isSubstituted && !isLeave) {
+          var sMin = toMin(slot.start), eMin = toMin(slot.end);
+          var thisKey = slot.classId + '|' + pNum + '|' + slot.start;
+          if (sMin !== null && eMin !== null && nowMin >= sMin && nowMin < eMin) {
+            timingClass = ' is-now';
+            timingChip = '<span class="wk-live-pill is-now"><i class="wk-live-dot" aria-hidden="true"></i>Live now</span>';
+          } else if (!hasLiveToday && thisKey === nextSlotKey) {
+            var minsLeft = sMin !== null ? (sMin - nowMin) : 0;
+            var nextText = minsLeft > 0 && minsLeft <= 60 ? ('Next · ' + minsLeft + 'm') : 'Up next';
+            timingClass = ' is-next';
+            timingChip = '<span class="wk-live-pill is-next">' + nextText + '</span>';
+          }
+        }
 
         var statusChip = '';
         var cardExtraClass = '';
@@ -4145,35 +3940,34 @@ var _memStore = {};
           cardExtraClass = ' slot-leave';
         }
 
-        var pNums = Array.isArray(slot.periods) && slot.periods.length ? slot.periods : (slot.periodNumbers && slot.periodNumbers.length ? slot.periodNumbers : [slot.periodNumber]);
-        var targetCId = slot.classTrackId || toClassTrackId(slot.classId) || '';
-        var action = '';
-        if (marked) {
-          action = '<span class="donetag"><re-icon icon="check-circle"></re-icon> Marked</span>';
-        } else if (isToday && (slot.status === 'scheduled' || isSubIn)) {
-          action = '<button class="attbtn" title="Take attendance" onclick="navigateToAttendance(\'' + targetCId + '\',\'' + (slot.subjectId || '') + '\',' + (slot.periodNumber || 'null') + ',\'' + dateISO + '\', ' + JSON.stringify(pNums) + ')"><re-icon icon="check-circle"></re-icon> Take Att.</button>';
-        }
+        var pNums = Array.isArray(slot.periodNumbers) && slot.periodNumbers.length
+          ? slot.periodNumbers
+          : (Array.isArray(slot.periods) && slot.periods.length ? slot.periods : [pNum]);
+        var blockForBtn = slot.periodNumbers ? slot : window.TaLogic.mergeBlocks([slot])[0];
+        var action = plans ? plans.attendanceHtml(dateISO, blockForBtn) : '';
 
-        var periodLabel = pNums.length > 1 ? ('P' + pNums[0] + '–P' + pNums[pNums.length - 1]) : (slot.periodNumber ? 'P' + slot.periodNumber : '');
+        var periodLabel = pNums.length > 1 ? ('P' + pNums[0] + '–P' + pNums[pNums.length - 1]) : (pNum ? 'P' + pNum : '');
         if (slot.span && slot.span > 1 && pNums.length <= 1) {
-          periodLabel = 'P' + slot.periodNumber + '–P' + (slot.periodNumber + slot.span - 1);
+          periodLabel = 'P' + pNum + '–P' + (pNum + slot.span - 1);
         }
 
-        var slotKey = slot.key || slot._id || ((slot.dayFull || dayName) + '_' + slot.periodNumber);
-        var col = (typeof TeacherTimetable !== 'undefined' && TeacherTimetable.getClassColor) ? TeacherTimetable.getClassColor(slot.className) : null;
+        var colorKey = isComb ? slot.combinedClasses[0].className : slot.className;
+        var col = (typeof TeacherTimetable !== 'undefined' && TeacherTimetable.getClassColor) ? TeacherTimetable.getClassColor(colorKey) : null;
         var classStyle = col ? ('--cls-bg:' + col.bg + ';--cls-border:' + col.border + ';--cls-border-light:' + col.borderLight + ';--cls-text:' + col.text + ';') : '';
         var classCls = col ? ' has-class-color' : '';
+        var combBadge = isComb ? ' <span class="comb-badge">Combined · ' + slot.combinedClasses.length + '</span>' : '';
 
-        return '<div class="wk-slot' + (marked ? ' done' : '') + cardExtraClass + classCls + '" onclick="showTeacherSlotPopover(\'' + escapeHtml(slotKey) + '\', event)" style="cursor:pointer;' + classStyle + '">'
+        return '<div class="wk-slot' + (marked ? ' done' : '') + cardExtraClass + classCls + timingClass + '" data-open-plan="' + escapeHtml(dateISO + '|' + slot.classId + '|' + pNum) + '" style="cursor:pointer;' + classStyle + '">'
+          + (timingChip ? '<div class="wk-live-row">' + timingChip + '</div>' : '')
           + '<div class="wk-slot-top">'
-          +   '<span class="wk-time">' + escapeHtml(slot.start || '') + (slot.end ? '–' + escapeHtml(slot.end) : '') + '</span>'
+          +   '<span class="wk-time">' + escapeHtml(slot.start || '') + (slot.end ? '–' + slot.end : '') + '</span>'
           +   (periodLabel ? '<span class="wk-per">' + periodLabel + '</span>' : '')
           + '</div>'
-          + '<div class="wk-sub">' + escapeHtml(slot.subjectName || slot.subject || 'Subject') + '</div>'
-          + '<div class="wk-cls" style="' + (col ? 'color:' + col.text + ';font-weight:700;' : '') + '">' + escapeHtml(slot.className || '') + ((slot.hallNo || slot.room) ? ' · ' + escapeHtml(slot.hallNo || slot.room) : '') + '</div>'
+          + '<button type="button" class="wk-sub" title="Open the plan of this class">' + escapeHtml(slot.subjectName || slot.subject || 'Subject') + '</button>'
+          + '<div class="wk-cls" style="' + (col ? 'color:' + col.text + ';font-weight:700;' : '') + '">' + escapeHtml(slot.className || '') + ((slot.hallNo || slot.room) ? ' · ' + escapeHtml(slot.hallNo || slot.room) : '') + combBadge + '</div>'
           + (statusChip ? '<div style="margin-top:4px;">' + statusChip + '</div>' : '')
           + (slot.note && !isCancelled && !isSubstituted ? '<div style="font-size:11px;color:#d97706;margin-top:2px;"><re-icon icon="info-circle"></re-icon> ' + escapeHtml(slot.note) + '</div>' : '')
-          + (action ? '<div class="wk-act" onclick="event.stopPropagation();">' + action + '</div>' : '')
+          + '<div class="wk-act">' + (plans ? plans.tagHtml(dateISO, slot.classId, pNum) : '') + action + '</div>'
           + '</div>';
       }).join('') : (isHoliday || onLeave ? '' : '<div class="wk-empty">No classes</div>');
 
@@ -4211,9 +4005,7 @@ var _memStore = {};
         .then(function(res) {
           var dayDoc = (res && res.ok && res.data && res.data.day) || (res && res.ok && res.data && Array.isArray(res.data.days) && res.data.days[0]) || null;
           if (dayDoc) {
-            var cur = DB.get('schedule-days') || {};
-            cur[dateISO] = dayDoc;
-            DB.set('schedule-days', cur);
+            storeScheduleDays([dayDoc]);
             renderDayView();
             updateSchedControlsBar();
           }
@@ -4224,38 +4016,9 @@ var _memStore = {};
   }
 
   function schedSelectDayDate(dateISO) {
-    var _tParts = todayISO().split('-').map(Number);
-    var today = new Date(_tParts[0], _tParts[1] - 1, _tParts[2]);
-    var _dParts = dateISO.split('-').map(Number);
-    var sel = new Date(_dParts[0], _dParts[1] - 1, _dParts[2]);
-    var diffTime = sel.getTime() - today.getTime();
-    dayOffset = Math.round(diffTime / (1000 * 60 * 60 * 24));
+    dayOffset = window.TaLogic.dayDiff(dateISO, todayISO());
     renderDayView();
     updateSchedControlsBar();
-    if (!getMyDay(dateISO)) {
-      var tok = getToken();
-      if (tok) {
-        api('/api/mxm/published/faculty/day?date=' + encodeURIComponent(dateISO), {
-          headers: authHeaders()
-        })
-        .then(function(r) {
-          if (!r.ok) throw new Error('Schedule load failed');
-          return r.json();
-        })
-        .then(function(res) {
-          var dayDoc = (res && res.ok && res.data && res.data.day) || (res && res.ok && res.data && Array.isArray(res.data.days) && res.data.days[0]) || null;
-          if (dayDoc) {
-            var cur = DB.get('schedule-days') || {};
-            cur[dateISO] = dayDoc;
-            DB.set('schedule-days', cur);
-            renderDayView();
-            updateSchedControlsBar();
-          }
-        }).catch(function() {
-          _dbErr('Loading your schedule didn’t work. Please try again.');
-        });
-      }
-    }
   }
   window.schedSelectDayDate = schedSelectDayDate;
 
@@ -4283,9 +4046,12 @@ var _memStore = {};
       var dayData = daysCache[dISO] || (typeof getMyDay === 'function' ? getMyDay(dISO) : null);
       var isHoliday = dayData ? dayData.isHoliday : (d.getDay() === 0);
       var rawSlots = dayData ? (dayData.slots || []) : timetable.filter(function(t) { return t.day === dName || t.dayFull === dayFullNames[d.getDay()]; });
-      var slots = rawSlots.filter(function(s) {
+      var filteredDay = rawSlots.filter(function(s) {
         return !s.isSpanContinuation && !(Number(s.spanIndex) > 0);
       });
+      var slots = (window.TaLogic && typeof window.TaLogic.mergeBlocks === 'function')
+        ? window.TaLogic.mergeBlocks(filteredDay, { mergeCombined: true })
+        : filteredDay;
 
       var countText = '';
       var countClass = 'sched-day-count';
@@ -4318,23 +4084,26 @@ var _memStore = {};
 
     var isToday = dateISO === todayISO();
     var title = isToday ? 'Today at a glance' : 'Today at a glance';
-    var count = slots ? slots.length : 0;
-    var allAttendance = DB.get('attendance');
+    var merged = (window.TaLogic && typeof window.TaLogic.mergeBlocks === 'function')
+      ? window.TaLogic.mergeBlocks(slots || [], { mergeCombined: true })
+      : (slots || []);
+    var count = merged.length;
 
     var totalMinutes = 0;
     var markedCount = 0;
-    if (slots && slots.length) {
-      slots.forEach(function(s) {
-        if (s.start && s.end) {
-          var sp = s.start.split(':').map(Number);
-          var ep = s.end.split(':').map(Number);
-          var m = (ep[0] * 60 + ep[1]) - (sp[0] * 60 + sp[1]);
-          if (m > 0) totalMinutes += m;
-        }
-        var marked = (s.attendance && s.attendance.marked) || isSlotMarked(s, dateISO, allAttendance);
-        if (marked) markedCount++;
-      });
-    }
+    merged.forEach(function(s) {
+      if (s.start && s.end) {
+        var sp = s.start.split(':').map(Number);
+        var ep = s.end.split(':').map(Number);
+        var m = (ep[0] * 60 + ep[1]) - (sp[0] * 60 + sp[1]);
+        if (m > 0) totalMinutes += m;
+      }
+      var isComb = !!(s.isCombined && Array.isArray(s.combinedClasses) && s.combinedClasses.length > 1);
+      var marked = (s.attendance && s.attendance.marked) || (isComb
+        ? s.combinedClasses.every(function(c) { return (c.attendance && c.attendance.marked) || isSlotMarked((c.slots && c.slots[0]) || c, dateISO); })
+        : (s.slots && s.slots[0] ? isSlotMarked(s.slots[0], dateISO) : isSlotMarked(s, dateISO)));
+      if (marked) markedCount++;
+    });
 
     var durStr = '';
     if (totalMinutes > 0) {
@@ -4457,7 +4226,7 @@ var _memStore = {};
     if (rangeLblEl) rangeLblEl.textContent = formattedDayLabel;
 
     var titleEl = document.getElementById('sched-timeline-title');
-    if (titleEl) titleEl.textContent = dFull + ' timeline';
+    if (titleEl) titleEl.textContent = dFull + ' classes';
 
     var badgeEl = document.getElementById('sched-timeline-badge');
     if (badgeEl) {
@@ -4476,9 +4245,9 @@ var _memStore = {};
 
     var timetable = getMyTimetable().filter(function(t) { return t.day === dayName || t.dayFull === dFull; });
     var rawSlots = dayData ? (dayData.slots || []) : timetable.slice().sort(bySlotStart);
-    var slots = rawSlots.filter(function(s) {
+    var slots = withExtraClasses(dateISO, rawSlots.filter(function(s) {
       return !s.isSpanContinuation && !(Number(s.spanIndex) > 0);
-    });
+    }));
 
     // 1) Render Mon-Sat cards
     renderDaySelectorStrip(target, dateISO);
@@ -4492,7 +4261,9 @@ var _memStore = {};
     var cont = document.getElementById('dayschedcont');
     if (!cont) return;
 
+    var plans = window.TeacherMaterials;
     if (isHoliday) {
+      if (plans) plans.showPlan(dateISO, null);
       cont.innerHTML = '<div class="day-empty"><re-icon icon="sun"></re-icon> ' + escapeHtml(holidayReason || 'Weekend — no classes scheduled.') + '</div>';
       return;
     }
@@ -4504,64 +4275,63 @@ var _memStore = {};
         + '</div>';
     }
 
-    var allAttendance = DB.get('attendance');
-
     if (!slots.length) {
+      if (plans) plans.showPlan(dateISO, null);
       cont.innerHTML = bannerHtml + '<div class="day-empty"><re-icon icon="calendar"></re-icon> No classes scheduled for this day.</div>';
       return;
     }
 
-    var sorted = slots.slice().sort(bySlotStart);
-    cont.innerHTML = bannerHtml + sorted.map(function(slot) {
-      var marked = (slot.attendance && slot.attendance.marked) || isSlotMarked(slot, dateISO, allAttendance);
-      var isCancelled = slot.status === 'cancelled';
-      var isSubstituted = slot.status === 'substituted';
-      var isSubIn = slot.role === 'substitute';
-      var isLeave = slot.status === 'leave';
+    var blocks = window.TaLogic.mergeBlocks(slots, { mergeCombined: true });
+    var open = pickDayBlock(dateISO, blocks);
+    cont.innerHTML = bannerHtml + blocks.map(function(b) {
+      var row = plans ? plans.rowFor(dateISO, b.classId, b.first) : null;
+      var isComb = !!(b.isCombined && Array.isArray(b.combinedClasses) && b.combinedClasses.length > 1);
+      var att = isComb ? b.attendance : ((row && row.attendance && row.attendance.marked) ? row.attendance : b.attendance);
+      var marked = (att && att.marked) || (!isComb && isSlotMarked(b.slots[0], dateISO));
+      var isNow = isToday && blockIsRunning(b);
 
-      var statusChip = '';
-      var borderStyle = '';
-      if (isCancelled) {
-        statusChip = '<span class="badge badge-cancelled">Cancelled</span>';
-        borderStyle = 'border-color:#e5e7eb;opacity:0.65;';
-      } else if (isSubstituted) {
-        statusChip = '<span class="badge badge-sub-out">Substituted <re-icon icon="arrow-right"></re-icon> ' + escapeHtml(slot.substituteTeacher || 'Substitute') + '</span>';
-        borderStyle = 'border-color:#f59e0b;background:#fffbeb;';
-      } else if (isSubIn) {
-        statusChip = '<span class="badge badge-sub-in">Substitute for ' + escapeHtml(slot.originalTeacher || 'Faculty') + '</span>';
-        borderStyle = 'border:2px solid #8b5cf6;background:rgba(139,92,246,0.04);';
-      } else if (isLeave) {
-        statusChip = '<span class="badge badge-leave">On Leave</span>';
-        borderStyle = 'border-color:#ef4444;background:#fef2f2;';
-      }
+      var note = '';
+      if (b.status === 'cancelled') note = 'Cancelled';
+      else if (b.status === 'leave') note = 'On leave';
+      else if (b.role === 'substitute') note = 'Substitute for ' + (b.originalTeacher || 'Faculty');
+      else if (b.status === 'substituted') note = 'Taken by ' + (b.substituteTeacher || 'Substitute');
+      else if (isComb && b.attendance && b.attendance.partial) note = b.attendance.savedCount + ' of ' + b.attendance.classCount + ' saved';
+      else if (b.note) note = b.note;
 
-      var attBtn = '';
-      if (marked) {
-        attBtn = '<span class="donetag" style="margin-left:auto;"><re-icon icon="check-circle"></re-icon> Marked</span>';
-      } else if (isToday && (slot.status === 'scheduled' || isSubIn)) {
-              var pNums = Array.isArray(slot.periods) && slot.periods.length ? slot.periods : (slot.periodNumbers && slot.periodNumbers.length ? slot.periodNumbers : [slot.periodNumber]);
-      var periodText = pNums.length > 1 ? ('Period ' + pNums[0] + '–' + pNums[pNums.length - 1]) : ('Period ' + slot.periodNumber);
-      attBtn = '<button class="attbtn" style="margin-left:auto;" onclick="navigateToAttendance(\'' + (slot.classId || '') + '\',\'' + (slot.subjectId || '') + '\',' + (slot.periodNumber || 'null') + ',\'' + dateISO + '\', ' + JSON.stringify(pNums) + ')"><re-icon icon="check-circle"></re-icon> Take Attendance</button>';
-      }
-
-      var slotKey = slot.key || slot._id || ((slot.dayFull || dFull) + '_' + slot.periodNumber);
-      var col = (typeof TeacherTimetable !== 'undefined' && TeacherTimetable.getClassColor) ? TeacherTimetable.getClassColor(slot.className) : null;
-      var classStyle = (col && !borderStyle) ? ('--cls-border:' + col.border + ';--cls-border-light:' + col.borderLight + ';--cls-text:' + col.text + ';') : '';
-      var classCls = (col && !borderStyle) ? ' has-class-color' : '';
-
-      return '<div class="day-slot-card' + (isToday ? ' today-slot' : '') + classCls + '" style="' + borderStyle + classStyle + 'cursor:pointer;" onclick="showTeacherSlotPopover(\'' + escapeHtml(slotKey) + '\', event)">'
-        + '<div class="day-time-col">' + escapeHtml(slot.start || '') + '<br><span style="color:var(--tdi);font-weight:400;">to</span><br>' + escapeHtml(slot.end || '') + '</div>'
-        + '<div style="flex:1;min-width:0;">'
-        +   '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:3px;">'
-        +     '<div style="font-size:14px;font-weight:700;color:var(--td);">' + escapeHtml(slot.subjectName || slot.subject || 'Subject') + '</div>'
-        +     (statusChip || '')
-        +   '</div>'
-        +   '<div style="font-size:12px;color:var(--tmu);"><re-icon icon="school"></re-icon> ' + (col ? '<span style="color:' + col.text + ';font-weight:700;">' + escapeHtml(slot.className || '') + '</span>' : escapeHtml(slot.className || '')) + (slot.periodNumber ? ' · ' + periodText : '') + ((slot.hallNo || slot.room) ? ' · ' + escapeHtml(slot.hallNo || slot.room) : '') + '</div>'
-        +   (slot.note ? '<div style="font-size:11px;color:#d97706;margin-top:3px;"><re-icon icon="info-circle"></re-icon> ' + escapeHtml(slot.note) + '</div>' : '')
-        + '</div>'
-        + (attBtn ? '<div onclick="event.stopPropagation();">' + attBtn + '</div>' : '')
-        + '</div>';
+      var colorKey = isComb ? b.combinedClasses[0].className : b.className;
+      var col = (typeof TeacherTimetable !== 'undefined' && TeacherTimetable.getClassColor) ? TeacherTimetable.getClassColor(colorKey) : null;
+      var combBadge = isComb ? ' <span class="comb-badge">Combined · ' + b.combinedClasses.length + '</span>' : '';
+      return '<button type="button" class="tm-slot-item' + (b === open ? ' act' : '') + (b.status === 'cancelled' ? ' off' : '') + '"' + (b === open ? ' aria-current="true"' : '')
+        + ' data-open-plan="' + escapeHtml(dateISO + '|' + b.classId + '|' + b.first) + '">'
+        + '<span class="tm-slot-top"><span class="tm-slot-badges"><span class="tm-pp' + (isNow ? ' now' : '') + '">' + escapeHtml((isNow ? 'NOW · ' : '') + b.label) + '</span>'
+        +   '<span class="tm-slot-time">' + escapeHtml((b.start || '') + (b.end ? '–' + b.end : '')) + '</span></span>'
+        +   (plans ? plans.tagHtml(dateISO, b.classId, b.first) : '') + '</span>'
+        + '<span class="tm-slot-subj">' + escapeHtml(b.subject || 'Subject') + '</span>'
+        + '<span class="tm-slot-meta"><span' + (col ? ' style="color:' + col.text + ';font-weight:700;"' : '') + '>' + escapeHtml(b.className + (b.room ? ' · ' + b.room : '')) + combBadge + '</span>'
+        +   (marked ? '<span class="tm-slot-ok"><re-icon icon="check-circle" size="12"></re-icon> Marked</span>' : '') + '</span>'
+        + (note ? '<span class="tm-slot-note">' + escapeHtml(note) + '</span>' : '')
+        + '</button>';
     }).join('');
+    if (plans) plans.showPlan(dateISO, open);
+  }
+
+  function blockIsRunning(b) {
+    var now = window.TeacherTA.now().nowMin;
+    return now >= window.TaLogic.toMin(b.start) && now < window.TaLogic.toMin(b.end);
+  }
+
+  // The class the teacher clicked; otherwise today's running or next class, or the first class of the day
+  function pickDayBlock(dateISO, blocks) {
+    var clicked = openSlot && openSlot.date === dateISO && blocks.find(function(b) {
+      var clsOk = b.classId === openSlot.classId || (Array.isArray(b.classIds) && b.classIds.indexOf(openSlot.classId) >= 0);
+      return clsOk && b.periodNumbers.indexOf(openSlot.period) !== -1;
+    });
+    if (clicked) return clicked;
+    var mine = blocks.filter(function(b) { return b.status !== 'cancelled' && b.status !== 'substituted'; });
+    var next = dateISO === todayISO() && mine.find(function(b) { return window.TeacherTA.now().nowMin < window.TaLogic.toMin(b.end); });
+    var chosen = next || mine[0] || blocks[0];
+    openSlot = { date: dateISO, classId: chosen.classId, period: chosen.first, auto: true }; // stays open when the period ends
+    return chosen;
   }
 
   // Institutional Period Definitions (used as offline fallback)
@@ -4639,9 +4409,33 @@ var _memStore = {};
   }
   window.renderScheduleStatCards = renderScheduleStatCards;
 
+  function isPersonalIcsEnabled(pubOverride) {
+    return Boolean(
+      (pubOverride && pubOverride.models && pubOverride.models.modelPersonalIcsExport === true) ||
+      (window._portalPolicy && window._portalPolicy.models && window._portalPolicy.models.modelPersonalIcsExport === true) ||
+      (window._pubSettings && window._pubSettings.models && window._pubSettings.models.modelPersonalIcsExport === true) ||
+      (window._publicSettings && window._publicSettings.models && window._publicSettings.models.modelPersonalIcsExport === true)
+    );
+  }
+
+  function syncPersonalIcsButton(pubOverride) {
+    var enabled = isPersonalIcsEnabled(pubOverride);
+    var btn = document.getElementById('sched-btn-ics');
+    if (btn) {
+      btn.hidden = !enabled;
+      if (!btn.dataset.icsBound) {
+        btn.dataset.icsBound = '1';
+        btn.addEventListener('click', downloadPersonalTimetableIcs);
+      }
+    }
+    var legacyBar = document.getElementById('tch-personal-ics-bar');
+    if (legacyBar) legacyBar.remove();
+  }
+
   function renderTimetableGrid() {
     if (typeof renderTeacherTimetableNotice === 'function') renderTeacherTimetableNotice();
     renderScheduleStatCards();
+    syncPersonalIcsButton();
     var container = document.getElementById('tt-grid');
     if (!container) return;
 
@@ -4655,22 +4449,6 @@ var _memStore = {};
       timingSets = (typeof TeacherTimetable !== 'undefined' && TeacherTimetable.CANONICAL_TIMING_SETS) || [];
     }
     var slots      = getMyTimetable();
-    var icsEnabled = Boolean(
-      (window._portalPolicy && window._portalPolicy.models && window._portalPolicy.models.modelPersonalIcsExport === true) ||
-      (window._pubSettings && window._pubSettings.models && window._pubSettings.models.modelPersonalIcsExport === true)
-    );
-    var existingIcsBar = document.getElementById('tch-personal-ics-bar');
-    if (icsEnabled) {
-      if (!existingIcsBar && container.parentNode) {
-        var bar = document.createElement('div');
-        bar.id = 'tch-personal-ics-bar';
-        bar.style.cssText = 'display:flex;justify-content:flex-end;margin-bottom:10px;';
-        bar.innerHTML = '<button type="button" class="btn-out btn-sm" onclick="downloadPersonalTimetableIcs()" style="border-color:var(--gK,#15803d);color:var(--gD,#14532d);font-weight:600;"><re-icon icon="calendar" size="13"></re-icon> Export Calendar (.ics)</button>';
-        container.parentNode.insertBefore(bar, container);
-      }
-    } else if (existingIcsBar) {
-      existingIcsBar.remove();
-    }
 
     var blendEnabled = Boolean(
       (window._portalPolicy && window._portalPolicy.models && window._portalPolicy.models.modelBlendSubjects) ||
@@ -4685,124 +4463,86 @@ var _memStore = {};
         slots: slots,
         timeFormat: '24h',
         blendEnabled: blendEnabled,
-        onSlotClick: function(rawSlot, ev) {
-          var slotKey = rawSlot.key || rawSlot._id || ((rawSlot.dayFull || rawSlot.day) + '_' + rawSlot.periodNumber);
-          showTeacherSlotPopover(slotKey, ev);
+        onSlotClick: function(rawSlot) {
+          openSlotPlan(rawSlot.date || shownWeekDate(rawSlot.dayFull || rawSlot.day), rawSlot.classId, rawSlot.periodNumber);
         }
       });
     }
   }
 
-  // ── TEACHER SLOT POPOVER QUICK ACTIONS ──
-  function showTeacherSlotPopover(slotKey, event) {
-    if (event) event.stopPropagation();
-    var timetable = getMyTimetable();
-    var slot = timetable.find(function(t) {
-      return (t.key && t.key === slotKey) || t._id === slotKey || ((t.dayFull || t.day) + '_' + t.periodNumber) === slotKey;
-    });
-
-    if (!slot) {
-      var daysCache = DB.get('schedule-days') || {};
-      for (var d in daysCache) {
-        var daySlots = daysCache[d]?.slots || [];
-        var found = daySlots.find(function(s) {
-          return (s.key && s.key === slotKey) || s._id === slotKey || ((s.dayFull || s.day) + '_' + s.periodNumber) === slotKey;
-        });
-        if (found) { slot = found; break; }
-      }
-    }
-
-    if (!slot) return;
-
-    var old = document.getElementById('tt-active-popover');
-    if (old) old.remove();
-
-    var overlay = document.createElement('div');
-    overlay.className = 'tt-popover-overlay';
-    overlay.id = 'tt-active-popover';
-    overlay.onclick = function(e) {
-      if (e.target === overlay) overlay.remove();
-    };
-
-    var isTTC = !!(currentUser.isTimeTableCoordinator || (Array.isArray(currentUser.specials) && currentUser.specials.some(function(s) { return s.option === 'isTimeTableCoordinator'; })));
-    var todayStr = todayISO();
-    var isToday = (slot.date === todayStr) || (!slot.date && DAY_NAMES[new Date(todayStr + 'T00:00:00').getDay()] === (slot.dayFull || slot.day));
-    var canTakeAtt = isToday && (!slot.attendance || !slot.attendance.marked) && slot.status === 'scheduled';
-
-    var actionsHtml = '';
-    if (canTakeAtt) {
-          var pNums = Array.isArray(slot.periods) && slot.periods.length ? slot.periods : (slot.periodNumbers && slot.periodNumbers.length ? slot.periodNumbers : [slot.periodNumber]);
-    var targetCId = slot.classTrackId || toClassTrackId(slot.classId) || '';
-    actionsHtml += '<button class="tt-pop-btn" style="background:#16a34a;color:#fff;font-weight:700;" onclick="document.getElementById(\'tt-active-popover\').remove();navigateToAttendance(\'' + targetCId + '\',\'' + (slot.subjectId || '') + '\',' + (slot.periodNumber || 'null') + ',\'' + todayStr + '\', ' + JSON.stringify(pNums) + ')"><re-icon icon="check-circle"></re-icon> Take Attendance Now</button>';
-    }
-
-    actionsHtml += '<button class="tt-pop-btn" onclick="document.getElementById(\'tt-active-popover\').remove();requestSubstituteForSlot(\'' + escapeHtml(slotKey) + '\')"><re-icon icon="user-plus"></re-icon> Request Substitute / Apply Leave</button>';
-
-    if (isTTC && !isTeacherPortalFeatureHidden('pageTimeTable')) {
-      actionsHtml += '<button class="tt-pop-btn" onclick="document.getElementById(\'tt-active-popover\').remove();goToTimetable()"><re-icon icon="edit"></re-icon> Edit in Timetable Workspace</button>';
-    }
-
-    var box = document.createElement('div');
-    box.className = 'tt-popover-box';
-    box.innerHTML =
-      '<div class="tt-popover-title"><re-icon icon="clipboard"></re-icon> ' + escapeHtml(slot.subjectName || slot.subject || 'Schedule Slot') + '</div>'
-      + '<div class="tt-popover-sub">' + escapeHtml(slot.dayFull || slot.day || '') + ' ' + escapeHtml(slot.start || '') + '–' + escapeHtml(slot.end || '') + ' | ' + escapeHtml(slot.className || '') + ((slot.hallNo || slot.room) ? ' (' + escapeHtml(slot.hallNo || slot.room) + ')' : '') + '</div>'
-      + (slot.note ? '<div style="font-size:12px;color:#d97706;margin:8px 0 12px;background:#fef3c7;padding:6px 10px;border-radius:6px;"><re-icon icon="info-circle"></re-icon> ' + escapeHtml(slot.note) + '</div>' : '')
-      + '<div class="tt-popover-actions">'
-      + actionsHtml
-      + '</div>';
-
-    overlay.appendChild(box);
-    document.body.appendChild(overlay);
-  }
-  window.showTeacherSlotPopover = showTeacherSlotPopover;
-
-  function cancelTeacherSlotToday(slotKey) {
-    dbToast('Cancelling a period needs your Timetable Coordinator or HOD — they can mark it cancelled from the Timetable workspace.', 'info');
-  }
-  window.cancelTeacherSlotToday = cancelTeacherSlotToday;
-
-  function requestSubstituteForSlot(slotKey) {
-    var timetable = getMyTimetable();
-    var slot = timetable.find(function(t) {
-      return (t.key && t.key === slotKey) || t._id === slotKey || ((t.dayFull || t.day) + '_' + t.periodNumber) === slotKey;
-    });
-    if (!slot) {
-      var daysCache = DB.get('schedule-days') || {};
-      for (var d in daysCache) {
-        var daySlots = daysCache[d]?.slots || [];
-        var found = daySlots.find(function(s) {
-          return (s.key && s.key === slotKey) || s._id === slotKey || ((s.dayFull || s.day) + '_' + s.periodNumber) === slotKey;
-        });
-        if (found) { slot = found; break; }
-      }
-    }
+  // "Request Substitute / Apply Leave" in a class plan
+  function requestSubstituteForDate(dateISO) {
     nav('my-leaves');
-    var target = null;
-    if (slot && (slot.date || slot.dayFull || slot.day)) {
-      if (slot.date) {
-        target = slot.date;
-      } else {
-        var sDay = slot.dayFull || slot.day;
-        var now = new Date();
-        for (var k = 0; k < 7; k++) {
-          if (DAY_NAMES[now.getDay()] === sDay) { target = localISO(now); break; }
-          now.setDate(now.getDate() + 1);
-        }
-      }
-    }
-    openTeacherApplyLeaveModal(target);
+    openTeacherApplyLeaveModal(dateISO);
   }
-  window.requestSubstituteForSlot = requestSubstituteForSlot;
+  window.requestSubstituteForDate = requestSubstituteForDate;
 
   function exportTeacherTimetablePDF() {
     if (window.MusterExport && typeof window.MusterExport.trigger === 'function') {
+      var headers = ['Day', 'Date', 'Period', 'Time', 'Subject', 'Class', 'Room', 'Status'];
+      var rows = [];
+      try {
+        var _tParts = todayISO().split('-').map(Number);
+        var today = new Date(_tParts[0], _tParts[1] - 1, _tParts[2]);
+        var monday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+        monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) + (scheduleWeekOffset || 0));
+        var timetable = (typeof getMyTimetable === 'function') ? (getMyTimetable() || []) : [];
+
+        for (var i = 0; i < 6; i++) {
+          var d = new Date(monday);
+          d.setDate(monday.getDate() + i);
+          var dateISO = localISO(d);
+          var dayName = DAY_NAMES[d.getDay()];
+          var dayData = (typeof getMyDay === 'function') ? getMyDay(dateISO) : null;
+          var rawSlots = dayData ? (dayData.slots || []) : timetable.filter(function(t) { return t.day === dayName || t.dayFull === dayName; }).sort(bySlotStart);
+          var slots = rawSlots.filter(function(s) {
+            return !s.isSpanContinuation && !(Number(s.spanIndex) > 0);
+          });
+
+          if (dayData && dayData.isHoliday) {
+            rows.push([dayName, dateISO, '-', '-', dayData.holidayReason || 'Holiday', '-', '-', 'Holiday']);
+            continue;
+          }
+          if (!slots.length) {
+            rows.push([dayName, dateISO, '-', '-', 'No classes scheduled', '-', '-', (dayData && dayData.onLeave) ? 'On Leave' : 'Free']);
+            continue;
+          }
+          slots.forEach(function(slot) {
+            var pNums = Array.isArray(slot.periods) && slot.periods.length ? slot.periods : (slot.periodNumbers && slot.periodNumbers.length ? slot.periodNumbers : [slot.periodNumber]);
+            var periodLabel = pNums.length > 1 ? ('P' + pNums[0] + '-P' + pNums[pNums.length - 1]) : (slot.periodNumber ? 'P' + slot.periodNumber : '-');
+            if (slot.span && slot.span > 1 && pNums.length <= 1) {
+              periodLabel = 'P' + slot.periodNumber + '-P' + (slot.periodNumber + slot.span - 1);
+            }
+            var timeLabel = (slot.start || '') + (slot.end ? '-' + slot.end : '');
+            var statusLabel = slot.status ? String(slot.status) : (slot.role === 'substitute' ? 'Substitute' : 'Scheduled');
+            rows.push([
+              dayName,
+              dateISO,
+              periodLabel,
+              timeLabel || '-',
+              slot.subjectName || slot.subject || 'Subject',
+              slot.className || '-',
+              slot.hallNo || slot.room || '-',
+              statusLabel
+            ]);
+          });
+        }
+      } catch (_err) {
+        rows = [];
+      }
+
       window.MusterExport.trigger({
+        button: document.getElementById('sched-btn-export'),
         reportType: 'teacher-schedule',
         format: 'pdf',
         sourcePortal: 'teacher',
         sourcePage: window.location.pathname,
-        title: 'Faculty Weekly Schedule'
+        title: 'Faculty Weekly Schedule',
+        payloadSnapshot: {
+          headers: headers,
+          rows: rows,
+          recordCount: rows.length
+        }
       });
       return;
     }
@@ -5505,7 +5245,7 @@ var _memStore = {};
       if (typeof SearchableDropdown !== 'undefined') SearchableDropdown.sync('attcls');
     }
 
-    ensureMyScheduleDay(dateVal).then(function(dayData) {
+    return ensureMyScheduleDay(dateVal).then(function(dayData) {
       var rawSlots = (dayData && Array.isArray(dayData.slots)) ? dayData.slots : [];
       var validSlots = rawSlots.filter(function(s) {
         if (s.isSpanContinuation || Number(s.spanIndex) > 0) return false;
@@ -5615,7 +5355,11 @@ var _memStore = {};
       }
 
       if (targetSlot) {
-        if (classEl) classEl.value = String(targetSlot.classId);
+        var targetTrackId = targetSlot.classTrackId || toClassTrackId(targetSlot.classId) || targetSlot.className || String(targetSlot.classId);
+        if (classEl) {
+          classEl.value = targetTrackId;
+          if (!classEl.value) classEl.value = String(targetSlot.classId);
+        }
         if (typeof SearchableDropdown !== 'undefined') SearchableDropdown.sync('attcls');
         populateStrictSubjectsAndPeriods(targetSlot.classId, targetSlot.periodNumber, targetSlot.subjectId, validSlots, targetSlot.periods || preferredPeriodNumbers);
       }
@@ -8163,36 +7907,7 @@ var _memStore = {};
     const defaultTh     = (window._portalPolicy && window._portalPolicy.thresholds && window._portalPolicy.thresholds.minAttendance) || (window._pubSettings && window._pubSettings.academic ? (window._pubSettings.academic.minAttendance || 75) : 75);
     const threshold     = parseInt(document.getElementById('dfth') ? (document.getElementById('dfth').value || defaultTh) : defaultTh);
 
-    // Already teacher-scoped by the API (teacherId on records is a trackId).
-    const allAttendance = DB.get('attendance').filter(function(a) {
-      return (!classFilter   || String(a.classId)   === String(classFilter))
-          && (!subjectFilter || String(a.subjectId) === String(subjectFilter));
-    });
-
-    const defaulterRows = [];
-    getMyAssignments()
-      .filter(function(a) {
-        return (!classFilter   || a.classId   === classFilter)
-            && (!subjectFilter || a.subjectId === subjectFilter);
-      })
-      .forEach(function(assignment) {
-        DB.get('students').filter(function(s) { return s.classId === assignment.classId; }).forEach(function(student) {
-          const stuAtt = allAttendance.filter(function(a) { return String(a.studentId) === String(student._id) && String(a.subjectId) === String(assignment.subjectId); });
-          if (!stuAtt.length) return;
-          const pct = Math.round(stuAtt.filter(function(a) { return a.status === 'present'; }).length / stuAtt.length * 100);
-          if (pct < threshold) {
-            defaulterRows.push(Object.assign({}, student, {
-              pct: pct,
-              present: stuAtt.filter(function(a) { return a.status === 'present'; }).length,
-              total: stuAtt.length,
-              subjectName: assignment.subjectName,
-              className: assignment.className
-            }));
-          }
-        });
-      });
-
-    defaulterRows.sort(function(a, b) { return a.pct - b.pct; });
+    const defaulterRows = findDefaulters(threshold, classFilter, subjectFilter);
     const tbody = document.getElementById('deftbody');
 
     if (!defaulterRows.length) {
@@ -8263,7 +7978,6 @@ var _memStore = {};
     });
 
     if (_activeRegisterTab === 'forensic') {
-      var allAttendance = (typeof DB !== 'undefined' && DB.get) ? (DB.get('attendance') || []) : [];
       var minAtt = (window._portalPolicy && window._portalPolicy.thresholds && window._portalPolicy.thresholds.minAttendance) || 75;
       var lowAtt = (window._portalPolicy && window._portalPolicy.thresholds && window._portalPolicy.thresholds.low) || 65;
 
@@ -8272,19 +7986,10 @@ var _memStore = {};
       var defCount = 0;
 
       tbody.innerHTML = students.map(function(student, index) {
-        var sId = String(student._id || student.id || '');
-        var sTrack = String(student.trackId || '');
-        var sReg = String(student.regNo || student.registerNo || '');
-
-        var stuRecords = allAttendance.filter(function(a) {
-          return (a.studentId && String(a.studentId) === sId) ||
-                 (a.studentTrackId && String(a.studentTrackId) === sTrack) ||
-                 (a.regNo && String(a.regNo) === sReg);
-        });
-
-        var total = stuRecords.length;
-        var present = stuRecords.filter(function(a) { return String(a.status || '').toLowerCase() === 'present'; }).length;
-        var pct = total > 0 ? Math.round((present / total) * 100) : 100;
+        var sum = studentTotals(student);
+        var total = sum.total;
+        var present = sum.present;
+        var pct = total > 0 ? sum.pct : 100;
 
         var badgeClass = 'register-badge-safe';
         var statusLabel = 'Safe';
@@ -8356,272 +8061,6 @@ var _memStore = {};
   }
   var exportStuCSV = exportStudentCSV;
   window.exportStudentCSV = exportStudentCSV;
-  // ATTENDANCE INSIGHTS DASHBOARD (PLAN 1-5 ITEM 3)
-  function initAttendanceInsights() {
-    var classSelect = document.getElementById('ins-class');
-    var subjSelect  = document.getElementById('ins-subject');
-    if (!classSelect || !subjSelect) return;
-
-    var assignments = getMyAssignments();
-    var uniqueClasses = {};
-    var uniqueSubjs   = {};
-
-    assignments.forEach(function(a) {
-      if (a.classId) uniqueClasses[a.classId] = a.className || a.classId;
-      if (a.subjectId) uniqueSubjs[a.subjectId] = a.subjectName || a.subjectId;
-    });
-
-    var classOptions = '<option value="">All My Assigned Classes</option>';
-    Object.keys(uniqueClasses).forEach(function(cid) {
-      classOptions += '<option value="' + cid + '">' + uniqueClasses[cid] + '</option>';
-    });
-    classSelect.innerHTML = classOptions;
-
-    var subjOptions = '<option value="">All Subjects</option>';
-    Object.keys(uniqueSubjs).forEach(function(sid) {
-      subjOptions += '<option value="' + sid + '">' + uniqueSubjs[sid] + '</option>';
-    });
-    subjSelect.innerHTML = subjOptions;
-
-    renderAttendanceInsights();
-  }
-  window.initAttendanceInsights = initAttendanceInsights;
-
-  function renderAttendanceInsights() {
-    var classFilter = document.getElementById('ins-class') ? document.getElementById('ins-class').value : '';
-    var subjFilter  = document.getElementById('ins-subject') ? document.getElementById('ins-subject').value : '';
-    var rangeDays   = document.getElementById('ins-range') ? parseInt(document.getElementById('ins-range').value, 10) || 30 : 30;
-
-    var dTo = new Date();
-    var dFrom = new Date(Date.now() - rangeDays * 86400000);
-    var fromStr = localISO(dFrom);
-    var toStr = localISO(dTo);
-
-    var tbodyAlerts = document.getElementById('ins-alerts-tbody');
-    if (tbodyAlerts) tbodyAlerts.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:24px;color:var(--tdi);">Analyzing student patterns…</td></tr>';
-
-    fetchAttendanceForReport(classFilter, subjFilter, fromStr, toStr)
-      .then(function(attendance) {
-        if (subjFilter) {
-          attendance = attendance.filter(function(a) { return String(a.subjectId) === String(subjFilter); });
-        }
-
-        var totalMarks = attendance.length;
-        var presentMarks = attendance.filter(function(a) { return a.status === 'present'; }).length;
-        var avgPct = totalMarks ? Math.round((presentMarks / totalMarks) * 100) : 0;
-
-        // Distinct session count (unique date + periodNumber + classId)
-        var sessionMap = {};
-        attendance.forEach(function(a) {
-          var sKey = (a.date || '') + '_' + (a.periodNumber || 0) + '_' + (a.classId || '');
-          sessionMap[sKey] = true;
-        });
-        var sessionCount = Object.keys(sessionMap).length;
-
-        // Method-wise breakdown
-        var methodCounts = { quickPass: 0, liveScan: 0, repShare: 0, manual: 0 };
-        attendance.forEach(function(a) {
-          var m = (a.method || '').toLowerCase();
-          if (m.indexOf('quick') !== -1 || m === 'code') methodCounts.quickPass++;
-          else if (m.indexOf('live') !== -1 || m.indexOf('qr') !== -1) methodCounts.liveScan++;
-          else if (m.indexOf('rep') !== -1) methodCounts.repShare++;
-          else methodCounts.manual++;
-        });
-
-        // Top Method
-        var topMethod = 'Quick Pass';
-        var topVal = methodCounts.quickPass;
-        if (methodCounts.liveScan > topVal) { topMethod = 'Live Scan'; topVal = methodCounts.liveScan; }
-        if (methodCounts.repShare > topVal) { topMethod = 'Rep Share'; topVal = methodCounts.repShare; }
-        if (methodCounts.manual > topVal) { topMethod = 'Manual'; topVal = methodCounts.manual; }
-        if (totalMarks === 0) topMethod = '—';
-
-        // Period-wise performance (1 through 9)
-        var periodStats = {};
-        for (var p = 1; p <= 9; p++) {
-          periodStats[p] = { total: 0, present: 0 };
-        }
-        attendance.forEach(function(a) {
-          var pNum = parseInt(a.periodNumber, 10);
-          if (pNum >= 1 && pNum <= 9) {
-            periodStats[pNum].total++;
-            if (a.status === 'present') periodStats[pNum].present++;
-          }
-        });
-
-        // Student aggregation for Defaulters & Consecutive Absences
-        var studentMap = {};
-        var allStudents = DB.get('students');
-        attendance.forEach(function(a) {
-          var sid = String(a.studentId);
-          if (!studentMap[sid]) {
-            var stuObj = allStudents.find(function(s) { return String(s._id) === sid; });
-            studentMap[sid] = {
-              id: sid,
-              name: a.studentName || (stuObj ? stuObj.name : 'Unknown'),
-              regNo: a.regNo || (stuObj ? (stuObj.regNo || stuObj.registerNo || '') : ''),
-              className: a.className || '',
-              subjectName: a.subjectName || '',
-              records: []
-            };
-          }
-          studentMap[sid].records.push(a);
-        });
-
-        var minThreshold = (window._portalPolicy && window._portalPolicy.thresholds && window._portalPolicy.thresholds.minAttendance) || (window._pubSettings && window._pubSettings.academic ? (window._pubSettings.academic.minAttendance || 75) : 75);
-        var defaulterCount = 0;
-        var consecutiveAlerts = [];
-
-        Object.values(studentMap).forEach(function(stu) {
-          stu.records.sort(function(a, b) {
-            var dateA = a.date || '';
-            var dateB = b.date || '';
-            return dateA.localeCompare(dateB) || ((a.periodNumber || 0) - (b.periodNumber || 0));
-          });
-
-          var total = stu.records.length;
-          var pres = stu.records.filter(function(r) { return r.status === 'present'; }).length;
-          var pct = total ? Math.round((pres / total) * 100) : 0;
-          if (pct < minThreshold) defaulterCount++;
-
-          var trailingAbsences = 0;
-          var lastAttendDate = '—';
-          for (var i = stu.records.length - 1; i >= 0; i--) {
-            if (stu.records[i].status !== 'present') {
-              trailingAbsences++;
-            } else {
-              if (lastAttendDate === '—') lastAttendDate = stu.records[i].date || '—';
-              break;
-            }
-          }
-
-          if (trailingAbsences >= 3) {
-            consecutiveAlerts.push({
-              name: stu.name,
-              regNo: stu.regNo || '—',
-              className: stu.className || '—',
-              subjectName: stu.subjectName || '—',
-              consecutive: trailingAbsences,
-              pct: pct,
-              lastAttended: lastAttendDate
-            });
-          }
-        });
-
-        // UPDATE KPI CARDS
-        var elAvg = document.getElementById('ins-kpi-avg');
-        var elDef = document.getElementById('ins-kpi-defaulters');
-        var elSes = document.getElementById('ins-kpi-sessions');
-        var elMet = document.getElementById('ins-kpi-method');
-
-        if (elAvg) elAvg.textContent = avgPct + '%';
-        if (elDef) elDef.textContent = defaulterCount;
-        if (elSes) elSes.textContent = sessionCount;
-        if (elMet) elMet.textContent = topMethod;
-
-        // RENDER METHOD PROGRESS BARS
-        var barsEl = document.getElementById('ins-method-bars');
-        if (barsEl) {
-          var methods = [
-            { label: 'Quick Pass (12-Char Code)', count: methodCounts.quickPass, color: '#3b82f6', bg: '#eff6ff' },
-            { label: 'Live Scan / QR (7-Layer)',  count: methodCounts.liveScan,  color: '#10b981', bg: '#ecfdf5' },
-            { label: 'Rep Share (Class Rep)',     count: methodCounts.repShare,  color: '#8b5cf6', bg: '#f5f3ff' },
-            { label: 'Manual Teacher Marking',    count: methodCounts.manual,    color: '#f59e0b', bg: '#fffbeb' }
-          ];
-
-          barsEl.innerHTML = methods.map(function(m) {
-            var mPct = totalMarks ? Math.round((m.count / totalMarks) * 100) : 0;
-            return '<div style="margin-bottom:4px;">'
-              + '<div style="display:flex;justify-content:space-between;font-size:11.5px;font-weight:600;margin-bottom:4px;">'
-              + '  <span style="color:var(--td);">' + m.label + '</span>'
-              + '  <span style="color:var(--tmu);">' + m.count + ' records (' + mPct + '%)</span>'
-              + '</div>'
-              + '<div style="width:100%;height:8px;background:' + m.bg + ';border-radius:6px;overflow:hidden;border:1px solid rgba(0,0,0,.06);">'
-              + '  <div style="width:' + mPct + '%;height:100%;background:' + m.color + ';border-radius:6px;transition:width .4s ease;"></div>'
-              + '</div>'
-              + '</div>';
-          }).join('');
-        }
-
-        // RENDER PERIOD-WISE CHART
-        var chartEl = document.getElementById('ins-period-chart');
-        if (chartEl) {
-          var pEntries = [];
-          var lowestPeriod = null;
-          var lowestPct = 101;
-
-          for (var p = 1; p <= 9; p++) {
-            var pData = periodStats[p];
-            var pPct = pData.total ? Math.round((pData.present / pData.total) * 100) : 0;
-            if (pData.total > 0 && pPct < lowestPct) {
-              lowestPct = pPct;
-              lowestPeriod = p;
-            }
-            var barHeight = Math.max(8, Math.round((pPct / 100) * 110));
-            var barColor = pPct >= 80 ? '#10b981' : (pPct >= 65 ? '#3b82f6' : '#ef4444');
-            pEntries.push(
-              '<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;" title="Period ' + p + ': ' + pPct + '% attendance (' + pData.present + '/' + pData.total + ')">'
-              + '<div style="font-size:11px;font-weight:700;color:var(--tmu);">' + (pData.total ? pPct + '%' : '—') + '</div>'
-              + '<div style="width:100%;max-width:28px;height:' + barHeight + 'px;background:' + (pData.total ? barColor : 'var(--brl)') + ';border-radius:4px 4px 0 0;transition:height .3s ease;"></div>'
-              + '<div style="font-size:11px;font-weight:700;color:var(--td);margin-top:2px;">P' + p + '</div>'
-              + '</div>'
-            );
-          }
-          chartEl.innerHTML = pEntries.join('');
-
-          var insightEl = document.getElementById('ins-period-insight');
-          if (insightEl) {
-            insightEl.textContent = lowestPeriod
-              ? '<re-icon icon="alert-triangle"></re-icon> Lowest turnout detected in Period ' + lowestPeriod + ' (' + lowestPct + '% average). Consider scheduling interactive sessions earlier.'
-              : 'Consistent attendance distribution across teaching periods.';
-          }
-        }
-
-        // RENDER CONSECUTIVE ABSENCES ALERTS
-        var countEl = document.getElementById('ins-alerts-count');
-        if (countEl) countEl.textContent = consecutiveAlerts.length + ' Alerts';
-
-        if (tbodyAlerts) {
-          if (consecutiveAlerts.length === 0) {
-            tbodyAlerts.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:28px;color:#10b981;font-weight:600;"><re-icon icon="check"></re-icon> No consecutive absence patterns detected in this timeframe!</td></tr>';
-          } else {
-            consecutiveAlerts.sort(function(a, b) { return b.consecutive - a.consecutive; });
-            tbodyAlerts.innerHTML = consecutiveAlerts.map(function(item) {
-              return '<tr>'
-                + '<td style="font-weight:700;color:var(--td);">' + escapeHtml(item.name) + '</td>'
-                + '<td style="font-family:monospace;font-weight:600;">' + escapeHtml(item.regNo) + '</td>'
-                + '<td>' + escapeHtml(item.className) + '</td>'
-                + '<td>' + escapeHtml(item.subjectName) + '</td>'
-                + '<td><span class="badge" style="background:#fee2e2;color:#dc2626;font-weight:800;padding:3px 8px;border-radius:8px;">' + (Number(item.consecutive) || 0) + ' consecutive absent</span></td>'
-                + '<td><span class="pb ' + (item.pct < 50 ? 'pl' : 'pm') + '">' + (Number(item.pct) || 0) + '%</span></td>'
-                + '<td style="font-size:11.5px;color:var(--tmu);">' + escapeHtml(item.lastAttended || '—') + '</td>'
-                + '</tr>';
-            }).join('');
-          }
-        }
-      })
-      .catch(function() {
-        if (tbodyAlerts) tbodyAlerts.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:24px;color:#dc2626;">Unable to load attendance insights right now.</td></tr>';
-        _dbErr('Unable to load attendance insights right now. Please try again.');
-      });
-  }
-  window.renderAttendanceInsights = renderAttendanceInsights;
-
-  function exportAttendanceInsightsPDF() {
-    if (window.MusterExport && typeof window.MusterExport.trigger === 'function') {
-      window.MusterExport.trigger({
-        reportType: 'attendance-summary',
-        format: 'pdf',
-        sourcePortal: 'teacher',
-        sourcePage: window.location.pathname,
-        title: 'Attendance Insights Report'
-      });
-      return;
-    }
-    window.print();
-  }
-  window.exportAttendanceInsightsPDF = exportAttendanceInsightsPDF;
-
   // Grievances live in js/pages/teacher/griev.js (window.renderGrievances).
 
   // ─── TEACHER ON-DUTY (OD) APPROVAL SUITE
@@ -9657,7 +9096,10 @@ var _memStore = {};
       if (typeof dbToast === 'function') dbToast('Export authorization service is unavailable.', 'error');
       return;
     }
-    if (!Array.isArray(rows) || !rows.length) {
+    // rows[0] is the header; an empty table contributes a single message cell ("No students found")
+    const headers = (Array.isArray(rows) && rows[0]) || [];
+    const body = (Array.isArray(rows) ? rows.slice(1) : []).filter(function(r) { return r.length > 1; });
+    if (!body.length) {
       if (typeof dbToast === 'function') dbToast('No data available to export.', 'warning');
       return;
     }
@@ -9669,8 +9111,8 @@ var _memStore = {};
       sourcePage: window.location.pathname,
       title: filename || 'Teacher Export',
       fileName: outName,
-      headers: rows[0],
-      rows: rows.slice(1)
+      headers: headers,
+      rows: body
     });
   }
   var dlCSV = downloadCSV;
@@ -9997,6 +9439,7 @@ window.addEventListener('load', function(){
       var shortN = pub.institution.institutionShort || '';
       document.title = shortN ? ('Muster – Teacher | ' + shortN) : 'Muster – Teacher Portal';
     }
+    syncPersonalIcsButton(pub);
     if (pub.models || pub.features) {
       var mLeave = pub.models ? pub.models.modelLeave : (pub.features ? pub.features.leave : undefined);
       var mStudentLeave = pub.models ? pub.models.modelStudentLeave : (pub.features ? pub.features.modelStudentLeave : undefined);
@@ -10232,6 +9675,11 @@ function initMyLeavesPage() {
 
 var _tlIndicatorInit = false;
 function switchTeacherLeaveSubTab(subTab) {
+  // HODs decide faculty leave in the Controller Inbox. Admins, who have no Controller page, still decide here.
+  if (subTab === 'hod-pending' && getUserRoleCategory(currentUser) === 'hod') {
+    window.location.href = '/controller/inbox';
+    return;
+  }
   _tlCurrentSubTab = subTab;
   var btnApps = document.getElementById('tab-tl-apps');
   var btnDuties = document.getElementById('tab-tl-duties');
@@ -10780,7 +10228,10 @@ function openTeacherApplyLeaveModal(prefillDate, draftData) {
   if (typeEl && draftData && draftData.leaveType) typeEl.value = draftData.leaveType;
 
   var slotEl = document.getElementById('tl-slot');
-  if (slotEl && draftData && draftData.slot) slotEl.value = draftData.slot;
+  if (slotEl && draftData && draftData.slot) slotEl.value = draftData.slot === 'Custom Hours' ? 'periods' : draftData.slot;
+  document.querySelectorAll('input[name="tl-period"]').forEach(function(cb) {
+    cb.checked = Boolean(draftData && (draftData.periods || []).map(String).indexOf(cb.value) !== -1);
+  });
 
   var rEl = document.getElementById('tl-reason');
   if (rEl) {
@@ -10847,6 +10298,8 @@ function fetchTeacherAffectedSlots() {
   var slot = document.getElementById('tl-slot')?.value || 'Full Day';
   var cont = document.getElementById('tl-affected-slots-container');
   var badge = document.getElementById('tl-slots-count-badge');
+  var periodsRow = document.getElementById('tl-periods-row');
+  if (periodsRow) periodsRow.style.display = slot === 'periods' ? 'block' : 'none';
 
   if (!_isValidLeaveDateStr(fromDate) || !_isValidLeaveDateStr(toDate)) {
     _currentAffectedSlots = [];
@@ -11154,6 +10607,7 @@ async function submitTeacherLeaveApplication(isDraft) {
     category: category,
     leaveType: leaveType,
     slot: slot,
+    periods: slot === 'periods' ? Array.from(document.querySelectorAll('input[name="tl-period"]:checked')).map(function(cb) { return Number(cb.value); }) : undefined,
     fromDate: fromDate,
     toDate: toDate,
     reason: (reason || (isDraft ? 'Draft' : '')).trim(),
@@ -11189,19 +10643,21 @@ async function submitTeacherLeaveApplication(isDraft) {
       body: JSON.stringify(payload)
     })
     .then(function(res) {
-      if (!res.ok) throw new Error('Failed');
-      return res.json();
+      return res.json().catch(function() { return {}; }).then(function(data) {
+        // A refusal (400 to 499) says what to change; anything else is worth another try
+        if (!res.ok || data.error) throw Object.assign(new Error('Failed'), { reason: res.status < 500 ? data.error : '' });
+        return data;
+      });
     })
     .then(function(data) {
-      if (data.error) throw new Error(data.error);
       _currentEditingDraftId = null;
       loadMyTeacherLeaves();
       return data;
     });
-  }).catch(function() {
-    _dbErr(isDraft
+  }).catch(function(err) {
+    _dbErr((err && err.reason) || (isDraft
       ? 'Couldn’t save the draft. Give it another try.'
-      : 'We couldn’t submit the leave application just now. Wait a few seconds and try again.');
+      : 'We couldn’t submit the leave application just now. Wait a few seconds and try again.'));
   });
 }
 window.submitTeacherLeaveApplication = submitTeacherLeaveApplication;
@@ -11336,27 +10792,44 @@ var LiveSlotPrompt = (function () {
     var bodyEl = document.getElementById('mls-body');
 
     var isSub = primarySlot.role === 'substitute';
+    var kickerEl = document.getElementById('mls-kicker');
+    if (kickerEl) {
+      kickerEl.innerHTML = '<span class="mls-live-dot" aria-hidden="true"></span> ' + (isSub ? 'Substitution Slot' : 'Starting Now');
+    }
     if (titleEl) {
-      titleEl.innerHTML = (slots.length > 1)
-        ? '<re-icon icon="check-circle" size="18"></re-icon> Classes starting now'
-        : (isSub ? '<re-icon icon="refresh" size="18"></re-icon> Substitution Class starting now' : '<re-icon icon="check-circle" size="18"></re-icon> Class starting now');
+      titleEl.textContent = (slots.length > 1)
+        ? 'Classes starting now'
+        : (isSub ? 'Substitution class starting' : 'Class starting now');
     }
 
     if (subEl) {
+      var fmtT = function (hhmm) {
+        var pts = String(hhmm || '').split(':');
+        if (pts.length < 2) return hhmm || '';
+        var h = parseInt(pts[0], 10);
+        var m = parseInt(pts[1], 10);
+        if (!isFinite(h) || !isFinite(m)) return hhmm || '';
+        var ap = h >= 12 ? 'PM' : 'AM';
+        return (h % 12 || 12) + ':' + (m < 10 ? '0' + m : String(m)) + ' ' + ap;
+      };
       var rawRoom = primarySlot.room || primarySlot.hallNo || '';
       var roomStr = rawRoom ? (/^(room|lh|hall|lab)/i.test(rawRoom) ? rawRoom : 'Room ' + rawRoom) : 'Room TBD';
-      subEl.textContent = 'P' + primarySlot.periodNumber + ' · ' + primarySlot.start + '–' + primarySlot.end + ' · ' + roomStr;
+      var pSpan = Math.max(1, Number(primarySlot.span) || 1);
+      var pLbl = pSpan > 1 ? ('P' + primarySlot.periodNumber + '–P' + (Number(primarySlot.periodNumber) + pSpan - 1)) : ('P' + primarySlot.periodNumber);
+      subEl.innerHTML =
+        '<span class="mls-meta-pill">' + escapeHtml(pLbl) + ' · ' + escapeHtml(fmtT(primarySlot.start)) + ' – ' + escapeHtml(fmtT(primarySlot.end)) + '</span>' +
+        '<span class="mls-meta-pill"><re-icon icon="pin" size="11"></re-icon> ' + escapeHtml(roomStr) + '</span>';
     }
 
     if (bodyEl) {
       bodyEl.innerHTML = slots.map(function(s) {
         var subBadge = (s.role === 'substitute')
-          ? '<span class="badge-sub-role"><re-icon icon="refresh"></re-icon> Substitute for ' + escapeHtml(s.originalTeacher || 'Faculty') + '</span>'
+          ? '<span class="badge-sub-role"><re-icon icon="refresh" size="12"></re-icon> Substitute for ' + escapeHtml(s.originalTeacher || 'Faculty') + '</span>'
           : '';
         return '<div class="mls-slot-card">'
           + '<div class="mls-slot-header">'
           +   '<div class="mls-class-name">' + escapeHtml(s.className) + '</div>'
-          +   '<span class="tt-slot-badge ' + (s.isLab ? 'badge-lab' : 'tt-badge') + '">' + escapeHtml(s.type || 'Theory') + '</span>'
+          +   '<span class="mls-type-pill' + (s.isLab ? ' lab' : '') + '">' + escapeHtml(s.type || 'Theory') + '</span>'
           + '</div>'
           + '<div class="mls-subject-name">' + escapeHtml(s.subjectName || s.subject) + '</div>'
           + (subBadge ? '<div style="margin-top:6px;">' + subBadge + '</div>' : '')
@@ -11752,10 +11225,13 @@ window.HardOverduePrompt = HardOverduePrompt;
       return;
     }
 
-    var validSlots = dayData.slots.filter(function(s) {
+    var rawValid = dayData.slots.filter(function(s) {
       if (s.isSpanContinuation || Number(s.spanIndex) > 0) return false;
       return ['scheduled'].includes(s.status);
     });
+    var validSlots = (window.TaLogic && typeof window.TaLogic.mergeBlocks === 'function')
+      ? window.TaLogic.mergeBlocks(rawValid, { mergeCombined: true })
+      : rawValid;
     if (!validSlots.length) {
       heroCont.innerHTML = '';
       return;
@@ -11782,29 +11258,31 @@ window.HardOverduePrompt = HardOverduePrompt;
     });
 
     if (liveSlot) {
-      var pNums = Array.isArray(liveSlot.periods) && liveSlot.periods.length ? liveSlot.periods : [liveSlot.periodNumber];
+      var pNums = Array.isArray(liveSlot.periodNumbers) && liveSlot.periodNumbers.length ? liveSlot.periodNumbers : (Array.isArray(liveSlot.periods) && liveSlot.periods.length ? liveSlot.periods : [liveSlot.periodNumber]);
+      var lpNum = liveSlot.first != null ? liveSlot.first : liveSlot.periodNumber;
       heroCont.innerHTML = '<div class="now-next-hero">'
         + '<div class="hero-content">'
-        + '<span class="hero-status-tag"><span class="slot-hero-pulse"></span> HAPPENING NOW &middot; Period ' + liveSlot.periodNumber + '</span>'
+        + '<span class="hero-status-tag"><span class="slot-hero-pulse"></span> HAPPENING NOW &middot; ' + escapeHtml(liveSlot.label || ('Period ' + lpNum)) + (liveSlot.isCombined ? ' &middot; Combined' : '') + '</span>'
         + '<div class="hero-title">' + escapeHtml(liveSlot.className) + ' &mdash; ' + escapeHtml(liveSlot.subjectName || liveSlot.subject) + '</div>'
         + '<div class="hero-meta">'
-        + '<span><re-icon icon="clock" size="14"></re-icon> ' + escapeHtml(liveSlot.start + (liveSlot.end ? (' &ndash; ' + liveSlot.end) : '')) + '</span>'
+        + '<span><re-icon icon="clock" size="14"></re-icon> ' + escapeHtml(liveSlot.start + (liveSlot.end ? (' – ' + liveSlot.end) : '')) + '</span>'
         + '<span>&bull;</span>'
         + '<span><re-icon icon="map-pin" size="14"></re-icon> Room ' + escapeHtml(liveSlot.room || 'Assigned Hall') + '</span>'
         + '</div>'
         + '</div>'
         + '<div>'
-        + '<button type="button" class="btn-hero-action" onclick="quickStartSlot(&apos;' + (liveSlot.classTrackId || toClassTrackId(liveSlot.classId)) + '&apos;, &apos;' + (liveSlot.subjectId || '') + '&apos;, ' + liveSlot.periodNumber + ', &apos;' + today + '&apos;)">'
+        + '<button type="button" class="btn-hero-action" onclick="quickStartSlot(&apos;' + (liveSlot.classId || liveSlot.classTrackId || toClassTrackId(liveSlot.classId)) + '&apos;, &apos;' + (liveSlot.subjectId || '') + '&apos;, ' + lpNum + ', &apos;' + today + '&apos;, ' + JSON.stringify(pNums) + ')">'
         + '<re-icon icon="bolt" size="16"></re-icon> Take Attendance Now'
         + '</button>'
         + '</div>'
         + '</div>';
     } else if (nextSlot && Math.ceil(minDiff / 60000) <= 15) {
-      var pNums = Array.isArray(nextSlot.periods) && nextSlot.periods.length ? nextSlot.periods : [nextSlot.periodNumber];
+      var pNums = Array.isArray(nextSlot.periodNumbers) && nextSlot.periodNumbers.length ? nextSlot.periodNumbers : (Array.isArray(nextSlot.periods) && nextSlot.periods.length ? nextSlot.periods : [nextSlot.periodNumber]);
+      var npNum = nextSlot.first != null ? nextSlot.first : nextSlot.periodNumber;
       var minUntil = Math.max(1, Math.ceil((parseSlotTimeToMs(today, nextSlot.start) - nowMs) / 60000));
       heroCont.innerHTML = '<div class="now-next-hero">'
         + '<div class="hero-content">'
-        + '<span class="hero-status-tag" style="background:rgba(255,255,255,0.25);"><re-icon icon="clock" size="13"></re-icon> UPCOMING IN ' + minUntil + ' MINS &middot; Period ' + nextSlot.periodNumber + '</span>'
+        + '<span class="hero-status-tag" style="background:rgba(255,255,255,0.25);"><re-icon icon="clock" size="13"></re-icon> UPCOMING IN ' + minUntil + ' MINS &middot; ' + escapeHtml(nextSlot.label || ('Period ' + npNum)) + (nextSlot.isCombined ? ' &middot; Combined' : '') + '</span>'
         + '<div class="hero-title">' + escapeHtml(nextSlot.className) + ' &mdash; ' + escapeHtml(nextSlot.subjectName || nextSlot.subject) + '</div>'
         + '<div class="hero-meta">'
         + '<span><re-icon icon="clock" size="14"></re-icon> Starts at ' + escapeHtml(nextSlot.start) + '</span>'
@@ -11813,7 +11291,7 @@ window.HardOverduePrompt = HardOverduePrompt;
         + '</div>'
         + '</div>'
         + '<div>'
-        + '<button type="button" class="btn-hero-action" onclick="quickStartSlot(&apos;' + (nextSlot.classTrackId || toClassTrackId(nextSlot.classId)) + '&apos;, &apos;' + (nextSlot.subjectId || '') + '&apos;, ' + nextSlot.periodNumber + ', &apos;' + today + '&apos;, ' + JSON.stringify(pNums) + ')">'
+        + '<button type="button" class="btn-hero-action" onclick="quickStartSlot(&apos;' + (nextSlot.classId || nextSlot.classTrackId || toClassTrackId(nextSlot.classId)) + '&apos;, &apos;' + (nextSlot.subjectId || '') + '&apos;, ' + npNum + ', &apos;' + today + '&apos;, ' + JSON.stringify(pNums) + ')">'
         + '<re-icon icon="arrow-right" size="16"></re-icon> Prepare Attendance'
         + '</button>'
         + '</div>'
@@ -11843,29 +11321,61 @@ window.HardOverduePrompt = HardOverduePrompt;
   function renderKpiStrip() {
     var today = todayISO();
     var dayData = getMyDay(today);
-    var validSlots = (dayData && Array.isArray(dayData.slots)) ? dayData.slots.filter(function(s) {
+    var rawValid = (dayData && Array.isArray(dayData.slots)) ? dayData.slots.filter(function(s) {
       return !s.isSpanContinuation && !(Number(s.spanIndex) > 0) && s.status === 'scheduled';
     }) : [];
+    var validSlots = (window.TaLogic && typeof window.TaLogic.mergeBlocks === 'function')
+      ? window.TaLogic.mergeBlocks(rawValid, { mergeCombined: true })
+      : rawValid;
 
     var markedSlots = validSlots.filter(function(s) { return !!(s.attendance && s.attendance.marked); });
 
     var kpiClasses = document.getElementById('kpi-classes-today');
     if (kpiClasses) {
       kpiClasses.textContent = validSlots.length ? (markedSlots.length + ' / ' + validSlots.length) : '0';
+      var clsPct = validSlots.length ? Math.round((markedSlots.length / validSlots.length) * 100) : 0;
+      var clsBar = document.getElementById('kpi-classes-bar');
+      if (clsBar) clsBar.style.width = clsPct + '%';
+      var clsSub = document.getElementById('kpi-classes-sub');
+      if (clsSub) {
+        var rem = Math.max(0, validSlots.length - markedSlots.length);
+        clsSub.textContent = validSlots.length
+          ? (markedSlots.length + ' done · ' + rem + ' remaining')
+          : 'No classes today';
+      }
     }
 
     var kpiRate = document.getElementById('kpi-avg-rate');
     if (kpiRate) {
-      var allAtt = DB.get('attendance') || [];
-      var presentCount = allAtt.filter(function(a) { return a.status === 'present'; }).length;
-      var ratePct = allAtt.length ? Math.round((presentCount / allAtt.length) * 100) : 88;
-      kpiRate.textContent = ratePct + '%';
+      var marks = { present: 0, total: 0 };
+      mySummary().registers.forEach(function(r) {
+        if (r.date !== today) return;
+        marks.present += r.present;
+        marks.total += r.total;
+      });
+      var ratePct = marks.total ? Math.round((marks.present / marks.total) * 100) : 0;
+      kpiRate.textContent = marks.total ? ratePct + '%' : '–';
+      var rateBar = document.getElementById('kpi-rate-bar');
+      if (rateBar) rateBar.style.width = Math.max(0, Math.min(100, ratePct)) + '%';
+      var rateSub = document.getElementById('kpi-rate-sub');
+      if (rateSub) {
+        rateSub.textContent = marks.total
+          ? (marks.present + ' of ' + marks.total + ' present')
+          : 'No register yet today';
+      }
     }
 
     var kpiDefs = document.getElementById('kpi-defaulters-cnt');
     if (kpiDefs) {
       var miniCnt = document.getElementById('defcnt');
-      kpiDefs.textContent = miniCnt ? (miniCnt.textContent || '0') : '0';
+      var defVal = miniCnt ? (miniCnt.textContent || '0') : '0';
+      kpiDefs.textContent = defVal;
+      var defNum = parseInt(defVal, 10) || 0;
+      var defPill = document.getElementById('kpi-def-pill');
+      if (defPill) {
+        defPill.textContent = defNum > 0 ? 'Needs attention' : 'All clear';
+        defPill.className = 'kpi-status-pill ' + (defNum > 0 ? 'amber' : 'green');
+      }
     }
 
     var kpiAppr = document.getElementById('kpi-pending-approvals');
@@ -11883,6 +11393,11 @@ window.HardOverduePrompt = HardOverduePrompt;
             + (tBadge && tBadge.style.display !== 'none' ? parseInt(tBadge.textContent, 10) || 0 : 0);
       }
       kpiAppr.textContent = sum;
+      var apprPill = document.getElementById('kpi-appr-pill');
+      if (apprPill) {
+        apprPill.textContent = sum > 0 ? 'Action needed' : 'All caught up';
+        apprPill.className = 'kpi-status-pill ' + (sum > 0 ? 'purple' : 'green');
+      }
     }
   }
   window.renderKpiStrip = renderKpiStrip;
@@ -11907,6 +11422,7 @@ window.HardOverduePrompt = HardOverduePrompt;
 
     var subSelect = document.getElementById('mc-filter-subject');
     if (subSelect) {
+      var curSub = subSelect.value;
       var assignments = getMyAssignments();
       var seenSub = {};
       var opts = '<option value="">All Subjects</option>';
@@ -11917,6 +11433,7 @@ window.HardOverduePrompt = HardOverduePrompt;
         }
       });
       subSelect.innerHTML = opts;
+      if (curSub && seenSub[curSub]) subSelect.value = curSub;
     }
 
     var fromEl = document.getElementById('mc-filter-from');
@@ -12024,19 +11541,17 @@ window.HardOverduePrompt = HardOverduePrompt;
       if (fgTo) fgTo.style.display = 'none';
       if (fgTh) fgTh.style.display = 'block';
       if (fgSrch) fgSrch.style.display = 'block';
-    } else if (tabName === 'insights') {
-      if (fgSub) fgSub.style.display = 'block';
-      if (fgFrom) fgFrom.style.display = 'block';
-      if (fgTo) fgTo.style.display = 'block';
-      if (fgTh) fgTh.style.display = 'none';
-      if (fgSrch) fgSrch.style.display = 'none';
     }
+
+    // Attendance Insights has its own filter row (js/pages/teacher/insights.js); Class and Subject stay shared
+    var sharedFilter = document.getElementById('my-classes-shared-filter');
+    if (sharedFilter) sharedFilter.style.display = tabName === 'insights' ? 'none' : '';
 
     // Trigger tab render
     if (tabName === 'stu') renderStudentListMC();
     else if (tabName === 'att') renderAttendanceRecordMC();
     else if (tabName === 'def') renderDefaultersListMC();
-    else if (tabName === 'insights') renderAttendanceInsightsMC();
+    else if (tabName === 'insights') window.TeacherInsights.open();
   }
   window.switchMyClassesTab = switchMyClassesTab;
 
@@ -12045,7 +11560,7 @@ window.HardOverduePrompt = HardOverduePrompt;
     if (_myClassesActiveTab === 'stu') renderStudentListMC();
     else if (_myClassesActiveTab === 'att') renderAttendanceRecordMC();
     else if (_myClassesActiveTab === 'def') renderDefaultersListMC();
-    else if (_myClassesActiveTab === 'insights') renderAttendanceInsightsMC();
+    else if (_myClassesActiveTab === 'insights') window.TeacherInsights.open();
   }
   window.syncMyClassesFilter = syncMyClassesFilter;
 
@@ -12091,7 +11606,7 @@ window.HardOverduePrompt = HardOverduePrompt;
     var tbody = document.getElementById('stutbody-mc');
     if (tbody) {
       if (!pageStudents.length) {
-        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--tdi);">No students found matching current filter.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--tdi);">No students found matching current filter.</td></tr>';
       } else {
         tbody.innerHTML = pageStudents.map(function(s, idx) {
           return '<tr>'
@@ -12099,7 +11614,6 @@ window.HardOverduePrompt = HardOverduePrompt;
             + '<td style="font-weight:700;font-family:monospace;color:var(--td);">' + escapeHtml(s.regNo || s.registerNo || '—') + '</td>'
             + '<td style="font-weight:600;">' + escapeHtml(s.name || s.fullName || '—') + '</td>'
             + '<td>' + escapeHtml(s.className || '—') + '</td>'
-            + '<td>' + escapeHtml(s.section || 'A') + '</td>'
             + '<td style="color:var(--tmu);">' + escapeHtml(s.deptName || '—') + '</td>'
             + '</tr>';
         }).join('');
@@ -12210,33 +11724,7 @@ window.HardOverduePrompt = HardOverduePrompt;
     var threshold = parseInt(document.getElementById('mc-filter-threshold') ? document.getElementById('mc-filter-threshold').value : '75', 10) || 75;
     var searchQuery = (document.getElementById('mc-filter-search') ? document.getElementById('mc-filter-search').value : '').toLowerCase().trim();
 
-    var allAttendance = (DB.get('attendance') || []).filter(function(a) {
-      return (!classFilter || String(a.classId) === String(classFilter))
-          && (!subjectFilter || String(a.subjectId) === String(subjectFilter));
-    });
-
-    var defaulterRows = [];
-    getMyAssignments().filter(function(a) {
-      return (!classFilter || a.classId === classFilter)
-          && (!subjectFilter || a.subjectId === subjectFilter);
-    }).forEach(function(assignment) {
-      (DB.get('students') || []).filter(function(s) { return s.classId === assignment.classId; }).forEach(function(student) {
-        var stuAtt = allAttendance.filter(function(a) {
-          return String(a.studentId) === String(student._id) && String(a.subjectId) === String(assignment.subjectId);
-        });
-        if (!stuAtt.length) return;
-        var pct = Math.round(stuAtt.filter(function(a) { return a.status === 'present'; }).length / stuAtt.length * 100);
-        if (pct < threshold) {
-          defaulterRows.push(Object.assign({}, student, {
-            pct: pct,
-            present: stuAtt.filter(function(a) { return a.status === 'present'; }).length,
-            total: stuAtt.length,
-            subjectName: assignment.subjectName,
-            className: assignment.className
-          }));
-        }
-      });
-    });
+    var defaulterRows = findDefaulters(threshold, classFilter, subjectFilter);
 
     if (searchQuery) {
       defaulterRows = defaulterRows.filter(function(r) {
@@ -12245,7 +11733,6 @@ window.HardOverduePrompt = HardOverduePrompt;
       });
     }
 
-    defaulterRows.sort(function(a, b) { return a.pct - b.pct; });
     _mcCachedData.def = defaulterRows;
 
     var page = _mcPagination.def || 1;
@@ -12288,27 +11775,6 @@ window.HardOverduePrompt = HardOverduePrompt;
   }
   window.renderDefaultersListMC = renderDefaultersListMC;
 
-  function renderAttendanceInsightsMC() {
-    var cont = document.getElementById('mc-insights-content');
-    var origInsights = document.getElementById('pg-rep-insights');
-    if (!cont || !origInsights) return;
-
-    // Move or replicate insights content
-    if (!cont.hasChildNodes() || cont.innerHTML.trim() === '') {
-      var cloned = origInsights.cloneNode(true);
-      cloned.removeAttribute('id');
-      cloned.style.display = 'block';
-      // remove duplicate page header in cloned panel
-      var clonedHd = cloned.querySelector('.page-hd');
-      if (clonedHd) clonedHd.remove();
-      cont.appendChild(cloned);
-    }
-    if (typeof renderAttendanceInsights === 'function') {
-      renderAttendanceInsights();
-    }
-  }
-  window.renderAttendanceInsightsMC = renderAttendanceInsightsMC;
-
   function exportMyClassesActiveTab() {
     if (_myClassesActiveTab === 'stu') {
       var rows = [['#', 'Reg No', 'Name', 'Class', 'Section', 'Department']];
@@ -12330,7 +11796,7 @@ window.HardOverduePrompt = HardOverduePrompt;
       });
       downloadCSV(rows, 'MyClasses_Defaulters');
     } else if (_myClassesActiveTab === 'insights') {
-      if (typeof exportAttendanceInsightsPDF === 'function') exportAttendanceInsightsPDF();
+      downloadCSV(window.TeacherInsights.exportRows(), 'MyClasses_Insights');
     }
   }
   window.exportMyClassesActiveTab = exportMyClassesActiveTab;
@@ -12339,7 +11805,7 @@ window.HardOverduePrompt = HardOverduePrompt;
     if (_myClassesActiveTab === 'stu') renderStudentListMC();
     else if (_myClassesActiveTab === 'att') renderAttendanceRecordMC();
     else if (_myClassesActiveTab === 'def') renderDefaultersListMC();
-    else if (_myClassesActiveTab === 'insights') renderAttendanceInsightsMC();
+    else if (_myClassesActiveTab === 'insights') window.TeacherInsights.refresh();
   }
   window.refreshMyClassesActiveTab = refreshMyClassesActiveTab;
 

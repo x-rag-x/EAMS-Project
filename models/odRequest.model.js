@@ -1,5 +1,9 @@
 const mongoose = require('mongoose');
 
+function needsMentor() {
+  return this.coverage !== 'none';
+}
+
 const ODRequestSchema = new mongoose.Schema({
   requestId:          { type: String, unique: true, required: true, maxlength: 64, trim: true }, // TR-OD-00000
   trackId:            { type: String, unique: true, sparse: true, maxlength: 64, trim: true },   // Alias / unique trackId
@@ -31,8 +35,9 @@ const ODRequestSchema = new mongoose.Schema({
   section:            { type: String, default: 'A', maxlength: 120, trim: true },
   advisorTrackId:     { type: String, default: '', maxlength: 64, trim: true },
   advisorName:        { type: String, default: '', maxlength: 120, trim: true },
-  mentorTrackId:      { type: String, required: true, maxlength: 64, trim: true }, // EAMS faculty trackId
-  mentorName:         { type: String, required: true, maxlength: 120, trim: true },
+  // An event logged without on-duty leave (coverage 'none') has no mentor to approve it
+  mentorTrackId:      { type: String, required: needsMentor, maxlength: 64, trim: true }, // EAMS faculty trackId
+  mentorName:         { type: String, required: needsMentor, maxlength: 120, trim: true },
   // Optional: a class rep applying for OD names the classmate who may mark Rep Share attendance on these dates only.
   substituteRepId:      { type: mongoose.Schema.Types.ObjectId, ref: 'Student', default: null },
   substituteRepTrackId: { type: String, default: '', maxlength: 64, trim: true },

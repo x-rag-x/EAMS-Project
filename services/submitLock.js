@@ -12,14 +12,8 @@
 
 const M = require('../models');
 const ttAccess = require('./ttAccess');
+const { safeExec } = require('../utils/dbQuery');
 const { resolveHodTeacher } = require('../utils/timetableResolver');
-
-async function safeExec(q) {
-  if (!q) return null;
-  if (typeof q.lean === 'function') q = q.lean();
-  if (q && typeof q.exec === 'function') return q.exec();
-  return q;
-}
 
 /**
  * Checks whether any target class draft in workspaceId is locked ('submitted').
@@ -59,11 +53,7 @@ async function assertDraftsEditable(workspaceId, classIds = []) {
 async function assertDraftsEditableOrThrow(workspaceId, classIds = []) {
   const check = await assertDraftsEditable(workspaceId, classIds);
   if (!check.ok) {
-    const err = new Error(check.error);
-    err.statusCode = check.status || 409;
-    err.code = check.code || 'SCR-6';
-    err.classIds = check.classIds;
-    throw err;
+    throw Object.assign(new Error(check.error), { statusCode: check.status || 409, code: check.code || 'SCR-6', classIds: check.classIds });
   }
   return check;
 }

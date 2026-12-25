@@ -13,6 +13,16 @@ const M = require('../../models');
 const TTBlocks = require('../../public/js/shared/ttBlocks.shared');
 const ttAccess = require('../ttAccess');
 const { recordHistoryEvents } = require('../draftOps');
+const { isActivity, roomIdOf, partOf, partKeyOf } = require('./slotKit');
+
+const OPTIONS = [1, 2];
+const optionOf = (cr, number) => (cr.options || []).find(o => Number(o.option) === Number(number));
+/** The option's grid, or null when the solver gave none. */
+const gridOf = (cr, number) => {
+  const opt = optionOf(cr, number);
+  return opt && Array.isArray(opt.grid) ? opt.grid : null;
+};
+const byClassId = (docs) => new Map((docs || []).map(d => [String(d.classId), d]));
 
 function sanitizeGridSlotForDraft(slot) {
   if (!slot || typeof slot !== 'object' || !slot.day || slot.period === undefined) return null;
@@ -74,22 +84,19 @@ function deriveDraftAllocations(classResults, optionNumber) {
   const seen = new Set();
   for (const cr of classResults || []) {
     const cid = String(cr.classId);
-    const opt = (cr.options || []).find(o => Number(o.option) === Number(optionNumber));
-    const grid = opt && Array.isArray(opt.grid) ? opt.grid : [];
-    for (const s of grid) {
-      if (!s || !s.subjectId || s.kind === 'activity' || s.activityId) continue;
-      const part = (s.isLab || s.kind === 'lab' || s.part === 'lab') ? 'lab' : 'theory';
-      const key = `${cid}:${s.subjectId}:${part}`;
+    for (const s of gridOf(cr, optionNumber) || []) {
+      if (!s || !s.subjectId || isActivity(s)) continue;
+      const key = `${cid}:${partKeyOf(s)}`;
       if (seen.has(key)) continue;
       seen.add(key);
       out.push({
         classId: cid,
         subjectId: String(s.subjectId),
         subject: String(s.subject || s.subjectCode || ''),
-        part,
+        part: partOf(s),
         teacherId: s.teacherId ? String(s.teacherId) : '',
         teacherName: String(s.teacher || ''),
-        roomId: s.hallId || s.roomId ? String(s.hallId || s.roomId) : '',
+        roomId: roomIdOf(s),
         room: String(s.room || s.hallNo || '')
       });
     }
@@ -141,31 +148,25 @@ async function ensureOptionWorkspacesForRun(runInput, snapshot = null) {
 
   const existingOpt = run.optionWorkspaces || {};
   const result = {
-    option1WorkspaceId: existingOpt.option1WorkspaceId ? String(existingOpt.option1WorkspaceId) : '',
-    option2WorkspaceId: existingOpt.option2WorkspaceId ? String(existingOpt.option2WorkspaceId) : '',
+    option1WorkspaceId: String(existingOpt.option1WorkspaceId || ''),
+    option2WorkspaceId: String(existingOpt.option2WorkspaceId || ''),
     option1TrackId: existingOpt.option1TrackId || '',
     option2TrackId: existingOpt.option2TrackId || ''
   };
 
-  const targetClassIds = Array.isArray(run.targetClassIds) && run.targetClassIds.length
-    ? run.targetClassIds
-    : (Array.isArray(snapshot?.targetClassIds) && snapshot.targetClassIds.length
-      ? snapshot.targetClassIds
-      : (parentWs?.classIds || []));
+  const targetClassIds = [run.targetClassIds, snapshot?.targetClassIds].find(ids => Array.isArray(ids) && ids.length) || parentWs?.classIds || [];
+  const baseByClass = byClassId(run.baseVersions || snapshot?.baseVersions);
 
-  for (const optNum of [1, 2]) {
-    const idKey = optNum === 1 ? 'option1WorkspaceId' : 'option2WorkspaceId';
-    const trackKey = optNum === 1 ? 'option1TrackId' : 'option2TrackId';
-    let existingWs = null;
-    if (result[idKey]) {
-      existingWs = await M.TimetableWorkspace.findById(result[idKey]).lean();
-    }
+  for (const optNum of OPTIONS) {
+    const idKey = `option${optNum}WorkspaceId`;
+    const trackKey = `option${optNum}TrackId`;
+    const existingWs = result[idKey] ? await M.TimetableWorkspace.findById(result[idKey]).lean() : null;
     if (existingWs) {
       result[trackKey] = existingWs.trackId || result[trackKey];
       continue;
     }
 
-    const trackId = await generateWsTrackId(run, optNum);
+    const trackId = await generateWsTrackId();
     const slugBase = String(run.trackId || run._id).toLowerCase().replace(/[^a-z0-9-]+/g, '-');
     const slug = `${slugBase}-opt-${optNum}-${crypto.randomBytes(2).toString('hex')}`.slice(0, 64);
 
@@ -207,7 +208,6 @@ async function ensureOptionWorkspacesForRun(runInput, snapshot = null) {
     result[trackKey] = createdWs.trackId;
 
     // Seed initial class draft shells from snapshot / parent workspace before solver finishes
-    const baseByClass = new Map((run.baseVersions || snapshot?.baseVersions || []).map(b => [String(b.classId), b]));
     for (const cid of targetClassIds) {
       const cidStr = String(cid);
       const cfg = snapshot?.classConfigs?.[cidStr];
@@ -270,23 +270,19 @@ async function syncOptionWorkspacesFromRun(runId, opts = {}) {
   const ensured = await ensureOptionWorkspacesForRun(run);
   if (!ensured.ok || !ensured.optionWorkspaces) return ensured;
 
-  const optWsIds = {
-    1: ensured.optionWorkspaces.option1WorkspaceId,
-    2: ensured.optionWorkspaces.option2WorkspaceId
-  };
-  const baseByClass = new Map((run.baseVersions || []).map(b => [String(b.classId), b]));
+  const baseByClass = byClassId(run.baseVersions);
+  const actor = { _id: run.startedByUserId || run.deptId, name: run.startedBy || 'AutoGen' };
 
-  for (const optNum of [1, 2]) {
-    const wsId = optWsIds[optNum];
+  for (const optNum of OPTIONS) {
+    const wsId = ensured.optionWorkspaces[`option${optNum}WorkspaceId`];
     if (!wsId) continue;
 
-    const existingDrafts = await M.WorkspaceClassDraft.find({ workspaceId: wsId }).lean();
-    const existingByClass = new Map((existingDrafts || []).map(d => [String(d.classId), d]));
+    const existingByClass = byClassId(await M.WorkspaceClassDraft.find({ workspaceId: wsId }).lean());
 
     for (const cr of run.classResults) {
       const cid = String(cr.classId);
-      const optObj = (cr.options || []).find(o => Number(o.option) === optNum);
-      if (!optObj || !Array.isArray(optObj.grid)) continue;
+      const grid = gridOf(cr, optNum);
+      if (!grid) continue;
 
       const cur = existingByClass.get(cid);
       // Do not clobber edits already made and saved inside Timetable Matrix for this option unless forced (e.g. clash resolver)
@@ -295,13 +291,12 @@ async function syncOptionWorkspacesFromRun(runId, opts = {}) {
       }
 
       const bv = baseByClass.get(cid);
-      const blocks = buildDraftGridBlocks(optObj.grid);
       await M.WorkspaceClassDraft.findOneAndUpdate(
         { workspaceId: wsId, classId: cr.classId },
         {
           $set: {
             className: cr.className || cur?.className || '',
-            grid: blocks,
+            grid: buildDraftGridBlocks(grid),
             baseTrackId: bv?.prodHeadTrackId || cur?.baseTrackId || null,
             revision: cur && Number(cur.revision || 1) > 1 ? cur.revision : 1,
             state: 'editing',
@@ -312,64 +307,42 @@ async function syncOptionWorkspacesFromRun(runId, opts = {}) {
       );
     }
 
-    const optAllocs = deriveDraftAllocations(run.classResults, optNum);
     await M.TimetableWorkspace.updateOne(
       { _id: wsId },
-      {
-        $set: {
-          draftAllocations: optAllocs,
-          lastActivityAt: new Date()
-        }
-      }
+      { $set: { draftAllocations: deriveDraftAllocations(run.classResults, optNum), lastActivityAt: new Date() } }
     );
 
-    const optActor = {
-      _id: run.startedByUserId || run.deptId,
-      name: run.startedBy || 'AutoGen'
-    };
-    const optEvents = (run.classResults || [])
-      .map(cr => {
-        const optObj = (cr.options || []).find(o => Number(o.option) === optNum);
-        if (!optObj || !Array.isArray(optObj.grid)) return null;
-        return {
-          type: 'autogen.option',
-          classId: cr.classId,
-          slotKey: '',
-          actionLabel: `AutoGen ${run.trackId || ''} Option ${optNum} (${cr.className || 'Class'} · ${optObj.grid.length} slots)`,
-          meta: {
-            runId: String(run._id),
-            runTrackId: run.trackId || '',
-            optionNumber: optNum,
-            slotCount: optObj.grid.length,
-            strategy: run.strategy || 'overwrite'
-          }
-        };
-      })
-      .filter(Boolean);
-    if (optEvents.length) {
-      await recordHistoryEvents({ workspaceId: wsId, draftId: wsId }, optEvents, optActor).catch(() => {});
-    }
+    const events = run.classResults.filter(cr => gridOf(cr, optNum)).map(cr => ({
+      type: 'autogen.option',
+      classId: cr.classId,
+      slotKey: '',
+      actionLabel: `AutoGen ${run.trackId || ''} Option ${optNum} (${cr.className || 'Class'} · ${gridOf(cr, optNum).length} slots)`,
+      meta: {
+        runId: String(run._id),
+        runTrackId: run.trackId || '',
+        optionNumber: optNum,
+        slotCount: gridOf(cr, optNum).length,
+        strategy: run.strategy || 'overwrite'
+      }
+    }));
+    if (events.length) await recordHistoryEvents({ workspaceId: wsId, draftId: wsId }, events, actor).catch(() => {});
   }
 
   if (run.workspaceId) {
-    const parentActor = {
-      _id: run.startedByUserId || run.deptId,
-      name: run.startedBy || 'AutoGen'
-    };
     const summaryEvent = {
       type: 'autogen.option',
-      classId: run.targetClassId || (run.classResults?.[0]?.classId || null),
+      classId: run.targetClassId || run.classResults[0]?.classId || null,
       slotKey: '',
-      actionLabel: `AutoGen ${run.trackId || ''} generated Option 1 & Option 2 for ${(run.classResults || []).length} class(es)`,
+      actionLabel: `AutoGen ${run.trackId || ''} generated Option 1 & Option 2 for ${run.classResults.length} class(es)`,
       meta: {
         runId: String(run._id),
         runTrackId: run.trackId || '',
         strategy: run.strategy || 'overwrite',
         scope: run.scope || 'batch',
-        classCount: (run.classResults || []).length
+        classCount: run.classResults.length
       }
     };
-    await recordHistoryEvents({ workspaceId: run.workspaceId, draftId: run.workspaceId }, [summaryEvent], parentActor).catch(() => {});
+    await recordHistoryEvents({ workspaceId: run.workspaceId, draftId: run.workspaceId }, [summaryEvent], actor).catch(() => {});
   }
 
   if (ttAccess.isModelQueryable(M.AutoGenRun, 'updateOne')) {
@@ -390,26 +363,20 @@ async function hydrateRunOptionsFromWorkspaces(runInput) {
   if (!runInput) return runInput;
   const run = typeof runInput.toObject === 'function' ? runInput.toObject() : JSON.parse(JSON.stringify(runInput));
   const optMeta = run.optionWorkspaces || {};
-  const opt1WsId = optMeta.option1WorkspaceId ? String(optMeta.option1WorkspaceId) : '';
-  const opt2WsId = optMeta.option2WorkspaceId ? String(optMeta.option2WorkspaceId) : '';
-  if (!opt1WsId && !opt2WsId) return run;
+  const wsIdOf = { 1: String(optMeta.option1WorkspaceId || ''), 2: String(optMeta.option2WorkspaceId || '') };
+  const wsIds = Object.values(wsIdOf).filter(Boolean);
+  if (!wsIds.length) return run;
   if (!ttAccess.isModelQueryable(M.WorkspaceClassDraft, 'find')) return run;
 
-  const wsIds = [opt1WsId, opt2WsId].filter(Boolean);
   const drafts = await M.WorkspaceClassDraft.find({ workspaceId: { $in: wsIds } }).lean();
-  const draftMap = new Map();
-  for (const d of drafts || []) {
-    draftMap.set(`${String(d.workspaceId)}:${String(d.classId)}`, d);
-  }
-
-  let opt1Edited = false;
-  let opt2Edited = false;
+  const draftMap = new Map((drafts || []).map(d => [`${String(d.workspaceId)}:${String(d.classId)}`, d]));
+  const isEdited = { 1: false, 2: false };
 
   for (const cr of run.classResults || []) {
     const cid = String(cr.classId);
     for (const optObj of cr.options || []) {
       const optNum = Number(optObj.option);
-      const wsId = optNum === 1 ? opt1WsId : (optNum === 2 ? opt2WsId : '');
+      const wsId = wsIdOf[optNum];
       if (!wsId) continue;
       optObj.workspaceId = wsId;
       const draft = draftMap.get(`${wsId}:${cid}`);
@@ -420,20 +387,38 @@ async function hydrateRunOptionsFromWorkspaces(runInput) {
       optObj.updatedAt = draft.updatedAt || null;
       if (edited && Array.isArray(draft.grid)) {
         optObj.grid = draft.grid;
-        if (optNum === 1) opt1Edited = true;
-        if (optNum === 2) opt2Edited = true;
+        isEdited[optNum] = true;
       }
     }
   }
 
   run.optionWorkspaces = {
     ...optMeta,
-    option1WorkspaceId: opt1WsId || null,
-    option2WorkspaceId: opt2WsId || null,
-    option1EditedInMatrix: opt1Edited,
-    option2EditedInMatrix: opt2Edited
+    option1WorkspaceId: wsIdOf[1] || null,
+    option2WorkspaceId: wsIdOf[2] || null,
+    option1EditedInMatrix: isEdited[1],
+    option2EditedInMatrix: isEdited[2]
   };
   return run;
+}
+
+/**
+ * Grids now saved in the drafts, by class, when the run was applied with exactly these options; empty otherwise.
+ * `optionOf(classResult)` gives the option asked for.
+ */
+async function loadAppliedGrids(run, optionOf) {
+  const grids = new Map();
+  const isApplied = Boolean(run.applyState && (run.applyState.appliedAt || run.applyState.status === 'applied'));
+  const isSameChoice = (run.classResults || []).every(cr => Number(cr.chosenOption || 0) > 0 && Number(cr.chosenOption) === Number(optionOf(cr)));
+  if (!isApplied || !isSameChoice || !run.workspaceId || !ttAccess.isModelQueryable(M.WorkspaceClassDraft, 'find')) return grids;
+  try {
+    const query = M.WorkspaceClassDraft.find({ workspaceId: run.workspaceId });
+    const drafts = (typeof query?.lean === 'function' ? await query.lean() : await query) || [];
+    for (const d of drafts) {
+      if (d && d.classId && Array.isArray(d.grid) && d.grid.length > 0) grids.set(String(d.classId), TTBlocks.blocksOf(d.grid));
+    }
+  } catch (_) {}
+  return grids;
 }
 
 /**
@@ -490,7 +475,7 @@ async function listAutogenDraftWorkspaces({ deptId, parentWorkspaceId = null, in
     const classDrafts = draftsByWs.get(String(w._id)) || [];
     const optNum = Number(meta.optionNumber || 1);
     const metrics = (runDoc?.classResults || []).map(cr => {
-      const o = (cr.options || []).find(x => Number(x.option) === optNum) || {};
+      const o = optionOf(cr, optNum) || {};
       return {
         classId: String(cr.classId),
         className: cr.className || '',
@@ -533,6 +518,7 @@ module.exports = {
   ensureOptionWorkspacesForRun,
   syncOptionWorkspacesFromRun,
   hydrateRunOptionsFromWorkspaces,
+  loadAppliedGrids,
   listAutogenDraftWorkspaces,
   deriveDraftAllocations
 };

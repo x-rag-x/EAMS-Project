@@ -19,6 +19,7 @@ const { sanitizeToString } = require('../utils/sanitizeQuery');
 const M = require('../models');
 const { sendError } = require('../utils/sendError');
 const { fileUploadLimiter, fileStreamLimiter } = require('../utils/rateLimiters');
+const { pipeSafe } = require('../utils/pipeSafe');
 
 async function verifyRequestUploadAccess(user, requestId, requestType) {
   if (!requestId) return { ok: true, normalizedType: requestType || 'od' };
@@ -100,7 +101,7 @@ const upload = uploadFor('evidence', { maxMB: 10 });
 /**
  * POST /api/files — Upload evidence file
  */
-router.post('/', authMiddleware, fileUploadLimiter, upload.single('file'), validate(S['POST /']), async (req, res) => {
+router.post('/', authMiddleware, fileUploadLimiter, upload.single('file'), validate(S['POST /']), async (req, res, next) => {
   try {
     if (!req.file) {
       return res.status(400).json({ error: 'No file uploaded' });
@@ -139,13 +140,9 @@ router.post('/', authMiddleware, fileUploadLimiter, upload.single('file'), valid
       requestType: accessCheck.normalizedType
     });
 
-    const warnings = [result.duplicateWarning, result.warning].filter(Boolean);
     return res.status(201).json({
       ok: true,
-      message: result.driveDisabled
-        ? 'File saved locally (Google Drive Sync is turned off in Settings › Google Drive Sync).'
-        : 'File uploaded successfully',
-      driveDisabled: Boolean(result.driveDisabled),
+      message: 'File uploaded successfully',
       file: {
         driveFileId: result.evidence.driveFileId,
         name: result.evidence.originalName,
@@ -154,9 +151,10 @@ router.post('/', authMiddleware, fileUploadLimiter, upload.single('file'), valid
         webViewLink: result.evidence.webViewLink,
         uploadedAt: result.evidence.uploadedAt
       },
-      warning: warnings.length ? warnings.join(' ') : null
+      warning: result.duplicateWarning || null
     });
   } catch (err) {
+    if (err.code === 'STORAGE_UNAVAILABLE' || err.code === 'DRIVE_SYNC_DISABLED') return next(err);
     return sendError(res, err, 500, 'File upload failed');
   }
 });
@@ -360,7 +358,7 @@ router.get('/:id', authMiddleware, validate(S['GET /:id']), fileStreamLimiter, a
       res.setHeader('Content-Length', fileStreamObj.size);
     }
 
-    fileStreamObj.stream.pipe(res);
+    pipeSafe(fileStreamObj.stream, res);
   } catch (err) {
     return sendError(res, err, 500, 'Error streaming file');
   }

@@ -14,7 +14,8 @@ const { isSudo, isSudoAdmin, isPrincipalUser, isHodUser } = require('../../utils
 const { holdsAdminTab } = require('../../utils/notificationScope');
 const { getSettings } = require('../../utils/settingsCache');
 const { getInstitutionTimezone } = require('../../utils/institutionTime');
-const { DEFAULTS } = require('./due');
+const { DEFAULTS, computeDue } = require('./due');
+const { PRIORITIES } = require('./constants');
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const MAX_FILES = 3;
@@ -119,12 +120,19 @@ function addMessage(req, ticket, extra) {
 const addEvent = (req, ticket, type, from, to) =>
   addMessage(req, ticket, { kind: 'event', event: { type, from: String(from || ''), to: String(to || '') } });
 
+/** The size and types a file may have. The upload itself stops at MAX_FILE_BYTES, whatever the setting says. */
+function fileRules(evCfg) {
+  return {
+    maxMB: Math.min(Number(evCfg?.maxMB ?? 5), MAX_FILE_BYTES / (1024 * 1024)),
+    types: Array.isArray(evCfg?.types) && evCfg.types.length ? evCfg.types : ['pdf', 'jpg', 'png']
+  };
+}
+
 /** Refuses anything that isn't an allowed small, genuine PDF or image, before anything is stored. */
 function checkFiles(files = [], evCfg = null) {
   if (files.length > MAX_FILES) throw new DeskError(400, 'TOO_MANY_FILES', `Attach at most ${MAX_FILES} files`);
-  const maxMB = Number(evCfg?.maxMB ?? 5);
+  const { maxMB, types: allowedTypes } = fileRules(evCfg);
   const maxBytes = maxMB * 1024 * 1024;
-  const allowedTypes = Array.isArray(evCfg?.types) && evCfg.types.length ? evCfg.types : ['pdf', 'jpg', 'png'];
   return files.map(file => {
     if (file.size > maxBytes) throw new DeskError(413, 'FILE_TOO_LARGE', `Each file must be ${maxMB} MB or smaller`);
     const checked = inspectUploadedFile(file, 'evidence', { allowedTypes });
@@ -158,13 +166,33 @@ const taughtBy = trackId => ({ $or: [{ 'scheduledTeacher.trackId': trackId }, { 
 async function linkOptions(trackId) {
   if (!trackId) return [];
   const [sessions, leaves] = await Promise.all([
-    M.ClassSession.find(taughtBy(trackId)).sort({ date: -1 }).limit(30).lean(),
+    M.ClassSession.find(taughtBy(trackId)).sort({ date: -1, periodNumber: -1 }).limit(30).lean(),
     M.TeacherLeaveRequest.find({ teacherTrackId: trackId }).sort({ createdAt: -1 }).limit(10).lean()
   ]);
   return [
     ...sessions.map(s => ({ kind: 'class_session', id: String(s._id), label: sessionLabel(s).slice(0, 200) })),
     ...leaves.map(l => ({ kind: 'leave', id: String(l._id), label: leaveLabel(l).slice(0, 200) }))
   ];
+}
+
+/**
+ * What the filing form shows before anything is filed: when each priority is answered and solved, whose
+ * department it goes to ('' when only the Sudo Admins get it) and which files are accepted.
+ */
+async function filingInfo({ userId, deptId, teacherDept }, now = new Date()) {
+  const [{ cfg, evCfg, tz }, handlers, on] = await Promise.all([
+    config(), audience.grievanceHandlers(deptId || teacherDept), drive.isDriveSyncEnabled()
+  ]);
+  const { dayStart, dayEnd, workingDays } = Object.assign({}, DEFAULTS, cfg);
+  return {
+    due: Object.fromEntries(PRIORITIES.map(priority => {
+      const { replyBy, resolveBy } = computeDue(priority, now, cfg, tz);
+      return [priority, { replyBy, resolveBy }];
+    })),
+    hours: { from: dayStart, to: dayEnd, days: workingDays },
+    dept: handlers.some(h => String(h.id) !== String(userId)) ? teacherDept : '',
+    files: Object.assign({ on, max: MAX_FILES }, fileRules(evCfg))
+  };
 }
 
 async function linkedRecord(trackId, kind, id) {
@@ -177,5 +205,5 @@ async function linkedRecord(trackId, kind, id) {
 
 module.exports = {
   DeskError, config, roleKeyOfRequest, people, eligibleAssignees, actorOf, tell, filerOf, handlersOf,
-  addMessage, addEvent, checkFiles, storeFiles, linkOptions, linkedRecord, MAX_FILES, MAX_FILE_BYTES
+  addMessage, addEvent, checkFiles, storeFiles, linkOptions, filingInfo, linkedRecord, MAX_FILES, MAX_FILE_BYTES
 };

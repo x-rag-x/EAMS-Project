@@ -3,14 +3,15 @@
 
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Muster – Sign In</title>
   <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
   <link
     href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=Libre+Baskerville:wght@700&display=swap"
     rel="stylesheet">
-  <link rel="stylesheet" href="/css/base.css?v=20261217">
-  <link rel="stylesheet" href="/css/login.css">
+  <link rel="stylesheet" href="/css/base.css?v=20261223">
+  <link rel="stylesheet" href="/css/login.css?v=3.11.2">
+  <link rel="stylesheet" href="/css/accountSecurity.css?v=3.11.0">
 </head>
 
 <body>
@@ -27,7 +28,7 @@
             here.<br>That counts.</span><span id="lp-caret" class="lp-caret blink" aria-hidden="true"></span></h1>
         <p class="lp-lede" id="lp-lede">Sign in to take the roll or check your attendance.</p>
       </div>
-      <div class="lp-version">Muster 3.10</div>
+      <div class="lp-version">Muster 3.11</div>
     </aside>
 
     <section class="lp-form">
@@ -42,6 +43,7 @@
           restricted.
         </div>
 
+        <div class="fp-ok" id="fp-ok" role="status" hidden></div>
         <div class="le" id="lerr">Invalid credentials. Please try again.</div>
 
         <form id="login-form" onsubmit="event.preventDefault(); doSignIn();" novalidate>
@@ -67,32 +69,23 @@
           </div>
 
 
-          <div class="loc-chip-wrap">
-            <div id="loc-chip" class="loc-chip" data-state="idle" aria-live="polite">
-              <span class="loc-chip-dot"></span>
-              <span id="loc-chip-icon" class="loc-chip-icon" aria-hidden="true"><re-icon
-                  icon="map-pin"></re-icon></span>
-              <span id="loc-chip-text" class="loc-chip-text">Location required for security</span>
-              <button type="button" id="loc-chip-btn" class="loc-chip-action" style="display:none;"></button>
-            </div>
-          </div>
-
-
           <div id="loc-help-drawer" class="loc-help-drawer" style="display:none;">
             <div class="loc-help-header">
-              <strong><re-icon icon="alert-triangle"></re-icon> How to allow location access:</strong>
+              <strong><re-icon icon="alert-triangle"></re-icon> Location is blocked. Allow it before you sign in:</strong>
               <button type="button" class="loc-help-close" onclick="toggleLocHelp(false)"
                 aria-label="Close help"><re-icon icon="x" size="14"></re-icon></button>
             </div>
             <ol class="loc-help-steps">
               <li>Click the <b>lock or tune icon</b> on the left of the address bar.</li>
               <li>Set <b>Location</b> to <b>Allow</b>.</li>
-              <li>Click <b>Retry</b> below or reload the page.</li>
+              <li>Reload this page and sign in.</li>
             </ol>
           </div>
 
           <button type="submit" class="lbn lbn-glow" id="lbn"><span id="lbn-txt">Sign In</span></button>
+          <button type="button" class="fp-link fp-open" id="fp-open">Forgot password?</button>
         </form>
+        <div id="fp-box" hidden></div>
       </div>
     </section>
   </main>
@@ -155,15 +148,15 @@
           <div style="font-size:13px;font-weight:600;margin-bottom:12px;">Step 1: Change Default Sudo Admin Password
           </div>
           <div class="fg" style="margin-bottom:12px;">
-            <label class="fl">Current Password *</label>
+            <label for="bw-cur-pw" class="fl">Current Password *</label>
             <input type="password" id="bw-cur-pw" class="fc" placeholder="Current password">
           </div>
           <div class="fg" style="margin-bottom:12px;">
-            <label class="fl">New Password *</label>
+            <label for="bw-new-pw" class="fl">New Password *</label>
             <input type="password" id="bw-new-pw" class="fc" placeholder="Min. 8 characters with letters and numbers">
           </div>
           <div class="fg" style="margin-bottom:16px;">
-            <label class="fl">Confirm New Password *</label>
+            <label for="bw-confirm-pw" class="fl">Confirm New Password *</label>
             <input type="password" id="bw-confirm-pw" class="fc" placeholder="Confirm your new password">
           </div>
           <div class="form-actions" style="margin-top:16px;display:flex;justify-content:flex-end;">
@@ -177,16 +170,16 @@
         <div id="bw-step-2" class="bw-step-panel" style="display:none;">
           <div style="font-size:13px;font-weight:600;margin-bottom:12px;">Step 2: Create Primary Department</div>
           <div class="fg" style="margin-bottom:12px;">
-            <label class="fl">Department Name *</label>
+            <label for="bw-dept-name" class="fl">Department Name *</label>
             <input type="text" id="bw-dept-name" class="fc" placeholder="e.g. Computer Science and Engineering">
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
             <div class="fg">
-              <label class="fl">Department Code *</label>
+              <label for="bw-dept-code" class="fl">Department Code *</label>
               <input type="text" id="bw-dept-code" class="fc" placeholder="e.g. CSE" style="text-transform:uppercase;">
             </div>
             <div class="fg">
-              <label class="fl">Department Number</label>
+              <label for="bw-dept-num" class="fl">Department Number</label>
               <input type="text" id="bw-dept-num" class="fc" placeholder="e.g. 104">
             </div>
           </div>
@@ -201,22 +194,22 @@
         <div id="bw-step-3" class="bw-step-panel" style="display:none;">
           <div style="font-size:13px;font-weight:600;margin-bottom:12px;">Step 3: Setup Sudo Administrator Profile</div>
           <div class="fg" style="margin-bottom:12px;">
-            <label class="fl">Full Name *</label>
+            <label for="bw-prof-name" class="fl">Full Name *</label>
             <input type="text" id="bw-prof-name" class="fc" placeholder="e.g. Dr. Administrator">
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
             <div class="fg">
-              <label class="fl">Employee ID / No</label>
+              <label for="bw-prof-emp" class="fl">Employee ID / No</label>
               <input type="text" id="bw-prof-emp" class="fc" placeholder="e.g. TR-EMP-001">
             </div>
             <div class="fg">
-              <label class="fl">Designation</label>
+              <label for="bw-prof-desig" class="fl">Designation</label>
               <input type="text" id="bw-prof-desig" class="fc" placeholder="e.g. System Administrator"
                 value="System Administrator">
             </div>
           </div>
           <div class="fg" style="margin-bottom:16px;">
-            <label class="fl">Email Address</label>
+            <label for="bw-prof-email" class="fl">Email Address</label>
             <input type="email" id="bw-prof-email" class="fc" placeholder="e.g. admin@college.edu">
           </div>
           <div class="form-actions" style="margin-top:16px;display:flex;justify-content:flex-end;">
@@ -273,7 +266,7 @@
             </i>
           </div>
           <span class="dt-chip"><i></i>Security notice</span>
-          <h1 id="dt-blocked-title">Developer tools are not allowed on this platform.</h1>
+          <h2 id="dt-blocked-title">Developer tools are not allowed on this platform.</h2>
           <p>Close the developer tools, then refresh the page to continue.</p>
           <div id="dt-lock-countdown" class="dt-lock-countdown" hidden>
             API access locked for <strong id="dt-lock-timer">02:00:00</strong>
@@ -296,13 +289,15 @@
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/escape.js"></script>
+  <script src="/js/shared/disabledTip.shared.js" defer></script>
   <script src="/js/core/toast.js?v=20261217"></script>
   <script src="/js/core/btnState.js"></script>
   <script src="/js/core/icons.js"></script>
   <script src="/js/core/deviceKey.js"></script>
   <script src="/js/shared/broadcast.shared.js"></script>
   <script src="/js/core/forceChangePw.js"></script>
-  <script src="/js/pages/login.page.js?v=3.0.0-sb1"></script>
+  <script src="/js/core/forgotPw.js?v=3.11.0"></script>
+  <script src="/js/pages/login.page.js?v=3.11.1"></script>
 </body>
 
 </html>

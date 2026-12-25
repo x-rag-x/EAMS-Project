@@ -206,7 +206,13 @@ function signAlgNoneToken(payload = { role: 'teacher', trackId: 'TR-FAKE', sessi
   return `${b64({ alg: 'none', typ: 'JWT' })}.${b64(payload)}.`;
 }
 
+/** As if this person had just typed their password for role changes (services/passwordCheck.js). */
+async function confirmRoleChanges(session) {
+  await M.StepUpCode.create({ userId: session.trackId, sessionId: session.sessionId, purpose: 'pw-roles', expiresAt: new Date(Date.now() + 600000), verifiedAt: new Date() });
+}
+
 module.exports = {
+  confirmRoleChanges,
   mintAuthSession,
   signTamperedToken,
   signAlgNoneToken,

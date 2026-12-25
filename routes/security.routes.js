@@ -6,6 +6,9 @@ const router = express.Router();
 const cfg = require('../config');
 const M = require('../models');
 const { validate } = require('../middleware/validate');
+const { authMiddleware } = require('../middleware/auth');
+const asyncHandler = require('../utils/asyncHandler');
+const errorReports = require('../services/errorReports');
 const S = require('../validation/security.schema');
 const { logAction } = require('../utils/logAction');
 const { getClientIp } = require('../utils/clientIp');
@@ -42,6 +45,12 @@ function isHttpsRequest(req) {
   const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
   return proto === 'https';
 }
+
+// POST /api/security/page-error - a page failed in somebody's browser (public/js/core/errorReport.js). Kept without who it was.
+router.post('/page-error', authMiddleware, clientLogLimiter, validate(S['POST /page-error']), asyncHandler(async (req, res) => {
+  await errorReports.pageError(req.body);
+  res.json({ ok: true });
+}));
 
 // GET /api/security/block-status — Check whether current system is under 2-hour DevTools block
 router.get('/block-status', publicSettingsLimiter, validate(S['GET /block-status']), async (req, res) => {
@@ -80,17 +89,27 @@ router.post('/devtools-detected', clientLogLimiter, validate(S['POST /devtools-d
     }
 
     const body = req.body || {};
-    const deviceId = String(body.deviceId || req.headers['x-device-id'] || '').trim();
     const fingerprintHash = String(body.fingerprintHash || req.headers['x-device-fingerprint'] || '').trim();
     const pagePath = String(body.pagePath || '').trim();
     const signal = String(body.signal || 'devtools_open').trim();
     const ip = getClientIp(req);
     const userAgent = String(req.headers['user-agent'] || '').slice(0, 400);
-    const actor = resolveActorFromRequest(req);
+    // The device id in the request is never trusted: it could name somebody else's device. Only the device saved on the
+    // caller's own active session is blocked. Everybody else only gets their own HttpOnly lock cookie.
+    const claimed = resolveActorFromRequest(req);
+    const session = claimed && claimed.sessionId && claimed.trackId
+      ? await M.LoginSession.findOne({
+          sessionId: String(claimed.sessionId),
+          trackId: String(claimed.trackId),
+          active: true,
+          expiresAt: { $gt: new Date() }
+        }).select('deviceId deviceInstallId').lean()
+      : null;
+    const actor = session ? claimed : null;
+    const deviceId = session ? String(session.deviceId || session.deviceInstallId || '').trim() : '';
 
-    // Only persist a global deviceId block for an authenticated actor (unauthenticated callers only get their own HttpOnly lock cookie)
     const lock = await createDevtoolsSystemBlock({
-      deviceId: actor ? deviceId : '',
+      deviceId,
       fingerprintHash: actor ? fingerprintHash : '',
       ip,
       userAgent,

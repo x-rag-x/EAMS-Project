@@ -84,7 +84,9 @@
     fetchData: async function () {
       WorkloadShared.state.loading = true;
       const c = document.getElementById(WorkloadShared.state.containerId);
-      if (c && !WorkloadShared.state.entries.length) {
+      if (c && !WorkloadShared.state.entries.length && window.CtrlSkeleton) {
+        window.CtrlSkeleton.cards(c, 6);
+      } else if (c && !WorkloadShared.state.entries.length) {
         c.innerHTML = `
           <div style="text-align:center;padding:50px 20px;color:var(--tmu,#5a7a5a);">
             <div style="font-size:16px;font-weight:700;margin-bottom:8px;">Loading Faculty Workload &amp; Schedule…</div>

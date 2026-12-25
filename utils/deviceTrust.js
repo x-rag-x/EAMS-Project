@@ -31,6 +31,7 @@ const DEFAULT_WEIGHTS = {
  * @param {object} [params.location] - { latitude, longitude, accuracy, isClassroomRadiusOk, isCampusGeofenceOk }
  * @param {string} params.ip - Client IP address
  * @param {string} [params.deviceId] - Legacy client device identifier
+ * @param {number} [params.at] - The time the proof is compared with. Only services/lateMark.js sets it, after its own time checks
  * @returns {Promise<object>} Evaluation outcome & security snapshot
  */
 async function evaluateDeviceTrust(params) {
@@ -40,7 +41,8 @@ async function evaluateDeviceTrust(params) {
     payload,
     location = {},
     ip = '',
-    deviceId = ''
+    deviceId = '',
+    at = Date.now()
   } = params;
 
   // Fetch system settings
@@ -66,7 +68,7 @@ async function evaluateDeviceTrust(params) {
       allowed: false,
       code: 'TRUST_LOCKED_OR_LOW',
       error: isLocked
-        ? `Self-attendance is locked until ${new Date(trustObj.lockedUntil).toLocaleDateString()}. Please meet your department admin.`
+        ? `Self-attendance is locked until ${new Date(trustObj.lockedUntil).toLocaleDateString(undefined, { timeZone: 'Asia/Kolkata' })}. Please meet your department admin.`
         : `Self-attendance is disabled because your trust score (${trustScore}) is below ${verifyFloor}. Please meet your department admin.`,
       trustScore,
       isLocked,
@@ -110,7 +112,7 @@ async function evaluateDeviceTrust(params) {
     riskReasons.push('Missing device cryptographic proof');
   } else {
     // Freshness check: timestamp must be within 60 seconds
-    const now = Date.now();
+    const now = at;
     const proofTs = Number(deviceProof.ts);
     const tsAgeMs = Math.abs(now - proofTs);
 

@@ -396,7 +396,7 @@
           + '    </div>'
           + '    <div style="display:flex;justify-content:space-between;border-bottom:1px solid var(--brl);padding-bottom:6px;">'
           + '      <span style="color:var(--tmu);">Uninformed Absence Penalty</span>'
-          + '      <span style="font-weight:600;color:#dc2626;">-' + (tr.uninformedAbsencePenalty || 4) + ' pts</span>'
+          + '      <span style="font-weight:600;color:#dc2626;">-' + (tr.uninformedAbsencePenalty ?? 2) + ' pts</span>'
           + '    </div>'
           + '    <div style="display:flex;justify-content:space-between;border-bottom:1px solid var(--brl);padding-bottom:6px;">'
           + '      <span style="color:var(--tmu);">Frequent Absence Penalty</span>'
@@ -654,7 +654,7 @@
     var ledgerTbody = document.getElementById('trust-drawer-ledger-tbody');
     var devicesTbody = document.getElementById('trust-drawer-devices-tbody');
 
-    if (nameEl) nameEl.textContent = 'Loading student…';
+    if (nameEl) nameEl.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.inline('140px') : 'Loading student…';
     if (ledgerTbody) ledgerTbody.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.tableRows(7, 4) : '<tr><td colspan="7" style="text-align:center;padding:16px;color:var(--tmu);">Loading ledger…</td></tr>';
     if (devicesTbody) devicesTbody.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.tableRows(7, 3) : '<tr><td colspan="7" style="text-align:center;padding:16px;color:var(--tmu);">Loading device history…</td></tr>';
 

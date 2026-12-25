@@ -7,21 +7,6 @@
 const ExcelJS = require('exceljs');
 const PDFDocument = require('pdfkit');
 
-function getOrdinalDay(n) {
-  const s = ['th', 'st', 'nd', 'rd'];
-  const v = n % 100;
-  return n + (s[(v - 20) % 10] || s[v] || s[0]);
-}
-
-function formatDateBand(dStr) {
-  const dt = new Date(dStr + 'T00:00:00.000Z');
-  const day = dt.getUTCDate();
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'June', 'July', 'Aug', 'Sept', 'Oct', 'Nov', 'Dec'];
-  const month = months[dt.getUTCMonth()];
-  const yr = String(dt.getUTCFullYear()).slice(-2);
-  return `${getOrdinalDay(day)} ${month} ${yr}`;
-}
-
 function colToLetter(colIndex) {
   let temp = colIndex;
   let letter = '';
@@ -48,8 +33,6 @@ async function generateExcel(reg) {
   });
 
   const { days, students, periodsPerDay, thresholds } = reg;
-  const numDays = days.length;
-  const totalPeriodCols = numDays * periodsPerDay;
 
   // Title Block (Rows 1-3)
   ws.mergeCells('A1:C1');
@@ -202,7 +185,6 @@ async function generateExcel(reg) {
     const pLetter = colToLetter(pColIdx);
     const aLetter = colToLetter(aColIdx);
     const lLetter = colToLetter(lColIdx);
-    const pctLetter = colToLetter(pctColIdx);
 
     // Present formula
     ws.getCell(curRow, pColIdx).value = {

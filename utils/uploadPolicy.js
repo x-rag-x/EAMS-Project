@@ -136,15 +136,11 @@ async function readXlsxRowsBounded(buf, opts = {}) {
       for await (const row of worksheetReader) {
         const vals = row.values;
         if (Array.isArray(vals) && vals.some(v => v && typeof v === 'object' && typeof v.sharedString === 'number')) {
-          const ssErr = new Error('UNRESOLVED_SHARED_STRINGS');
-          ssErr.code = 'UNRESOLVED_SHARED_STRINGS';
-          throw ssErr;
+          throw Object.assign(new Error('UNRESOLVED_SHARED_STRINGS'), { code: 'UNRESOLVED_SHARED_STRINGS' });
         }
         rows.push(vals);
         if (rows.length > maxRows) {
-          const err = new Error(`Spreadsheet exceeds maximum allowed ${maxRows} rows`);
-          err.status = 400;
-          throw err;
+          throw Object.assign(new Error(`Spreadsheet exceeds maximum allowed ${maxRows} rows`), { status: 400 });
         }
       }
     }
@@ -161,9 +157,7 @@ async function readXlsxRowsBounded(buf, opts = {}) {
         ws.eachRow({ includeEmpty: false }, (row) => {
           rows.push(row.values);
           if (rows.length > maxRows) {
-            const limitErr = new Error(`Spreadsheet exceeds maximum allowed ${maxRows} rows`);
-            limitErr.status = 400;
-            throw limitErr;
+            throw Object.assign(new Error(`Spreadsheet exceeds maximum allowed ${maxRows} rows`), { status: 400 });
           }
         });
       }

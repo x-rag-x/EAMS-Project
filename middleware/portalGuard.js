@@ -1,4 +1,3 @@
-const M = require('../models');
 const { getSettings } = require('../utils/settingsCache');
 const { isAdminUser, isSudoAdmin } = require('../utils/access');
 const { isPreMaintenanceAttendanceLocked, getMaintenanceRuntimeState, isUserSpecialAccess } = require('../services/systemMaintenance.service');

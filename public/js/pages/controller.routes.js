@@ -3,8 +3,9 @@
  * HOD / principal page addresses (URL plan Task 7c, dev/plan/ongoing/url-routing/PLAN.md). Loaded after
  * controller.page.js. Pattern: public/js/pages/admin.routes.js.
  *
- *   /hod                                 role default: principal -> Dashboard/Overview, HOD -> Dashboard/Board
- *   /hod/attendance/daily                Attendance, Daily tab (old: controller.html#attendance/daily, still works)
+ *   /hod                                 Overview, for the HOD and the principal
+ *   /hod/attendance/shortage             Attendance, Shortage tab
+ *   /hod/attendance/defaulters           an old address: rewritten to the line above (`moved` in route.shared.js)
  *   /hod/students/directory/<code>?pop=f5brpz   a student's record
  *
  * Linked popups open for a typed or shared address when their opener needs only the record. Session action
@@ -35,6 +36,8 @@
   Router.wrapOpen('openSingleLeaveAction', 'leave-action-modal', function (args) { return args[1]; });
   Router.wrapClose('closeLeaveActionModal', 'leave-action-modal');
   Router.wrapOpen('openDirectAssignSubModal', 'm-fl-assign-sub');
+  Router.wrapOpen('openMgChoice', 'm-mg-choose');
+  Router.wrapClose('closeMgChoice', 'm-mg-choose');
   Router.wrapOpen('openMeetDefaultersModal', 'meet-modal', function () { return null; });
   Router.wrapClose('closeMeetDefaultersModal', 'meet-modal');
   Router.wrapOpen('openFacultyLeavePolicyModal', 'm-fl-policy-edit', function () { return null; });
@@ -50,6 +53,7 @@
     'session-note-modal': 'closeSessionNoteModal',
     'leave-action-modal': 'closeLeaveActionModal',
     'meet-modal': 'closeMeetDefaultersModal',
+    'm-mg-choose': 'closeMgChoice',
     'm-global-search': 'closeGlobalSearch'
   };
 
@@ -63,7 +67,7 @@
     'meet-modal': function () { window.openMeetDefaultersModal(); },
     'm-fl-policy-edit': function () { window.openFacultyLeavePolicyModal(); },
     'm-global-search': function () { window.openGlobalSearch(); },
-    'm-declare-holiday': function () { window.openModal('m-declare-holiday'); },
+    'm-declare-holiday': function () { window.openDeclareHoliday(); },
     'm-extend-lock': function () { window.openModal('m-extend-lock'); }
   };
   var popups = {};
@@ -78,20 +82,11 @@
     };
   });
 
-  function isPrincipal() {
-    if (typeof window !== 'undefined' && window.CtrlAccess) {
-      return window.CtrlAccess.isPrincipal;
-    }
-    return typeof controllerContext !== 'undefined' && controllerContext && controllerContext.role === 'principal';
-  }
-
   function showTab(page, sub) {
-    var bare = window.location.pathname.split('/').filter(Boolean).length < 2;
-    if (bare || (page === 'dashboard' && !sub)) sub = sub || (isPrincipal() ? 'overview' : 'board');
     window.nav(page, sub || undefined);
   }
 
   window.ControllerRoutes = {
-    start: function () { return Router.start({ portal: 'hod', showTab: showTab, popups: popups }); }
+    start: function () { return Router.start({ portal: 'controller', showTab: showTab, popups: popups }); }
   };
 })();

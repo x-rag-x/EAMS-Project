@@ -9,7 +9,7 @@
 
 <p align="center">
   <img alt="Version 2.5.3" src="https://img.shields.io/badge/version-2.5.3-1b5e20?style=flat-square">
-  <img alt="Node 18 or later" src="https://img.shields.io/badge/node-%E2%89%A518-2e7d32?style=flat-square&logo=nodedotjs&logoColor=white">
+  <img alt="Node 22" src="https://img.shields.io/badge/node-22-2e7d32?style=flat-square&logo=nodedotjs&logoColor=white">
   <img alt="Express 4" src="https://img.shields.io/badge/express-4-2e7d32?style=flat-square&logo=express&logoColor=white">
   <img alt="MongoDB" src="https://img.shields.io/badge/mongodb-mongoose%209-2e7d32?style=flat-square&logo=mongodb&logoColor=white">
   <img alt="No frontend framework" src="https://img.shields.io/badge/frontend-plain%20HTML%2C%20CSS%2C%20JS-66bb6a?style=flat-square">
@@ -103,17 +103,6 @@ Muster has a new face. The sign-in page becomes an open register, the icons and 
     <td>2.5.2</td>
   </tr>
 </table>
-
-**Palette**
-
-| Token | Hex | Used for |
-| --- | --- | --- |
-| `--gD` | `#1b5e20` | Left page, primary buttons, headings |
-| `--gK` | `#2e7d32` | Labels, active states |
-| `--gL` | `#66bb6a` | Field underlines, accents |
-| `--gLt` | `#e8f5e9` | Right page, soft surfaces |
-
-The brand files live in [`docs/brand/`](docs/brand): the banner above and the Muster mark, an open register whose two pages form the M, with a tick.
 
 ---
 
@@ -218,7 +207,7 @@ Items marked *beta* work but are still being finished.
 
 | Layer | Built with |
 | --- | --- |
-| Server | Node.js 18+, Express 4 |
+| Server | Node.js 22, Express 4 |
 | Data | MongoDB with Mongoose 9 |
 | Real time | WebSockets (`ws`) for smart boards and timetable sync |
 | Sign-in | JSON Web Tokens, bcrypt (`@node-rs/bcrypt`) |
@@ -246,7 +235,7 @@ muster/
 
 ## Quick start
 
-**You need** Node.js 18 or later and a MongoDB database (a free MongoDB Atlas cluster works).
+**You need** Node.js 22 or later and a MongoDB database (a free MongoDB Atlas cluster works).
 
 ```bash
 git clone https://github.com/x-rag-x/EAMS-Project.git muster
@@ -324,7 +313,8 @@ Open **http://localhost:3000**.
 | `BCRYPT_ROUNDS` | `10` | Password hashing cost |
 | `CORS_ORIGIN` | `http://localhost:5500` | Allowed cross-origin caller |
 | `TRUST_PROXY` | on in production | Set `false` if no reverse proxy sits in front |
-| `PRODUCTION_DOMAIN` | request host | Domain used in QR links and emails |
+| `PRODUCTION_DOMAIN` | Railway's own address | Domain used in QR links and emails. Set it on the live server |
+| `CAMPUS_PEOPLE` | `5000` | People who may use Muster from one shared college address. The per-address limits follow it |
 | `PORTAL_URL` | none | Sign-in link placed in bulk-import emails |
 
 **Secrets and access**
@@ -333,7 +323,8 @@ Open **http://localhost:3000**.
 | --- | --- | --- |
 | `BOARD_JWT_SECRET` | from `JWT_SECRET` | Signs smart-board tokens |
 | `TT_LINK_SECRET` | temporary | Signs timetable share links. Set it, or links break on restart |
-| `BACKUP_ENCRYPTION_KEY` | `FIELD_ENCRYPTION_KEY`, then `JWT_SECRET` | Encrypts backups |
+| `BACKUP_ENCRYPTION_KEY` | `FIELD_ENCRYPTION_KEY`, then `JWT_SECRET` | Encrypts backups. Keep a copy outside Muster: without it no backup opens |
+| `BACKUP_RECOVERY_KEY` | none | Opens a backup without its emailed password. 32 characters or more; keep a printed copy outside Muster |
 | `BOOTSTRAP_ALLOWED_IPS` | none | Comma-separated IPs allowed to run first-run setup |
 | `TIMETABLE_PRODUCTION_READ_ONLY` | off | `true` makes the live timetable change only through approved pushes |
 | `adminPassword` | built-in | First Sudo Admin password |
@@ -362,7 +353,7 @@ Open **http://localhost:3000**.
 1. Push the project to GitHub, without `.env`.
 2. In Railway, choose **New Project › Deploy from GitHub** and pick the repository.
 3. Add the five required variables, plus `DB_NAME`, `adminPassword` and `PRODUCTION_DOMAIN`.
-4. Railway reads `railway.json` and starts `node server.js`.
+4. In the service settings, set the start command `node server.js`, the health check path `/livez`, and restart **On Failure** with 10 retries. `railway.json` holds the same values, but Railway stops reading that file on 1 January 2027.
 5. The app is live on its `*.up.railway.app` address, or your own domain.
 
 ---

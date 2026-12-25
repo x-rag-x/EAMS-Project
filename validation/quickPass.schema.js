@@ -18,6 +18,11 @@ module.exports = {
   'POST /start': {
     body: z.object({
       classId: classOrNameRef,
+      classIds: z.array(classOrNameRef).min(1).max(10).optional(),
+      classSubjects: z.array(z.object({
+        classId: classOrNameRef,
+        subjectId: classOrNameRef
+      }).strict()).min(1).max(10).optional(),
       subjectId: classOrNameRef,
       date: f.dateYmd,
       periodNumber: f.period.optional(),

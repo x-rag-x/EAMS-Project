@@ -15,10 +15,8 @@ async function runHostelCrossChecks(date) {
     if (!hostelResidents.length) return alerts;
 
     const residentTrackIds = hostelResidents.map(s => s.trackId);
-    const residentMap = new Map(hostelResidents.map(s => [s.trackId, s]));
 
     // Get active checked-out hostel leaves covering date
-    const checkDate = new Date(date);
     const activeLeaves = await M.HostelLeave.find({
       studentTrackId: { $in: residentTrackIds },
       status: { $in: ['out', 'overdue', 'approved'] },

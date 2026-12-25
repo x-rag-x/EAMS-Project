@@ -166,6 +166,13 @@ const rolesSchema = {
       deptId: f.objectId.optional(),
       _t: optCacheBuster
     }).strict()
+  },
+  'GET /page-access': {
+    query: z.object({
+      deptId: f.objectId.optional(),
+      includeStudents: z.enum(['true', 'false', '1', '0']).optional(),
+      _t: optCacheBuster
+    }).strict()
   }
 };
 

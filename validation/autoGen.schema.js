@@ -60,8 +60,30 @@ module.exports = {
       conditions: z.array(f.enumOf(M.AutoGenRun, 'conditions.$')).max(64).optional(),
       timeBudget: f.enumOf(M.AutoGenRun, 'timeBudget').optional(),
       subjectSetConfirmed: z.boolean().optional(),
-      seed: z.coerce.number().int().min(0).max(2147483647).optional()
+      seed: z.coerce.number().int().min(0).max(2147483647).optional(),
+      draftStaffLinks: z.array(z.object({
+        classId: f.ref,
+        subjectId: f.ref,
+        part: z.enum(['theory', 'lab', 'single']).optional(),
+        teacherId: f.ref.nullable()
+      }).strict()).max(300).optional()
     }).strict()
+  },
+  'POST /sessions': {
+    body: z.object({
+      trackId: optText(64, 'trackId').optional(),
+      step: z.coerce.number().min(1).max(5).optional(),
+      runTrackId: optText(64, 'runTrackId').optional(),
+      runId: f.ref.nullable().optional(),
+      status: f.enumOf(M.AutoGenDraft, 'status').optional(),
+      state: z.record(z.string(), z.unknown())
+    }).strict()
+  },
+  'GET /sessions/:trackId': {
+    params: z.object({
+      trackId: z.string().trim().min(3).max(64).regex(/^[A-Za-z0-9_-]+$/)
+    }).strict(),
+    query: z.object({ _t: optCacheBuster }).strict()
   },
   'GET /runs': {
     query: z.object({
@@ -86,6 +108,34 @@ module.exports = {
         classId: f.ref,
         roomId: f.ref.nullable()
       }).strict()).min(1).max(60)
+    }).strict()
+  },
+  'GET /class-meta': {
+    query: z.object({
+      workspaceId: f.ref,
+      _t: optCacheBuster
+    }).strict()
+  },
+  'POST /class-meta': {
+    body: z.object({
+      workspaceId: f.ref,
+      updates: z.array(z.object({
+        classId: f.ref,
+        advisorTeacherId: f.ref.nullable().optional(),
+        secondaryAdvisorTeacherId: f.ref.nullable().optional(),
+        roomId: f.ref.nullable().optional()
+      }).strict()).min(1).max(60)
+    }).strict()
+  },
+  'POST /draft-staff-links': {
+    body: z.object({
+      workspaceId: f.ref,
+      links: z.array(z.object({
+        classId: f.ref,
+        subjectId: f.ref,
+        part: z.enum(['theory', 'lab', 'single']).optional(),
+        teacherId: f.ref.nullable()
+      }).strict()).min(1).max(300)
     }).strict()
   },
   'POST /runs/:runId/ensure-workspaces': {
@@ -135,6 +185,7 @@ module.exports = {
       replace: z.boolean().optional(),
       confirmReplaceEdits: z.boolean().optional(),
       confirmStale: z.boolean().optional(),
+      targetWorkspaceId: f.ref.optional(),
       label: optText(120, 'label').optional()
     }).strict()
   }

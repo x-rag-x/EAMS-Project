@@ -60,12 +60,16 @@
     return '<input type="checkbox" data-check="' + esc(s._id) + '"' + (on ? ' checked' : '') + ' aria-label="Select ' + esc(s.name || '') + '">';
   }
 
-  function rowActions(s) {
+  function rowActions(s, opts) {
+    if (opts && opts.readOnlyActions) {
+      return '<button type="button" class="stx-btn" data-act="view" data-id="' + esc(s._id) + '" title="View student record" aria-label="View student record">' + icon('eye') + '<span>Record</span></button>';
+    }
     return '<button type="button" class="stx-ib" data-act="edit" data-id="' + esc(s._id) + '" title="Edit details" aria-label="Edit details">' + icon('edit-3') + '</button>' +
       '<button type="button" class="stx-ib" data-act="menu" data-id="' + esc(s._id) + '" title="More" aria-label="More actions">' + icon('dots-horizontal') + '</button>';
   }
 
   function menuHtml(s, opts) {
+    if (opts && opts.readOnlyActions) return '';
     if (!opts.menu || opts.menu !== s._id) return '';
     var item = function (act, ic, label, cls) {
       return '<button type="button" role="menuitem" class="' + (cls || '') + '" data-act="' + act + '" data-id="' + esc(s._id) + '">' + icon(ic) + '<span>' + label + '</span></button>';
@@ -77,20 +81,20 @@
   function rowHtml(s, opts) {
     opts = opts || {};
     return '<tr class="' + (opts.selected && opts.selected[s._id] ? 'sel' : '') + '" data-row="' + esc(s._id) + '">' +
-      '<td>' + checkbox(s, opts) + '</td>' +
+      (opts.readOnlyActions ? '' : '<td>' + checkbox(s, opts) + '</td>') +
       '<td><button type="button" class="stx-who" data-act="view" data-id="' + esc(s._id) + '">' + avatar(s.name) + '<span><b>' + val(s.name) + '</b><small>' + val(s.email) + '</small></span></button></td>' +
       '<td><span class="mono">' + val(s.regNo) + '</span><small>Roll ' + val(s.rollNo) + '</small></td>' +
       '<td><span class="stx-cls">' + val(s.className) + '</span><small>' + esc(classLine(s, opts)) + '</small></td>' +
       '<td>' + pills(s) + '</td>' +
       '<td>' + attendanceCell(s.attendancePercentage) + '</td>' +
       '<td>' + statusMark(s) + '</td>' +
-      '<td class="stx-acts">' + rowActions(s) + menuHtml(s, opts) + '</td></tr>';
+      '<td class="stx-acts">' + rowActions(s, opts) + menuHtml(s, opts) + '</td></tr>';
   }
 
   function cardHtml(s, opts) {
     opts = opts || {};
     return '<article class="stx-card' + (opts.selected && opts.selected[s._id] ? ' sel' : '') + '">' +
-      '<header>' + checkbox(s, opts) + statusMark(s) + '<span class="stx-acts">' + rowActions(s) + menuHtml(s, opts) + '</span></header>' +
+      '<header>' + (opts.readOnlyActions ? '' : checkbox(s, opts)) + statusMark(s) + '<span class="stx-acts">' + rowActions(s, opts) + menuHtml(s, opts) + '</span></header>' +
       '<button type="button" class="stx-who col" data-act="view" data-id="' + esc(s._id) + '">' + avatar(s.name, 'l') + '<span><b>' + val(s.name) + '</b><small class="mono">' + val(s.regNo) + '</small></span></button>' +
       '<div class="line"><span class="stx-cls">' + val(s.className) + '</span><small>' + esc(classLine(s, opts)) + '</small></div>' +
       '<div class="line">' + pills(s) + '</div><div class="line">' + attendanceCell(s.attendancePercentage) + '</div></article>';
@@ -175,14 +179,19 @@
     return Boolean(pages && (pages.pageTrust === 'hidden' || pages.pageTrust === false));
   }
 
-  function drawerHtml(data, tab) {
+  function drawerHtml(data, tab, opts) {
     var p = data.profile;
+    var ro = Boolean(opts && opts.readOnlyActions);
     var trustHidden = isTrustPortalHidden();
-    var visibleTabs = trustHidden ? TABS.filter(function (t) { return t[0] !== 'trust'; }) : TABS;
-    var current = (DRAWER[tab] && !(trustHidden && tab === 'trust')) ? tab : 'overview';
+    var visibleTabs = TABS.filter(function (t) {
+      if (trustHidden && t[0] === 'trust') return false;
+      if (ro && t[0] === 'actions') return false;
+      return true;
+    });
+    var current = (DRAWER[tab] && !(trustHidden && tab === 'trust') && !(ro && tab === 'actions')) ? tab : 'overview';
     return '<header class="stx-dhead">' + avatar(p.name, 'xl') + '<div><h3>' + val(p.name) + '</h3><p><span class="mono">' + val(p.regNo) + '</span> · <span class="stx-cls">' + val(p.className) + '</span> ' +
       esc([p.deptCode || p.deptName, p.batch].filter(Boolean).join(' · ')) + ' ' + statusMark(p) + '</p></div>' +
-      '<span class="push"><button type="button" class="stx-btn" data-act="edit">' + icon('edit-3') + 'Edit</button><button type="button" class="stx-ib" data-act="close-drawer" aria-label="Close">' + icon('x', 16) + '</button></span></header>' +
+      '<span class="push">' + (ro ? '' : '<button type="button" class="stx-btn" data-act="edit">' + icon('edit-3') + 'Edit</button>') + '<button type="button" class="stx-ib" data-act="close-drawer" aria-label="Close">' + icon('x', 16) + '</button></span></header>' +
       '<nav class="stx-tabs">' + visibleTabs.map(function (t) { return '<button type="button" data-dtab="' + t[0] + '" aria-pressed="' + (t[0] === current) + '">' + t[1] + '</button>'; }).join('') + '</nav>' +
       '<div class="stx-dbody">' + DRAWER[current](data) + '</div>';
   }
@@ -195,10 +204,11 @@
   /* ════════ browser ════════ */
   var PAGE = 25;
   var EMPTY = { q: '', batch: '', courseType: '', deptId: '', classId: '', gender: '', admissionType: '', status: '', att: '', residency: '' };
-  var state = { filters: Object.assign({}, EMPTY), view: 'table', sortBy: 'registerNo', sortDir: 'asc', page: 1, rows: [], total: 0, hasMore: false, summary: null, selected: {}, menu: '', dd: '', more: false, loading: false, error: '' };
+  var state = { filters: Object.assign({}, EMPTY), view: 'table', sortBy: 'registerNo', sortDir: 'asc', page: 1, rows: [], total: 0, hasMore: false, summary: null, summaryLoading: false, selected: {}, menu: '', dd: '', more: false, loading: false, error: '' };
   var host = null;
   var box = null;
   var seq = 0;
+  var summarySeq = 0;
   var searchTimer = null;
   var drawer = { id: '', tab: 'overview', data: null };
 
@@ -222,9 +232,18 @@
   var lockedDept = function () {
     return root.isCurrentUserSuperAdmin && root.isCurrentUserSuperAdmin() ? String(root.getCurrentUserDeptInfo().id || '') : '';
   };
+  var cfg = function () { return root.ADMIN_STUDENTS_CONFIG || {}; };
+  var hostId = function () { return cfg().hostId || 'pg-students'; };
+  var drawerModalId = function () { return cfg().drawerModalId || 'm-stu-detail'; };
+  var hideDept = function () { return Boolean(cfg().hideDept); };
+  var showHeader = function () { return cfg().showHeader !== false; };
+  var readOnlyActions = function () { return Boolean(cfg().readOnlyActions); };
+
   var cached = function (key) {
     var store = root.DB || (typeof DB !== 'undefined' ? DB : null);
     var v = store && typeof store.get === 'function' ? store.get(key) : null;
+    if (Array.isArray(v) && v.length) return v;
+    if (root._ctrlCatalog && Array.isArray(root._ctrlCatalog[key])) return root._ctrlCatalog[key];
     return Array.isArray(v) ? v : [];
   };
 
@@ -239,9 +258,22 @@
   }
 
   function loadSummary() {
+    var mine = ++summarySeq;
     var f = state.filters;
     var parts = ['deptId', 'classId', 'batch', 'courseType'].filter(function (k) { return f[k]; }).map(function (k) { return k + '=' + encodeURIComponent(f[k]); });
-    return call('GET', '/summary' + (parts.length ? '?' + parts.join('&') : '')).then(function (r) { state.summary = r.data; render(); }).catch(function () { state.summary = null; });
+    state.summaryLoading = true;
+    render();
+    return call('GET', '/summary' + (parts.length ? '?' + parts.join('&') : '')).then(function (r) {
+      if (mine !== summarySeq) return;
+      state.summary = r.data;
+      state.summaryLoading = false;
+      render();
+    }).catch(function () {
+      if (mine !== summarySeq) return;
+      state.summary = null;
+      state.summaryLoading = false;
+      render();
+    });
   }
 
   function load(more) {
@@ -274,13 +306,21 @@
   /* ── list screen ── */
   function kpisHtml() {
     var s = state.summary || {};
+    var busy = Boolean(state.summaryLoading && !state.summary);
     var num = function (v) { return state.summary ? Number(v).toLocaleString('en-IN') : '—'; };
     var f = state.filters;
     var kpi = function (key, cls, ic, value, label, note, on, extra) {
-      return '<button type="button" class="stx-kpi ' + cls + '" data-kpi="' + key + '" aria-pressed="' + Boolean(on) + '"><span class="kic">' + icon(ic, 18) + '</span><b>' + value + '</b><span>' + label + '</span><small>' + note + '</small>' + (extra || '') + '</button>';
+      var valHtml = busy ? '<span class="stx-sb stx-sb-kpi-val" aria-hidden="true"></span>' : '<b>' + value + '</b>';
+      var noteHtml = busy ? '<span class="stx-sb stx-sb-kpi-note" aria-hidden="true"></span>' : '<small>' + note + '</small>';
+      return '<button type="button" class="stx-kpi ' + cls + '" data-kpi="' + key + '" aria-pressed="' + Boolean(on) + '"' + (busy ? ' aria-busy="true"' : '') + '><span class="kic">' + icon(ic, 18) + '</span>' + valHtml + '<span>' + label + '</span>' + noteHtml + (extra || '') + '</button>';
     };
-    var max = Math.max.apply(null, (s.spark || [0]).concat(1));
-    var spark = '<span class="spark" aria-hidden="true">' + (s.spark || []).map(function (v) { return '<i style="height:' + Math.round(v / max * 100) + '%"></i>'; }).join('') + '</span>';
+    var spark;
+    if (busy) {
+      spark = '<span class="spark is-skel" aria-hidden="true">' + [38, 62, 48, 84, 56, 72].map(function (h) { return '<i style="height:' + h + '%"></i>'; }).join('') + '</span>';
+    } else {
+      var max = Math.max.apply(null, (s.spark || [0]).concat(1));
+      spark = '<span class="spark" aria-hidden="true">' + (s.spark || []).map(function (v) { return '<i style="height:' + Math.round(v / max * 100) + '%"></i>'; }).join('') + '</span>';
+    }
     return '<div class="stx-kpis">' +
       kpi('all', 'g', 'user', num(s.total), 'Students', s.newThisWeek ? '+' + Number(s.newThisWeek) + ' this week' : 'None added this week', false, spark) +
       kpi('hostel', 'b', 'school', num(s.hostellers), 'Hostellers', s.total ? Math.round(s.hostellers / s.total * 100) + '% of students' : ' ', f.residency === 'hostel') +
@@ -326,7 +366,9 @@
       var dept = String((c.deptId && c.deptId._id) || c.deptId || '');
       return (!f.deptId || dept === f.deptId) && (!batchKey || normBatch(c.batch) === batchKey);
     });
-    var batches = root.getActiveBatches ? root.getActiveBatches() : [];
+    var batches = root.getActiveBatches
+      ? root.getActiveBatches()
+      : (root._ctrlCatalog && Array.isArray(root._ctrlCatalog.batches) ? root._ctrlCatalog.batches : []);
     return {
       batch: batches.map(function (b) { return [b, b]; }),
       courseType: [['UG', 'UG'], ['PG', 'PG']],
@@ -344,7 +386,7 @@
 
   function toolbarHtml() {
     var o = options();
-    var chips = Object.keys(state.filters).filter(function (k) { return state.filters[k] && k !== 'q' && !(k === 'deptId' && lockedDept()); }).map(function (k) {
+    var chips = Object.keys(state.filters).filter(function (k) { return state.filters[k] && k !== 'q' && !(k === 'deptId' && (hideDept() || lockedDept())); }).map(function (k) {
       var hit = (o[k] || []).filter(function (x) { return String(x[0]) === String(state.filters[k]); })[0];
       return '<button type="button" class="stx-chip" data-unfilter="' + k + '">' + LABELS[k] + ': ' + esc(hit ? hit[1] : state.filters[k]) + ' ' + icon('x', 11) + '</button>';
     }).join('');
@@ -353,38 +395,79 @@
     var view = function (key, label, ic) { return '<button type="button" data-viewmode="' + key + '" aria-pressed="' + (state.view === key) + '">' + icon(ic) + label + '</button>'; };
     return '<div class="stx-tool"><label class="stx-search">' + icon('search', 15) + '<input type="search" id="stx-q" maxlength="64" placeholder="Search name, reg no. or email" value="' + esc(state.filters.q) + '">' +
       (state.filters.q ? '<button type="button" class="stx-search-clear" data-act="clear-q" aria-label="Clear search">' + icon('x', 13) + '</button>' : '') + '</label>' +
-      select('batch', 'Batch', o.batch) + select('courseType', 'Course', o.courseType) + select('deptId', 'Department', o.deptId) + select('classId', 'Class', o.classId) +
+      select('batch', 'Batch', o.batch) + select('courseType', 'Course', o.courseType) + (hideDept() ? '' : select('deptId', 'Department', o.deptId)) + select('classId', 'Class', o.classId) +
       '<button type="button" class="stx-btn" data-act="more" aria-expanded="' + state.more + '">' + icon('sliders') + 'More</button>' +
       '<span class="stx-views">' + view('table', 'Table', 'table') + view('cards', 'Cards', 'layout-grid') + '</span></div>' + more +
       (chips ? '<div class="stx-chips">' + chips + '<button type="button" class="stx-link" data-act="clear">Clear all</button></div>' : '');
   }
 
+  function skelRowsHtml(count, ro) {
+    var widths = [74, 62, 82, 68, 78, 60, 72, 66];
+    var subWidths = [56, 48, 64, 52, 60, 44, 54, 50];
+    var out = '';
+    for (var i = 0; i < count; i += 1) {
+      var nw = widths[i % widths.length];
+      var sw = subWidths[i % subWidths.length];
+      out += '<tr aria-hidden="true">' +
+        (ro ? '' : '<td><span class="stx-sb stx-sb-chk"></span></td>') +
+        '<td><div class="stx-sb-who"><span class="stx-sb stx-sb-av"></span><span class="stx-sb-stack"><span class="stx-sb stx-sb-line" style="width:' + nw + '%"></span><span class="stx-sb stx-sb-sub" style="width:' + sw + '%"></span></span></div></td>' +
+        '<td><span class="stx-sb-stack"><span class="stx-sb stx-sb-code"></span><span class="stx-sb stx-sb-sub" style="width:52px"></span></span></td>' +
+        '<td><span class="stx-sb-stack"><span class="stx-sb stx-sb-cls"></span><span class="stx-sb stx-sb-sub" style="width:88px"></span></span></td>' +
+        '<td><span class="stx-sb-pills"><span class="stx-sb stx-sb-pill"></span><span class="stx-sb stx-sb-pill sm"></span></span></td>' +
+        '<td><span class="stx-sb-att"><span class="stx-sb stx-sb-bar"></span><span class="stx-sb stx-sb-pct"></span></span></td>' +
+        '<td><span class="stx-sb-status"><span class="stx-sb stx-sb-dot"></span><span class="stx-sb stx-sb-stxt"></span></span></td>' +
+        '<td class="stx-acts">' + (ro ? '<span class="stx-sb stx-sb-btn"></span>' : '<span class="stx-sb-acts"><span class="stx-sb stx-sb-ic"></span><span class="stx-sb stx-sb-ic"></span></span>') + '</td></tr>';
+    }
+    return out;
+  }
+
+  function skelCardsHtml(count, ro) {
+    var out = '';
+    for (var i = 0; i < count; i += 1) {
+      out += '<article class="stx-card is-skel" aria-hidden="true">' +
+        '<header>' + (ro ? '' : '<span class="stx-sb stx-sb-chk"></span>') + '<span class="stx-sb-status"><span class="stx-sb stx-sb-dot"></span><span class="stx-sb stx-sb-stxt"></span></span><span class="stx-acts"><span class="stx-sb stx-sb-ic"></span></span></header>' +
+        '<div class="stx-sb-who col"><span class="stx-sb stx-sb-av l"></span><span class="stx-sb-stack"><span class="stx-sb stx-sb-line" style="width:66%"></span><span class="stx-sb stx-sb-code"></span></span></div>' +
+        '<div class="line"><span class="stx-sb stx-sb-cls"></span><span class="stx-sb stx-sb-sub" style="width:82px"></span></div>' +
+        '<div class="line"><span class="stx-sb-pills"><span class="stx-sb stx-sb-pill"></span><span class="stx-sb stx-sb-pill sm"></span></span></div>' +
+        '<div class="line"><span class="stx-sb-att"><span class="stx-sb stx-sb-bar"></span><span class="stx-sb stx-sb-pct"></span></span></div></article>';
+    }
+    return out;
+  }
+
+  function tableHeadHtml(ro, all) {
+    var sortable = function (key, label) {
+      var on = state.sortBy === key;
+      return '<th aria-sort="' + (on ? (state.sortDir === 'asc' ? 'ascending' : 'descending') : 'none') + '"><button type="button" data-sort="' + key + '">' + label + (on ? (state.sortDir === 'asc' ? ' ↑' : ' ↓') : '') + '</button></th>';
+    };
+    return '<thead><tr>' + (ro ? '' : '<th><input type="checkbox" id="stx-all"' + (all ? ' checked' : '') + ' aria-label="Select all shown"></th>') +
+      sortable('fullName', 'Student') + sortable('registerNo', 'Register no.') + '<th>Class</th><th>Profile</th><th>Attendance</th><th>Status</th><th></th></tr></thead>';
+  }
+
   function listHtml() {
+    var ro = readOnlyActions();
     if (state.error && !state.rows.length) return '<div class="stx-empty"><b>Students did not load</b><span>' + esc(state.error) + '</span><button type="button" class="stx-btn" data-act="retry">Try again</button></div>';
     if (state.loading && !state.rows.length) {
-      return '<div class="stx-skel" aria-label="Loading">' + new Array(8).join('<div><i></i><i></i><i></i><i></i></div>') + '</div>';
+      if (state.view === 'cards') return '<div class="stx-grid" role="status" aria-busy="true" aria-label="Loading students">' + skelCardsHtml(8, ro) + '</div>';
+      return '<table class="stx-table stx-skel-table" role="status" aria-busy="true" aria-label="Loading students">' + tableHeadHtml(ro, false) + '<tbody>' + skelRowsHtml(8, ro) + '</tbody></table>';
     }
     if (!state.rows.length) return '<div class="stx-empty">' + icon('search', 30) + '<b>No students found</b><span>Try a different search or remove a filter.</span><button type="button" class="stx-btn" data-act="clear">Clear all filters</button></div>';
     var codes = {};
     cached('depts').forEach(function (d) { if (d.code) codes[String(d._id)] = d.code; });
-    var opts = { selected: state.selected, menu: state.menu, codes: codes };
+    var opts = { selected: state.selected, menu: state.menu, codes: codes, readOnlyActions: ro };
     var body;
-    if (state.view === 'cards') body = '<div class="stx-grid">' + state.rows.map(function (s) { return cardHtml(s, opts); }).join('') + '</div>';
-    else {
-      var sortable = function (key, label) {
-        var on = state.sortBy === key;
-        return '<th aria-sort="' + (on ? (state.sortDir === 'asc' ? 'ascending' : 'descending') : 'none') + '"><button type="button" data-sort="' + key + '">' + label + (on ? (state.sortDir === 'asc' ? ' ↑' : ' ↓') : '') + '</button></th>';
-      };
+    if (state.view === 'cards') {
+      body = '<div class="stx-grid">' + state.rows.map(function (s) { return cardHtml(s, opts); }).join('') + (state.loading ? skelCardsHtml(4, ro) : '') + '</div>';
+    } else {
       var all = state.rows.every(function (s) { return state.selected[s._id]; });
-      body = '<table class="stx-table"><thead><tr><th><input type="checkbox" id="stx-all"' + (all ? ' checked' : '') + ' aria-label="Select all shown"></th>' +
-        sortable('fullName', 'Student') + sortable('registerNo', 'Register no.') + '<th>Class</th><th>Profile</th><th>Attendance</th><th>Status</th><th></th></tr></thead><tbody>' +
-        state.rows.map(function (s) { return rowHtml(s, opts); }).join('') + '</tbody></table>';
+      body = '<table class="stx-table' + (state.loading ? ' stx-skel-table' : '') + '">' + tableHeadHtml(ro, all) + '<tbody>' +
+        state.rows.map(function (s) { return rowHtml(s, opts); }).join('') + (state.loading ? skelRowsHtml(3, ro) : '') + '</tbody></table>';
     }
     return body + '<div class="stx-foot"><span>' + state.rows.length + ' of ' + state.total + ' students</span>' +
       (state.hasMore ? '<button type="button" class="stx-btn stx-load-more" data-act="load-more"' + (state.loading ? ' disabled' : '') + '>' + (state.loading ? 'Loading…' : ('Load ' + PAGE + ' more')) + '</button>' : '') + '</div>';
   }
 
   function bulkHtml() {
+    if (readOnlyActions()) return '';
     var n = Object.keys(state.selected).length;
     if (!n) return '';
     return '<div class="stx-bulk" role="toolbar"><b>' + n + ' selected</b><button type="button" data-act="bulk-restrict">Restrict sign-in</button><button type="button" data-act="bulk-allow">Allow sign-in</button>' +
@@ -396,9 +479,12 @@
     var focused = document.activeElement && box.contains(document.activeElement) ? document.activeElement.id : '';
     var caret = focused === 'stx-q' ? document.activeElement.selectionStart : null;
     var s = state.summary;
-    box.innerHTML = '<div class="stx-head"><div><h1>Students</h1><p>' + (s ? 'Everyone enrolled across ' + s.departments + ' department' + (s.departments === 1 ? '' : 's') + ' and ' + s.classes + ' class' + (s.classes === 1 ? '' : 'es') + '.' : 'Everyone enrolled.') + '</p></div>' +
-      '<div class="push"><a class="stx-btn" href="/bulk">' + icon('upload-cloud') + 'Import</a><a class="stx-btn" href="/export">Export</a>' +
-      '<button type="button" class="stx-btn pri" data-act="add">' + icon('user-plus') + 'Add student</button></div></div>' +
+    var headHtml = showHeader()
+      ? '<div class="stx-head"><div><h1>Students</h1><p>' + (s ? 'Everyone enrolled across ' + s.departments + ' department' + (s.departments === 1 ? '' : 's') + ' and ' + s.classes + ' class' + (s.classes === 1 ? '' : 'es') + '.' : 'Everyone enrolled.') + '</p></div>' +
+        '<div class="push"><a class="stx-btn" href="/bulk">' + icon('upload-cloud') + 'Import</a><a class="stx-btn" href="/export">Export</a>' +
+        '<button type="button" class="stx-btn pri" data-act="add">' + icon('user-plus') + 'Add student</button></div></div>'
+      : '';
+    box.innerHTML = headHtml +
       kpisHtml() + '<div class="stx-panel">' + toolbarHtml() + listHtml() + '</div>' + bulkHtml();
     if (focused) {
       var el = document.getElementById(focused);
@@ -574,7 +660,7 @@
   function paintDrawer() {
     var el = drawerBox();
     if (!el) return;
-    el.innerHTML = drawer.data ? drawerHtml(drawer.data, drawer.tab) : (window.MusterSkeleton ? window.MusterSkeleton.modal(5) : '<p class="stx-none">Loading…</p>');
+    el.innerHTML = drawer.data ? drawerHtml(drawer.data, drawer.tab, { readOnlyActions: readOnlyActions() }) : (window.MusterSkeleton ? window.MusterSkeleton.modal(5) : '<p class="stx-none">Loading…</p>');
   }
 
   function loadDrawer() {
@@ -594,14 +680,18 @@
   function openDrawer(id, tab) {
     if (!id) return;
     drawer = { id: String(id), tab: tab || 'overview', data: null };
-    root.openModalBg('m-stu-detail');
+    var mid = drawerModalId();
+    if (typeof root.openModalBg === 'function') root.openModalBg(mid);
+    else { var m = document.getElementById(mid); if (m) m.classList.add('open'); }
     paintDrawer();
     loadDrawer();
   }
 
   function closeDrawer() {
     drawer.id = '';
-    root.closeModalBg('m-stu-detail');
+    var mid = drawerModalId();
+    if (typeof root.closeModalBg === 'function') root.closeModalBg(mid);
+    else { var m = document.getElementById(mid); if (m) m.classList.remove('open'); }
   }
 
   function switchTab(tab) {
@@ -626,7 +716,9 @@
       state.menu = '';
       if (!id) closeDrawer();
       render();
-      return root.openStuEdit(target);
+      if (typeof root.openStuEdit === 'function') return root.openStuEdit(target);
+      toast('Edit student details from the Admin portal.', 'info');
+      return;
     }
     if (name === 'menu') { state.menu = state.menu === id ? '' : id; return render(); }
     if (name === 'reset' || name === 'restrict' || name === 'allow' || name === 'delete') {
@@ -647,7 +739,11 @@
     if (name === 'clear') { state.dd = ''; state.filters = Object.assign({}, EMPTY, lockedDept() ? { deptId: lockedDept() } : {}); return refresh(); }
     if (name === 'retry') return refresh();
     if (name === 'load-more') return load(true);
-    if (name === 'add') return root.om('m-add-student');
+    if (name === 'add') {
+      if (typeof root.om === 'function') return root.om('m-add-student');
+      toast('Add student from the Admin portal.', 'info');
+      return;
+    }
     if (name === 'close-drawer') return closeDrawer();
     if (name === 'bulk-clear') { state.selected = {}; return render(); }
     if (name === 'bulk-restrict' || name === 'bulk-allow' || name === 'bulk-delete') return askBulk(name.slice(5));
@@ -725,7 +821,7 @@
   }
 
   function mount() {
-    host = document.getElementById('pg-students');
+    host = document.getElementById(hostId());
     if (!host || box) return;
     box = document.createElement('div');
     box.className = 'stx';

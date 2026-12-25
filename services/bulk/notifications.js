@@ -8,6 +8,7 @@ const M = require('../../models');
 const { sendNotice, sendNotices } = require('../notify/legacy');
 const audience = require('../notify/audience');
 const { sendGenericMail } = require('../../utils/mailer');
+const mailFormats = require('../mail/formats');
 const { isSudoCaller } = require('./access');
 const { resolveAccess } = require('../../utils/resolveAccess');
 const { isSudoAdmin } = require('../../utils/access');
@@ -174,8 +175,7 @@ async function notifySudoOnForward(batch, uploader) {
     for (const sudo of emailRecipients) {
       sendGenericMail({
         to: sudo.email,
-        subject: title,
-        text: msg
+        ...mailFormats.bulkUpdate({ subject: title, message: msg })
       }).catch(err => console.warn(`[BulkNotifications] Email to ${sudo.email} failed:`, err.message));
     }
   } catch (err) {
@@ -220,8 +220,7 @@ async function notifySudoOnSubmitFinal(batch, uploader) {
     for (const sudo of emailRecipients) {
       sendGenericMail({
         to: sudo.email,
-        subject: title,
-        text: msg
+        ...mailFormats.bulkUpdate({ subject: title, message: msg })
       }).catch(err => console.warn(`[BulkNotifications] Email to ${sudo.email} failed:`, err.message));
     }
   } catch (err) {
@@ -308,8 +307,7 @@ async function notifyUploaderOnDecision(batch, decision, reason, sudoUser) {
     if (uploaderEmail && uploaderEmail.includes('@')) {
       sendGenericMail({
         to: uploaderEmail,
-        subject: title,
-        text: msg
+        ...mailFormats.bulkUpdate({ subject: title, message: msg })
       }).catch(err => console.warn(`[BulkNotifications] Email to uploader (${uploaderEmail}) failed:`, err.message));
     }
   } catch (err) {
@@ -394,7 +392,7 @@ async function notifyTeachers(teacherIds, {
       const mailSubject = subject || `[Muster] ${String(message).slice(0, 80)}`;
       for (const t of targets) {
         if (t.email && t.email.includes('@')) {
-          sendGenericMail({ to: t.email, subject: mailSubject, text: message })
+          sendGenericMail({ to: t.email, ...mailFormats.bulkUpdate({ subject: mailSubject, message }) })
             .catch(e => console.warn('[BulkNotifications] email failed:', e.message));
         }
       }

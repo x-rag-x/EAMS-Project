@@ -3,9 +3,8 @@ const asyncHandler = require('../../utils/asyncHandler');
 const router = express.Router();
 const { registerParamChecks } = require('../../middleware/paramChecks');
 registerParamChecks(router);
-const path = require('path');
 const M = require('../../models');
-const { authMiddleware, requirePage } = require('../../middleware/auth');
+const { authMiddleware } = require('../../middleware/auth');
 const { validate } = require('../../middleware/validate');
 const S = require('../../validation/bulk.schema');
 const { loadBatch, requireBulk } = require('../../services/bulk/access');
@@ -22,9 +21,7 @@ const upload = uploadFor('xlsx', { maxMB: 10 });
 function validateFile(file) {
   const checked = inspectUploadedFile(file, 'xlsx', { allowCsv: true });
   if (!checked.ok) {
-    const err = new Error(checked.error);
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error(checked.error), { status: 400 });
   }
   return checked;
 }
@@ -134,140 +131,128 @@ router.post(
 );
 
 // ── RETRY FAILED JOB (STAGE OR COMMIT) ──
-router.post('/batches/:id/retry', authMiddleware, validate(S['POST /batches/:id/retry']), requireBulk('create'), loadBatch('ownerOrSudo'), asyncHandler(async (req, res, next) => {
-  try {
-    const batch = req.batch;
-    if (batch.status !== 'failed') {
-      return res.status(409).json({ error: `Cannot retry batch in status "${batch.status}" — only failed batches can be retried.` });
-    }
-
-    const jobKind = batch.progress?.jobKind || 'stage';
-    const targetStatus = jobKind === 'commit' ? 'committing' : 'processing';
-
-    await transition(batch._id, targetStatus, {
-      from: ['failed'],
-      user: req.user
-    });
-
-    await postMessage(batch._id, {
-      kind: 'card',
-      card: 'progress',
-      author: 'system',
-      payload: { jobKind, isRetry: true }
-    });
-
-    res.status(202).json({ ok: true, status: targetStatus });
-
-    setImmediate(() => {
-      const meta = { ip: req.ip, sessionId: req.user.sessionId };
-      const jobPromise = jobKind === 'commit'
-        ? runCommitJob(batch._id, req.user, meta)
-        : runStageJob(batch._id, req.user, meta);
-
-      jobPromise.catch(err => {
-        console.error(`[Async retry ${jobKind} job Failed]:`, err?.message || err);
-      });
-    });
-  } catch (err) {
-    return next(err);
+router.post('/batches/:id/retry', authMiddleware, validate(S['POST /batches/:id/retry']), requireBulk('create'), loadBatch('ownerOrSudo'), asyncHandler(async (req, res) => {
+  const batch = req.batch;
+  if (batch.status !== 'failed') {
+    return res.status(409).json({ error: `Cannot retry batch in status "${batch.status}" — only failed batches can be retried.` });
   }
+
+  const jobKind = batch.progress?.jobKind || 'stage';
+  const targetStatus = jobKind === 'commit' ? 'committing' : 'processing';
+
+  await transition(batch._id, targetStatus, {
+    from: ['failed'],
+    user: req.user
+  });
+
+  await postMessage(batch._id, {
+    kind: 'card',
+    card: 'progress',
+    author: 'system',
+    payload: { jobKind, isRetry: true }
+  });
+
+  res.status(202).json({ ok: true, status: targetStatus });
+
+  setImmediate(() => {
+    const meta = { ip: req.ip, sessionId: req.user.sessionId };
+    const jobPromise = jobKind === 'commit'
+      ? runCommitJob(batch._id, req.user, meta)
+      : runStageJob(batch._id, req.user, meta);
+
+    jobPromise.catch(err => {
+      console.error(`[Async retry ${jobKind} job Failed]:`, err?.message || err);
+    });
+  });
 }));
 
 // ── RESCAN BATCH ──
-router.post('/batches/:id/rescan', authMiddleware, validate(S['POST /batches/:id/rescan']), requireBulk('create'), loadBatch('ownerOrSudo'), asyncHandler(async (req, res, next) => {
-  try {
-    const batch = req.batch;
-    if (!['staged', 'skipped_resolved'].includes(batch.status)) {
-      return res.status(409).json({ error: `Cannot rescan batch in status "${batch.status}"` });
-    }
-
-    // F-31: Atomically claim the rescan job BEFORE returning 202 to reject duplicate clicks with 409
-    req.batch = await transition(batch._id, 'processing', {
-      from: ['staged', 'skipped_resolved'],
-      user: req.user
-    });
-
-    await postMessage(batch._id, {
-      kind: 'card',
-      card: 'progress',
-      author: 'system',
-      payload: { jobKind: 'rescan' }
-    });
-
-    res.status(202).json({ ok: true, status: 'processing' });
-
-    setImmediate(() => {
-      runRescanJob(batch._id, req.user, {
-        ip: req.ip,
-        sessionId: req.user.sessionId
-      }).catch(err => {
-        console.error('[Async runRescanJob Uncaught]:', err);
-      });
-    });
-  } catch (err) {
-    return next(err);
+router.post('/batches/:id/rescan', authMiddleware, validate(S['POST /batches/:id/rescan']), requireBulk('create'), loadBatch('ownerOrSudo'), asyncHandler(async (req, res) => {
+  const batch = req.batch;
+  if (!['staged', 'skipped_resolved'].includes(batch.status)) {
+    return res.status(409).json({ error: `Cannot rescan batch in status "${batch.status}"` });
   }
+
+  // F-31: Atomically claim the rescan job BEFORE returning 202 to reject duplicate clicks with 409
+  req.batch = await transition(batch._id, 'processing', {
+    from: ['staged', 'skipped_resolved'],
+    user: req.user
+  });
+
+  await postMessage(batch._id, {
+    kind: 'card',
+    card: 'progress',
+    author: 'system',
+    payload: { jobKind: 'rescan' }
+  });
+
+  res.status(202).json({ ok: true, status: 'processing' });
+
+  setImmediate(() => {
+    runRescanJob(batch._id, req.user, {
+      ip: req.ip,
+      sessionId: req.user.sessionId
+    }).catch(err => {
+      console.error('[Async runRescanJob Uncaught]:', err);
+    });
+  });
 }));
 
 // ── RETRY DRIVE UPLOAD ONLY ──
-router.post('/batches/:id/retry-drive', authMiddleware, validate(S['POST /batches/:id/retry-drive']), requireBulk('create'), loadBatch('ownerOrSudo'), asyncHandler(async (req, res, next) => {
-  try {
-    const batch = req.batch;
-    const { createBatchFolder, uploadBufferToDrive, isDriveSyncEnabled, makeDriveDisabledError } = require('../../utils/googleDrive');
-    if (!(await isDriveSyncEnabled())) {
-      const dErr = makeDriveDisabledError();
-      return res.status(403).json({
-        error: dErr.message,
-        code: dErr.code,
-        featureDisabled: true,
-        disabledSettings: dErr.disabledSettings
-      });
-    }
-    let buffer = null;
-    if (batch.fileRef && batch.fileRef.gridFsId) {
-      buffer = await storage.get(batch.fileRef.gridFsId);
-    } else if (batch.fileBufferBase64) {
-      buffer = Buffer.from(batch.fileBufferBase64, 'base64');
-    }
-    if (!buffer) return res.status(400).json({ error: 'Spreadsheet buffer not available' });
-
-    const folderName = `${batch.batchTrackId}_${batch.type.toUpperCase()}`;
-    const driveFolder = await createBatchFolder(folderName);
-    if (!driveFolder || !driveFolder.folderId) {
-      return res.status(driveFolder?.disabled ? 403 : 502).json({
-        error: driveFolder?.error || 'Could not create Google Drive folder.',
-        ...(driveFolder?.disabled ? { code: 'DRIVE_SYNC_DISABLED', featureDisabled: true, disabledSettings: [{ key: 'driveSync.enabled', label: 'Enable Google Drive Sync (driveSync.enabled)' }] } : {})
-      });
-    }
-    const driveFile = await uploadBufferToDrive(
-      buffer,
-      batch.originalFileName || `${batch.batchTrackId}.xlsx`,
-      batch.mimeType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      driveFolder.folderId
-    );
-    if (!driveFile || !driveFile.fileId) {
-      return res.status(driveFile?.disabled ? 403 : 502).json({
-        error: driveFile?.error || 'Could not upload spreadsheet to Google Drive.',
-        ...(driveFile?.disabled ? { code: 'DRIVE_SYNC_DISABLED', featureDisabled: true, disabledSettings: [{ key: 'driveSync.enabled', label: 'Enable Google Drive Sync (driveSync.enabled)' }] } : {})
-      });
-    }
-
-    batch.drive = {
-      folderId: driveFolder.folderId,
-      folderName: driveFolder.folderName,
-      folderUrl: driveFolder.folderUrl,
-      fileId: driveFile.fileId,
-      fileUrl: driveFile.driveUrl,
-      status: 'uploaded',
-      uploadedAt: new Date(),
-      error: ''
-    };
-    await batch.save();
-
-    res.json({ ok: true, drive: batch.drive });
-  } catch (err) {
-    return next(err);
+router.post('/batches/:id/retry-drive', authMiddleware, validate(S['POST /batches/:id/retry-drive']), requireBulk('create'), loadBatch('ownerOrSudo'), asyncHandler(async (req, res) => {
+  const batch = req.batch;
+  const { createBatchFolder, uploadBufferToDrive, isDriveSyncEnabled, makeDriveDisabledError } = require('../../utils/googleDrive');
+  if (!(await isDriveSyncEnabled())) {
+    const dErr = makeDriveDisabledError();
+    return res.status(403).json({
+      error: dErr.message,
+      code: dErr.code,
+      featureDisabled: true,
+      disabledSettings: dErr.disabledSettings
+    });
   }
+  let buffer = null;
+  if (batch.fileRef && batch.fileRef.gridFsId) {
+    buffer = await storage.get(batch.fileRef.gridFsId);
+  } else if (batch.fileBufferBase64) {
+    buffer = Buffer.from(batch.fileBufferBase64, 'base64');
+  }
+  if (!buffer) return res.status(400).json({ error: 'Spreadsheet buffer not available' });
+
+  const folderName = `${batch.batchTrackId}_${batch.type.toUpperCase()}`;
+  const driveFolder = await createBatchFolder(folderName);
+  if (!driveFolder || !driveFolder.folderId) {
+    return res.status(driveFolder?.disabled ? 403 : 502).json({
+      error: driveFolder?.error || 'Could not create Google Drive folder.',
+      ...(driveFolder?.disabled ? { code: 'DRIVE_SYNC_DISABLED', featureDisabled: true, disabledSettings: [{ key: 'driveSync.enabled', label: 'Enable Google Drive Sync (driveSync.enabled)' }] } : {})
+    });
+  }
+  const driveFile = await uploadBufferToDrive(
+    buffer,
+    batch.originalFileName || `${batch.batchTrackId}.xlsx`,
+    batch.mimeType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    driveFolder.folderId
+  );
+  if (!driveFile || !driveFile.fileId) {
+    return res.status(driveFile?.disabled ? 403 : 502).json({
+      error: driveFile?.error || 'Could not upload spreadsheet to Google Drive.',
+      ...(driveFile?.disabled ? { code: 'DRIVE_SYNC_DISABLED', featureDisabled: true, disabledSettings: [{ key: 'driveSync.enabled', label: 'Enable Google Drive Sync (driveSync.enabled)' }] } : {})
+    });
+  }
+
+  batch.drive = {
+    folderId: driveFolder.folderId,
+    folderName: driveFolder.folderName,
+    folderUrl: driveFolder.folderUrl,
+    fileId: driveFile.fileId,
+    fileUrl: driveFile.driveUrl,
+    status: 'uploaded',
+    uploadedAt: new Date(),
+    error: ''
+  };
+  await batch.save();
+
+  res.json({ ok: true, drive: batch.drive });
 }));
 
 // ── DEPRECATED / LEGACY BLOCKING STAGE WRAPPER (FOR OLD UI) ──

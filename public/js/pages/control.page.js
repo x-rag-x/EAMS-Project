@@ -13,6 +13,7 @@ var PAGE_NAMES = [
   "backup",
   "drive",
   "archive",
+  "data-health",
   "recycle-bin",
   "undo",
   "data",
@@ -113,6 +114,8 @@ function applyControlTabRestrictions() {
   if (archive) archive.hidden = !(typeof isSudoAdmin === 'function' && isSudoAdmin(currentUser));
   var drive = document.getElementById('sb-nav-drive');
   if (drive) drive.hidden = !(typeof isSudoAdmin === 'function' && isSudoAdmin(currentUser));
+  var health = document.getElementById('sb-nav-health');
+  if (health) health.hidden = !(typeof isSudoAdmin === 'function' && isSudoAdmin(currentUser));
   if (window._pubSettings) applyControlModelLocks(window._pubSettings);
 }
 
@@ -205,6 +208,7 @@ function nav(page, subTab) {
   }
   if (page === "drive" && window.driveMgr && typeof window.driveMgr.init === 'function') window.driveMgr.init();
   if (page === "archive" && typeof window.archiveInit === 'function') window.archiveInit();
+  if (page === "data-health" && typeof window.dataHealthInit === 'function') window.dataHealthInit();
   if (page === "pages") loadControlPages();
   if (page === "maintenance" && typeof window.loadMaintenance === "function") {
     window.loadMaintenance();
@@ -1405,11 +1409,22 @@ function ugLoadFilterOptions() {
             return '<option value="' + escapeHtml(val) + '" data-id="' + (d._id || '') + '" data-code="' + (d.code || '') + '">' + escapeHtml(label) + '</option>';
           }).join("");
 
+        var stuDepts = depts.filter(function (d) {
+          var cat = String((d && d.category) || 'programme').trim().toLowerCase();
+          return cat !== 'supporting' && cat !== 'service';
+        });
+        var stuModalOpts = '<option value="">— Select Department —</option>' +
+          stuDepts.map(function (d) {
+            var val = d.code || d.name;
+            var label = (d.code ? d.code + ' - ' : '') + d.name;
+            return '<option value="' + escapeHtml(val) + '" data-id="' + (d._id || '') + '" data-code="' + (d.code || '') + '">' + escapeHtml(label) + '</option>';
+          }).join("");
+
         if (deptFilter) {
           deptFilter.innerHTML = filterOpts;
           if (typeof SearchableDropdown !== 'undefined') SearchableDropdown.sync('ug-dept-filter');
         }
-        if (stuDeptModal) stuDeptModal.innerHTML = modalOpts;
+        if (stuDeptModal) stuDeptModal.innerHTML = stuModalOpts;
         if (tchDeptModal) tchDeptModal.innerHTML = modalOpts;
         if (admDeptModal) admDeptModal.innerHTML = modalOpts;
       }
@@ -1949,10 +1964,11 @@ function ugUpdateStats(isLoading) {
   var lockedDisplay = (role === "attendance" || role === "restriction-history")
     ? (s.locked || 0)
     : ((Number(s.locked) || 0) + (Number(s.restricted) || 0));
-  if (tEl) tEl.textContent = isLoading ? "—" : s.total;
-  if (aEl) aEl.textContent = isLoading ? "—" : s.active;
-  if (iEl) iEl.textContent = isLoading ? "—" : s.inactive;
-  if (lEl) lEl.textContent = isLoading ? "—" : lockedDisplay;
+  var skelHtml = '<span class="ui-skeleton ui-skeleton-inline" style="width:44px;height:22px;border-radius:6px;" aria-label="Loading"></span>';
+  if (tEl) { if (isLoading) tEl.innerHTML = skelHtml; else tEl.textContent = s.total; }
+  if (aEl) { if (isLoading) aEl.innerHTML = skelHtml; else aEl.textContent = s.active; }
+  if (iEl) { if (isLoading) iEl.innerHTML = skelHtml; else iEl.textContent = s.inactive; }
+  if (lEl) { if (isLoading) lEl.innerHTML = skelHtml; else lEl.textContent = lockedDisplay; }
 
   var tCardLbl = document.getElementById("ugs-lbl-total");
   var aCardLbl = document.getElementById("ugs-lbl-active") || document.querySelector(".ug-stat-card.active-card .ug-stat-lbl");
@@ -3397,127 +3413,13 @@ function verifySpecialPw() {
   });
 }
 
-// ── Page Loader Controller (Adapted from Admin Portal) ──
-var loaderMsgEl = document.getElementById('loader-msg');
-var loaderEtaEl = document.getElementById('loader-eta');
-
-function setLoaderMsg(idx, text) {
-  if (!loaderMsgEl) return;
-  loaderMsgEl.classList.add('msg-fade');
-  setTimeout(function () {
-    loaderMsgEl.textContent = text;
-    loaderMsgEl.classList.remove('msg-fade');
-    for (var s = 0; s < 5; s++) {
-      var dot = document.getElementById('lstep-' + s);
-      if (!dot) continue;
-      dot.className = 'loader-step' + (s < idx ? ' done' : s === idx ? ' active' : '');
-    }
-  }, 120);
-}
-
-function formatEta(ms) {
-  var sec = Math.max(1, Math.round(ms / 1000));
-  return sec + 's';
-}
-
 // Init
 (function () {
-  setLoaderMsg(0, 'Checking System Privileges…');
-
   updateClock();
   setInterval(updateClock, 1000);
 
-  var _etaMs = 1200;
-  var _etaTick = setInterval(function () {
-    if (_etaMs <= 0) return;
-    _etaMs = Math.max(0, _etaMs - 200);
-    if (loaderEtaEl) {
-      if (_etaMs > 0) {
-        loaderEtaEl.innerHTML = 'ETA: <span class="eta-time">' + formatEta(_etaMs) + '</span> — loading control telemetry';
-      } else {
-        loaderEtaEl.innerHTML = '<re-icon icon="check"></re-icon> Finalizing system panel…';
-      }
-    }
-  }, 200);
-
-  setTimeout(function () {
-    setLoaderMsg(1, 'Loading System Services & Health…');
-  }, 300);
-
-  setTimeout(function () {
-    setLoaderMsg(2, 'Gathering User Matrix & Danger Zones…');
-  }, 600);
-
-  setTimeout(function () {
-    setLoaderMsg(3, 'Synchronizing Audit Streams…');
-  }, 900);
-
-  setTimeout(function () {
-    setLoaderMsg(4, 'Readying Control Panel…');
-    clearInterval(_etaTick);
-    if (loaderEtaEl) loaderEtaEl.innerHTML = '<re-icon icon="check"></re-icon> System ready';
-    var loader = document.getElementById('page-loader');
-    if (loader) {
-      loader.classList.add('loader-fade');
-      setTimeout(function () {
-        loader.style.display = 'none';
-      }, 360);
-    }
-  }, 1300);
+  if (window.MusterLoader) window.MusterLoader.done();
 })();
-// Legacy #m-delete-adder confirm handler (modal opened via Data & Safety confirm dialog)
-async function confirmDeleteAdder() {
-  var selected = Array.from(
-    document.querySelectorAll(".adder-chk:checked"),
-  ).map(function (c) {
-    return c.value;
-  });
-
-  if (selected.length === 0) {
-    dbToast("Select at least one collection");
-    return;
-  }
-
-  const ok = await showConfirm(
-    "Permanently delete: " + selected.join(", ") + "? This cannot be undone.",
-    "Permanent Deletion",
-    null,
-    null,
-    { danger: true, confirmText: "Permanently Delete" }
-  );
-  if (!ok) return;
-
-  var pw = await requestDestructivePassword();
-  if (!pw) return;
-
-  var tok = getToken();
-  var btn = document.querySelector('[onclick*="confirmDeleteAdder"]');
-  withBtn(btn, {
-    busy: 'Deleting Selected…',
-    done: 'Deleted Selected',
-    doneMs: 700,
-    onDone: function () { closeModalBg("m-delete-adder"); }
-  }, function () {
-    return fetch("/api/system/delete-adder", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: "Bearer " + tok,
-      },
-      body: JSON.stringify({ collections: selected, password: pw }),
-    })
-      .then(function (r) { return r.json(); })
-      .then(function (d) {
-        if (d.success) {
-          return d;
-        }
-        throw new Error(d.error || "Delete failed");
-      });
-  }).catch(function (_dbErr) {
-    if (typeof dbToast === "function") dbToast('Couldn’t delete the selected data', 'error', _dbErr);
-  });
-}
-
 // Clear Storage select-all
 function toggleClearAll(el) {
   document.querySelectorAll(".clr-chk").forEach(function (c) {

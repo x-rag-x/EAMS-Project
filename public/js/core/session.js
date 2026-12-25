@@ -345,7 +345,7 @@ async function doLogout(reasonType) {
       urlStr.includes('/api/auth/logout') ||
       urlStr.includes('/api/settings/public') ||
       urlStr.includes('/api/auth/ping') ||
-      urlStr.includes('/api/notifications')
+      urlStr.includes('/api/inbox/summary')
     ) {
       return true;
     }

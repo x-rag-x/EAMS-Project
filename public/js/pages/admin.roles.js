@@ -555,11 +555,100 @@
   var _portalAdminsCache = [];
   var _teachersForPortalAdmin = [];
   var _pamEventsBound = false;
+  var _paSearchTimer = null;
+  var _paDefaultPreviewCount = 25;
+  var _paState = {
+    view: 'people',
+    data: null,
+    pages: [],
+    departments: [],
+    summary: null,
+    pageFilter: '',
+    deptFilter: '',
+    catFilter: '',
+    search: '',
+    collapsed: {},
+    expandedUsers: {}
+  };
+
+  try {
+    var savedPaView = (typeof sessionStorage !== 'undefined' && sessionStorage.getItem)
+      ? sessionStorage.getItem('muster_pa_view')
+      : '';
+    if (['people', 'table', 'normal'].indexOf(savedPaView) !== -1) _paState.view = savedPaView;
+  } catch (e) {}
+
+  var PA_PAGE_ICONS = {
+    admin: 'shield',
+    manage: 'calendar',
+    control: 'shield-halved',
+    settings: 'settings',
+    bulk: 'upload',
+    export: 'download',
+    logs: 'file-text',
+    rooms: 'building2',
+    timetable: 'calendar-days',
+    'timetable-share': 'eye',
+    controller: 'lock',
+    teacher: 'users',
+    selector: 'grid',
+    hostel: 'home',
+    student: 'users',
+    attendance: 'clipboard-list',
+    board: 'monitor'
+  };
+
+  var PA_STATUS_LABELS = {
+    enabled: 'Enabled',
+    disabled: 'Disabled',
+    readonly: 'Read-only',
+    maintenance: 'Maintenance',
+    hidden: 'Hidden'
+  };
+
+  function paFormatDate(val) {
+    if (!val) return '';
+    try {
+      var d = new Date(val);
+      if (isNaN(d.getTime())) return '';
+      return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function paSyncViewToggle() {
+    var wrap = document.getElementById('pa-view-toggle');
+    if (!wrap) return;
+    var card = wrap.closest('.pa-shell-card');
+    if (card) card.classList.toggle('is-people', _paState.view === 'people');
+    ['people', 'normal', 'table'].forEach(function (view) {
+      var on = _paState.view === view;
+      wrap.classList.toggle('is-' + view, on);
+      var btn = document.getElementById('pa-view-' + view);
+      if (btn) { btn.classList.toggle('act', on); btn.setAttribute('aria-pressed', on ? 'true' : 'false'); }
+    });
+  }
+
+  function setPageAccessView(mode) {
+    _paState.view = mode === 'table' || mode === 'people' ? mode : 'normal';
+    try {
+      if (typeof sessionStorage !== 'undefined' && sessionStorage.setItem) {
+        sessionStorage.setItem('muster_pa_view', _paState.view);
+      }
+    } catch (e) {}
+    paSyncViewToggle();
+    // The by-page data is only asked for when one of its two views is open.
+    if (_paState.view === 'people' || !_paState.pages.length) return loadExecutivePortalAdmins();
+    renderPortalAdminsList();
+  }
 
   function populatePortalAdminDeptFilter() {
     var sel = document.getElementById('pa-dept-filter');
     if (!sel) return Promise.resolve();
-    var depts = Array.isArray(_rolesState.departments) ? _rolesState.departments : [];
+    var depts = (Array.isArray(_paState.departments) && _paState.departments.length)
+      ? _paState.departments
+      : (Array.isArray(_rolesState.departments) ? _rolesState.departments : []);
     if (depts.length === 0 && typeof apiCall === 'function') {
       return apiCall('/api/roles/overview')
         .then(function (data) {
@@ -568,7 +657,7 @@
         })
         .catch(function () {});
     }
-    var cur = sel.value || '';
+    var cur = _paState.deptFilter || sel.value || '';
     var opts = ['<option value="">All Departments</option>'];
     depts.forEach(function (d) {
       var label = (d.name || d.code || 'Department') + (d.code ? ' (' + d.code + ')' : '');
@@ -580,110 +669,544 @@
     return Promise.resolve();
   }
 
+  function populatePageAccessPageFilter() {
+    var sel = document.getElementById('pa-page-filter');
+    if (!sel) return;
+    var cur = _paState.pageFilter || sel.value || '';
+    var opts = ['<option value="">All Pages (' + (_paState.pages.length || 0) + ')</option>'];
+    _paState.pages.forEach(function (p) {
+      var count = Array.isArray(p.users) ? p.users.length : 0;
+      opts.push('<option value="' + escapeHtml(p.key) + '">' + escapeHtml(p.name + ' (' + count + ')') + '</option>');
+    });
+    sel.innerHTML = opts.join('');
+    sel.value = cur;
+  }
+
+  function paGetUserMatchesDept(u, deptFilter) {
+    if (!deptFilter) return true;
+    return String(u.department || '').trim().toLowerCase() === deptFilter;
+  }
+
+  function paGetUserMatchesSearch(p, u, q) {
+    if (!q) return true;
+    var fields = [
+      p.name, p.key, p.route, p.category, p.status,
+      u.name, u.username, u.email, u.department, u.meta,
+      u.roleLabel, u.accessSource, u.scopeLabel, u.accountStatus, u.addedBy, u.note
+    ];
+    if (Array.isArray(u.roles)) fields = fields.concat(u.roles);
+    if (Array.isArray(u.allowedTabs)) fields = fields.concat(u.allowedTabs);
+    if (Array.isArray(u.actions)) fields = fields.concat(u.actions);
+    var haystack = fields.filter(Boolean).join(' ').toLowerCase();
+    return haystack.indexOf(q) !== -1;
+  }
+
+  function paGetFilteredPages() {
+    var deptFilter = String(_paState.deptFilter || '').trim().toLowerCase();
+    var q = String(_paState.search || '').trim().toLowerCase();
+    var pageFilter = String(_paState.pageFilter || '').trim();
+    var catFilter = String(_paState.catFilter || '').trim().toLowerCase();
+
+    return _paState.pages.reduce(function (acc, p) {
+      if (pageFilter && p.key !== pageFilter) return acc;
+      if (catFilter && String(p.category || '').toLowerCase() !== catFilter) return acc;
+      var pageSelfMatch = q && (
+        String(p.name || '').toLowerCase().indexOf(q) !== -1 ||
+        String(p.key || '').toLowerCase().indexOf(q) !== -1 ||
+        String(p.route || '').toLowerCase().indexOf(q) !== -1 ||
+        String(p.category || '').toLowerCase().indexOf(q) !== -1 ||
+        String(p.status || '').toLowerCase().indexOf(q) !== -1
+      );
+      var users = (Array.isArray(p.users) ? p.users : []).filter(function (u) {
+        if (!paGetUserMatchesDept(u, deptFilter)) return false;
+        if (!q || pageSelfMatch) return true;
+        return paGetUserMatchesSearch(p, u, q);
+      });
+      if (q && !pageSelfMatch && users.length === 0) return acc;
+      acc.push({ page: p, users: users });
+      return acc;
+    }, []);
+  }
+
+  function paRenderStatusPill(status) {
+    var st = String(status || 'enabled').toLowerCase();
+    var lbl = PA_STATUS_LABELS[st] || st;
+    return '<span class="pa-state-pill is-' + escapeHtml(st) + '">' + escapeHtml(lbl) + '</span>';
+  }
+
+  function paRenderRoleBadge(u) {
+    var lbl = escapeHtml(u.roleLabel || 'Faculty');
+    if (u.isFullAdmin) {
+      return '<span class="pa-role-full"><re-icon icon="shield" size="11"></re-icon> ' + lbl + '</span>';
+    }
+    if (u.userType === 'student') {
+      return '<span class="pa-role-student">' + lbl + '</span>';
+    }
+    if (u.userType === 'board') {
+      return '<span class="pa-role-board">' + lbl + '</span>';
+    }
+    if (u.accessTier === 'superAdmin' || u.accessTier === 'principal' || u.accessTier === 'subAdmin') {
+      return '<span class="pa-role-leader"><re-icon icon="shield" size="11"></re-icon> ' + lbl + '</span>';
+    }
+    return '<span class="pa-role-faculty">' + lbl + '</span>';
+  }
+
+  function paRenderAccountStatus(u) {
+    var st = String(u.accountStatus || 'active').toLowerCase();
+    var isOk = st === 'active' && u.enabled !== false;
+    var label = isOk ? 'Active' : (st.charAt(0).toUpperCase() + st.slice(1));
+    return '<span class="' + (isOk ? 'pa-status-active' : 'pa-status-inactive') + '">' + escapeHtml(label) + '</span>';
+  }
+
+  function paRenderAvatarClass(u, baseCls) {
+    if (u.isFullAdmin) return baseCls;
+    if (u.userType === 'student') return baseCls + ' is-student';
+    if (u.userType === 'board') return baseCls + ' is-board';
+    return baseCls + ' is-faculty';
+  }
+
+  function paFormatValidity(u) {
+    if (u.validTo) {
+      var toStr = paFormatDate(u.validTo);
+      if (toStr) return 'Until ' + toStr;
+    }
+    if (u.validFrom) {
+      var fromStr = paFormatDate(u.validFrom);
+      if (fromStr) return 'From ' + fromStr;
+    }
+    return 'Permanent';
+  }
+
+  function paRenderManageActions(p, u) {
+    var openBtn = u.userType === 'board' ? '' : '<button type="button" class="btn-out btn-xs pa-open-btn" data-kind="' + (u.userType === 'student' ? 'student' : 'teacher') + '" data-id="' + escapeHtml(String(u.userId || '')) + '">Open account</button>';
+    return paManageNote(p, u) + openBtn;
+  }
+
+  function paManageNote(p, u) {
+    if (u.isFullAdmin) return '<span class="pa-full-badge">Full Access</span>';
+    if (p.key === 'manage' && u.canEditManage) {
+      var revokeId = String(u.grantId || u.teacherId || u.userId || '');
+      var teacherId = String(u.teacherId || u.userId || '');
+      var safeName = escapeHtml(u.name || 'User');
+      return '<div class="pa-right-btns">' +
+        '<button type="button" class="btn-out btn-xs pa-edit-btn" data-teacher-id="' + escapeHtml(teacherId) + '">Edit Modules</button>' +
+        (u.canRevokeManage
+          ? '<button type="button" class="btn-out btn-xs pa-btn-revoke pa-revoke-btn" data-revoke-id="' + escapeHtml(revokeId) + '" data-admin-name="' + safeName + '"><re-icon icon="trash2" size="12"></re-icon> Revoke</button>'
+          : '') +
+      '</div>';
+    }
+    if (u.userType === 'student') return '<span class="pa-full-badge">Student Default</span>';
+    if (u.userType === 'board') return '<span class="pa-full-badge">Board Device</span>';
+    if (u.accessSource === 'Default Staff') return '<span class="pa-full-badge">Staff Default</span>';
+    return '<span class="pa-full-badge">' + escapeHtml(u.accessSource || 'Role Access') + '</span>';
+  }
+
+  function paRenderTabsMarkup(p, u, compact) {
+    var pageTabs = Array.isArray(p.tabs) ? p.tabs : [];
+    if (!pageTabs.length) return compact ? '<span class="pa-tbl-sub">Single-view page</span>' : '';
+    var allowed = Array.isArray(u.allowedTabs) ? u.allowedTabs : [];
+    if (u.hasAllTabs) {
+      if (compact) {
+        return '<span class="pa-perm-chip" title="' + escapeHtml(pageTabs.join(', ')) + '">All Tabs (' + pageTabs.length + ')</span>';
+      }
+      var allHtml = pageTabs.map(function (tb) {
+        return '<span class="pa-perm-chip">' + escapeHtml(tb) + '</span>';
+      }).join('');
+      return '<div class="pa-chip-group"><span class="pa-chip-lbl">Tabs</span>' + allHtml + '</div>';
+    }
+    if (!allowed.length) return compact ? '<span class="pa-tbl-sub">None</span>' : '';
+    var chips = allowed.map(function (tb) {
+      return '<span class="pa-perm-chip">' + escapeHtml(tb) + '</span>';
+    }).join('');
+    if (compact) return '<div class="pa-tbl-chips">' + chips + '</div>';
+    return '<div class="pa-chip-group"><span class="pa-chip-lbl">Tabs</span>' + chips + '</div>';
+  }
+
+  function paRenderActionsMarkup(u, compact) {
+    var actions = Array.isArray(u.actions) && u.actions.length ? u.actions : ['view'];
+    var chips = actions.map(function (act) {
+      return '<span class="pa-action-chip">' + escapeHtml(act) + '</span>';
+    }).join('');
+    if (compact) return '<div class="pa-tbl-chips">' + chips + '</div>';
+    return '<div class="pa-chip-group"><span class="pa-chip-lbl">Access</span>' + chips + '</div>';
+  }
+
+  function paUpdateCollapseAllButton(filtered) {
+    var btn = document.getElementById('pa-toggle-all-btn');
+    if (!btn) return;
+    if (!filtered || !filtered.length) {
+      btn.disabled = true;
+      btn.textContent = 'Collapse All';
+      btn.setAttribute('aria-pressed', 'false');
+      return;
+    }
+    btn.disabled = false;
+    var anyExpanded = filtered.some(function (entry) { return !_paState.collapsed[entry.page.key]; });
+    btn.textContent = anyExpanded ? 'Collapse All' : 'Expand All';
+    btn.setAttribute('aria-pressed', anyExpanded ? 'true' : 'false');
+  }
+
+  function paRenderSummaryAndPills(filtered) {
+    var strip = document.getElementById('pa-summary-strip');
+    var pillsEl = document.getElementById('pa-page-pills');
+    var sum = _paState.summary || {};
+
+    if (strip) {
+      var visibleEntries = filtered.reduce(function (tot, e) { return tot + e.users.length; }, 0);
+      var kpis = [
+        { val: filtered.length + ' / ' + (sum.totalPages || _paState.pages.length), lbl: 'Pages Listed' },
+        { val: sum.enabledPages != null ? sum.enabledPages : '—', lbl: 'Enabled Portals' },
+        { val: sum.totalStaff != null ? sum.totalStaff : '—', lbl: 'Staff Accounts' },
+        { val: sum.totalStudents != null ? sum.totalStudents : '—', lbl: 'Student Accounts' },
+        { val: visibleEntries, lbl: 'Access Entries' }
+      ];
+      if ((sum.totalBoards || 0) > 0) {
+        kpis.push({ val: sum.totalBoards, lbl: 'Smart Boards' });
+      }
+      if ((sum.hiddenPages || 0) > 0) {
+        kpis.push({ val: sum.hiddenPages, lbl: 'Hidden Pages' });
+      }
+      strip.innerHTML = kpis.map(function (k) {
+        return '<div class="pa-kpi"><span class="pa-kpi-val">' + escapeHtml(String(k.val)) + '</span><span class="pa-kpi-lbl">' + escapeHtml(k.lbl) + '</span></div>';
+      }).join('');
+    }
+
+    if (pillsEl) {
+      var deptFilter = String(_paState.deptFilter || '').trim().toLowerCase();
+      var pills = ['<button type="button" class="pa-jump-pill' + (!_paState.pageFilter ? ' act' : '') + '" data-pa-jump="">All Pages <span class="pa-jump-count">' + _paState.pages.length + '</span></button>'];
+      _paState.pages.forEach(function (p) {
+        var count = paTotalOf(p, (Array.isArray(p.users) ? p.users : []).filter(function (u) {
+          return paGetUserMatchesDept(u, deptFilter);
+        }));
+        var isAct = _paState.pageFilter === p.key;
+        var cls = 'pa-jump-pill' + (isAct ? ' act' : '') + (p.status === 'hidden' ? ' is-hidden' : '');
+        pills.push('<button type="button" class="' + cls + '" data-pa-jump="' + escapeHtml(p.key) + '">' + escapeHtml(p.name) + ' <span class="pa-jump-count">' + count + '</span></button>');
+      });
+      pillsEl.innerHTML = pills.join('');
+    }
+  }
+
+  function paRenderUserCard(p, u) {
+    var safeName = escapeHtml(u.name || 'User');
+    var safeUser = u.username ? '@' + escapeHtml(u.username) : '';
+    var safeDept = u.department ? escapeHtml(u.department) : '';
+    var safeMeta = u.meta ? escapeHtml(u.meta) : '';
+    var safeEmail = u.email ? escapeHtml(u.email) : '';
+    var subParts = [safeUser, safeDept, safeMeta, safeEmail].filter(Boolean);
+    var initial = String(u.name || 'U').trim().charAt(0).toUpperCase() || 'U';
+    var scopeCls = 'pa-scope-pill' + (u.scope === 'own' ? ' is-own' : '');
+    var validity = paFormatValidity(u);
+    var addedLine = (u.addedBy ? 'Added by ' + escapeHtml(u.addedBy) + ' · ' : '') + escapeHtml(validity);
+
+    return '' +
+      '<div class="pa-admin-card">' +
+        '<div class="' + paRenderAvatarClass(u, 'pa-admin-av') + '">' + escapeHtml(initial) + '</div>' +
+        '<div class="pa-admin-info">' +
+          '<div class="pa-admin-name">' +
+            safeName + ' ' +
+            paRenderRoleBadge(u) + ' ' +
+            paRenderAccountStatus(u) + ' ' +
+            '<span class="pa-source-pill">' + escapeHtml(u.accessSource || 'Access') + '</span>' +
+          '</div>' +
+          '<div class="pa-admin-meta">' + subParts.join(' · ') + '</div>' +
+          paRenderTabsMarkup(p, u, false) +
+          paRenderActionsMarkup(u, false) +
+          (u.note ? '<div class="pa-note-line">' + escapeHtml(u.note) + '</div>' : '') +
+        '</div>' +
+        '<div class="pa-right">' +
+          '<span class="' + scopeCls + '">' + escapeHtml(u.scopeLabel || u.scope || 'Department') + '</span>' +
+          paRenderManageActions(p, u) +
+          '<div class="pa-added-by">' + addedLine + '</div>' +
+        '</div>' +
+      '</div>';
+  }
+
+  /** Pages everybody has come with a few names; the true total is in userCount. */
+  function paTotalOf(p, users) {
+    var filtered = _paState.search || _paState.deptFilter;
+    return !filtered && p.userCount > users.length ? p.userCount : users.length;
+  }
+
+  function paRenderNormalView(filtered) {
+    return filtered.map(function (entry) {
+      var p = entry.page;
+      var users = entry.users;
+      var icon = PA_PAGE_ICONS[p.key] || 'layers';
+      var isCollapsed = Boolean(_paState.collapsed[p.key]);
+      var showAll = Boolean(_paState.expandedUsers[p.key]) || Boolean(_paState.search);
+      var visibleUsers = showAll ? users : users.slice(0, _paDefaultPreviewCount);
+      var hiddenCount = Math.max(0, users.length - visibleUsers.length);
+      var tabsMeta = (Array.isArray(p.tabs) && p.tabs.length)
+        ? ('Tabs (' + p.tabs.length + '): ' + p.tabs.join(', '))
+        : 'Single-view page';
+      var total = paTotalOf(p, users);
+      var countLabel = total === 1 ? '1 user' : (total + ' users');
+
+      var bodyHtml = '';
+      if (!users.length) {
+        bodyHtml = '<div class="pa-empty">' +
+          (_paState.deptFilter || _paState.search
+            ? 'No users match the current filter for ' + escapeHtml(p.name) + '.'
+            : 'No users currently have access to ' + escapeHtml(p.name) + '.') +
+          '</div>';
+      } else {
+        bodyHtml = visibleUsers.map(function (u) {
+          return paRenderUserCard(p, u);
+        }).join('');
+        if (hiddenCount > 0) {
+          bodyHtml += '<div class="pa-more-row">' +
+            '<span>Showing ' + visibleUsers.length + ' of ' + users.length + ' users</span>' +
+            '<button type="button" class="btn-out btn-xs" data-pa-show-all="' + escapeHtml(p.key) + '">Show all ' + users.length + ' users</button>' +
+          '</div>';
+        } else if (total > users.length) {
+          bodyHtml += '<div class="pa-more-row"><span>Showing ' + users.length + ' of ' + total + ' users. Find anyone else in People.</span></div>';
+        } else if (users.length > _paDefaultPreviewCount && !_paState.search) {
+          bodyHtml += '<div class="pa-more-row">' +
+            '<span>Showing all ' + users.length + ' users</span>' +
+            '<button type="button" class="btn-out btn-xs" data-pa-show-all="' + escapeHtml(p.key) + '">Show first ' + _paDefaultPreviewCount + '</button>' +
+          '</div>';
+        }
+      }
+
+      return '' +
+        '<section class="pa-page-card' + (isCollapsed ? ' is-collapsed' : '') + (p.status === 'hidden' ? ' is-hidden-page' : '') + '" id="pa-page-' + escapeHtml(p.key) + '">' +
+          '<div class="pa-page-hd">' +
+            '<div class="pa-page-hd-left">' +
+              '<div class="pa-page-icon" aria-hidden="true"><re-icon icon="' + escapeHtml(icon) + '" size="18"></re-icon></div>' +
+              '<div style="min-width:0;">' +
+                '<div class="pa-page-title-row">' +
+                  '<h3 class="pa-page-name">' + escapeHtml(p.name) + '</h3>' +
+                  '<span class="pa-route-pill">' + escapeHtml(p.route || '') + '</span>' +
+                  '<span class="pa-cat-pill">' + escapeHtml(p.category || 'page') + '</span>' +
+                  paRenderStatusPill(p.status) +
+                '</div>' +
+                '<div class="pa-page-tabs-meta">' + escapeHtml(tabsMeta) + '</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="pa-page-hd-right">' +
+              '<span class="pa-count-pill">' + escapeHtml(countLabel) + '</span>' +
+              (p.key === 'manage'
+                ? '<button type="button" class="btn-pri btn-xs" data-pa-add-manage="1"><re-icon icon="plus" size="12"></re-icon> Add Admin</button>'
+                : '') +
+              '<button type="button" class="pa-toggle-btn" data-pa-toggle-page="' + escapeHtml(p.key) + '" aria-expanded="' + (!isCollapsed ? 'true' : 'false') + '">' +
+                (isCollapsed ? 'Expand' : 'Collapse') +
+              '</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="pa-page-body">' + bodyHtml + '</div>' +
+        '</section>';
+    }).join('');
+  }
+
+  function paRenderTableView(filtered) {
+    var rows = [];
+    filtered.forEach(function (entry) {
+      var p = entry.page;
+      var users = entry.users;
+      var icon = PA_PAGE_ICONS[p.key] || 'layers';
+      var isCollapsed = Boolean(_paState.collapsed[p.key]);
+      var showAll = Boolean(_paState.expandedUsers[p.key]) || Boolean(_paState.search);
+      var visibleUsers = showAll ? users : users.slice(0, _paDefaultPreviewCount);
+      var hiddenCount = Math.max(0, users.length - visibleUsers.length);
+      var total = paTotalOf(p, users);
+      var countLabel = total === 1 ? '1 user' : (total + ' users');
+
+      rows.push(
+        '<tr class="pa-tbl-group" id="pa-page-' + escapeHtml(p.key) + '">' +
+          '<td colspan="7">' +
+            '<div class="pa-tbl-group-bar">' +
+              '<div class="pa-tbl-group-left">' +
+                '<re-icon icon="' + escapeHtml(icon) + '" size="15" style="color:var(--gD);"></re-icon>' +
+                '<strong>' + escapeHtml(p.name) + '</strong>' +
+                '<span class="pa-route-pill">' + escapeHtml(p.route || '') + '</span>' +
+                '<span class="pa-cat-pill">' + escapeHtml(p.category || 'page') + '</span>' +
+                paRenderStatusPill(p.status) +
+                '<span class="pa-count-pill">' + escapeHtml(countLabel) + '</span>' +
+              '</div>' +
+              '<div class="pa-page-hd-right">' +
+                (p.key === 'manage'
+                  ? '<button type="button" class="btn-pri btn-xs" data-pa-add-manage="1"><re-icon icon="plus" size="12"></re-icon> Add Admin</button>'
+                  : '') +
+                '<button type="button" class="pa-toggle-btn" data-pa-toggle-page="' + escapeHtml(p.key) + '" aria-expanded="' + (!isCollapsed ? 'true' : 'false') + '">' +
+                  (isCollapsed ? 'Expand' : 'Collapse') +
+                '</button>' +
+              '</div>' +
+            '</div>' +
+          '</td>' +
+        '</tr>'
+      );
+
+      if (isCollapsed) return;
+
+      if (!users.length) {
+        rows.push('<tr class="pa-tbl-empty"><td colspan="7">No users currently match filters for ' + escapeHtml(p.name) + '.</td></tr>');
+        return;
+      }
+
+      visibleUsers.forEach(function (u) {
+        var safeName = escapeHtml(u.name || 'User');
+        var safeSub = [u.username ? '@' + u.username : '', u.department || '', u.meta || ''].filter(Boolean).map(escapeHtml).join(' · ');
+        var initial = String(u.name || 'U').trim().charAt(0).toUpperCase() || 'U';
+        var scopeCls = 'pa-scope-pill' + (u.scope === 'own' ? ' is-own' : '');
+        var validity = paFormatValidity(u);
+
+        rows.push(
+          '<tr>' +
+            '<td>' +
+              '<div class="pa-tbl-user">' +
+                '<div class="' + paRenderAvatarClass(u, 'pa-tbl-av') + '">' + escapeHtml(initial) + '</div>' +
+                '<div>' +
+                  '<div class="pa-tbl-name">' + safeName + '</div>' +
+                  '<div class="pa-tbl-sub">' + safeSub + '</div>' +
+                  (u.email ? '<div class="pa-tbl-sub">' + escapeHtml(u.email) + '</div>' : '') +
+                  (u.note ? '<div class="pa-note-line">' + escapeHtml(u.note) + '</div>' : '') +
+                '</div>' +
+              '</div>' +
+            '</td>' +
+            '<td>' +
+              '<div class="pa-tbl-stack">' +
+                paRenderRoleBadge(u) +
+                paRenderAccountStatus(u) +
+                '<span class="pa-source-pill">' + escapeHtml(u.accessSource || 'Access') + '</span>' +
+              '</div>' +
+            '</td>' +
+            '<td><span class="' + scopeCls + '">' + escapeHtml(u.scopeLabel || u.scope || 'Department') + '</span></td>' +
+            '<td>' + paRenderTabsMarkup(p, u, true) + '</td>' +
+            '<td>' + paRenderActionsMarkup(u, true) + '</td>' +
+            '<td>' +
+              '<div class="pa-tbl-stack">' +
+                '<span class="pa-tbl-sub">' + escapeHtml(u.addedBy ? ('By ' + u.addedBy) : 'System') + '</span>' +
+                '<span class="pa-tbl-sub">' + escapeHtml(validity) + '</span>' +
+              '</div>' +
+            '</td>' +
+            '<td>' + paRenderManageActions(p, u) + '</td>' +
+          '</tr>'
+        );
+      });
+
+      if (hiddenCount > 0) {
+        rows.push(
+          '<tr class="pa-tbl-more"><td colspan="7">' +
+            '<span class="pa-tbl-sub">Showing ' + visibleUsers.length + ' of ' + users.length + ' users · </span>' +
+            '<button type="button" class="btn-out btn-xs" data-pa-show-all="' + escapeHtml(p.key) + '">Show all ' + users.length + ' users</button>' +
+          '</td></tr>'
+        );
+      } else if (total > users.length) {
+        rows.push('<tr class="pa-tbl-more"><td colspan="7"><span class="pa-tbl-sub">Showing ' + users.length + ' of ' + total + ' users. Find anyone else in People.</span></td></tr>');
+      } else if (users.length > _paDefaultPreviewCount && !_paState.search) {
+        rows.push(
+          '<tr class="pa-tbl-more"><td colspan="7">' +
+            '<span class="pa-tbl-sub">Showing all ' + users.length + ' users · </span>' +
+            '<button type="button" class="btn-out btn-xs" data-pa-show-all="' + escapeHtml(p.key) + '">Show first ' + _paDefaultPreviewCount + '</button>' +
+          '</td></tr>'
+        );
+      }
+    });
+
+    return '' +
+      '<div class="pa-table-wrap">' +
+        '<table class="pa-tbl">' +
+          '<thead>' +
+            '<tr>' +
+              '<th>User</th>' +
+              '<th>Role &amp; Status</th>' +
+              '<th>Scope</th>' +
+              '<th>Tabs / Modules</th>' +
+              '<th>Actions Allowed</th>' +
+              '<th>Granted By / Validity</th>' +
+              '<th>Manage</th>' +
+            '</tr>' +
+          '</thead>' +
+          '<tbody>' + rows.join('') + '</tbody>' +
+        '</table>' +
+      '</div>';
+  }
+
   function renderPortalAdminsList() {
     var container = document.getElementById('exec-portal-admins-list');
     if (!container) return;
-    var deptFilterEl = document.getElementById('pa-dept-filter');
-    var deptFilter = deptFilterEl ? String(deptFilterEl.value || '').trim().toLowerCase() : '';
+    paSyncViewToggle();
 
-    var list = _portalAdminsCache.filter(function (a) {
-      if (!deptFilter) return true;
-      return String(a.department || '').toLowerCase() === deptFilter;
-    });
+    var filtered = paGetFilteredPages();
+    paRenderSummaryAndPills(filtered);
+    paUpdateCollapseAllButton(filtered);
 
-    if (!list.length) {
-      container.innerHTML =
-        '<div class="pa-empty">' +
-        (deptFilter
-          ? 'No Manage Portal Admins found for this department.'
-          : 'No delegated Manage Portal Admins configured yet. Click "+ Add Admin" to grant access.') +
-        '</div>';
+    if (!filtered.length) {
+      container.innerHTML = '<div class="pa-empty">No pages or users match the current search and filters.</div>';
       return;
     }
 
-    var moduleLabels = {
-      calendar: 'calendar',
-      exam: 'exam',
-      attendance: 'attendance',
-      subjects: 'subjects',
-      years: 'years',
-      settings: 'settings',
-      overview: 'overview'
-    };
-
-    container.innerHTML = list.map(function (a) {
-      var perms = Array.isArray(a.permissions) && a.permissions.length ? a.permissions : ['calendar', 'exam', 'attendance', 'subjects', 'years'];
-      var chipsHtml = perms.map(function (p) {
-        var lbl = moduleLabels[p] || p;
-        return '<span class="pa-perm-chip">' + escapeHtml(lbl) + '</span>';
-      }).join('');
-
-      var isFull = Boolean(a.isFullAdmin);
-      var roleBadge = isFull
-        ? '<span class="pa-role-full"><re-icon icon="shield" size="11"></re-icon> Full Admin</span>'
-        : '<span class="pa-role-faculty"><re-icon icon="teacher" size="11"></re-icon> Faculty (' + escapeHtml(a.department || 'Staff') + ')</span>';
-      var statusBadge = a.active !== false
-        ? '<span class="pa-status-active">Active</span>'
-        : '<span class="pa-status-inactive">Inactive</span>';
-
-      var safeName = escapeHtml(a.name || 'Admin');
-      var safeUser = escapeHtml(a.username || '');
-      var safeEmail = a.email ? ' · ' + escapeHtml(a.email) : '';
-      var initial = safeName.trim() ? safeName.trim()[0].toUpperCase() : 'A';
-      var revokeId = String(a._id || a.grantId || a.teacherId || '');
-      var teacherId = String(a.teacherId || '');
-
-      var rightActions = isFull
-        ? '<span class="pa-full-badge">Full Access</span>'
-        : '<div class="pa-right-btns">' +
-            '<button type="button" class="btn-out btn-xs pa-edit-btn" data-teacher-id="' + escapeHtml(teacherId) + '">Edit Modules</button>' +
-            '<button type="button" class="btn-out btn-xs pa-btn-revoke pa-revoke-btn" data-revoke-id="' + escapeHtml(revokeId) + '" data-admin-name="' + safeName + '"><re-icon icon="trash2" size="12"></re-icon> Revoke</button>' +
-          '</div>';
-
-      return '' +
-        '<div class="pa-admin-card">' +
-          '<div class="pa-admin-av' + (isFull ? '' : ' is-faculty') + '">' + escapeHtml(initial) + '</div>' +
-          '<div class="pa-admin-info">' +
-            '<div class="pa-admin-name">' + safeName + ' ' + roleBadge + ' ' + statusBadge + '</div>' +
-            '<div class="pa-admin-meta">@' + safeUser + safeEmail + '</div>' +
-            '<div class="pa-chips">' + chipsHtml + '</div>' +
-          '</div>' +
-          '<div class="pa-right">' +
-            rightActions +
-            '<div class="pa-added-by">' + (a.addedBy ? 'Added by ' + escapeHtml(a.addedBy) : '') + '</div>' +
-          '</div>' +
-        '</div>';
-    }).join('');
+    container.innerHTML = _paState.view === 'table'
+      ? paRenderTableView(filtered)
+      : paRenderNormalView(filtered);
   }
 
   function loadExecutivePortalAdmins() {
     initPortalAdminsBindings();
+    paSyncViewToggle();
     var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
       ? event.target.closest('#pa-refresh-btn')
       : null;
+    if (_paState.view === 'people' && window.AdminAccounts) {
+      return withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, window.AdminAccounts.show);
+    }
     var container = document.getElementById('exec-portal-admins-list');
     if (container) {
       container.innerHTML = _rolesSkeletonList(5);
     }
-    populatePortalAdminDeptFilter();
 
     return withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, function () {
-      return apiCall('/api/manage-admins?_t=' + Date.now())
-        .then(function (data) {
-          _portalAdminsCache = Array.isArray(data) ? data : (data && Array.isArray(data.data) ? data.data : []);
+      return apiCall('/api/roles/page-access?_t=' + Date.now())
+        .then(function (resp) {
+          var payload = (resp && resp.data) ? resp.data : (resp || {});
+          _paState.data = payload;
+          _paState.pages = Array.isArray(payload.pages) ? payload.pages : [];
+          _paState.departments = Array.isArray(payload.departments) ? payload.departments : [];
+          _paState.summary = payload.summary || null;
+
+          // Keep _portalAdminsCache populated with Manage Portal entries for Edit/Revoke modal
+          var managePage = _paState.pages.find(function (p) { return p.key === 'manage'; });
+          _portalAdminsCache = (managePage && Array.isArray(managePage.users))
+            ? managePage.users.map(function (u) {
+              return {
+                _id: u.grantId || u.teacherId || u.userId,
+                grantId: u.grantId || '',
+                teacherId: u.teacherId || u.userId,
+                name: u.name,
+                username: u.username,
+                email: u.email,
+                department: u.department,
+                active: u.accountStatus !== 'inactive' && u.enabled !== false,
+                isFullAdmin: Boolean(u.isFullAdmin),
+                permissions: Array.isArray(u.allowedTabs) && u.allowedTabs.length ? u.allowedTabs : ['calendar', 'exam', 'attendance', 'subjects', 'years'],
+                addedBy: u.addedBy || ''
+              };
+            })
+            : [];
+
+          populatePortalAdminDeptFilter();
+          populatePageAccessPageFilter();
           renderPortalAdminsList();
-          return data;
+          return resp;
         });
     }).catch(function (err) {
       console.error('[loadExecutivePortalAdmins error]:', err);
       if (container) {
-        container.innerHTML = '<div class="pa-empty" style="color:var(--danger);border-color:#fecaca;background:#fef2f2;">Unable to load portal admins right now.</div>';
+        container.innerHTML = '<div class="pa-empty" style="color:var(--danger);border-color:#fecaca;background:#fef2f2;">Unable to load page access directory right now.</div>';
       }
-      if (typeof window.dbToast === 'function') window.dbToast('Unable to load portal admins right now. Please try again.', 'error');
+      if (typeof window.dbToast === 'function') window.dbToast('Unable to load page access directory right now. Please try again.', 'error', err);
     });
   }
 
   function filterPortalAdminsList() {
+    var deptFilter = document.getElementById('pa-dept-filter');
+    var pageFilter = document.getElementById('pa-page-filter');
+    var catFilter = document.getElementById('pa-category-filter');
+    var searchInput = document.getElementById('pa-search-input');
+    _paState.deptFilter = deptFilter ? deptFilter.value : '';
+    _paState.pageFilter = pageFilter ? pageFilter.value : '';
+    _paState.catFilter = catFilter ? catFilter.value : '';
+    _paState.search = searchInput ? searchInput.value : '';
     renderPortalAdminsList();
   }
 
@@ -873,6 +1396,13 @@
   function initPortalAdminsBindings() {
     if (_pamEventsBound || typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
     var deptFilter = document.getElementById('pa-dept-filter');
+    var pageFilter = document.getElementById('pa-page-filter');
+    var catFilter = document.getElementById('pa-category-filter');
+    var searchInput = document.getElementById('pa-search-input');
+    var viewNormalBtn = document.getElementById('pa-view-normal');
+    var viewTableBtn = document.getElementById('pa-view-table');
+    var toggleAllBtn = document.getElementById('pa-toggle-all-btn');
+    var pillsEl = document.getElementById('pa-page-pills');
     var refreshBtn = document.getElementById('pa-refresh-btn');
     var addBtn = document.getElementById('pa-add-admin-btn');
     var listEl = document.getElementById('exec-portal-admins-list');
@@ -889,6 +1419,41 @@
     _pamEventsBound = true;
 
     if (deptFilter) deptFilter.addEventListener('change', filterPortalAdminsList);
+    if (pageFilter) pageFilter.addEventListener('change', filterPortalAdminsList);
+    if (catFilter) catFilter.addEventListener('change', filterPortalAdminsList);
+    if (searchInput) {
+      searchInput.addEventListener('input', function () {
+        if (_paSearchTimer) clearTimeout(_paSearchTimer);
+        _paSearchTimer = setTimeout(filterPortalAdminsList, 120);
+      });
+    }
+    var viewPeopleBtn = document.getElementById('pa-view-people');
+    if (viewPeopleBtn) viewPeopleBtn.addEventListener('click', function () { setPageAccessView('people'); });
+    if (viewNormalBtn) viewNormalBtn.addEventListener('click', function () { setPageAccessView('normal'); });
+    if (viewTableBtn) viewTableBtn.addEventListener('click', function () { setPageAccessView('table'); });
+    if (toggleAllBtn) {
+      toggleAllBtn.addEventListener('click', function () {
+        var filtered = paGetFilteredPages();
+        var anyExpanded = filtered.some(function (e) { return !_paState.collapsed[e.page.key]; });
+        filtered.forEach(function (e) {
+          if (anyExpanded) _paState.collapsed[e.page.key] = true;
+          else delete _paState.collapsed[e.page.key];
+        });
+        renderPortalAdminsList();
+      });
+    }
+    if (pillsEl) {
+      pillsEl.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('[data-pa-jump]') : null;
+        if (!btn) return;
+        var targetKey = btn.getAttribute('data-pa-jump') || '';
+        _paState.pageFilter = (_paState.pageFilter === targetKey && targetKey) ? '' : targetKey;
+        var pf = document.getElementById('pa-page-filter');
+        if (pf) pf.value = _paState.pageFilter;
+        if (targetKey) delete _paState.collapsed[targetKey];
+        renderPortalAdminsList();
+      });
+    }
     if (refreshBtn) refreshBtn.addEventListener('click', loadExecutivePortalAdmins);
     if (addBtn) addBtn.addEventListener('click', function () { openPortalAdminModal(null); });
     if (teacherSel) teacherSel.addEventListener('change', onPortalAdminTeacherSelect);
@@ -919,9 +1484,35 @@
     }
     if (listEl) {
       listEl.addEventListener('click', function (e) {
+        var toggleBtn = e.target && e.target.closest ? e.target.closest('[data-pa-toggle-page]') : null;
+        if (toggleBtn) {
+          var pKey = toggleBtn.getAttribute('data-pa-toggle-page');
+          if (_paState.collapsed[pKey]) delete _paState.collapsed[pKey];
+          else _paState.collapsed[pKey] = true;
+          renderPortalAdminsList();
+          return;
+        }
+        var showAllBtn = e.target && e.target.closest ? e.target.closest('[data-pa-show-all]') : null;
+        if (showAllBtn) {
+          var sKey = showAllBtn.getAttribute('data-pa-show-all');
+          if (_paState.expandedUsers[sKey]) delete _paState.expandedUsers[sKey];
+          else _paState.expandedUsers[sKey] = true;
+          renderPortalAdminsList();
+          return;
+        }
+        var addManageBtn = e.target && e.target.closest ? e.target.closest('[data-pa-add-manage]') : null;
+        if (addManageBtn) {
+          openPortalAdminModal(null);
+          return;
+        }
         var editBtn = e.target && e.target.closest ? e.target.closest('.pa-edit-btn') : null;
         if (editBtn) {
           openPortalAdminModal(editBtn.getAttribute('data-teacher-id'));
+          return;
+        }
+        var openBtn = e.target && e.target.closest ? e.target.closest('.pa-open-btn') : null;
+        if (openBtn) {
+          (openBtn.getAttribute('data-kind') === 'student' ? window.openStudentAccount : window.openTeacherAccount)(openBtn.getAttribute('data-id'));
           return;
         }
         var revBtn = e.target && e.target.closest ? e.target.closest('.pa-revoke-btn') : null;
@@ -1320,11 +1911,8 @@
       '</div>';
 
     listEl.innerHTML =
-      '<div class="dadv-loading-status" role="status" aria-live="polite">' +
-        '<re-icon icon="refresh-cw" size="18" class="spin"></re-icon>' +
-        '<span>Loading classes and advisor assignments…</span>' +
-      '</div>' +
-      '<div class="dadv-skel-batch" aria-hidden="true">' +
+      '<div class="dadv-skel-batch" aria-busy="true" aria-label="Loading classes and advisor assignments">' +
+        '<div class="ui-ldb" aria-hidden="true" style="margin-bottom:12px;"></div>' +
         '<div class="dadv-skel-heading">' +
           '<span class="dadv-skel-box" style="width:116px;height:12px;"></span>' +
           '<span class="dadv-skel-box" style="width:68px;height:18px;border-radius:99px;"></span>' +
@@ -2893,7 +3481,10 @@
         var actionsHtml = '—';
 
         if (req.status === 'pending_hod') {
-          if (canHodAct) {
+          if (canHodAct && !isSudo) {
+            // HODs decide access requests in the Controller Inbox.
+            actionsHtml = '<a class="btn-xs btn-pri" href="/controller/inbox">Decide in Inbox</a>';
+          } else if (canHodAct) {
             actionsHtml = '<div style="display:flex;gap:4px;flex-wrap:wrap;">' +
               '<button class="btn-xs btn-pri" onclick="hodApproveAccessRequest(\'' + req.requestId + '\')" title="Endorse as Department HOD"><re-icon icon="check" size="11"></re-icon> HOD Approve</button>' +
               '<button class="btn-xs btn-danger-out" onclick="hodDenyAccessRequest(\'' + req.requestId + '\')">Reject</button>' +
@@ -3385,6 +3976,7 @@
   window.loadInstitutionOverview = loadInstitutionOverview;
   window.loadExecutivePortalAdmins = loadExecutivePortalAdmins;
   window.filterPortalAdminsList = filterPortalAdminsList;
+  window.setPageAccessView = setPageAccessView;
   window.openPortalAdminModal = openPortalAdminModal;
   window.closePortalAdminModal = closePortalAdminModal;
   window.savePortalAdmin = savePortalAdmin;

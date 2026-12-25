@@ -128,67 +128,8 @@ function getClientDeviceInfo() {
 var locPromise = null;
 var locState = { s: 'idle', p: null, code: null, at: null };
 
-function setChip(state, accuracy, extraMsg) {
-  var chip = document.getElementById('loc-chip');
-  var text = document.getElementById('loc-chip-text');
-  var actionBtn = document.getElementById('loc-chip-btn');
-  var drawer = document.getElementById('loc-help-drawer');
-  if (!chip || !text) return;
-
-  chip.setAttribute('data-state', state);
-
-  var isDevOrBypassed = !!(window._eamsIsDev || window._eamsLocDisabled);
-  if (state === 'idle') {
-    text.textContent = window._eamsIsDev ? 'Location check disabled (Dev mode)' : (window._eamsLocDisabled ? 'Location optional' : 'Location required for security');
-    if (actionBtn) actionBtn.style.display = 'none';
-    if (drawer) drawer.style.display = 'none';
-  } else if (state === 'prompt') {
-    // Location has not been requested yet. The browser prompt only appears when Allow is clicked.
-    text.textContent = "Location confirms you're on campus.";
-    if (actionBtn) {
-      actionBtn.innerHTML = '<re-icon icon="map-pin" size="14"></re-icon>Allow';
-      actionBtn.onclick = function () { prefetchLocation(true, true); };
-      actionBtn.style.display = '';
-    }
-    if (drawer) drawer.style.display = 'none';
-  } else if (state === 'requesting') {
-    text.textContent = extraMsg || 'Acquiring location…';
-    if (actionBtn) actionBtn.style.display = 'none';
-    if (drawer) drawer.style.display = 'none';
-  } else if (state === 'ready') {
-    var accText = (typeof accuracy === 'number') ? ' (±' + Math.round(accuracy) + 'm)' : '';
-    text.textContent = (window._eamsIsDev ? 'Location detected (Dev mode)' : 'Location verified') + accText;
-    if (actionBtn) actionBtn.style.display = 'none';
-    if (drawer) drawer.style.display = 'none';
-  } else if (state === 'blocked') {
-    if (isDevOrBypassed) {
-      text.textContent = 'Location bypassed (Dev mode)';
-      if (actionBtn) actionBtn.style.display = 'none';
-    } else {
-      text.textContent = extraMsg || 'Location blocked';
-      if (actionBtn) {
-        actionBtn.textContent = 'How to allow';
-        actionBtn.onclick = function () { toggleLocHelp(true); };
-        actionBtn.style.display = 'inline';
-      }
-    }
-  } else if (state === 'unavailable') {
-    if (isDevOrBypassed) {
-      text.textContent = 'Location optional (Dev mode)';
-      if (actionBtn) actionBtn.style.display = 'none';
-    } else {
-      text.textContent = extraMsg || 'Location unavailable';
-      if (actionBtn) {
-        actionBtn.textContent = 'Retry';
-        actionBtn.onclick = function () {
-          locPromise = null;
-          prefetchLocation(true);
-        };
-        actionBtn.style.display = 'inline';
-      }
-    }
-  }
-}
+// 'granted', 'denied' or 'prompt' once the browser has told us; '' when it cannot say.
+var locPermission = '';
 
 function toggleLocHelp(show) {
   var drawer = document.getElementById('loc-help-drawer');
@@ -225,25 +166,20 @@ function getLocationFast() {
     });
 }
 
-function prefetchLocation(force, fromAllowClick) {
+function prefetchLocation(force) {
   if (locPromise && !force) return locPromise;
-  setChip('requesting', null, fromAllowClick ? "Waiting for you to answer the browser's location prompt" : null);
   locPromise = getLocationFast().then(
     function (p) {
       locState = { s: 'ready', p: p, code: null, at: Date.now() };
       window._eamsLoginTiming.mark('location ready', { accuracy: p.coords.accuracy });
-      setChip('ready', p.coords.accuracy);
+      toggleLocHelp(false);
       return p;
     },
     function (e) {
       var code = (e && e.code) ? e.code : 2;
       locState = { s: 'error', p: null, code: code, at: Date.now() };
       window._eamsLoginTiming.mark('location ready', { error: true, code: code });
-      if (window._eamsIsDev || window._eamsLocDisabled) {
-        setChip('idle');
-      } else {
-        setChip(code === 1 ? 'blocked' : 'unavailable');
-      }
+      if (code === 1 && !window._eamsIsDev && !window._eamsLocDisabled) toggleLocHelp(true);
       throw e;
     }
   );
@@ -256,9 +192,7 @@ function prefetchLocation(force, fromAllowClick) {
 document.addEventListener('DOMContentLoaded', function () {
   window._eamsLoginTiming.mark('load');
 
-  // Do NOT request location on load or on focus: the browser prompt is only
-  // triggered by the Allow button (or by Sign In if Allow was never clicked).
-  setChip('prompt');
+  // Location is not requested on load: the browser asks when Sign In is pressed.
 
   var firstFocusRecorded = false;
   function handleFirstFocus() {
@@ -276,19 +210,21 @@ document.addEventListener('DOMContentLoaded', function () {
   // Pre-check permissions without prompting
   if (navigator.permissions && navigator.permissions.query) {
     navigator.permissions.query({ name: 'geolocation' }).then(function (s) {
+      locPermission = s.state;
       if (s.state === 'denied') {
-        setChip('blocked');
+        if (!window._eamsIsDev && !window._eamsLocDisabled) toggleLocHelp(true);
       } else if (s.state === 'granted') {
         prefetchLocation();
       }
       s.onchange = function () {
+        locPermission = s.state;
         if (s.state === 'granted') {
           locPromise = null;
           prefetchLocation(true);
         } else if (s.state === 'denied') {
           locPromise = null;
           locState = { s: 'error', p: null, code: 1, at: Date.now() };
-          setChip('blocked');
+          if (!window._eamsIsDev && !window._eamsLocDisabled) toggleLocHelp(true);
         }
       };
     }).catch(function () {});
@@ -686,11 +622,7 @@ function hideMsgToast() {
       // Environment & Geolocation Settings
       window._eamsIsDev = !!(d.isDev || (d.security && d.security.isDev));
       window._eamsLocDisabled = !!(d.security && d.security.loginLocationRequired === false);
-      if (window._eamsIsDev || window._eamsLocDisabled) {
-        if (locState.s === 'idle') {
-          setChip('idle');
-        }
-      }
+      if (window._eamsIsDev || window._eamsLocDisabled) toggleLocHelp(false);
       if (window._eamsIsDev) {
         initDevModeUI();
       }
@@ -811,9 +743,11 @@ async function doSignIn() {
     // If location is currently acquiring or idle, wait for it with a budget
     if (locState.s === 'requesting' || (locPromise && locState.s === 'idle')) {
       if (signInButton) {
-        signInButton.innerHTML = '<div class="spin"></div><span>Acquiring location…</span>';
+        signInButton.innerHTML = '<div class="spin"></div><span>' + (locPermission === 'granted' ? 'Acquiring location…' : 'Allow location in your browser…') + '</span>';
       }
-      var waitBudgetMs = (window._eamsIsDev || window._eamsLocDisabled) ? 4000 : 8000;
+      // The server locks an account when location is not answered, so someone who is still reading
+      // the browser's question gets a minute, not the 8 seconds a position fix needs.
+      var waitBudgetMs = (window._eamsIsDev || window._eamsLocDisabled) ? 4000 : (locPermission === 'granted' ? 8000 : 60000);
       var timeoutTimer = null;
       var timeoutPromise = new Promise(function (resolve) {
         timeoutTimer = setTimeout(function () {
@@ -900,7 +834,6 @@ async function doSignIn() {
 
     if (response.status === 423 || data.code === 'LOCATION_LOCKED') {
       resetSignInUI();
-      setChip('blocked', null, 'Account locked: location denied');
       toggleLocHelp(true);
       if (errorBox) {
         errorBox.textContent = data.error || 'Account locked for 1 hour due to denied location permission. Please contact administrator.';
@@ -923,7 +856,6 @@ async function doSignIn() {
 
     if (response.status === 403 && (data.code === 'LOCATION_REQUIRED' || data.code === 'LOCATION_INVALID')) {
       resetSignInUI();
-      setChip('unavailable', null, data.error || 'Location required');
       if (errorBox) {
         errorBox.textContent = data.error || 'Location coordinates are required to sign in.';
         errorBox.style.display = 'block';
@@ -1776,10 +1708,7 @@ async function initDevFloatingWidget() {
       </div>
 
       <div id="dev-users-list" class="dev-users-list">
-        <div class="dev-loading-state">
-          <span class="dev-spinner"></span>
-          <span>Loading available accounts…</span>
-        </div>
+        ${window.MusterSkeleton ? window.MusterSkeleton.list(4) : '<div class="dev-loading-state"><span class="dev-spinner"></span><span>Loading available accounts…</span></div>'}
       </div>
 
       <div class="dev-card-footer">
@@ -2008,3 +1937,61 @@ function showDevUsersError(msg) {
     `;
   }
 }
+
+// ── Forgot password ──
+document.addEventListener('DOMContentLoaded', function () {
+  var open = document.getElementById('fp-open');
+  var box = document.getElementById('fp-box');
+  if (!open || !box || !window.MusterForgotPw) return;
+  var ok = document.getElementById('fp-ok');
+  var signInParts = ['login-heading', 'login-sub', 'login-form', 'lerr'].map(function (id) { return document.getElementById(id); });
+
+  var returnEls = ['login-heading', 'login-sub', 'lbn', 'fp-open'].map(function (id) { return document.getElementById(id); })
+    .concat(Array.prototype.slice.call(document.querySelectorAll('#login-form .lf2')));
+
+  function replaySignInMotion() {
+    returnEls.forEach(function (n) {
+      if (!n) return;
+      n.classList.remove('fp-return');
+      void n.offsetWidth;
+      n.classList.add('fp-return');
+    });
+  }
+
+  function toggle(showForgot) {
+    signInParts.forEach(function (n) { if (n && n.id !== 'lerr') n.hidden = showForgot; });
+    signInParts[3].style.display = 'none';
+    box.hidden = !showForgot;
+    if (!showForgot) {
+      box.textContent = '';
+      replaySignInMotion();
+    }
+  }
+
+  // Match Sign-In button pointer-tracking glow on Forgot Password submit buttons
+  box.addEventListener('pointermove', function (e) {
+    var btn = e.target && e.target.closest ? e.target.closest('.fp-main') : null;
+    if (!btn) return;
+    var r = btn.getBoundingClientRect();
+    var k = r.width ? btn.offsetWidth / r.width : 1;
+    btn.style.setProperty('--mx', ((e.clientX - r.left) * k) + 'px');
+    btn.style.setProperty('--my', ((e.clientY - r.top) * k) + 'px');
+  });
+
+  open.addEventListener('click', function () {
+    ok.hidden = true;
+    toggle(true);
+    window.MusterForgotPw.mount(box, {
+      username: document.getElementById('lu').value.trim(),
+      onCancel: function () { toggle(false); },
+      onDone: function (message, username) {
+        toggle(false);
+        ok.textContent = message;
+        ok.hidden = false;
+        document.getElementById('lu').value = username;
+        document.getElementById('lp').value = '';
+        document.getElementById('lp').focus();
+      }
+    });
+  });
+});

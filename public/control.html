@@ -7,39 +7,29 @@
   <title>Muster – System Control Panel</title>
   <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
   <link
-    href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=JetBrains+Mono:wght@400;600&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=JetBrains+Mono:wght@400;600&family=Gabarito:wght@600;700&display=swap"
     rel="stylesheet">
   <script src="/js/shared/route.shared.js?v=3.2.1-rh1"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js"></script>
+  <script src="/js/shared/disabledTip.shared.js" defer></script>
+  <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js"></script>
-  <link rel="stylesheet" href="/css/base.css?v=20261217">
-  <link rel="stylesheet" href="/css/control.css?v=3.2.0-ov1">
+  <link rel="stylesheet" href="/css/base.css?v=20261223">
+  <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
+  <link rel="stylesheet" href="/css/bell.css?v=20261223n">
+  <link rel="stylesheet" href="/css/control.css?v=20261223">
   <link rel="stylesheet" href="/css/control.archive.css">
-  <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/sidebar.css?v=5.1.1-head">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
 </head>
 
 <body>
 
   
-  <div id="page-loader">
-    <div class="loader-brand">🌿 Muster Control Panel</div>
-    <div class="three-body">
-      <div class="three-body__dot"></div>
-      <div class="three-body__dot"></div>
-      <div class="three-body__dot"></div>
-    </div>
-    <div class="loader-msg" id="loader-msg">Initializing Muster Control…</div>
-    <div class="loader-eta" id="loader-eta"></div>
-    <div class="loader-steps">
-      <div class="loader-step active" id="lstep-0"></div>
-      <div class="loader-step" id="lstep-1"></div>
-      <div class="loader-step" id="lstep-2"></div>
-      <div class="loader-step" id="lstep-3"></div>
-      <div class="loader-step" id="lstep-4"></div>
-    </div>
-  </div>
+  <!-- Page loader: drawn at once by the script below it, closed by MusterLoader.done() when the page is ready -->
+  <div id="page-loader" class="plr pl-load pl-control ws-control" data-portal="control" role="status" aria-label="Opening Control Dashboard"></div>
+  <script src="/js/shared/pageLoader.shared.js?v=1.0.0"></script>
 
   
   <div class="sb-overlay" id="sb-overlay" data-msb-scrim></div>
@@ -95,6 +85,10 @@
             <span class="msb-ico"><re-icon icon="vault"></re-icon></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Archive</span></span>
           </button>
+          <button class="sb-item msb-item" data-page="data-health" id="sb-nav-health" onclick="nav('data-health')" type="button" hidden>
+            <span class="msb-ico"><re-icon icon="clipboard-list"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Data health</span></span>
+          </button>
         </div>
         <div class="msb-sec"><span class="msb-sec-text">Announcements</span><span class="msb-sec-line" aria-hidden="true"></span></div>
         <div class="msb-group">
@@ -125,7 +119,7 @@
     </nav>
 
   
-  <div class="mc">
+  <div class="mc" role="main">
 
     
     <div class="topbar">
@@ -140,6 +134,7 @@
       <div class="topbar-right">
         <span><span class="status-dot"></span>Server Online</span>
         <span id="top-time" style="font-family:'JetBrains Mono',monospace;font-size:11.5px;"></span>
+        <a class="mbell" href="/teacher/notifications" data-muster-bell aria-label="Notifications" title="Notifications"><re-icon icon="bell" size="18"></re-icon><span class="mbell-n" hidden></span></a>
       </div>
     </div>
 
@@ -188,17 +183,17 @@
           </div>
           <div class="ov-hero-tile">
             <div class="ov-tile-lbl"><re-icon icon="clock" size="13"></re-icon><span>Uptime</span></div>
-            <div class="ov-tile-val" id="hc-uptime">—</div>
+            <div class="ov-tile-val" id="hc-uptime"><span class="ui-skeleton ui-skeleton-inline" style="width:64px;height:20px;border-radius:6px;" aria-label="Loading"></span></div>
             <div class="ov-tile-sub">Since last restart</div>
           </div>
           <div class="ov-hero-tile">
             <div class="ov-tile-lbl"><re-icon icon="cpu" size="13"></re-icon><span>Memory</span></div>
-            <div class="ov-tile-val" id="hc-mem">—</div>
+            <div class="ov-tile-val" id="hc-mem"><span class="ui-skeleton ui-skeleton-inline" style="width:58px;height:20px;border-radius:6px;" aria-label="Loading"></span></div>
             <div class="ov-tile-sub">In use by the server</div>
           </div>
           <div class="ov-hero-tile">
             <div class="ov-tile-lbl"><re-icon icon="alert-triangle" size="13"></re-icon><span>Log</span></div>
-            <div class="ov-tile-val"><span class="health-dot green" id="hc-err-dot" style="display:none;">●</span><span id="hc-err-val">—</span></div>
+            <div class="ov-tile-val"><span class="health-dot green" id="hc-err-dot" style="display:none;">●</span><span id="hc-err-val"><span class="ui-skeleton ui-skeleton-inline" style="width:42px;height:20px;border-radius:6px;" aria-label="Loading"></span></span></div>
             <div class="ov-tile-sub">errors · warnings</div>
           </div>
         </div>
@@ -230,7 +225,7 @@
             </div>
           </div>
           <div class="ov-stor-head">
-            <span class="ov-stor-big" id="ov-storage-size">—</span>
+            <span class="ov-stor-big" id="ov-storage-size"><span class="ui-skeleton ui-skeleton-inline" style="width:72px;height:24px;border-radius:6px;" aria-label="Loading"></span></span>
             <span class="ov-stor-of" id="ov-storage-of">of 512 MB used</span>
           </div>
           <div class="ov-stor-track">
@@ -238,9 +233,9 @@
           </div>
           <div class="ov-stor-free" id="ov-free-label">— free</div>
           <div class="ov-stor-kv">
-            <div class="ov-stor-kv-row"><span>Data</span><strong id="ov-data-size">—</strong></div>
-            <div class="ov-stor-kv-row"><span>Indexes</span><strong id="ov-index-size">—</strong></div>
-            <div class="ov-stor-kv-row"><span>Documents</span><strong id="ov-total-docs">—</strong></div>
+            <div class="ov-stor-kv-row"><span>Data</span><strong id="ov-data-size"><span class="ui-skeleton ui-skeleton-inline" style="width:52px;height:14px;border-radius:4px;" aria-label="Loading"></span></strong></div>
+            <div class="ov-stor-kv-row"><span>Indexes</span><strong id="ov-index-size"><span class="ui-skeleton ui-skeleton-inline" style="width:52px;height:14px;border-radius:4px;" aria-label="Loading"></span></strong></div>
+            <div class="ov-stor-kv-row"><span>Documents</span><strong id="ov-total-docs"><span class="ui-skeleton ui-skeleton-inline" style="width:48px;height:14px;border-radius:4px;" aria-label="Loading"></span></strong></div>
           </div>
         </div>
       </div>
@@ -294,28 +289,28 @@
           <div class="ug-stat-card total-card">
             <div class="ug-stat-icon green" id="ugs-icon-total"><re-icon icon="graduation-cap"></re-icon></div>
             <div class="ug-stat-content">
-              <div class="ug-stat-num" id="ugs-total">0</div>
+              <div class="ug-stat-num" id="ugs-total"><span class="ui-skeleton ui-skeleton-inline" style="width:44px;height:22px;border-radius:6px;" aria-label="Loading"></span></div>
               <div class="ug-stat-lbl" id="ugs-lbl-total">Total Students</div>
             </div>
           </div>
           <div class="ug-stat-card active-card">
             <div class="ug-stat-icon blue" id="ugs-icon-active"><re-icon icon="check-circle"></re-icon></div>
             <div class="ug-stat-content">
-              <div class="ug-stat-num" id="ugs-active">0</div>
+              <div class="ug-stat-num" id="ugs-active"><span class="ui-skeleton ui-skeleton-inline" style="width:44px;height:22px;border-radius:6px;" aria-label="Loading"></span></div>
               <div class="ug-stat-lbl" id="ugs-lbl-active">Active Accounts</div>
             </div>
           </div>
           <div class="ug-stat-card inactive-card">
             <div class="ug-stat-icon amber" id="ugs-icon-inactive"><re-icon icon="pause"></re-icon></div>
             <div class="ug-stat-content">
-              <div class="ug-stat-num" id="ugs-inactive">0</div>
+              <div class="ug-stat-num" id="ugs-inactive"><span class="ui-skeleton ui-skeleton-inline" style="width:44px;height:22px;border-radius:6px;" aria-label="Loading"></span></div>
               <div class="ug-stat-lbl" id="ugs-lbl-inactive">Inactive</div>
             </div>
           </div>
           <div class="ug-stat-card locked-card">
             <div class="ug-stat-icon red" id="ugs-icon-locked"><re-icon icon="lock"></re-icon></div>
             <div class="ug-stat-content">
-              <div class="ug-stat-num" id="ugs-locked">0</div>
+              <div class="ug-stat-num" id="ugs-locked"><span class="ui-skeleton ui-skeleton-inline" style="width:44px;height:22px;border-radius:6px;" aria-label="Loading"></span></div>
               <div class="ug-stat-lbl" id="ugs-lbl-locked">Locked / Restricted</div>
             </div>
           </div>
@@ -525,12 +520,12 @@
                 
                 <div class="form-grid form-grid-2">
                   <div class="fg">
-                    <label class="fl">Full Name<span style="color:#dc2626;">*</span></label>
+                    <label for="ug-e-fullname" class="fl">Full Name<span style="color:#dc2626;">*</span></label>
                     <input type="text" class="fc2" id="ug-e-fullname" required placeholder="Full Name"
                       oninput="onUGFullNameInput()">
                   </div>
                   <div class="fg">
-                    <label class="fl">Account Status<span style="color:#dc2626;">*</span></label>
+                    <label for="ug-e-status" class="fl">Account Status<span style="color:#dc2626;">*</span></label>
                     <select class="fc2" id="ug-e-status" onchange="ugOnEditStatusChange()">
                       <option value="active">Active</option>
                       <option value="inactive">Inactive</option>
@@ -542,18 +537,18 @@
                 </div>
 
                 <div class="fg" id="ug-e-reason-wrap" style="display:none;margin-bottom:12px;">
-                  <label class="fl">Restriction / Status Change Reason</label>
+                  <label for="ug-e-reason" class="fl">Restriction / Status Change Reason</label>
                   <input type="text" class="fc2" id="ug-e-reason" maxlength="300" placeholder="Optional reason logged in Restriction History">
                 </div>
 
                 
                 <div class="form-grid form-grid-2">
                   <div class="fg">
-                    <label class="fl">First Name <span class="auto-txt">(auto)</span></label>
+                    <label for="ug-e-firstname" class="fl">First Name <span class="auto-txt">(auto)</span></label>
                     <input type="text" class="fc2" id="ug-e-firstname" placeholder="Auto-split from full name">
                   </div>
                   <div class="fg">
-                    <label class="fl">Last Name <span class="auto-txt">(auto)</span></label>
+                    <label for="ug-e-lastname" class="fl">Last Name <span class="auto-txt">(auto)</span></label>
                     <input type="text" class="fc2" id="ug-e-lastname" placeholder="Auto-split from full name">
                   </div>
                 </div>
@@ -561,12 +556,12 @@
                 
                 <div class="form-grid form-grid-2">
                   <div class="fg">
-                    <label class="fl">Username <span style="color:#dc2626;">*</span></label>
+                    <label for="ug-e-username" class="fl">Username <span style="color:#dc2626;">*</span></label>
                     <input type="text" class="fc2" id="ug-e-username" required placeholder="username"
                       style="font-family:'JetBrains Mono',monospace;">
                   </div>
                   <div class="fg">
-                    <label class="fl">Email Address</label>
+                    <label for="ug-e-email" class="fl">Email Address</label>
                     <input type="email" class="fc2" id="ug-e-email" placeholder="user@domain.com">
                   </div>
                 </div>
@@ -582,12 +577,12 @@
                   
                   <div class="form-grid form-grid-2">
                     <div class="fg">
-                      <label class="fl">Register Number<span style="color:#dc2626;">*</span></label>
+                      <label for="ug-e-stu-regno" class="fl">Register Number<span style="color:#dc2626;">*</span></label>
                       <input type="text" class="fc2" id="ug-e-stu-regno" placeholder="e.g. 714021104001" maxlength="12"
                         oninput="onUGStuRegNoChange()" style="font-family:'JetBrains Mono',monospace;font-weight:600;">
                     </div>
                     <div class="fg">
-                      <label class="fl">Student Track ID <span class="auto-txt">(auto)</span></label>
+                      <label for="ug-e-stu-trackid" class="fl">Student Track ID <span class="auto-txt">(auto)</span></label>
                       <input type="text" class="fc2 auto-block" id="ug-e-stu-trackid" readonly
                         placeholder="Auto track ID">
                     </div>
@@ -596,13 +591,13 @@
                   
                   <div class="form-grid" style="grid-template-columns:1.5fr 1fr 1fr;">
                     <div class="fg">
-                      <label class="fl">Department<span style="color:#dc2626;">*</span></label>
+                      <label for="ug-e-stu-dept" class="fl">Department<span style="color:#dc2626;">*</span></label>
                       <select class="fc2" id="ug-e-stu-dept" onchange="onUGStuDeptChange()">
                         <option value="">— Select Department —</option>
                       </select>
                     </div>
                     <div class="fg">
-                      <label class="fl">Course Level <span style="color:#dc2626;">*</span></label>
+                      <label for="ug-e-stu-course-type" class="fl">Course Level <span style="color:#dc2626;">*</span></label>
                       <select class="fc2" id="ug-e-stu-course-type" onchange="onUGStuCourseTypeChange()">
                         <option value="">— Select —</option>
                         <option value="UG">UG</option>
@@ -610,7 +605,7 @@
                       </select>
                     </div>
                     <div class="fg">
-                      <label class="fl">Branch <span style="color:#dc2626;">*</span></label>
+                      <label for="ug-e-stu-branch" class="fl">Branch <span style="color:#dc2626;">*</span></label>
                       <select class="fc2" id="ug-e-stu-branch">
                         <option value="">— Select —</option>
                         <option value="B.E">B.E</option>
@@ -624,47 +619,47 @@
                   
                   <div class="form-grid" style="grid-template-columns:1fr 1fr 1.3fr 0.7fr;">
                     <div class="fg">
-                      <label class="fl">Academic Year<span style="color:#dc2626;">*</span></label>
+                      <label for="ug-e-stu-year" class="fl">Academic Year<span style="color:#dc2626;">*</span></label>
                       <select class="fc2" id="ug-e-stu-year" onchange="onUGStuYearChange()">
                         <option value="">— Select —</option>
                       </select>
                     </div>
                     <div class="fg">
-                      <label class="fl">Batch <span class="auto-txt">(auto)</span><span
+                      <label for="ug-e-stu-batch" class="fl">Batch <span class="auto-txt">(auto)</span><span
                           style="color:#dc2626;">*</span></label>
                       <select class="fc2" id="ug-e-stu-batch" onchange="onUGStuBatchChange()">
                         <option value="">— Select —</option>
                       </select>
                     </div>
                     <div class="fg">
-                      <label class="fl">Class<span style="color:#dc2626;">*</span></label>
+                      <label for="ug-e-stu-class" class="fl">Class<span style="color:#dc2626;">*</span></label>
                       <select class="fc2" id="ug-e-stu-class" onchange="onUGStuClassChange()">
                         <option value="">— Select Class —</option>
                       </select>
                     </div>
                     <div class="fg">
-                      <label class="fl">Section <span class="auto-txt">(auto)</span></label>
+                      <label for="ug-e-stu-section" class="fl">Section <span class="auto-txt">(auto)</span></label>
                       <input type="text" class="fc2 auto-block" id="ug-e-stu-section" placeholder="Auto" readonly>
                     </div>
                   </div>
 
                   <div class="form-grid form-grid-3" style="margin-top:10px;">
                     <div class="fg">
-                      <label class="fl">Gender</label>
+                      <label for="ug-e-stu-gender" class="fl">Gender</label>
                       <select class="fc2" id="ug-e-stu-gender">
                         <option value="Male">Male</option>
                         <option value="Female">Female</option>
                       </select>
                     </div>
                     <div class="fg">
-                      <label class="fl">Dayscholar / Hosteler</label>
+                      <label for="ug-e-stu-residency" class="fl">Dayscholar / Hosteler</label>
                       <select class="fc2" id="ug-e-stu-residency">
                         <option value="dayscholar">Dayscholar</option>
                         <option value="hostel">Hosteler</option>
                       </select>
                     </div>
                     <div class="fg">
-                      <label class="fl">Admission Type</label>
+                      <label for="ug-e-stu-admission-type" class="fl">Admission Type</label>
                       <select class="fc2" id="ug-e-stu-admission-type">
                         <option value="Regular">Regular</option>
                         <option value="Lateral Entry">Lateral Entry</option>
@@ -688,12 +683,12 @@
                   </div>
                   <div class="form-grid form-grid-2">
                     <div class="fg">
-                      <label class="fl">Employee ID / No</label>
+                      <label for="ug-e-tch-empno" class="fl">Employee ID / No</label>
                       <input type="text" class="fc2" id="ug-e-tch-empno" placeholder="e.g. TR-EMP-001"
                         style="font-family:'JetBrains Mono',monospace;">
                     </div>
                     <div class="fg">
-                      <label class="fl">Department<span style="color:#dc2626;">*</span></label>
+                      <label for="ug-e-tch-dept" class="fl">Department<span style="color:#dc2626;">*</span></label>
                       <select class="fc2" id="ug-e-tch-dept" onchange="ugOnModalDeptChange('teacher')">
                         <option value="">— Select Department —</option>
                       </select>
@@ -701,7 +696,7 @@
                   </div>
                   <div class="form-grid form-grid-2">
                     <div class="fg">
-                      <label class="fl">Designation</label>
+                      <label for="ug-e-tch-desig" class="fl">Designation</label>
                       <select class="fc2" id="ug-e-tch-desig">
                         <option value="Assistant Professor">Assistant Professor</option>
                         <option value="Associate Professor">Associate Professor</option>
@@ -714,7 +709,7 @@
                       </select>
                     </div>
                     <div class="fg">
-                      <label class="fl">Default Attendance Status</label>
+                      <label for="ug-e-tch-def-att" class="fl">Default Attendance Status</label>
                       <select class="fc2" id="ug-e-tch-def-att">
                         <option value="Present">Present</option>
                         <option value="Absent">Absent</option>
@@ -756,12 +751,12 @@
                   </div>
                   <div class="form-grid form-grid-2">
                     <div class="fg">
-                      <label class="fl">Admin ID / Employee No</label>
+                      <label for="ug-e-adm-empno" class="fl">Admin ID / Employee No</label>
                       <input type="text" class="fc2" id="ug-e-adm-empno" placeholder="e.g. ADM-001"
                         style="font-family:'JetBrains Mono',monospace;">
                     </div>
                     <div class="fg">
-                      <label class="fl">Department / Branch</label>
+                      <label for="ug-e-adm-dept" class="fl">Department / Branch</label>
                       <select class="fc2" id="ug-e-adm-dept">
                         <option value="Administration">Administration</option>
                       </select>
@@ -769,7 +764,7 @@
                   </div>
                   <div class="form-grid" style="grid-template-columns:1fr;margin-top:6px;">
                     <div class="fg">
-                      <label class="fl">Super Administrator Access</label>
+                      <label for="ug-e-adm-rights" class="fl">Super Administrator Access</label>
                       <input type="text" class="fc2 auto-block" id="ug-e-adm-rights" value="all (Full Master Access)"
                         readonly>
                     </div>
@@ -818,12 +813,12 @@
               </p>
               <input type="hidden" id="ug-pw-user-id">
               <div class="fg" style="margin-bottom:14px;">
-                <label class="fl">New Password (Min 8 characters)<span style="color:#dc2626;">*</span></label>
+                <label for="ug-pw-new" class="fl">New Password (Min 8 characters)<span style="color:#dc2626;">*</span></label>
                 <input type="password" class="fc2" id="ug-pw-new" placeholder="Enter new strong password"
                   style="font-family:'JetBrains Mono',monospace;">
               </div>
               <div class="fg" style="margin-bottom:14px;">
-                <label class="fl">Confirm New Password<span style="color:#dc2626;">*</span></label>
+                <label for="ug-pw-conf" class="fl">Confirm New Password<span style="color:#dc2626;">*</span></label>
                 <input type="password" class="fc2" id="ug-pw-conf" placeholder="Confirm new password"
                   style="font-family:'JetBrains Mono',monospace;">
               </div>
@@ -869,7 +864,7 @@
                 </div>
               </div>
               <div class="fg" style="margin-bottom:14px;">
-                <label class="fl">Attendance Status</label>
+                <label for="ug-att-status" class="fl">Attendance Status</label>
                 <select class="fc2" id="ug-att-status">
                   <option value="present">Present (P)</option>
                   <option value="absent">Absent (AB)</option>
@@ -878,7 +873,7 @@
                 </select>
               </div>
               <div class="fg">
-                <label class="fl">Period Remarks / Topic</label>
+                <label for="ug-att-remarks" class="fl">Period Remarks / Topic</label>
                 <input type="text" class="fc2" id="ug-att-remarks" placeholder="Optional remark or reason for edit">
               </div>
             </div>
@@ -1007,27 +1002,27 @@
             <div class="ds-ov-tiles">
               <button type="button" class="ds-card ds-sum-tile" data-ds-jump="backups">
                 <span class="ds-ch-ic gr" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.5-9A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/></svg></span>
-                <div class="ds-tile-k">Backups</div>
-                <b class="ds-tile-v" id="ds-sum-bk-val">—</b>
-                <div class="ds-tile-s" id="ds-sum-bk-sub">Loading…</div>
+                <span class="as-block ds-tile-k">Backups</span>
+                <b class="ds-tile-v" id="ds-sum-bk-val"><span class="ui-skeleton ui-skeleton-inline" style="width:58px;height:18px;border-radius:6px;" aria-label="Loading"></span></b>
+                <span class="as-block ds-tile-s" id="ds-sum-bk-sub"><span class="ui-skeleton ui-skeleton-inline" style="width:96px;height:12px;" aria-hidden="true"></span></span>
               </button>
               <button type="button" class="ds-card ds-sum-tile" data-ds-jump="recover">
                 <span class="ds-ch-ic am" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.6-5.9L4 8.5M4 4v4.5h4.5M12 8v4.5l3 2"/></svg></span>
-                <div class="ds-tile-k">Recover</div>
+                <span class="as-block ds-tile-k">Recover</span>
                 <b class="ds-tile-v" id="ds-sum-rec-val">0 items</b>
-                <div class="ds-tile-s" id="ds-sum-rec-sub">Recycle bin is empty</div>
+                <span class="as-block ds-tile-s" id="ds-sum-rec-sub">Recycle bin is empty</span>
               </button>
               <button type="button" class="ds-card ds-sum-tile" data-ds-jump="export">
                 <span class="ds-ch-ic bl" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M12 16V5M7 10l5-5 5 5M5 20h14"/></svg></span>
-                <div class="ds-tile-k">Export</div>
-                <b class="ds-tile-v" id="ds-sum-exp-val">—</b>
-                <div class="ds-tile-s" id="ds-sum-exp-sub">No recent exports</div>
+                <span class="as-block ds-tile-k">Export</span>
+                <b class="ds-tile-v" id="ds-sum-exp-val"><span class="ui-skeleton ui-skeleton-inline" style="width:58px;height:18px;border-radius:6px;" aria-label="Loading"></span></b>
+                <span class="as-block ds-tile-s" id="ds-sum-exp-sub">No recent exports</span>
               </button>
               <button type="button" class="ds-card ds-sum-tile" data-ds-jump="cleanup">
                 <span class="ds-ch-ic rd" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></span>
-                <div class="ds-tile-k">Clean up</div>
+                <span class="as-block ds-tile-k">Clean up</span>
                 <b class="ds-tile-v" id="ds-sum-cu-val">Nothing due</b>
-                <div class="ds-tile-s" id="ds-sum-cu-sub">No scheduled deletes</div>
+                <span class="as-block ds-tile-s" id="ds-sum-cu-sub">No scheduled deletes</span>
               </button>
             </div>
             <section class="ds-card" style="padding-bottom:12px;">
@@ -1538,25 +1533,25 @@
       <div class="stats-strip" style="margin-bottom:16px;">
         <div class="stat-chip"><span class="stat-chip-ic"><re-icon icon="cloud-check"></re-icon></span>
           <div>
-            <div class="stat-chip-val" id="drv-stat-used">—</div>
+            <div class="stat-chip-val" id="drv-stat-used"><span class="ui-skeleton ui-skeleton-inline" style="width:54px;height:18px;border-radius:6px;" aria-label="Loading"></span></div>
             <div class="stat-chip-label">Storage Used</div>
           </div>
         </div>
         <div class="stat-chip"><span class="stat-chip-ic"><re-icon icon="folder"></re-icon></span>
           <div>
-            <div class="stat-chip-val" id="drv-stat-drive">—</div>
+            <div class="stat-chip-val" id="drv-stat-drive"><span class="ui-skeleton ui-skeleton-inline" style="width:54px;height:18px;border-radius:6px;" aria-label="Loading"></span></div>
             <div class="stat-chip-label">In Drive</div>
           </div>
         </div>
         <div class="stat-chip"><span class="stat-chip-ic"><re-icon icon="trash2"></re-icon></span>
           <div>
-            <div class="stat-chip-val" id="drv-stat-trash">—</div>
+            <div class="stat-chip-val" id="drv-stat-trash"><span class="ui-skeleton ui-skeleton-inline" style="width:54px;height:18px;border-radius:6px;" aria-label="Loading"></span></div>
             <div class="stat-chip-label">In Trash</div>
           </div>
         </div>
         <div class="stat-chip"><span class="stat-chip-ic"><re-icon icon="check-circle"></re-icon></span>
           <div>
-            <div class="stat-chip-val" id="drv-stat-free">—</div>
+            <div class="stat-chip-val" id="drv-stat-free"><span class="ui-skeleton ui-skeleton-inline" style="width:54px;height:18px;border-radius:6px;" aria-label="Loading"></span></div>
             <div class="stat-chip-label">Available Free</div>
           </div>
         </div>
@@ -1629,6 +1624,8 @@
 
     
     <div class="pg" id="pg-archive"></div>
+
+    <div class="pg" id="pg-data-health"></div>
 
     <div class="pg" id="pg-pages">
       <div class="page-hd" style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;">
@@ -2943,76 +2940,6 @@
     </div>
   </div>
 
-  
-<div style="font-size:11px;opacity:.8;margin-top:2px;"><span id="db-sync-settings">—</span> &nbsp;·&nbsp; <span
-          id="db-sync-docs">—</span></div>
-    </div>
-  </div>
-
-  <div class="modal-overlay" id="m-delete-adder" style="display:none;align-items:center;justify-content:center;">
-    <div
-      style="background:#fff;border-radius:20px;padding:28px 24px;width:480px;max-width:96vw;max-height:90vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
-        <div style="font-size:16px;font-weight:800;color:var(--td);"><re-icon icon="trash2" size="14"></re-icon> Delete All Adder</div>
-        <button onclick="closeModalBg('m-delete-adder')"
-          style="background:none;border:none;font-size:18px;cursor:pointer;color:var(--tmu);" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
-      </div>
-      <div style="font-size:12px;color:var(--tmu);margin-bottom:16px;">Select which collections to permanently delete
-        from the database. This cannot be undone.</div>
-      <div
-        style="background:var(--gLt);border:1px solid var(--br);border-radius:12px;padding:14px 16px;margin-bottom:16px;display:flex;flex-direction:column;gap:10px;">
-        <div
-          style="font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;letter-spacing:.5px;margin-bottom:2px;">
-          Select collections to delete</div>
-        <label
-          style="display:flex;align-items:center;gap:12px;font-size:13.5px;cursor:pointer;padding:8px 10px;background:#fff;border-radius:8px;border:1px solid var(--br);">
-          <input type="checkbox" class="adder-chk" value="departments"
-            style="accent-color:#ef4444;width:15px;height:15px;">
-          <span><re-icon icon="building2"></re-icon> Departments</span><span style="margin-left:auto;font-size:11px;color:var(--tmu);">All dept
-            records</span>
-        </label>
-        <label
-          style="display:flex;align-items:center;gap:12px;font-size:13.5px;cursor:pointer;padding:8px 10px;background:#fff;border-radius:8px;border:1px solid var(--br);">
-          <input type="checkbox" class="adder-chk" value="students"
-            style="accent-color:#ef4444;width:15px;height:15px;">
-          <span><re-icon icon="graduation-cap"></re-icon> Students</span><span style="margin-left:auto;font-size:11px;color:var(--tmu);">All student records
-            &amp; accounts</span>
-        </label>
-        <label
-          style="display:flex;align-items:center;gap:12px;font-size:13.5px;cursor:pointer;padding:8px 10px;background:#fff;border-radius:8px;border:1px solid var(--br);">
-          <input type="checkbox" class="adder-chk" value="teachers"
-            style="accent-color:#ef4444;width:15px;height:15px;">
-          <span><re-icon icon="teacher"></re-icon> Teachers</span><span style="margin-left:auto;font-size:11px;color:var(--tmu);">All teacher
-            accounts &amp; assignments</span>
-        </label>
-        <label
-          style="display:flex;align-items:center;gap:12px;font-size:13.5px;cursor:pointer;padding:8px 10px;background:#fff;border-radius:8px;border:1px solid var(--br);">
-          <input type="checkbox" class="adder-chk" value="classes" style="accent-color:#ef4444;width:15px;height:15px;">
-          <span><re-icon icon="chalkboard"></re-icon> Classes</span><span style="margin-left:auto;font-size:11px;color:var(--tmu);">All class
-            records</span>
-        </label>
-        <label
-          style="display:flex;align-items:center;gap:12px;font-size:13.5px;cursor:pointer;padding:8px 10px;background:#fff;border-radius:8px;border:1px solid var(--br);">
-          <input type="checkbox" class="adder-chk" value="subjects"
-            style="accent-color:#ef4444;width:15px;height:15px;">
-          <span><re-icon icon="book-open"></re-icon> Subjects</span><span style="margin-left:auto;font-size:11px;color:var(--tmu);">All subject
-            records</span>
-        </label>
-      </div>
-      <div
-        style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:10px 14px;font-size:12px;color:#991b1b;margin-bottom:16px;">
-        <re-icon icon="shield-lock"></re-icon> Admin password confirmation required on the next step.
-      </div>
-      <div style="display:flex;gap:10px;">
-        <button class="btn btn-out" style="flex:1;justify-content:center;"
-          onclick="closeModalBg('m-delete-adder')">Cancel</button>
-        <button class="btn btn-danger" style="flex:1;justify-content:center;" onclick="confirmDeleteAdder()">Delete
-          Selected <re-icon icon="arrow-right"></re-icon></button>
-      </div>
-    </div>
-  </div>
-
-  
   <div class="modal-overlay" id="m-attendance-date" style="display:none;align-items:center;justify-content:center;">
     <div
       style="background:#fff;border-radius:20px;padding:28px 24px;width:500px;max-width:96vw;max-height:90vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
@@ -3023,12 +2950,15 @@
       </div>
       <div style="font-size:12px;color:var(--tmu);margin-bottom:16px;">Choose a date range to delete, or wipe all
         records at once.</div>
-      <div id="att-date-loading" style="text-align:center;padding:20px;color:var(--tmu);font-size:13px;"><re-icon icon="hourglass"></re-icon> Loading
-        available dates from database…</div>
+      <div id="att-date-loading" class="ui-skeleton-form" aria-busy="true" aria-label="Loading available dates" style="padding:8px 0;">
+        <div class="ui-ldb" aria-hidden="true"></div>
+        <div class="ui-skeleton-field"><div class="ui-skeleton ui-skeleton-line" style="width:36%;height:11px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:100%;height:38px;border-radius:10px;"></div></div>
+        <div class="ui-skeleton-field"><div class="ui-skeleton ui-skeleton-line" style="width:42%;height:11px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:100%;height:38px;border-radius:10px;"></div></div>
+      </div>
       <div id="att-date-content" style="display:none;">
         <div
           style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:12px;color:#0369a1;">
-          <re-icon icon="calendar"></re-icon> <strong id="att-date-range-info">Fetching date range…</strong>
+          <re-icon icon="calendar"></re-icon> <strong id="att-date-range-info"><span class="ui-skeleton ui-skeleton-inline" style="width:120px;height:13px;" aria-hidden="true"></span></strong>
         </div>
         <div
           style="background:var(--gLt);border:1px solid var(--br);border-radius:12px;padding:14px 16px;margin-bottom:14px;">
@@ -3037,12 +2967,12 @@
             Delete by Date Range</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
             <div>
-              <label style="font-size:11px;font-weight:600;color:var(--tmu);display:block;margin-bottom:4px;">FROM
+              <label for="att-from-date" style="font-size:11px;font-weight:600;color:var(--tmu);display:block;margin-bottom:4px;">FROM
                 DATE</label>
               <input type="date" id="att-from-date" class="form-input" style="width:100%;">
             </div>
             <div>
-              <label style="font-size:11px;font-weight:600;color:var(--tmu);display:block;margin-bottom:4px;">TO
+              <label for="att-to-date" style="font-size:11px;font-weight:600;color:var(--tmu);display:block;margin-bottom:4px;">TO
                 DATE</label>
               <input type="date" id="att-to-date" class="form-input" style="width:100%;">
             </div>
@@ -3108,6 +3038,7 @@
     </div>
   </div>
   <script src="/js/core/session.js?v=3.0.1-rh1"></script>
+  <script src="/js/core/notifications.page.js?v=20261224a"></script>
   <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js?v=3.0.1-rh1"></script>
   <script src="/js/shared/exportTrigger.shared.js?v=3.8.2"></script>
@@ -3139,7 +3070,7 @@
 
       <div style="margin-top:14px;">
         <label class="ds-lb" for="ds-cm-password">Your password</label>
-        <input type="password" class="ds-fld-ctrl" id="ds-cm-password" placeholder="Enter admin password" autocomplete="current-password" style="width:100%;height:44px;margin-top:6px;">
+        <input type="password" class="ds-fld-ctrl" id="ds-cm-password" placeholder="The password you sign in with" autocomplete="current-password" style="width:100%;height:44px;margin-top:6px;">
       </div>
       <div id="ds-cm-phrase-wrap" style="margin-top:14px;">
         <label class="ds-lb" for="ds-cm-phrase" id="ds-cm-phrase-lbl">Type CLEAR ATTENDANCE to continue</label>
@@ -3180,6 +3111,9 @@
 
   <script src="/js/pages/control.maintenance.js"></script>
   <script src="/js/pages/control.dataSafety.js"></script>
-  <script src="/js/pages/control.page.js?v=3.8.2"></script>
+  <script src="/js/pages/control.page.js?v=20261223"></script>
   <script src="/js/pages/control.archive.js"></script>
+  <script src="/js/pages/control.health.js"></script>
   <script src="/js/pages/control.drive.js"></script>
+</body>
+</html>

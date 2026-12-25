@@ -1,3 +1,4 @@
+/* global getUserRoleCategory */ // js/core/session.js
 function escapeHtml(str) {
   if (str === null || str === undefined) return '';
   return String(str)
@@ -111,62 +112,6 @@ function applyManageReadOnlyRestrictions() {
   currentUser = getUser();
   if (!currentUser) return;
 
-  // Loader message sequence (3 s total)
-  var LOADER_STEPS = [
-    { t:    0, msg: 'Initializing Muster…' },
-    { t: 700, msg: 'Connecting to Database…' },
-    { t: 1200, msg: 'Fetching from Database…' },
-    { t: 2200, msg: 'Almost ready…' },
-  ];
-
-  var loaderMsgEl = document.getElementById('loader-msg');
-
-  function setLoaderMsg(idx, text) {
-    if (!loaderMsgEl) return;
-    loaderMsgEl.classList.add('msg-fade');
-    setTimeout(function () {
-      loaderMsgEl.textContent = text;
-      loaderMsgEl.classList.remove('msg-fade');
-      // Advance step dots (5 dots, indices 0-4)
-      for (var s = 0; s < 5; s++) {
-        var dot = document.getElementById('lstep-' + s);
-        if (!dot) continue;
-        dot.className = 'loader-step' + (s < idx ? ' done' : s === idx ? ' active' : '');
-      }
-    }, 130);
-  }
-
-  LOADER_STEPS.forEach(function (step, i) {
-    if (i === 0) return; // first already set in HTML
-    setTimeout(function () { setLoaderMsg(i, step.msg); }, step.t);
-  });
-
-  // Gate: both 3 s timer AND real sync must finish
-  var timerDone = false;
-  var fetchDone = false;
-  var fetchCb   = null; // store the nav callback until gate opens
-
-  function tryReveal() {
-    if (!timerDone || !fetchDone) return;
-    // Flush any toasts that fired during loading
-    _loaderActive = false;
-    var loader = document.getElementById('page-loader');
-    if (loader) {
-      loader.classList.add('loader-fade');
-      setTimeout(function () {
-        loader.style.display = 'none';
-        // Fire queued toasts after loader is visually gone (one by one, stacked)
-        if (typeof flushToastQueue === 'function') flushToastQueue();
-      }, 360);
-    }
-    document.getElementById('app-shell').classList.add('vis');
-    applyManageReadOnlyRestrictions();
-    if (fetchCb) fetchCb();
-  }
-
-  // 3-second minimum display
-  setTimeout(function () { timerDone = true; tryReveal(); }, 3000);
-
   var nm = currentUser.name || 'Admin', av = nm[0].toUpperCase();
   ['sb-av','topbar-av'].forEach(function(id){ var el=document.getElementById(id); if(el) el.textContent=av; });
   ['sb-name','topbar-name'].forEach(function(id){ var el=document.getElementById(id); if(el) el.textContent=nm; });
@@ -259,7 +204,6 @@ function applyManageReadOnlyRestrictions() {
   loadOverview();
   loadYears();
 
-  fetchDone = true;
   var urlParams = window.MusterRoute.legacyParams();
   var initialTab = urlParams.get('tab') || urlParams.get('page');
   if (window.PageRoutes) {
@@ -267,7 +211,12 @@ function applyManageReadOnlyRestrictions() {
   } else if (initialTab && ['overview', 'calendar', 'exam', 'subjects', 'years'].indexOf(initialTab) !== -1) {
     nav(initialTab);
   }
-  tryReveal();
+
+  // The lists below fill in with their own placeholders
+  _loaderActive = false;
+  if (window.MusterLoader) window.MusterLoader.done();
+  document.getElementById('app-shell').classList.add('vis');
+  applyManageReadOnlyRestrictions();
 })();
 
 function goBack() {
@@ -772,7 +721,10 @@ function loadCalendar(){
   var calStatsBar = document.getElementById('cal-stats-bar');
   if(calStatsBar) calStatsBar.style.display = 'none';
 
-  var btn = event && event.target ? event.target : document.querySelector('[onclick*="loadCalendar"]');
+  var ev = typeof event !== 'undefined' ? event : null;
+  var btn = ev && ev.target && ev.target.closest
+    ? ev.target.closest('button[onclick*="loadCalendar"]')
+    : null;
   if (btn) {
     withBtn(btn, {
       busy: 'Syncing from database…',
@@ -1862,10 +1814,14 @@ function loadDepts(){
     populateDeptSelectsAll(); 
   }).catch(function(_dbErr){ dbToast('Couldn’t load the departments', 'error', _dbErr);});
 }
+function _isServiceDept(dp) {
+  var cat = String((dp && dp.category) || 'programme').trim().toLowerCase();
+  return cat === 'supporting' || cat === 'service';
+}
 function populateDeptSelectsAll(){
   var sel=document.getElementById('em-dept'); if(!sel) return;
   sel.innerHTML='<option value="">All Departments</option>';
-  deptsData.forEach(function(dp){ sel.innerHTML+='<option value="'+escapeHtml(dp._id)+'">'+escapeHtml(dp.name)+'</option>'; });
+  deptsData.filter(function(dp){ return !_isServiceDept(dp); }).forEach(function(dp){ sel.innerHTML+='<option value="'+escapeHtml(dp._id)+'">'+escapeHtml(dp.name)+'</option>'; });
 }
 function populateExamFilterAcYears(){
   var efAcSel = document.getElementById('ef-acyear');
@@ -2160,9 +2116,10 @@ function populateDeptCheckboxes(){
 function buildDeptCbs(){
   var wrap=document.getElementById('ea-dept-wrap'); if(!wrap) return;
   clearManageBusy('ea-dept-wrap');
-  if(!deptsData.length){ wrap.innerHTML='<div style="color:var(--tdi);font-size:11.5px;">No departments found.</div>'; return; }
+  var progDepts = deptsData.filter(function(dp){ return !_isServiceDept(dp); });
+  if(!progDepts.length){ wrap.innerHTML='<div style="color:var(--tdi);font-size:11.5px;">No departments found.</div>'; return; }
   wrap.innerHTML='';
-  deptsData.forEach(function(dp){ var lbl=document.createElement('label'); lbl.className='dept-cb-wrap'; lbl.dataset.name=dp.name; var cb=document.createElement('input'); cb.type='checkbox'; cb.value=dp._id; cb.addEventListener('change',function(){ lbl.classList.toggle('checked',cb.checked); }); lbl.appendChild(cb); lbl.appendChild(document.createTextNode(' '+dp.name)); wrap.appendChild(lbl); });
+  progDepts.forEach(function(dp){ var lbl=document.createElement('label'); lbl.className='dept-cb-wrap'; lbl.dataset.name=dp.name; var cb=document.createElement('input'); cb.type='checkbox'; cb.value=dp._id; cb.addEventListener('change',function(){ lbl.classList.toggle('checked',cb.checked); }); lbl.appendChild(cb); lbl.appendChild(document.createTextNode(' '+dp.name)); wrap.appendChild(lbl); });
 }
 function getSelectedDepts(){ var r=[]; document.querySelectorAll('#ea-dept-wrap .dept-cb-wrap.checked').forEach(function(l){ r.push(l.dataset.name); }); return r; }
 var _srchTimer=null;
@@ -2185,12 +2142,12 @@ document.addEventListener('click',function(e){ if(!e.target.closest('#ea-search-
 function addStudent(s){ if(eaStudentList.some(function(r){return r.regNo===s.regNo;})){dbToast('Already added','warn');return;} eaStudentList.push({_id:s._id||null,trackId:s.trackId||'',regNo:s.regNo,name:s.name||'',deptName:s.deptName||'',year:s.year||'',status:'present'}); renderStudentList(); }
 function renderStudentList(){
   var cont=document.getElementById('ea-student-list'), pill=document.getElementById('ea-count-pill'), sub=document.getElementById('ea-submit-btn');
-  if(!eaStudentList.length){ cont.innerHTML='<div style="text-align:center;color:var(--tdi);font-size:11.5px;padding:30px 0;">No students added yet.</div>'; pill.textContent='0 students'; document.getElementById('ea-present-count').textContent='0'; document.getElementById('ea-absent-count').textContent='0'; sub.disabled=true; sub.style.opacity='.5'; sub.style.cursor='not-allowed'; return; }
+  if(!eaStudentList.length){ cont.innerHTML='<div style="text-align:center;color:var(--tdi);font-size:11.5px;padding:30px 0;">No students added yet.</div>'; pill.textContent='0 students'; document.getElementById('ea-present-count').textContent='0'; document.getElementById('ea-absent-count').textContent='0'; sub.disabled=true; sub.style.opacity='.5'; sub.style.cursor='not-allowed'; sub.setAttribute('data-disabled-title','No students added'); sub.setAttribute('data-disabled-reason','Add at least one student to submit exam attendance.'); return; }
   var present=0,absent=0,html='';
   eaStudentList.forEach(function(s,i){ if(s.status==='present')present++;else absent++; html+='<div class="ea-row"><div style="font-size:11px;color:var(--tdi);width:18px;font-weight:700;">'+(i+1)+'</div><div class="ea-info"><div class="ea-name">'+escapeHtml(s.name)+'</div><div class="ea-meta">'+escapeHtml(s.regNo)+' · '+escapeHtml(s.deptName)+' · Year '+escapeHtml(s.year)+'</div></div><button class="ea-status-btn '+(s.status==='present'?'present':'absent')+'" onclick="toggleEaStatus('+i+')">'+(s.status==='present'?'<re-icon icon="check"></re-icon> Present':'<re-icon icon="x"></re-icon> Absent')+'</button><button class="ea-rm" onclick="removeEaStudent('+i+')"><re-icon icon="x"></re-icon></button></div>'; });
   cont.innerHTML=html; pill.textContent=eaStudentList.length+' student'+(eaStudentList.length>1?'s':'');
   document.getElementById('ea-present-count').textContent=present; document.getElementById('ea-absent-count').textContent=absent;
-  sub.disabled=false; sub.style.opacity='1'; sub.style.cursor='pointer';
+  sub.disabled=false; sub.style.opacity='1'; sub.style.cursor='pointer'; sub.removeAttribute('data-disabled-title'); sub.removeAttribute('data-disabled-reason');
 }
 function toggleEaStatus(i){ eaStudentList[i].status=eaStudentList[i].status==='present'?'absent':'present'; renderStudentList(); }
 function removeEaStudent(i){ eaStudentList.splice(i,1); renderStudentList(); }
@@ -2851,6 +2808,8 @@ function validateYearForm() {
     saveBtn.disabled = true;
     saveBtn.style.opacity = '.5';
     saveBtn.style.cursor = 'not-allowed';
+    saveBtn.setAttribute('data-disabled-title', 'Incomplete academic year');
+    saveBtn.setAttribute('data-disabled-reason', !validFormat ? 'Enter a valid academic year in YYYY-YYYY format.' : 'Add at least one batch before saving.');
     return;
   }
 
@@ -2876,10 +2835,14 @@ function validateYearForm() {
     saveBtn.disabled = false;
     saveBtn.style.opacity = '1';
     saveBtn.style.cursor = 'pointer';
+    saveBtn.removeAttribute('data-disabled-title');
+    saveBtn.removeAttribute('data-disabled-reason');
   } else {
     saveBtn.disabled = true;
     saveBtn.style.opacity = '.5';
     saveBtn.style.cursor = 'not-allowed';
+    saveBtn.setAttribute('data-disabled-title', 'Batch details incomplete');
+    saveBtn.setAttribute('data-disabled-reason', uniqueIds.length !== trackIds.length ? 'Fix duplicate Track IDs in the batch rows before saving.' : 'Fill in Track ID, batch name, year, and semester for every row.');
   }
 }
 
@@ -3056,11 +3019,15 @@ function updateBmPreview() {
     advBtn.disabled = true;
     advBtn.style.opacity = '.5';
     advBtn.style.cursor = 'not-allowed';
+    advBtn.setAttribute('data-disabled-title', 'Final semester reached');
+    advBtn.setAttribute('data-disabled-reason', 'This batch is already in its final semester (Year IV, Sem VIII).');
     advBtn.innerHTML = '<re-icon icon="flag"></re-icon> Final Semester';
   } else {
     advBtn.disabled = false;
     advBtn.style.opacity = '1';
     advBtn.style.cursor = 'pointer';
+    advBtn.removeAttribute('data-disabled-title');
+    advBtn.removeAttribute('data-disabled-reason');
     advBtn.innerHTML = '<re-icon icon="arrow-right"></re-icon> Advance to Next Sem';
   }
 }
@@ -3493,7 +3460,10 @@ function renderActiveSetEditor(set, capacity) {
     actionButtons =
       '<button type="button" class="sm-pill-btn sm-pill-out" onclick="openEditSetModal()"><re-icon icon="edit" size="14"></re-icon> Edit set</button>' +
       '<button type="button" class="sm-pill-btn sm-pill-out" onclick="openAddSubjectModal()"><re-icon icon="plus" size="14"></re-icon> Add subject</button>' +
-      '<button type="button" class="sm-pill-btn sm-pill-pri" onclick="approveSet(\'' + escapeHtml(set._id) + '\')"><re-icon icon="check" size="14"></re-icon> HOD approve set</button>';
+      // HODs approve subject sets in the Controller Inbox. Admins, who have no Controller page, approve here.
+      (getUserRoleCategory(currentUser) === 'hod'
+        ? '<a class="sm-pill-btn sm-pill-pri" href="/controller/inbox"><re-icon icon="check" size="14"></re-icon> Approve in Inbox</a>'
+        : '<button type="button" class="sm-pill-btn sm-pill-pri" onclick="approveSet(\'' + escapeHtml(set._id) + '\')"><re-icon icon="check" size="14"></re-icon> HOD approve set</button>');
   } else if (set.status === 'HOD_Approved') {
     actionButtons =
       '<button type="button" class="sm-pill-btn sm-pill-out" onclick="openAmendSetModal()"><re-icon icon="edit" size="14"></re-icon> Revert to draft</button>' +

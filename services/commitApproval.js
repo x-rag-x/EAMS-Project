@@ -8,12 +8,12 @@
 
 'use strict';
 
-const mongoose = require('mongoose');
 const M = require('../models');
 const { sendNotice } = require('./notify/legacy');
 const ttAccess = require('./ttAccess');
 const submitLock = require('./submitLock');
 const { loadCalendarContextForClasses, evaluateSubmitChecks, SUBMIT_CHECK_DEFS } = require('./submitChecks');
+const { addDaysToDateKey } = require('./timetableEffective');
 const { getCoordinator } = require('../utils/departmentCoordinator');
 const { endAutoSharesForWorkspace } = require('./ttShareSync');
 const { todayIST } = require('../utils/institutionTime');
@@ -22,19 +22,9 @@ const TTTime = require('../public/js/shared/ttTime.shared');
 const { validateEffectiveDate, skipsDateWait, devWindowRange } = require('../public/js/shared/ttEffectiveDate.shared');
 const { sanitizeToObjectId, sanitizeToString } = require('../utils/sanitizeQuery');
 const { logAction } = require('../utils/logAction');
+const { isModelQueryable, safeExec } = require('../utils/dbQuery');
 
-async function safeExec(q) {
-  if (!q) return null;
-  if (typeof q.lean === 'function') q = q.lean();
-  if (q && typeof q.exec === 'function') return q.exec();
-  return q;
-}
-
-function isAtomicCommitQueryable() {
-  if (!M.TimetableCommit || typeof M.TimetableCommit.findOneAndUpdate !== 'function') return false;
-  if (mongoose.connection && mongoose.connection.readyState === 1) return true;
-  return M.TimetableCommit.findOneAndUpdate !== mongoose.Model.findOneAndUpdate;
-}
+const isAtomicCommitQueryable = () => isModelQueryable(M.TimetableCommit, 'findOneAndUpdate');
 
 async function findCommitByIdOrTrackId(trackId) {
   const clean = sanitizeToString(trackId || '').trim();
@@ -1095,16 +1085,6 @@ async function applyAtomicWithdraw({ commit, req, reason = '' }) {
   );
 
   return { ok: true, status: 200, commit: updatedCommit };
-}
-
-function addDaysToDateKey(dateKey, deltaDays = 0) {
-  if (!dateKey || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return '';
-  const [y, m, d] = dateKey.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
-  const yy = dt.getUTCFullYear();
-  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(dt.getUTCDate()).padStart(2, '0');
-  return `${yy}-${mm}-${dd}`;
 }
 
 function istDateTimeToUtcDate(dateKey, minutesFromMidnight = 0) {

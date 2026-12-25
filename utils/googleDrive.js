@@ -59,6 +59,17 @@ function makeDriveDisabledError(role = '') {
   return err;
 }
 
+/** A file Drive did not keep: say so, and tell the Sudo Admins when Drive is on but refusing. */
+function makeNotSavedError(driveEnabled) {
+  if (!driveEnabled) return makeDriveDisabledError();
+  require('../services/opsAlert').raise('drive', 'Google Drive refused a file, so uploads are failing. Check Settings › Google Drive Sync and the Drive sign-in.').catch(() => {});
+  const err = new Error('Your file was not saved because file storage is not answering. Please try again in a few minutes.');
+  err.status = 503;
+  err.expose = true;
+  err.code = 'STORAGE_UNAVAILABLE';
+  return err;
+}
+
 /**
  * Resolves the active Google Drive folder ID for a given app role.
  * Prioritizes DB Settings (driveSync / evidence) for instant runtime updates,
@@ -634,38 +645,22 @@ async function uploadODEvidence({ buffer, originalName, mimeType, dept, classNam
       const folderId = await ensureDriveFolderPath(evidenceRootId ? pathSegments.slice(2) : pathSegments, evidenceRootId);
       driveResult = await uploadBufferToDrive(buffer, targetFileName, sec.cleanMime || mimeType, folderId);
     } catch (dErr) {
-      console.warn('[GoogleDrive] Drive upload failed, trying fallback:', dErr.message);
+      console.warn('[GoogleDrive] Drive upload failed, file not saved:', dErr.message);
     }
   }
 
-  // Local fallback storage if drive is offline / unconfigured (stored outside public/ to prevent unauthenticated access)
-  let localUrl = null;
+  // Files on the server itself are lost at the next deployment, so only Drive counts as saved
   if (!driveResult || !driveResult.fileId) {
-    try {
-      const baseDir = path.resolve(process.cwd(), 'storage', 'od-evidence');
-      const uploadDir = path.resolve(baseDir, safeDept, safeClass, safeStudentTrack);
-      const localFilePath = path.resolve(uploadDir, targetFileName);
-      if (!uploadDir.startsWith(baseDir + path.sep) || !localFilePath.startsWith(uploadDir + path.sep)) {
-        throw new Error('Invalid OD evidence storage path');
-      }
-      fs.mkdirSync(uploadDir, { recursive: true });
-      fs.writeFileSync(localFilePath, buffer);
-      localUrl = `private://od-evidence/${safeDept}/${safeClass}/${safeStudentTrack}/${targetFileName}`;
-    } catch (fsErr) {
-      console.warn('[GoogleDrive] Local file fallback save error:', fsErr.message);
-    }
+    const err = makeNotSavedError(driveCfg.enabled !== false);
+    return { success: false, error: err.message, status: err.status, code: err.code };
   }
+  const fileId = driveResult.fileId;
+  const driveUrl = driveResult.driveUrl || '';
 
-  const fileId = driveResult?.fileId || `local_${Date.now()}`;
-  const driveUrl = driveResult?.driveUrl || localUrl || '';
-
-  const driveDisabled = driveCfg.enabled === false;
   return {
     success: true,
     fileId,
     driveUrl,
-    driveDisabled,
-    warning: driveDisabled ? DRIVE_DISABLED_MSG : undefined,
     fileName: targetFileName,
     mimeType: sec.cleanMime || mimeType,
     sizeBytes: buffer.length,
@@ -701,6 +696,7 @@ async function downloadDriveFile(fileId, maxBytes = 200 * 1024 * 1024) {
 }
 
 module.exports = {
+  makeNotSavedError,
   downloadDriveFile,
   uploadFileToDrive,
   uploadBufferToDrive,

@@ -73,12 +73,13 @@ async function calculateFacultyLeaveBalance({ teacherTrackId, deptCode = '', yea
   const currentMonth = getCurrentISTMonth();
   const yearPrefix = String(currentYear);
 
-  // Fetch policy for department or use default
+  // Fetch teacher record (for deptCode + manual leaveBalanceOverride)
   let cleanDeptCode = String(deptCode || '').toUpperCase().trim();
-  if (!cleanDeptCode && teacherTrackId) {
-    const teacher = await M.Teacher.findOne({ trackId: teacherTrackId }).lean();
-    if (teacher) {
-      cleanDeptCode = String(teacher.deptCode || teacher.department || '').toUpperCase().trim();
+  let teacherDoc = null;
+  if (teacherTrackId) {
+    teacherDoc = await M.Teacher.findOne({ trackId: teacherTrackId }).select('deptCode department leaveBalanceOverride').lean();
+    if (!cleanDeptCode && teacherDoc) {
+      cleanDeptCode = String(teacherDoc.deptCode || teacherDoc.department || '').toUpperCase().trim();
     }
   }
 
@@ -155,12 +156,21 @@ async function calculateFacultyLeaveBalance({ teacherTrackId, deptCode = '', yea
     }
   }
 
-  // Compute balances
-  const clAvailable = Math.max(0, allowances.casualLeave - used['Casual Leave'] - pending['Casual Leave']);
-  const mlAvailable = Math.max(0, allowances.medicalLeave - used['Medical Leave'] - pending['Medical Leave']);
-  const elAvailable = Math.max(0, allowances.earnedLeave - used['Earned Leave'] - pending['Earned Leave']);
+  // Compute balances (honoring manual Controller/HOD leaveBalanceOverride when present)
+  const ov = (teacherDoc && teacherDoc.leaveBalanceOverride) || {};
+  const clAvailable = ov.casualLeave != null
+    ? Math.max(0, Number(ov.casualLeave))
+    : Math.max(0, allowances.casualLeave - used['Casual Leave'] - pending['Casual Leave']);
+  const mlAvailable = ov.medicalLeave != null
+    ? Math.max(0, Number(ov.medicalLeave))
+    : Math.max(0, allowances.medicalLeave - used['Medical Leave'] - pending['Medical Leave']);
+  const elAvailable = ov.earnedLeave != null
+    ? Math.max(0, Number(ov.earnedLeave))
+    : Math.max(0, allowances.earnedLeave - used['Earned Leave'] - pending['Earned Leave']);
   const totalApprovedDays = used['Casual Leave'] + used['Medical Leave'] + used['Earned Leave'];
-  const remainingLeaves = Math.max(0, annualQuota - totalApprovedDays);
+  const remainingLeaves = ov.remainingLeaves != null
+    ? Math.max(0, Number(ov.remainingLeaves))
+    : Math.max(0, annualQuota - totalApprovedDays);
 
   return {
     year: currentYear,

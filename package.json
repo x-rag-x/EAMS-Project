@@ -1,6 +1,6 @@
 {
   "name": "muster",
-  "version": "3.10",
+  "version": "3.11",
   "description": "Muster Attendance Management System",
   "main": "server.js",
   "scripts": {
@@ -31,13 +31,14 @@
     "track:chat": "node scripts/track_chat.js",
     "end:chat": "node scripts/track_chat.js --auto-memory",
     "check:xss": "node scripts/check-xss-patterns.js",
+    "check:html": "node scripts/check-html.js",
     "check:sidebar": "node scripts/check-sidebar.js",
     "check:routes": "node scripts/check-routes.js",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": "22.x"
   },
   "dependencies": {
     "@node-rs/bcrypt": "^1.10.9",
@@ -49,6 +50,7 @@
     "express-rate-limit": "^8.5.2",
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.0",
+    "jszip": "^3.10.2",
     "mongoose": "^9.7.1",
     "morphdom": "^2.7.8",
     "multer": "^2.5.0",
@@ -69,5 +71,11 @@
     "globals": "^17.14.0",
     "mongodb-memory-server": "^12.1.0",
     "supertest": "^7.3.2"
+  },
+  "overrides": {
+    "exceljs": {
+      "unzipper": "^0.12.5",
+      "uuid": "^11.1.1"
+    }
   }
 }

@@ -464,7 +464,7 @@ async function applyProjections(assignment, scopeDoc, session) {
 /**
  * Assigns or replaces an executive role
  */
-async function assignRole({
+async function assignRoleOnce({
   role,
   scopeId,
   teacherId,
@@ -487,19 +487,13 @@ async function assignRole({
   ];
 
   if (!allowedRoles.includes(role)) {
-    const err = new Error(`Invalid role "${role}".`);
-    err.status = 400;
-    err.code = 'INVALID_ROLE';
-    throw err;
+    throw Object.assign(new Error(`Invalid role "${role}".`), { status: 400, code: 'INVALID_ROLE' });
   }
 
   // Fetch and validate target teacher
   const teacher = await M.Teacher.findById(teacherId);
   if (!teacher) {
-    const err = new Error('Target faculty member not found.');
-    err.status = 404;
-    err.code = 'TEACHER_NOT_FOUND';
-    throw err;
+    throw Object.assign(new Error('Target faculty member not found.'), { status: 404, code: 'TEACHER_NOT_FOUND' });
   }
 
   // Validate scope and cross-department rules
@@ -511,10 +505,7 @@ async function assignRole({
     scopeType = 'department';
     scopeDoc = await M.Department.findById(scopeId);
     if (!scopeDoc) {
-      const err = new Error('Target department not found.');
-      err.status = 404;
-      err.code = 'DEPARTMENT_NOT_FOUND';
-      throw err;
+      throw Object.assign(new Error('Target department not found.'), { status: 404, code: 'DEPARTMENT_NOT_FOUND' });
     }
     resolvedDeptId = scopeDoc._id;
 
@@ -525,10 +516,7 @@ async function assignRole({
     const targetDeptName = (scopeDoc.name || '').trim().toLowerCase();
 
     if (teacherDeptId && teacherDeptId !== targetDeptId && teacherDeptName !== targetDeptName) {
-      const err = new Error(`Faculty ${teacher.fullName} does not belong to ${scopeDoc.name}. Cross-department assignments are not permitted.`);
-      err.status = 400;
-      err.code = 'CROSS_DEPT';
-      throw err;
+      throw Object.assign(new Error(`Faculty ${teacher.fullName} does not belong to ${scopeDoc.name}. Cross-department assignments are not permitted.`), { status: 400, code: 'CROSS_DEPT' });
     }
 
     // Sudo Admins cannot be made Super Admin
@@ -536,39 +524,27 @@ async function assignRole({
       const isSudo = teacher.pageRights?.accessRole === 'sudoAdmin' ||
         (teacher.pageRights?.grants || []).some(g => g.scope === 'institution' && g.accessRole === 'sudoAdmin');
       if (isSudo) {
-        const err = new Error('Sudo Admins hold institution-wide access and cannot be assigned as Super Admin.');
-        err.status = 400;
-        err.code = 'SUDO_CANNOT_BE_SUPER';
-        throw err;
+        throw Object.assign(new Error('Sudo Admins hold institution-wide access and cannot be assigned as Super Admin.'), { status: 400, code: 'SUDO_CANNOT_BE_SUPER' });
       }
     }
   } else if (['classAdvisor', 'secondaryClassAdvisor'].includes(role)) {
     scopeType = 'class';
     scopeDoc = await M.Class.findById(scopeId);
     if (!scopeDoc) {
-      const err = new Error('Target class not found.');
-      err.status = 404;
-      err.code = 'CLASS_NOT_FOUND';
-      throw err;
+      throw Object.assign(new Error('Target class not found.'), { status: 404, code: 'CLASS_NOT_FOUND' });
     }
     resolvedDeptId = scopeDoc.deptId;
 
     const teacherDeptId = teacher.deptId ? String(teacher.deptId) : null;
     const classDeptId = scopeDoc.deptId ? String(scopeDoc.deptId) : null;
     if (teacherDeptId && classDeptId && teacherDeptId !== classDeptId) {
-      const err = new Error(`Faculty ${teacher.fullName} belongs to a different department than the class.`);
-      err.status = 400;
-      err.code = 'CROSS_DEPT';
-      throw err;
+      throw Object.assign(new Error(`Faculty ${teacher.fullName} belongs to a different department than the class.`), { status: 400, code: 'CROSS_DEPT' });
     }
   } else if (role === 'warden') {
     scopeType = 'block';
     scopeDoc = await M.Block.findById(scopeId).populate('hostelId');
     if (!scopeDoc) {
-      const err = new Error('Target hostel block not found.');
-      err.status = 404;
-      err.code = 'BLOCK_NOT_FOUND';
-      throw err;
+      throw Object.assign(new Error('Target hostel block not found.'), { status: 404, code: 'BLOCK_NOT_FOUND' });
     }
 
     // Girls block warden gender requirement
@@ -576,10 +552,7 @@ async function assignRole({
     if (hostelGender === 'girls') {
       const teacherGender = (teacher.gender || '').toLowerCase();
       if (teacherGender !== 'female') {
-        const err = new Error('Girls hostel block wardens must be female faculty members.');
-        err.status = 400;
-        err.code = 'FEMALE_WARDEN_REQUIRED';
-        throw err;
+        throw Object.assign(new Error('Girls hostel block wardens must be female faculty members.'), { status: 400, code: 'FEMALE_WARDEN_REQUIRED' });
       }
     }
   }
@@ -588,50 +561,32 @@ async function assignRole({
   if (role === 'secondaryHod') {
     const activePrimaryHod = await M.RoleAssignment.findOne({ deptId: resolvedDeptId, role: 'hod', active: true });
     if (activePrimaryHod && String(activePrimaryHod.teacherId) === String(teacher._id)) {
-      const err = new Error(`Faculty ${teacher.fullName} is already the primary HOD of this department.`);
-      err.status = 400;
-      err.code = 'MUTUAL_EXCLUSION_CONFLICT';
-      throw err;
+      throw Object.assign(new Error(`Faculty ${teacher.fullName} is already the primary HOD of this department.`), { status: 400, code: 'MUTUAL_EXCLUSION_CONFLICT' });
     }
   } else if (role === 'hod') {
     const activeSecHod = await M.RoleAssignment.findOne({ deptId: resolvedDeptId, role: 'secondaryHod', active: true });
     if (activeSecHod && String(activeSecHod.teacherId) === String(teacher._id)) {
-      const err = new Error(`Faculty ${teacher.fullName} is currently the secondary HOD of this department. Remove or replace their secondary role first.`);
-      err.status = 400;
-      err.code = 'MUTUAL_EXCLUSION_CONFLICT';
-      throw err;
+      throw Object.assign(new Error(`Faculty ${teacher.fullName} is currently the secondary HOD of this department. Remove or replace their secondary role first.`), { status: 400, code: 'MUTUAL_EXCLUSION_CONFLICT' });
     }
   } else if (role === 'secondaryTtCoordinator') {
     const activePrimaryTtc = await M.RoleAssignment.findOne({ deptId: resolvedDeptId, role: 'ttCoordinator', active: true });
     if (activePrimaryTtc && String(activePrimaryTtc.teacherId) === String(teacher._id)) {
-      const err = new Error(`Faculty ${teacher.fullName} is already the primary Timetable Coordinator of this department.`);
-      err.status = 400;
-      err.code = 'MUTUAL_EXCLUSION_CONFLICT';
-      throw err;
+      throw Object.assign(new Error(`Faculty ${teacher.fullName} is already the primary Timetable Coordinator of this department.`), { status: 400, code: 'MUTUAL_EXCLUSION_CONFLICT' });
     }
   } else if (role === 'ttCoordinator') {
     const activeSecTtc = await M.RoleAssignment.findOne({ deptId: resolvedDeptId, role: 'secondaryTtCoordinator', active: true });
     if (activeSecTtc && String(activeSecTtc.teacherId) === String(teacher._id)) {
-      const err = new Error(`Faculty ${teacher.fullName} is currently the secondary Timetable Coordinator of this department. Remove or replace their secondary role first.`);
-      err.status = 400;
-      err.code = 'MUTUAL_EXCLUSION_CONFLICT';
-      throw err;
+      throw Object.assign(new Error(`Faculty ${teacher.fullName} is currently the secondary Timetable Coordinator of this department. Remove or replace their secondary role first.`), { status: 400, code: 'MUTUAL_EXCLUSION_CONFLICT' });
     }
   } else if (role === 'secondaryClassAdvisor') {
     const activePrimaryAdv = await M.RoleAssignment.findOne({ scopeId: scopeDoc._id, role: 'classAdvisor', active: true });
     if (activePrimaryAdv && String(activePrimaryAdv.teacherId) === String(teacher._id)) {
-      const err = new Error(`Faculty ${teacher.fullName} is already the primary advisor of this class.`);
-      err.status = 400;
-      err.code = 'MUTUAL_EXCLUSION_CONFLICT';
-      throw err;
+      throw Object.assign(new Error(`Faculty ${teacher.fullName} is already the primary advisor of this class.`), { status: 400, code: 'MUTUAL_EXCLUSION_CONFLICT' });
     }
   } else if (role === 'classAdvisor') {
     const activeSecAdv = await M.RoleAssignment.findOne({ scopeId: scopeDoc._id, role: 'secondaryClassAdvisor', active: true });
     if (activeSecAdv && String(activeSecAdv.teacherId) === String(teacher._id)) {
-      const err = new Error(`Faculty ${teacher.fullName} is currently the secondary advisor of this class. Remove or replace their secondary role first.`);
-      err.status = 400;
-      err.code = 'MUTUAL_EXCLUSION_CONFLICT';
-      throw err;
+      throw Object.assign(new Error(`Faculty ${teacher.fullName} is currently the secondary advisor of this class. Remove or replace their secondary role first.`), { status: 400, code: 'MUTUAL_EXCLUSION_CONFLICT' });
     }
   }
 
@@ -642,18 +597,11 @@ async function assignRole({
   if (expectedCurrentTeacherId !== undefined) {
     if (currentAssignment) {
       if (String(currentAssignment.teacherId) !== String(expectedCurrentTeacherId)) {
-        const err = new Error(`Slot was recently updated by ${currentAssignment.assignedBy?.name || 'another administrator'}.`);
-        err.status = 409;
-        err.code = 'STALE';
-        err.currentAssignment = currentAssignment;
-        throw err;
+        throw Object.assign(new Error(`Slot was recently updated by ${currentAssignment.assignedBy?.name || 'another administrator'}.`), { status: 409, code: 'STALE', currentAssignment });
       }
     } else {
       if (expectedCurrentTeacherId !== null && expectedCurrentTeacherId !== '') {
-        const err = new Error('Slot was already cleared by another administrator.');
-        err.status = 409;
-        err.code = 'STALE';
-        throw err;
+        throw Object.assign(new Error('Slot was already cleared by another administrator.'), { status: 409, code: 'STALE' });
       }
     }
   }
@@ -819,7 +767,7 @@ async function assignRole({
 /**
  * Ends an active executive role
  */
-async function endRole({
+async function endRoleOnce({
   role,
   scopeId,
   teacherId,
@@ -830,10 +778,7 @@ async function endRole({
   if (role === 'sudoAdmin') {
     const sudoCount = await M.RoleAssignment.countDocuments({ role: 'sudoAdmin', active: true });
     if (sudoCount <= 1) {
-      const err = new Error('The last active Sudo Admin cannot be removed.');
-      err.status = 400;
-      err.code = 'LAST_SUDO_ADMIN';
-      throw err;
+      throw Object.assign(new Error('The last active Sudo Admin cannot be removed.'), { status: 400, code: 'LAST_SUDO_ADMIN' });
     }
   }
 
@@ -843,10 +788,7 @@ async function endRole({
 
   const assignment = await M.RoleAssignment.findOne(query);
   if (!assignment) {
-    const err = new Error('No active assignment found for this role and scope.');
-    err.status = 404;
-    err.code = 'NOT_FOUND';
-    throw err;
+    throw Object.assign(new Error('No active assignment found for this role and scope.'), { status: 404, code: 'NOT_FOUND' });
   }
 
   let dbSession = null;
@@ -942,6 +884,24 @@ async function endRole({
     }
   }
 }
+
+/**
+ * MongoDB can answer a transaction with "please retry" when two changes meet. Nothing was saved then, so the whole
+ * change (its checks included) runs again. Every other error goes straight to the caller.
+ */
+async function withRetry(run) {
+  for (let turn = 1; ; turn++) {
+    try {
+      return await run();
+    } catch (err) {
+      const again = err && typeof err.hasErrorLabel === 'function' && err.hasErrorLabel('TransientTransactionError');
+      if (!again || turn === 5) throw err;
+      await new Promise(resolve => setTimeout(resolve, 40 * turn));
+    }
+  }
+}
+const assignRole = args => withRetry(() => assignRoleOnce(args));
+const endRole = args => withRetry(() => endRoleOnce(args));
 
 module.exports = {
   assignRole,

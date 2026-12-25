@@ -336,7 +336,7 @@
       h += '<div class="pp' + (x.me ? ' me' : '') + '"><span class="av s ' + cfg.tone(x.name) + '">' + esc(util.ini(x.name)) + '</span><span><b>' + esc(x.name) + '</b><small>' + esc(x.range) + '</small></span>' +
         '<div class="prog"><span data-w="' + xp + '%"></span></div><span>' + x.n + ' / ' + x.of + '</span></div>';
     });
-    if (!ppl.length && !(S.chat && S.chat.rows)) h += '<p class="small-note"><span class="spin" aria-hidden="true"></span> Loading progress…</p>';
+    if (!ppl.length && !(S.chat && S.chat.rows)) h += (window.MusterSkeleton ? window.MusterSkeleton.list(2) : '<p class="small-note"><span class="spin" aria-hidden="true"></span> Loading progress…</p>');
     h += '</div><div class="' + ml[0] + '">' + B.ic(ml[1], 's') + '<span>' + esc(ml[2]) + '</span></div>' + errline() + '</div><div class="cf">';
     if (canVerify) h += '<button class="btn pri" type="button" data-act="pane-mine">' + B.ic('rows', 's') + '<span>Open my rows</span></button>';
     else h += '<button class="btn sec" type="button" data-act="pane-all">' + B.ic('eye', 's') + 'Look at the rows</button>';
@@ -381,7 +381,7 @@
   // ── final review (S5) ──
   function finalReview(b) {
     var ch = S.chat && S.chat.changes;
-    if (!ch) return bot('<div class="card pad"><span class="spin" aria-hidden="true"></span> Loading every change…</div>', '', 'card-finalrev-' + b._id);
+    if (!ch) return bot(window.MusterSkeleton ? window.MusterSkeleton.list(4) : '<div class="card pad"><span class="spin" aria-hidden="true"></span> Loading every change…</div>', '', 'card-finalrev-' + b._id);
     var rej = S.ui.rej;
     var rejRows = Object.keys(rej.rows).filter(function (k) { return rej.rows[k]; });
     var rejEdits = Object.keys(rej.edits).filter(function (k) { return rej.edits[k]; });

@@ -7,6 +7,7 @@
  */
 const M = require('../../models');
 const mailer = require('../../utils/mailer');
+const { notice } = require('../mail/formats');
 const { getInstitutionTimezone } = require('../../utils/institutionTime');
 
 function inQuietHours(quiet, now = new Date(), timeZone = 'Asia/Kolkata') {
@@ -42,20 +43,26 @@ async function deliver(def, title, recipients) {
   }
   let instTz = 'Asia/Kolkata';
   try { instTz = await getInstitutionTimezone(); } catch (_) {}
-  for (const person of recipients) {
-    try {
-      const pref = await M.NotificationPref.findOne({ userId: person.id, userModel: person.model }).lean();
-      if (!wantsEmail(def, pref, new Date(), instTz)) continue;
-      const doc = await M[person.model].findById(person.id).select('email').lean();
-      if (!doc || !doc.email) continue;
-      await mailer.sendGenericMail({
-        to: doc.email,
-        subject: `Muster: ${title}`,
-        text: `${title}\n\nOpen Muster to read it.`
-      });
-      sent++;
-    } catch (err) {
-      console.warn('[notify] email failed', def.category, err.name);
+  const now = new Date();
+  for (const model of ['Teacher', 'Student']) {
+    const ids = recipients.filter(r => r.model === model).map(r => r.id);
+    if (!ids.length) continue;
+    // Two lookups for everyone, not two per person: a class or college notice reaches hundreds.
+    const prefs = new Map((await M.NotificationPref.find({ userId: { $in: ids }, userModel: model }).lean()).map(p => [String(p.userId), p]));
+    const wanted = ids.filter(id => wantsEmail(def, prefs.get(String(id)), now, instTz));
+    if (!wanted.length) continue;
+    const people = await M[model].find({ _id: { $in: wanted } }).select('email').lean();
+    for (const doc of people) {
+      if (!doc.email) continue;
+      try {
+        const out = await mailer.sendGenericMail({
+          to: doc.email,
+          ...notice({ title, category: def.category })
+        });
+        if (!out || out.sent !== false) sent++;
+      } catch (err) {
+        console.warn('[notify] email failed', def.category, err.name);
+      }
     }
   }
   return sent;

@@ -77,6 +77,27 @@ const TimetableWorkspaceSchema = new Schema({
   versionBucketMinutes: { type: Number, enum: [5, 10, 15, 30, 60], default: 30 },
   seq:           { type: Number, default: 0 },
   draftAllocations: { type: [Schema.Types.Mixed], default: [] },
+  pendingClassMeta: {
+    type: [{
+      classId:                       { type: Schema.Types.ObjectId, ref: 'Class', required: true },
+      advisorTeacherId:              { type: Schema.Types.ObjectId, ref: 'Teacher', default: null },
+      advisorTeacherName:            { type: String, default: '', maxlength: 120, trim: true },
+      advisorTeacherTrackId:         { type: String, default: '', maxlength: 64, trim: true },
+      hasAdvisorChange:              { type: Boolean, default: false },
+      secondaryAdvisorTeacherId:     { type: Schema.Types.ObjectId, ref: 'Teacher', default: null },
+      secondaryAdvisorTeacherName:   { type: String, default: '', maxlength: 120, trim: true },
+      secondaryAdvisorTeacherTrackId:{ type: String, default: '', maxlength: 64, trim: true },
+      hasSecondaryAdvisorChange:     { type: Boolean, default: false },
+      roomId:                        { type: Schema.Types.ObjectId, ref: 'Room', default: null },
+      hallNo:                        { type: String, default: '', maxlength: 64, trim: true },
+      hasRoomChange:                 { type: Boolean, default: false },
+      updatedBy:                     { type: Schema.Types.ObjectId, ref: 'User', default: null },
+      updatedByName:                 { type: String, default: '', maxlength: 120, trim: true },
+      updatedAt:                     { type: Date, default: Date.now }
+    }],
+    default: [],
+    validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'pendingClassMeta exceeds max length 200' }
+  },
   lastActivityAt:{ type: Date, default: Date.now },
   createdBy:     { type: Schema.Types.ObjectId, ref: 'User' },
   archivedAt:    { type: Date, default: null },

@@ -5,9 +5,7 @@
  * single and bulk routes. Callers check scope first.
  */
 const crypto = require('crypto');
-const bcrypt = require('@node-rs/bcrypt');
 const M = require('../../models');
-const cfg = require('../../config');
 const mailer = require('../../utils/mailer');
 const { logAction } = require('../../utils/logAction');
 const countService = require('../countService');
@@ -96,8 +94,7 @@ async function mailPassword(stu, password) {
   try {
     const out = await mailer.sendGenericMail({
       to: stu.email,
-      subject: 'Your Muster sign-in',
-      text: `Hello ${stu.fullName},\n\nUsername: ${stu.username}\nOne-time password: ${password}\n\nYou will be asked to choose your own password when you sign in.`
+      ...require('../mail/formats').signInDetails({ fullName: stu.fullName, username: stu.username, password })
     });
     return Boolean(out && out.sent && !out.disabled && !out.simulated);
   } catch (err) {

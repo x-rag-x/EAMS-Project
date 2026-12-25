@@ -41,6 +41,22 @@ function mergeSettingValue(defaultValue, rawValue) {
 
 const cache = new Map();
 const CACHE_TTL_MS = 60 * 1000; // 60-second TTL
+const RETRY_MS = 5000; // while the database cannot be read
+// What the database last said. Kept when the cache is cleared, and used only while the database cannot be read.
+const lastGood = new Map();
+
+function remember(key, value) {
+  lastGood.set(key, value);
+  cache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+  return value;
+}
+
+/** The college's own settings survive a database fault; the defaults are used only if nothing was ever read. */
+function withoutDatabase(key) {
+  const value = lastGood.has(key) ? lastGood.get(key) : (DEFAULT_SETTINGS_MAP[key]?.value || {});
+  cache.set(key, { value, expiresAt: Date.now() + RETRY_MS });
+  return value;
+}
 let settingsVersion = Date.now();
 
 function getSettingsVersion() {
@@ -61,21 +77,16 @@ async function getSetting(key) {
 
   const defaultValue = DEFAULT_SETTINGS_MAP[key]?.value || {};
 
-  // If Mongoose is not connected, immediately return cached or default
+  // If Mongoose is not connected, return the last known value or the default
   if (!M.Settings || !M.Settings.db || M.Settings.db.readyState !== 1) {
-    cache.set(key, { value: defaultValue, expiresAt: now + 5000 });
-    return cached ? cached.value : defaultValue;
+    return withoutDatabase(key);
   }
 
   try {
     const doc = await M.Settings.findOne({ key }).lean();
-    const mergedValue = mergeSettingValue(defaultValue, doc?.value);
-    cache.set(key, { value: mergedValue, expiresAt: now + CACHE_TTL_MS });
-    return mergedValue;
+    return remember(key, mergeSettingValue(defaultValue, doc?.value));
   } catch (err) {
-    cache.set(key, { value: defaultValue, expiresAt: now + 5000 });
-    if (cached) return cached.value;
-    return defaultValue;
+    return withoutDatabase(key);
   }
 }
 
@@ -102,11 +113,7 @@ async function getSettings(keys) {
   if (missingKeys.length > 0) {
     const dbConnected = M.Settings && M.Settings.db && M.Settings.db.readyState === 1;
     if (!dbConnected) {
-      for (const key of missingKeys) {
-        const defaultValue = DEFAULT_SETTINGS_MAP[key]?.value || {};
-        cache.set(key, { value: defaultValue, expiresAt: now + 5000 });
-        result[key] = defaultValue;
-      }
+      for (const key of missingKeys) result[key] = withoutDatabase(key);
       return result;
     }
 
@@ -117,16 +124,10 @@ async function getSettings(keys) {
       for (const key of missingKeys) {
         const val = docMap.get(key);
         const defaultValue = DEFAULT_SETTINGS_MAP[key]?.value || {};
-        const mergedValue = mergeSettingValue(defaultValue, val);
-        cache.set(key, { value: mergedValue, expiresAt: now + CACHE_TTL_MS });
-        result[key] = mergedValue;
+        result[key] = remember(key, mergeSettingValue(defaultValue, val));
       }
     } catch (err) {
-      for (const key of missingKeys) {
-        const defaultValue = DEFAULT_SETTINGS_MAP[key]?.value || {};
-        cache.set(key, { value: defaultValue, expiresAt: now + 5000 });
-        result[key] = defaultValue;
-      }
+      for (const key of missingKeys) result[key] = withoutDatabase(key);
     }
   }
 

@@ -35,6 +35,7 @@
       this.lens = options.lens || (window.state && window.state.env) || 'production';
       this.workspaceId = options.workspaceId || (window.state && window.state.activeWorkspaceId) || null;
       this.draftId = options.draftId || null;
+      this.readOnly = Boolean(options.readOnly); // the Controller page only follows timetables
       this.isEmbedded = Boolean(options.embedded || (this.containerEl.id === 'tt-history-module-container'));
       const deptId = options.deptId || (window.state && window.state.deptId) || '';
 
@@ -461,9 +462,9 @@
                 <button class="tt-diff-toggle-btn" style="background: none; border: 1px solid #cbd5e1; border-radius: 4px; padding: 4px 10px; font-size: 12px; font-weight: 600; color: #334155; cursor: pointer;">
                   View Diff Inspector
                 </button>
-                <button class="btn-pri btn-restore-commit-draft" data-track-id="${commit.trackId}" style="padding: 4px 10px; font-size: 12px; font-weight: 600; border-radius: 4px; cursor: pointer;" title="Copy into Development draft to push again (Production remains unchanged)">
+                ${this.readOnly ? '' : `<button class="btn-pri btn-restore-commit-draft" data-track-id="${commit.trackId}" style="padding: 4px 10px; font-size: 12px; font-weight: 600; border-radius: 4px; cursor: pointer;" title="Copy into Development draft to push again (Production remains unchanged)">
                   ↺ Restore to Draft
-                </button>
+                </button>`}
               </div>
             </div>
           </div>
@@ -533,6 +534,10 @@
           </div>
         `;
 
+        // It opens under the list, out of sight; 80px keeps it clear of the fixed top bar
+        container.style.scrollMarginTop = '80px';
+        container.scrollIntoView({ block: 'start' });
+
         container.querySelector('#tt-close-compare-btn')?.addEventListener('click', () => {
           container.style.display = 'none';
           container.innerHTML = '';
@@ -593,7 +598,10 @@
 
     async _loadCommitDetails(trackId, diffPanelEl) {
       try {
-        const res = await fetch(`/api/timetable/commits/${encodeURIComponent(trackId)}`);
+        const token = (typeof getToken === 'function' ? getToken() : null) || (window.sessionStorage ? (sessionStorage.getItem('eams_token') || sessionStorage.getItem('token')) : null);
+        const res = await fetch(`/api/timetable/commits/${encodeURIComponent(trackId)}`, {
+          headers: token ? { 'Authorization': 'Bearer ' + token } : {}
+        });
         if (!res.ok) throw new Error('Failed to load commit details');
         const data = await res.json();
         const classes = data.classes || [];

@@ -1,7 +1,7 @@
-const mongoose = require('mongoose');
 const M = require('../models');
 const { sendNotice } = require('../services/notify/legacy');
 const { getTodayIST } = require('../middleware/scope');
+const jobTimer = require('../utils/jobTimer');
 
 /**
  * Sync Acting Roles (activate on start date, end when period expires)
@@ -54,34 +54,11 @@ async function syncActingRoles(customToday = null) {
   return { activated, ended };
 }
 
-let actingRolesInterval = null;
-
-function startJob(intervalMs = 60 * 60 * 1000) {
-  if (actingRolesInterval) return;
-  if (mongoose.connection && mongoose.connection.readyState === 1) {
-    syncActingRoles().catch(err => {
-      console.warn('[Acting Roles Sync Initial Run Error]:', err.message);
-    });
-  }
-  actingRolesInterval = setInterval(() => {
-    if (mongoose.connection && mongoose.connection.readyState === 1) {
-      syncActingRoles().catch(err => {
-        console.warn('[Acting Roles Sync Periodic Error]:', err.message);
-      });
-    }
-  }, intervalMs);
-  if (actingRolesInterval.unref) actingRolesInterval.unref();
-}
-
-function stopJob() {
-  if (actingRolesInterval) {
-    clearInterval(actingRolesInterval);
-    actingRolesInterval = null;
-  }
-}
+const timer = jobTimer(phase => {
+  syncActingRoles().catch(err => console.warn(`[Acting Roles Sync ${phase} Error]:`, err.message));
+}, 60 * 60 * 1000, { needsDb: true, runAtStart: true });
 
 module.exports = {
   syncActingRoles,
-  startJob,
-  stopJob
+  ...timer
 };

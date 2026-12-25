@@ -14,15 +14,7 @@ const { computeSlotHash } = require('../services/shareCrypto');
 const { broadcastToDraft } = require('../services/timetable.socket');
 const { sanitizeToObjectId, sanitizeToString } = require('../utils/sanitizeQuery');
 const { logAction } = require('../utils/logAction');
-
-function escapeHtml(str) {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+const { escapeHtml } = require('../utils/textEscape');
 
 function rejectStudent(req, res) {
   if (!req.user) {

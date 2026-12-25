@@ -17,6 +17,7 @@ const { attendanceMarkIpLimiter, repShareRequestLimiter, repShareSubmitLimiter, 
 const { sendError } = require('../utils/sendError');
 const { resolveEntitlements } = require('../utils/attendancePolicy');
 const rules = require('../services/repShare');
+const { releaseForAttendance } = require('../services/boardMaterials.service');
 
 const isValidObjId = (id) => typeof id === 'string' && mongoose.Types.ObjectId.isValid(id) && id.length === 24;
 
@@ -133,7 +134,7 @@ router.post('/request', validate(S['POST /request']), attendanceMarkIpLimiter, r
   }
 
   try {
-    const { classId, subjectId, date, periodNumber = 1, repStudentId, topic = '', actualClassCount = 0 } = req.body;
+    const { classId, subjectId, date, periodNumber = 1, repStudentId, combinedGroupId = '', topic = '', actualClassCount = 0 } = req.body;
     const targetPeriodNumbers = Array.isArray(req.body.periodNumbers) && req.body.periodNumbers.length
       ? req.body.periodNumbers.map(Number).filter(n => !isNaN(n) && n > 0)
       : [Number(periodNumber) || 1];
@@ -197,6 +198,7 @@ router.post('/request', validate(S['POST /request']), attendanceMarkIpLimiter, r
       teacherName: (teacher && (teacher.fullName || teacher.name)) || req.user.fullName || req.user.name || 'Teacher',
       classId: cls._id,
       className: cls.name || cls.className || 'Class',
+      combinedGroupId: combinedGroupId ? String(combinedGroupId).trim().slice(0, 64) : '',
       subjectId: sub ? sub._id : (isValidObjId(subjectId) ? new mongoose.Types.ObjectId(subjectId) : subjectId),
       subjectName: (sub && (sub.name || sub.subjectName)) || 'Subject',
       date,
@@ -230,6 +232,8 @@ router.post('/request', validate(S['POST /request']), attendanceMarkIpLimiter, r
         console.error('[RepShare Substitute Log Error]:', logErr.message);
       }
     }
+
+    await releaseForAttendance({ user: req.user, classId: cls._id, date, periodNumbers: targetPeriodNumbers });
 
     return res.status(201).json({
       success: true,

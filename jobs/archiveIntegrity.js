@@ -11,10 +11,11 @@ const audience = require('../services/notify/audience');
 const C = require('../services/archive/crypto');
 const { createDrive } = require('../services/archive/drive');
 const { getSettings } = require('../utils/settingsCache');
+const { nowParts } = require('../utils/institutionTime');
 const { logAction } = require('../utils/logAction');
 const mailer = require('../utils/mailer');
+const jobTimer = require('../utils/jobTimer');
 
-let timer = null;
 let lastRunDay = '';
 
 async function alert(label) {
@@ -88,37 +89,26 @@ async function weeklyDigest(now = new Date()) {
   const people = new Set(rows.map(r => r.userName));
   const ids = (await audience.sudoAdmins()).map(p => p.id);
   const admins = ids.length ? await M.Teacher.find({ _id: { $in: ids } }).lean() : [];
-  const text = `Vault activity in the last 7 days, by ${people.size} person(s):\n` + Object.entries(counts).map(([k, v]) => `${k.replace('_', ' ')}: ${v}`).join('\n') + '\n\nDetails are in the vault’s access log.';
+  const mail = require('../services/mail/formats').vaultWeekly({ people: people.size, counts });
   for (const admin of admins) {
-    if (admin.email) await mailer.sendGenericMail({ to: admin.email, subject: 'Muster vault: weekly activity', text }).catch(() => {});
+    if (admin.email) await mailer.sendGenericMail({ to: admin.email, ...mail }).catch(() => {});
   }
   return true;
 }
 
-/** Wakes every 15 minutes and does the night's work once, at 02:00. */
+/** Wakes every 15 minutes and does the night's work once, at 02:00 college time. */
 async function tick(now = new Date()) {
-  const day = now.toISOString().slice(0, 10);
-  if (now.getHours() !== 2 || lastRunDay === day) return;
+  const { dateStr: day, day: weekday, hhmm } = await nowParts(now);
+  if (!hhmm.startsWith('02:') || lastRunDay === day) return;
   lastRunDay = day;
   const settings = await getSettings(['models']);
   if (!settings.models || settings.models.modelArchive !== true) return;
   try {
     await check({ now });
-    if (now.getDay() === 1) await weeklyDigest(now);
+    if (weekday === 'Monday') await weeklyDigest(now);
   } catch (err) {
     console.warn('[archive] nightly check failed', err.name);
   }
 }
 
-function startJob(intervalMs = 15 * 60 * 1000) {
-  if (timer) return;
-  timer = setInterval(() => tick(), intervalMs);
-  timer.unref();
-}
-
-function stopJob() {
-  if (timer) clearInterval(timer);
-  timer = null;
-}
-
-module.exports = { check, weeklyDigest, tick, startJob, stopJob };
+module.exports = { check, weeklyDigest, tick, ...jobTimer(() => tick(), 15 * 60 * 1000) };

@@ -4,14 +4,14 @@
  * so base.css never clashes. Page-specific additions are at the end.
  */
 body.bulk-body{margin:0}
-.bulk-app{--gD:#1b5e20;--gK:#2e7d32;--gB:#4caf50;--gL:#81c784;--gLt:#e8f5e9;--gP:#f4f7f4;--ink:#1a2e1a;--mut:#55705a;--faint:#89a08b;--line:#e2eae1;--line2:#eef3ed;--pill:#c9e8cd;
+.bulk-app{--gD:#1b5e20;--gK:#2e7d32;--gB:#4caf50;--gL:#81c784;--gLt:#e8f5e9;--gP:#f4f7f4;--ink:#1a2e1a;--mut:#55705a;--faint:#5e7561;--line:#e2eae1;--line2:#eef3ed;--pill:#c9e8cd;
   --amb:#9a5b06;--ambBg:#fff6e5;--ambBr:#f8d9a0;--red:#b42318;--redBg:#fdeceb;--redBr:#f5c2bd;--vio:#6d28d9;--vioBg:#f3efff;--blu:#1d4ed8;--bluBg:#eef4ff;
   --ease:cubic-bezier(.22,1,.36,1);position:relative;display:flex;height:100vh;min-height:860px;overflow:hidden;background:#fff;color:var(--ink);font-family:'Poppins',system-ui,-apple-system,'Segoe UI',sans-serif;font-size:14px;-webkit-font-smoothing:antialiased}
 .bulk-app *{box-sizing:border-box}
 :where(.bulk-app) button{font:inherit;color:inherit;background:none;border:0;margin:0;padding:0;cursor:pointer;text-align:left}
 :where(.bulk-app) input,:where(.bulk-app) textarea{font:inherit;color:inherit}
 .bulk-app button:focus-visible,.bulk-app a:focus-visible,.bulk-app input:focus-visible,.bulk-app textarea:focus-visible{outline:2px solid var(--gK);outline-offset:2px}
-.bulk-app .ic{display:inline-block;flex:none;width:18px;height:18px;background:currentColor;-webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat}
+.bulk-app .ic{display:inline-block;flex:none;width:18px;height:18px;background:currentColor;-webkit-mask:var(--m,none) center/contain no-repeat;mask:var(--m,none) center/contain no-repeat}
 .bulk-app .ic.s{width:15px;height:15px}
 .bulk-app .ic.xs{width:13px;height:13px}
 .bulk-app .ic.l{width:22px;height:22px}
@@ -204,7 +204,7 @@ body.bulk-body{margin:0}
 .bulk-app .att b{font-size:12.5px;font-weight:600}
 .bulk-app .att small{display:block;font-size:11px;color:var(--mut)}
 .bulk-app .comp input{width:100%;height:34px;border:0;outline:none;background:transparent;font-size:14px}
-.bulk-app .comp input::placeholder{color:#91a592}
+.bulk-app .comp input::placeholder{color:#5e7561}
 .bulk-app .crow{display:flex;align-items:center;gap:6px;margin-top:4px}
 .bulk-app .crow .sp{flex:1}
 .bulk-app .cbtn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:10px;font-size:12.5px;font-weight:500;color:var(--mut)}

@@ -842,9 +842,32 @@ if (typeof window !== 'undefined') {
   window.clearActionToastTimers = clearActionToastTimers;
   window.clearDbToasts = clearDbToasts;
 
-  /* ── Universal CSS Skeleton HTML Builders ─────────────────────────────── */
+  /* ── Universal CSS Skeleton HTML Builders (MxM sweep + progress rail) ─── */
+  function _skProgress() {
+    return '<div class="ui-ldb" aria-hidden="true"></div>';
+  }
   function _skInline(width) {
     return '<span class="ui-skeleton ui-skeleton-inline" style="width:' + (width || '42px') + ';" aria-hidden="true"></span>';
+  }
+  function _skHero(kpis) {
+    var kCount = kpis || 4;
+    var items = [];
+    for (var i = 0; i < kCount; i++) {
+      items.push(
+        '<div class="ui-skeleton-hero-kpi" aria-hidden="true">' +
+        '<div class="ui-skeleton dk" style="width:42px;height:24px;border-radius:6px;"></div>' +
+        '<div class="ui-skeleton dk" style="width:62px;height:10px;border-radius:5px;"></div>' +
+        '</div>'
+      );
+    }
+    return '<section class="ui-skeleton-hero" aria-hidden="true">' +
+      '<div class="ui-skeleton-hero-copy">' +
+      '<div class="ui-skeleton dk" style="width:180px;height:11px;border-radius:5px;"></div>' +
+      '<div class="ui-skeleton dk" style="width:240px;max-width:90%;height:28px;border-radius:9px;"></div>' +
+      '<div class="ui-skeleton dk" style="width:320px;max-width:100%;height:12px;border-radius:6px;"></div>' +
+      '</div>' +
+      '<div class="ui-skeleton-hero-kpis">' + items.join('') + '</div>' +
+      '</section>';
   }
   function _skCards(count, withBtn) {
     var cards = [];
@@ -867,7 +890,10 @@ if (typeof window !== 'undefined') {
         '</div>'
       );
     }
-    return '<div class="ui-skeleton-grid" aria-busy="true" aria-label="Loading">' + cards.join('') + '</div>';
+    return '<div class="ui-skeleton-wrap" aria-busy="true" aria-label="Loading">' +
+      _skProgress() +
+      '<div class="ui-skeleton-grid">' + cards.join('') + '</div>' +
+      '</div>';
   }
   function _skList(count) {
     var rows = [];
@@ -885,7 +911,7 @@ if (typeof window !== 'undefined') {
         '</div>'
       );
     }
-    return '<div class="ui-skeleton-list" aria-busy="true" aria-label="Loading">' + rows.join('') + '</div>';
+    return '<div class="ui-skeleton-list" aria-busy="true" aria-label="Loading">' + _skProgress() + rows.join('') + '</div>';
   }
   function _skTableRows(cols, rows) {
     var trs = [];
@@ -901,20 +927,37 @@ if (typeof window !== 'undefined') {
     }
     return trs.join('');
   }
-  function _skPage(kpis, rows) {
-    var kpiHtml = [];
-    var kCount = kpis || 4;
-    for (var i = 0; i < kCount; i++) {
-      kpiHtml.push(
-        '<div class="ui-skeleton-kpi" aria-hidden="true">' +
-        '<div class="ui-skeleton ui-skeleton-line" style="width:45%;height:10px;"></div>' +
-        '<div class="ui-skeleton ui-skeleton-title" style="width:55%;height:22px;margin-bottom:0;"></div>' +
-        '<div class="ui-skeleton ui-skeleton-line" style="width:70%;height:10px;"></div>' +
-        '</div>'
-      );
+  function _skTable(cols, rows) {
+    var cCount = Math.max(2, cols || 6);
+    var rCount = Math.max(1, rows || 5);
+    var gridCols = 'grid-template-columns:repeat(' + cCount + ',minmax(0,1fr));';
+    var hd = [];
+    for (var h = 0; h < cCount; h++) {
+      hd.push('<div class="ui-skeleton ui-skeleton-line" style="width:' + (48 + (h % 3) * 14) + '%;height:11px;"></div>');
     }
+    var body = [];
+    for (var r = 0; r < rCount; r++) {
+      var cells = [];
+      for (var c = 0; c < cCount; c++) {
+        var w = c === 0 ? '62%' : (c === cCount - 1 ? '52%' : (46 + ((r + c) % 4) * 12) + '%');
+        cells.push('<div class="ui-skeleton ui-skeleton-td" style="width:' + w + ';"></div>');
+      }
+      body.push('<div class="ui-skeleton-table-row" style="' + gridCols + '">' + cells.join('') + '</div>');
+    }
+    return '<div class="ui-skeleton-table-card" aria-busy="true" aria-label="Loading table">' +
+      _skProgress() +
+      '<div class="ui-skeleton-table-hd" style="' + gridCols + '">' + hd.join('') + '</div>' +
+      body.join('') +
+      '</div>';
+  }
+  function _skPage(kpis, rows) {
     return '<div class="ui-skeleton-page" aria-busy="true" aria-label="Loading">' +
-      '<div class="ui-skeleton-kpis">' + kpiHtml.join('') + '</div>' +
+      _skProgress() +
+      '<div class="ui-skeleton-head" aria-hidden="true">' +
+      '<div class="ui-skeleton" style="width:220px;height:26px;border-radius:8px;"></div>' +
+      '<div class="ui-skeleton" style="width:380px;max-width:100%;height:13px;border-radius:6px;"></div>' +
+      '</div>' +
+      _skHero(kpis || 4) +
       _skList(rows || 5) +
       '</div>';
   }
@@ -925,7 +968,10 @@ if (typeof window !== 'undefined') {
     for (var i = 0; i < n; i++) {
       b.push('<div class="ui-skeleton ui-skeleton-chart-bar" style="height:' + heights[i % heights.length] + '%;" aria-hidden="true"></div>');
     }
-    return '<div class="ui-skeleton-chart" aria-busy="true" aria-label="Loading chart">' + b.join('') + '</div>';
+    return '<div class="ui-skeleton-wrap" aria-busy="true" aria-label="Loading chart">' +
+      _skProgress() +
+      '<div class="ui-skeleton-chart">' + b.join('') + '</div>' +
+      '</div>';
   }
   function _skForm(fields) {
     var f = [];
@@ -938,19 +984,44 @@ if (typeof window !== 'undefined') {
         '</div>'
       );
     }
-    return '<div class="ui-skeleton-form" aria-busy="true" aria-label="Loading form">' + f.join('') + '</div>';
+    return '<div class="ui-skeleton-form" aria-busy="true" aria-label="Loading form">' + _skProgress() + f.join('') + '</div>';
   }
   function _skModal(rows) {
     return '<div class="ui-skeleton-modal" aria-busy="true" aria-label="Loading">' + _skList(rows || 3) + '</div>';
   }
+  function _skTimetable() {
+    var wds = [];
+    for (var d = 0; d < 7; d++) {
+      wds.push('<div class="ui-skeleton" style="height:12px;width:60%;margin:0 auto;border-radius:5px;"></div>');
+    }
+    var cells = [];
+    for (var c = 0; c < 35; c++) {
+      var hide = c === 0 || c >= 32;
+      cells.push('<div class="ui-skeleton ui-skeleton-tt-cell"' + (hide ? ' style="visibility:hidden;"' : '') + '></div>');
+    }
+    return '<div class="ui-skeleton-wrap" aria-busy="true" aria-label="Loading timetable">' +
+      _skProgress() +
+      '<div class="ui-skeleton-tt-card">' +
+      '<div class="ui-skeleton-tt-hd">' +
+      '<div class="ui-skeleton" style="width:180px;height:22px;border-radius:8px;"></div>' +
+      '<div style="display:flex;gap:8px;"><div class="ui-skeleton" style="width:92px;height:32px;border-radius:999px;"></div><div class="ui-skeleton" style="width:74px;height:32px;border-radius:999px;"></div></div>' +
+      '</div>' +
+      '<div class="ui-skeleton-tt-grid">' + wds.join('') + '</div>' +
+      '<div class="ui-skeleton-tt-grid">' + cells.join('') + '</div>' +
+      '</div></div>';
+  }
   window.MusterSkeleton = {
+    progress: _skProgress,
     inline: _skInline,
+    hero: _skHero,
     cards: _skCards,
     list: _skList,
     tableRows: _skTableRows,
+    table: _skTable,
     page: _skPage,
     chart: _skChart,
     form: _skForm,
-    modal: _skModal
+    modal: _skModal,
+    timetable: _skTimetable
   };
 }

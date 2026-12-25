@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const M = require('../models');
 const TTBlocks = require('../utils/spanBlocks');
+const { isModelQueryable, safeExec } = require('../utils/dbQuery');
 const { applyChangedSlotsToGrid } = require('./timetableDiff');
 const { todayIST } = require('../utils/institutionTime');
 const { isPristineDraft } = require('./pristineDraft');
@@ -10,8 +11,6 @@ const ttRulebook = require('./ttRulebook');
 // LRU / TTL cache for effective read model
 const effectiveCache = new Map();
 const batchTimetableCache = new Map();
-const CACHE_MAX = 200;
-const CACHE_TTL_MS = 60 * 1000; // seconds TTL
 const BATCH_CACHE_TTL_MS = 5 * 1000; // 5-second short TTL per instruction
 
 /**
@@ -246,19 +245,6 @@ async function getEffective({ env = 'production', workspaceId = null, deptId = n
   }
 
   return results;
-}
-
-function isModelQueryable(model, method = 'find') {
-  if (!model || typeof model[method] !== 'function') return false;
-  if (mongoose.connection && mongoose.connection.readyState === 1) return true;
-  return Object.prototype.hasOwnProperty.call(model, method);
-}
-
-async function safeExec(q) {
-  if (!q) return null;
-  if (typeof q.lean === 'function') q = q.lean();
-  if (q && typeof q.exec === 'function') return q.exec();
-  return q;
 }
 
 /**

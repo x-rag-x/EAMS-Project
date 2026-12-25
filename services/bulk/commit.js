@@ -14,6 +14,33 @@ const { normalizeYearRange, toBatchTrackId, buildStudentTrackId, buildTeacherTra
 const { sanitizeFullName, splitFirstLastName } = require('../../utils/nameFormat');
 const { logAction } = require('../../utils/logAction');
 
+const packArchive = zip => zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 9 } });
+
+const recordsWithoutPasswords = batch => (batch.eligibleRows || []).map(r => {
+  const rec = { ...(r.data || {}) };
+  delete rec.password;
+  return rec;
+});
+
+/** A new archive holding the uploaded file, or a note in its place when the file has first passwords in it. */
+async function startArchive(batch) {
+  const zip = new JSZip();
+  let upload = null;
+  if (batch.fileRef && batch.fileRef.gridFsId) {
+    upload = await storage.get(batch.fileRef.gridFsId).catch(() => null);
+  } else if (batch.fileBufferBase64) {
+    upload = Buffer.from(batch.fileBufferBase64, 'base64');
+  }
+  if (!upload) return zip;
+
+  if (batch.type === 'student' || batch.type === 'teacher') {
+    zip.file('original_upload_redacted.txt', 'Original spreadsheet omitted from backup archive to prevent retaining plaintext initial passwords. See uploaded_user_details.json for redacted record details.\n');
+  } else {
+    zip.file(path.basename(String(batch.originalFileName || 'original_upload.xlsx')).replace(/[^A-Za-z0-9._-]/g, '_') || 'original_upload.xlsx', upload);
+  }
+  return zip;
+}
+
 /**
  * Resumable commit job: commits eligible records to live DB, builds archive with
  * redacted passwords, uploads backup to Google Drive, and purges credentials.
@@ -276,29 +303,7 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
 
     // Build ZIP Archive (Passwords redacted per A2)
     await tracker.start('zip', 'Compiling archive and scrubbing credentials');
-    const zip = new JSZip();
-
-    let origBuffer = null;
-    if (batch.fileRef && batch.fileRef.gridFsId) {
-      origBuffer = await storage.get(batch.fileRef.gridFsId).catch(() => null);
-    } else if (batch.fileBufferBase64) {
-      origBuffer = Buffer.from(batch.fileBufferBase64, 'base64');
-    }
-
-    if (origBuffer) {
-      if (batch.type === 'student' || batch.type === 'teacher') {
-        zip.file('original_upload_redacted.txt', 'Original spreadsheet omitted from backup archive to prevent retaining plaintext initial passwords. See uploaded_user_details.json for redacted record details.\n');
-      } else {
-        const safeOrigName = path.basename(String(batch.originalFileName || 'original_upload.xlsx')).replace(/[^A-Za-z0-9._-]/g, '_') || 'original_upload.xlsx';
-        zip.file(safeOrigName, origBuffer);
-      }
-    }
-
-    const sanitizedRecords = (batch.eligibleRows || []).map(r => {
-      const rec = { ...(r.data || {}) };
-      delete rec.password;
-      return rec;
-    });
+    const zip = await startArchive(batch);
 
     zip.file('uploaded_user_details.json', JSON.stringify({
       batchTrackId: batch.batchTrackId,
@@ -306,7 +311,7 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
       totalUploaded: batch.totalRows,
       eligibleCount: batch.eligibleCount,
       verifiedCount: batch.verifiedCount,
-      records: sanitizedRecords
+      records: recordsWithoutPasswords(batch)
     }, null, 2));
 
     zip.file('device_details.json', JSON.stringify({
@@ -332,11 +337,7 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
       }))
     }, null, 2));
 
-    const zipBuffer = await zip.generateAsync({
-      type: 'nodebuffer',
-      compression: 'DEFLATE',
-      compressionOptions: { level: 9 }
-    });
+    const zipBuffer = await packArchive(zip);
 
     await tracker.done('zip', `${(zipBuffer.length / 1024).toFixed(1)} KB backup package ready`);
 
@@ -436,7 +437,7 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
     await batch.save();
 
     // CAS Transition to committed
-    const committedBatch = await transition(batch, 'committed', {
+    await transition(batch, 'committed', {
       user,
       from: ['committing', 'pending_final_approval', 'verified_all']
     });
@@ -540,40 +541,15 @@ async function retryBackupOnly(batchId, user) {
     throw new Error('Only committed batches can retry backup archive');
   }
 
-  const zip = new JSZip();
-  let origBuffer = null;
-  if (batch.fileRef && batch.fileRef.gridFsId) {
-    origBuffer = await storage.get(batch.fileRef.gridFsId).catch(() => null);
-  } else if (batch.fileBufferBase64) {
-    origBuffer = Buffer.from(batch.fileBufferBase64, 'base64');
-  }
-
-  if (origBuffer) {
-    if (batch.type === 'student' || batch.type === 'teacher') {
-      zip.file('original_upload_redacted.txt', 'Original spreadsheet omitted from backup archive to prevent retaining plaintext initial passwords. See uploaded_user_details.json for redacted record details.\n');
-    } else {
-      const safeOrigName = path.basename(String(batch.originalFileName || 'original_upload.xlsx')).replace(/[^A-Za-z0-9._-]/g, '_') || 'original_upload.xlsx';
-      zip.file(safeOrigName, origBuffer);
-    }
-  }
-
-  const sanitizedRecords = (batch.eligibleRows || []).map(r => {
-    const rec = { ...(r.data || {}) };
-    delete rec.password;
-    return rec;
-  });
+  const zip = await startArchive(batch);
 
   zip.file('uploaded_user_details.json', JSON.stringify({
     batchTrackId: batch.batchTrackId,
     importType: batch.type,
-    records: sanitizedRecords
+    records: recordsWithoutPasswords(batch)
   }, null, 2));
 
-  const zipBuffer = await zip.generateAsync({
-    type: 'nodebuffer',
-    compression: 'DEFLATE',
-    compressionOptions: { level: 9 }
-  });
+  const zipBuffer = await packArchive(zip);
 
   const backupResult = await uploadBulkBackupZip({
     buffer: zipBuffer,

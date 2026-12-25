@@ -23,6 +23,14 @@ const TeacherSchema = new mongoose.Schema({
     maxInRow:   { type: Number, default: null, min: 0, max: 12 },
     floorLoad:  { type: Number, default: null, min: 0, max: 60 },
   },
+  leaveBalanceOverride: {
+    casualLeave:     { type: Number, default: null, min: 0, max: 365 },
+    medicalLeave:    { type: Number, default: null, min: 0, max: 365 },
+    earnedLeave:     { type: Number, default: null, min: 0, max: 365 },
+    remainingLeaves: { type: Number, default: null, min: 0, max: 365 },
+    updatedBy:       { type: String, default: '', maxlength: 120, trim: true },
+    updatedAt:       { type: Date, default: null }
+  },
   displayName:  { type: String, default: '', trim: true, maxlength: 160 },
   email:        { type: String, default: '', lowercase: true, trim: true, set: v => (v ? String(v).replace(/\s+/g, '').toLowerCase() : ''), maxlength: 254, match: /^(?:$|[^\s@]+@[^\s@]+\.[^\s@]+)$/ },
   username:     { type: String, required: true, unique: true, trim: true, lowercase: true, set: v => (v ? String(v).replace(/\s+/g, '').toLowerCase() : ''), maxlength: 120 },
@@ -56,9 +64,16 @@ const TeacherSchema = new mongoose.Schema({
   unavailableSlots: { type: [{
     day: { type: String, enum: ['Mon','Tue','Wed','Thu','Fri','Sat'], maxlength: 64, trim: true },
     period: { type: Number },
+    setCode: { type: String, default: '', maxlength: 64, trim: true },
+    startMin: { type: Number, default: null },
+    endMin: { type: Number, default: null },
     reason: { type: String, default: '', maxlength: 500, trim: true },
+    status: { type: String, enum: ['pending', 'approved', 'declined'], default: 'pending', maxlength: 64, trim: true },
     hodApproved: { type: Boolean, default: false },
     approvedBy: { type: String, default: '', maxlength: 120, trim: true },
+    note: { type: String, default: '', maxlength: 500, trim: true },
+    requestedAt: { type: Date, default: null },
+    decidedAt: { type: Date, default: null },
   }], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'unavailableSlots exceeds max length 2000' } },
 
   preferences: {

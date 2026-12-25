@@ -15,6 +15,7 @@ const M = require('../../models');
 const ttAccess = require('../ttAccess');
 const optionWorkspacesSvc = require('./optionWorkspaces');
 const { getNextTrackId } = require('../../utils/requestIds');
+const { makeError } = require('./slotKit');
 
 async function generateRunTrackId() {
   try {
@@ -28,13 +29,6 @@ async function generateRunTrackId() {
 
 const DEFAULT_WORKER_PATH = path.join(__dirname, 'worker.js');
 const MAX_QUEUED = 10;
-
-function makeError(status, code, message) {
-  const err = new Error(message);
-  err.status = status;
-  err.code = code;
-  return err;
-}
 
 function resolveMaxRestarts(runDoc, budgetMs) {
   const explicit = Number(runDoc && runDoc._maxRestarts);

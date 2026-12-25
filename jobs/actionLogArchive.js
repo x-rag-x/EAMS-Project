@@ -12,13 +12,12 @@
 const zlib = require('zlib');
 const crypto = require('crypto');
 const M = require('../models');
-const mongoose = require('mongoose');
 const driveSyncDefault = require('../services/driveSync');
 const { getSettings } = require('../utils/settingsCache');
+const jobTimer = require('../utils/jobTimer');
 
 const ALGORITHM = 'aes-256-gcm';
 const DEFAULT_RETENTION_DAYS = 365;
-let archiveTimer = null;
 
 function escapeRegexLocal(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -226,30 +225,14 @@ async function runActionLogArchiveJob(options = {}) {
   };
 }
 
-function startJob(intervalMs = 24 * 60 * 60 * 1000) {
-  if (archiveTimer) return;
-  archiveTimer = setInterval(() => {
-    if (mongoose.connection && mongoose.connection.readyState === 1) {
-      runActionLogArchiveJob({ respectKeepForever: true }).catch(err => {
-        console.warn('[ActionLogArchive Periodic Error]:', err.message);
-      });
-    }
-  }, intervalMs);
-  if (archiveTimer.unref) archiveTimer.unref();
-}
-
-function stopJob() {
-  if (archiveTimer) {
-    clearInterval(archiveTimer);
-    archiveTimer = null;
-  }
-}
+const timer = jobTimer(() => {
+  runActionLogArchiveJob({ respectKeepForever: true }).catch(err => console.warn('[ActionLogArchive Periodic Error]:', err.message));
+}, 24 * 60 * 60 * 1000, { needsDb: true });
 
 module.exports = {
   archiveDepartmentActionLogs,
   runActionLogArchiveJob,
-  startJob,
-  stopJob,
+  ...timer,
   encryptArchiveBuffer,
   decryptArchiveBuffer
 };

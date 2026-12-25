@@ -8,8 +8,8 @@
 
 const mongoose = require('mongoose');
 const M = require('../models');
+const jobTimer = require('../utils/jobTimer');
 
-let timer = null;
 let isRunning = false;
 
 async function sweep(now = new Date()) {
@@ -45,16 +45,10 @@ async function sweep(now = new Date()) {
   }
 }
 
-function startJob(intervalMs = 5 * 60 * 1000) {
-  if (timer) return;
-  timer = setInterval(() => { sweep().catch(() => {}); }, intervalMs);
-  if (typeof timer.unref === 'function') timer.unref();
-}
-
+const timer = jobTimer(() => { sweep().catch(() => {}); }, 5 * 60 * 1000);
 function stopJob() {
-  if (timer) clearInterval(timer);
-  timer = null;
+  timer.stopJob();
   isRunning = false;
 }
 
-module.exports = { sweep, startJob, stopJob };
+module.exports = { sweep, startJob: timer.startJob, stopJob };

@@ -6,6 +6,7 @@ registerParamChecks(router);
 const mongoose = require('mongoose');
 const M = require('../models');
 const { sendNotice } = require('../services/notify/legacy');
+const requestNotices = require('../services/notify/requests');
 const { uploadFor, inspectUploadedFile } = require('../utils/uploadPolicy');
 const { authMiddleware } = require('../middleware/auth');
 const { checkModuleGuard } = require('../middleware/portalGuard');
@@ -27,6 +28,7 @@ const {
   reconcileOnODRejected,
   previewODRejection
 } = require('../utils/reconcileAttendance');
+const { classOf, advisorContact } = require('../utils/studentAdvisor');
 const { getTodayIST } = require('../middleware/scope');
 const { uploadODEvidence, validateEvidenceSecurity } = require('../utils/googleDrive');
 
@@ -37,12 +39,20 @@ const { getStudentRequestSummary } = require('../utils/studentRequestSummary');
 const { buildOdWorkflowSteps, formatCoverageLabel } = require('../utils/odWorkflow');
 const { sendError } = require('../utils/sendError');
 const {
-  buildOdTimeline, odStats, studentCanModify, modifiableFilter, canUploadCertificate, eventEnded, validateCertificateFile, CERT_MAX_BYTES
+  buildOdTimeline,
+  odStats,
+  studentCanModify,
+  modifiableFilter,
+  canUploadCertificate,
+  eventEnded,
+  validateCertificateFile
 } = require('../utils/odTimeline');
 const { odCreateLimiter, odEventCreateLimiter, fileUploadLimiter, studentSearchLimiter } = require('../utils/rateLimiters');
 const { isValidDriveUrl, isValidDriveFileId } = require('../utils/urlValidation');
 const { isSudoAdmin, isPrincipalUser, hasInstitutionReach, isSuperAdminForDept } = require('../utils/access');
 const { matchesUserDept } = require('../utils/leaveAuth');
+const { findActingHodRole } = require('../utils/actingHod');
+const { logAction } = require('../utils/logAction');
 const { getDatesInRange } = require('../utils/dateRange');
 const escapeRegex = s => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -293,47 +303,9 @@ router.post('/', validate(S['POST /']), odCreateLimiter, async (req, res) => {
     }
 
     // Resolve class & Advisor
-    let cls = null;
-    if (student.classId) {
-      if (mongoose.isValidObjectId(student.classId)) cls = await M.Class.findById(student.classId).lean();
-      if (!cls) cls = await M.Class.findOne({ trackId: student.classId }).lean();
-    }
-    if (!cls && student.class) {
-      cls = await M.Class.findOne({ $or: [{ name: student.class }, { trackId: student.class }] }).lean();
-    }
+    const cls = await classOf(student);
 
-    let advisorTrackId = cls?.advisorTeacherTrackId || '';
-    let advisorName = '';
-    if (cls?.advisorTeacherId) {
-      const adv = await M.Teacher.findById(cls.advisorTeacherId, 'trackId fullName name').lean();
-      if (adv) {
-        advisorTrackId = adv.trackId;
-        advisorName = adv.fullName || adv.name;
-      }
-    }
-    if (!advisorTrackId && cls?.advisorTeacherTrackId) {
-      const adv = await M.Teacher.findOne({ trackId: cls.advisorTeacherTrackId }, 'trackId fullName name').lean();
-      if (adv) {
-        advisorTrackId = adv.trackId;
-        advisorName = adv.fullName || adv.name;
-      }
-    }
-    if (!advisorTrackId && cls) {
-      const adv = await M.Teacher.findOne({
-        'specials.option': 'isClassAdvisor',
-        $or: [
-          { 'specials.key': cls.name },
-          { 'specials.key': cls.trackId },
-          { 'specials.value': cls.name },
-          { 'specials.value': cls.trackId },
-          { 'specials.value': true, 'specials.key': cls.name }
-        ]
-      }, 'trackId fullName name').lean();
-      if (adv) {
-        advisorTrackId = adv.trackId;
-        advisorName = adv.fullName || adv.name;
-      }
-    }
+    const { advisorTrackId, advisorName } = await advisorContact(cls);
 
     const resolvedAdvisor = await resolveStageApprover({
       stage: 'advisor',
@@ -413,6 +385,7 @@ router.post('/', validate(S['POST /']), odCreateLimiter, async (req, res) => {
       comment: description || 'OD request submitted',
       newState: 'pending'
     });
+    await requestNotices.odWaiting(newOD);
 
     return res.json({
       ok: true,
@@ -476,6 +449,7 @@ router.post('/:id/cancel', validate(S['POST /:id/cancel']), async (req, res) => 
         requestId: request.requestId, requestType: 'od', actorId: req.user.trackId, actorName, actorRole: req.user.role,
         action: 'withdrawn', previousState: previousStatus, newState: 'cancelled', comment: reason
       });
+      await requestNotices.odWithdrawn(updated);
       await notifyMentor(updated, `${updated.studentName} withdrew OD request ${updated.requestId} (${updated.eventDetails && updated.eventDetails.name}).`);
       return res.json({ ok: true, message: `OD request ${request.requestId} withdrawn`, request: updated });
     }
@@ -494,6 +468,7 @@ router.post('/:id/cancel', validate(S['POST /:id/cancel']), async (req, res) => 
       newState: 'cancelled',
       comment: sanitizeToString(req.body && req.body.reason) || 'Cancelled by student'
     });
+    await requestNotices.odWithdrawn(request);
 
     return res.json({ ok: true, message: `OD request ${request.requestId} cancelled` });
   } catch (err) {
@@ -597,7 +572,6 @@ router.put('/:id', validate(S['PUT /:id']), odCreateLimiter, async (req, res) =>
 router.get('/pending', validate(S['GET /pending']), async (req, res) => {
   try {
     const userTrackId = req.user.trackId;
-    const userRole = req.user.role;
     const todayIST = getTodayIST();
     const type = req.query.type || 'pending'; // 'pending' | 'verify' | 'history' | 'all'
 
@@ -948,16 +922,19 @@ async function resolveUserDeptScope(user) {
   }
   const dept = user?.deptCode || user?.departmentCode || user?.department || '';
   if (dept) return String(dept).trim();
-  if (user?.trackId) {
-    const acting = await M.ActingRole.findOne({
-      actingTeacherTrackId: user.trackId,
-      role: 'hod',
-      status: 'active',
-      endDate: { $gte: new Date() }
-    }).lean();
-    if (acting && acting.scopeId) return String(acting.scopeId).trim();
-  }
   return '';
+}
+
+// Who may review retroactive claims, and for which department (null = the whole college). A teacher who is Acting
+// HOD today reviews that department's claims, except ones they submitted.
+async function retroReviewAccess(user) {
+  if (isRetroApprover(user)) return { allowed: true, acting: false, deptScope: await resolveUserDeptScope(user) };
+  const role = await findActingHodRole(user?.trackId);
+  return { allowed: Boolean(role), acting: Boolean(role), deptScope: role ? String(role.key).toUpperCase() : '' };
+}
+
+function isOwnClaim(review, user, claim) {
+  return review.acting && claim.submittedBy?.trackId === user.trackId;
 }
 
 router.get('/retro-claims', validate(S['GET /retro-claims']), asyncHandler(async (req, res) => {
@@ -967,10 +944,12 @@ router.get('/retro-claims', validate(S['GET /retro-claims']), asyncHandler(async
   if (req.query.status && req.query.status !== 'all') filter.status = req.query.status;
   if (req.query.claimType && req.query.claimType !== 'all') filter.claimType = req.query.claimType;
 
+  const review = role === 'student' ? { allowed: false } : await retroReviewAccess(user);
   if (role === 'student') {
     filter['students.studentTrackId'] = user.trackId;
-  } else if (isRetroApprover(user)) {
-    const deptScope = await resolveUserDeptScope(user);
+  } else if (review.allowed) {
+    const { deptScope } = review;
+    if (deptScope === '') return res.json({ ok: true, claims: [] });
     if (deptScope) {
       filter.deptCode = deptScope;
     } else if (req.query.deptCode) {
@@ -1129,7 +1108,8 @@ router.post('/retro-claims', validate(S['POST /retro-claims']), odCreateLimiter,
 }));
 
 router.get('/retro-claims/:id/preview', validate(S['GET /retro-claims/:id/preview']), asyncHandler(async (req, res) => {
-  if (!isRetroApprover(req.user)) {
+  const review = await retroReviewAccess(req.user);
+  if (!review.allowed) {
     return res.status(403).json({ error: 'Only HOD, Controller, Principal, or Admin can preview retroactive credit impact' });
   }
   const q = mongoose.isValidObjectId(req.params.id)
@@ -1138,7 +1118,7 @@ router.get('/retro-claims/:id/preview', validate(S['GET /retro-claims/:id/previe
   const claim = await M.OdRetroClaim.findOne(q).lean();
   if (!claim) return res.status(404).json({ error: 'Retroactive claim not found' });
 
-  const deptScope = await resolveUserDeptScope(req.user);
+  const { deptScope } = review;
   const isInst = Boolean(req.user.isSudoAdmin || req.user.isPrincipal || req.user.role === 'sudo' || req.user.role === 'principal');
   if (!isInst && (!deptScope || !claim.deptCode || claim.deptCode !== deptScope)) {
     return res.status(403).json({ error: 'Access denied: claim belongs to another department' });
@@ -1153,7 +1133,8 @@ router.get('/retro-claims/:id/preview', validate(S['GET /retro-claims/:id/previe
 }));
 
 router.post('/retro-claims/:id/approve', validate(S['POST /retro-claims/:id/approve']), asyncHandler(async (req, res) => {
-  if (!isRetroApprover(req.user)) {
+  const review = await retroReviewAccess(req.user);
+  if (!review.allowed) {
     return res.status(403).json({ error: 'Only HOD, Acting HOD, Controller, Principal, or Admin can approve retroactive credit claims' });
   }
   const q = mongoose.isValidObjectId(req.params.id)
@@ -1165,10 +1146,14 @@ router.post('/retro-claims/:id/approve', validate(S['POST /retro-claims/:id/appr
     return res.status(400).json({ error: `Cannot approve claim with status '${claim.status}'` });
   }
 
-  const deptScope = await resolveUserDeptScope(req.user);
+  const { deptScope } = review;
   const isInst = Boolean(req.user.isSudoAdmin || req.user.isPrincipal || req.user.role === 'sudo' || req.user.role === 'principal');
   if (!isInst && (!deptScope || !claim.deptCode || claim.deptCode !== deptScope)) {
     return res.status(403).json({ error: 'Access denied: claim belongs to another department' });
+  }
+
+  if (isOwnClaim(review, req.user, claim)) {
+    return res.status(403).json({ error: 'You submitted this claim, so someone else has to decide it' });
   }
 
   const actorTrackId = req.user.trackId || String(req.user._id);
@@ -1198,7 +1183,8 @@ router.post('/retro-claims/:id/approve', validate(S['POST /retro-claims/:id/appr
 }));
 
 router.post('/retro-claims/:id/reject', validate(S['POST /retro-claims/:id/reject']), asyncHandler(async (req, res) => {
-  if (!isRetroApprover(req.user)) {
+  const review = await retroReviewAccess(req.user);
+  if (!review.allowed) {
     return res.status(403).json({ error: 'Only HOD, Acting HOD, Controller, Principal, or Admin can reject retroactive credit claims' });
   }
   const q = mongoose.isValidObjectId(req.params.id)
@@ -1210,10 +1196,14 @@ router.post('/retro-claims/:id/reject', validate(S['POST /retro-claims/:id/rejec
     return res.status(400).json({ error: `Cannot reject claim with status '${claim.status}'` });
   }
 
-  const deptScope = await resolveUserDeptScope(req.user);
+  const { deptScope } = review;
   const isInst = Boolean(req.user.isSudoAdmin || req.user.isPrincipal || req.user.role === 'sudo' || req.user.role === 'principal');
   if (!isInst && (!deptScope || !claim.deptCode || claim.deptCode !== deptScope)) {
     return res.status(403).json({ error: 'Access denied: claim belongs to another department' });
+  }
+
+  if (isOwnClaim(review, req.user, claim)) {
+    return res.status(403).json({ error: 'You submitted this claim, so someone else has to decide it' });
   }
 
   claim.status = 'rejected';
@@ -1225,6 +1215,17 @@ router.post('/retro-claims/:id/reject', validate(S['POST /retro-claims/:id/rejec
     remarks: sanitizeToString(req.body.remarks || req.body.reason || '')
   };
   await claim.save();
+
+  await logAction({
+    action: 'RETRO_CREDIT_CLAIM_REJECTED',
+    category: 'attendance',
+    user: req.user,
+    req,
+    targetId: claim.claimId,
+    targetType: 'OdRetroClaim',
+    deptCode: claim.deptCode || '',
+    details: `${claim.claimId} (${claim.claimType}): ${claim.title}. ${claim.reviewedBy.remarks}`.trim()
+  });
 
   res.json({ ok: true, message: `Rejected retroactive claim ${claim.claimId}.`, claim });
 }));
@@ -1399,6 +1400,7 @@ router.post('/:id/approve', validate(S['POST /:id/approve']), asyncHandler(async
       handleLeaveApprovalReversal(od.studentId, od.dates).catch(err => {
         console.warn('[Trust OD Reversal Warn]:', err.message);
       });
+      await requestNotices.odDecided(od, { outcome: 'approved', by: actorName, note: remarks });
 
       return res.json({
         ok: true,
@@ -1409,6 +1411,7 @@ router.post('/:id/approve', validate(S['POST /:id/approve']), asyncHandler(async
 
     od.currentStage = advanceResult.nextStage;
     await od.save();
+    await requestNotices.odWaiting(od);
 
     return res.json({
       ok: true,
@@ -1422,134 +1425,124 @@ router.post('/:id/approve', validate(S['POST /:id/approve']), asyncHandler(async
 }));
 
 // ── POST /api/od/:id/reject — Reject Current Stage ──
-router.post('/:id/reject', validate(S['POST /:id/reject']), asyncHandler(async (req, res, next) => {
-  try {
-    const query = mongoose.isValidObjectId(req.params.id)
-      ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
-      : { requestId: req.params.id };
+router.post('/:id/reject', validate(S['POST /:id/reject']), asyncHandler(async (req, res) => {
+  const query = mongoose.isValidObjectId(req.params.id)
+    ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
+    : { requestId: req.params.id };
 
-    const od = await M.ODRequest.findOne(query);
-    if (!od) return res.status(404).json({ error: 'OD request not found' });
-    if (od.status !== 'pending') {
-      return res.status(400).json({ error: `Cannot reject request with status '${od.status}'` });
-    }
-
-    if (!canReviewOd(req.user, od) || !(await isStageApprover(req.user, od, od.currentStage))) {
-      return res.status(403).json({ error: 'Access denied: You are not authorized to reject this OD request' });
-    }
-
-    const reason = sanitizeToString(req.body.reason || req.body.remarks);
-    if (!reason) return res.status(400).json({ error: 'Rejection reason is required' });
-
-    const previousStage = od.currentStage;
-    od.status = 'rejected';
-    od.currentStage = 'rejected';
-
-    od.approvalChain.push({
-      stage: previousStage,
-      approverTrackId: req.user.trackId,
-      approverName: req.user.fullName || req.user.name || '',
-      approverRole: previousStage,
-      status: 'rejected',
-      decidedAt: new Date(),
-      remarks: reason
-    });
-
-    await od.save();
-
-    await recordApprovalHistory({
-      requestId: od.requestId,
-      requestType: 'od',
-      actorId: req.user.trackId,
-      actorName: req.user.fullName || req.user.name || '',
-      actorRole: previousStage,
-      action: 'rejected',
-      comment: reason,
-      previousState: previousStage,
-      newState: 'rejected'
-    });
-
-    return res.json({ ok: true, message: `OD request ${od.requestId} rejected`, request: od });
-  } catch (err) {
-    return next(err);
+  const od = await M.ODRequest.findOne(query);
+  if (!od) return res.status(404).json({ error: 'OD request not found' });
+  if (od.status !== 'pending') {
+    return res.status(400).json({ error: `Cannot reject request with status '${od.status}'` });
   }
+
+  if (!canReviewOd(req.user, od) || !(await isStageApprover(req.user, od, od.currentStage))) {
+    return res.status(403).json({ error: 'Access denied: You are not authorized to reject this OD request' });
+  }
+
+  const reason = sanitizeToString(req.body.reason || req.body.remarks);
+  if (!reason) return res.status(400).json({ error: 'Rejection reason is required' });
+
+  const previousStage = od.currentStage;
+  od.status = 'rejected';
+  od.currentStage = 'rejected';
+
+  od.approvalChain.push({
+    stage: previousStage,
+    approverTrackId: req.user.trackId,
+    approverName: req.user.fullName || req.user.name || '',
+    approverRole: previousStage,
+    status: 'rejected',
+    decidedAt: new Date(),
+    remarks: reason
+  });
+
+  await od.save();
+
+  await recordApprovalHistory({
+    requestId: od.requestId,
+    requestType: 'od',
+    actorId: req.user.trackId,
+    actorName: req.user.fullName || req.user.name || '',
+    actorRole: previousStage,
+    action: 'rejected',
+    comment: reason,
+    previousState: previousStage,
+    newState: 'rejected'
+  });
+  await requestNotices.odDecided(od, { outcome: 'rejected', by: req.user.fullName || req.user.name, note: reason });
+
+  return res.json({ ok: true, message: `OD request ${od.requestId} rejected`, request: od });
 }));
 
 // ── POST /api/od/:id/return — Return for Correction ──
-router.post('/:id/return', validate(S['POST /:id/return']), asyncHandler(async (req, res, next) => {
-  try {
-    const query = mongoose.isValidObjectId(req.params.id)
-      ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
-      : { requestId: req.params.id };
+router.post('/:id/return', validate(S['POST /:id/return']), asyncHandler(async (req, res) => {
+  const query = mongoose.isValidObjectId(req.params.id)
+    ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
+    : { requestId: req.params.id };
 
-    const od = await M.ODRequest.findOne(query);
-    if (!od) return res.status(404).json({ error: 'OD request not found' });
-    if (od.status !== 'pending') {
-      return res.status(400).json({ error: `Cannot return request with status '${od.status}'` });
-    }
-
-    if (!canReviewOd(req.user, od) || !(await isStageApprover(req.user, od, od.currentStage))) {
-      return res.status(403).json({ error: 'Access denied: You are not authorized to return this OD request' });
-    }
-
-    const remarks = sanitizeToString(req.body.remarks || req.body.reason);
-    if (!remarks) return res.status(400).json({ error: 'Remarks required for return' });
-
-    od.status = 'returned';
-    await od.save();
-
-    await recordApprovalHistory({
-      requestId: od.requestId,
-      requestType: 'od',
-      actorId: req.user.trackId,
-      actorName: req.user.fullName || req.user.name || '',
-      actorRole: od.currentStage,
-      action: 'returned',
-      comment: remarks,
-      previousState: od.currentStage,
-      newState: 'returned'
-    });
-
-    return res.json({ ok: true, message: `OD request returned for correction`, request: od });
-  } catch (err) {
-    return next(err);
+  const od = await M.ODRequest.findOne(query);
+  if (!od) return res.status(404).json({ error: 'OD request not found' });
+  if (od.status !== 'pending') {
+    return res.status(400).json({ error: `Cannot return request with status '${od.status}'` });
   }
+
+  if (!canReviewOd(req.user, od) || !(await isStageApprover(req.user, od, od.currentStage))) {
+    return res.status(403).json({ error: 'Access denied: You are not authorized to return this OD request' });
+  }
+
+  const remarks = sanitizeToString(req.body.remarks || req.body.reason);
+  if (!remarks) return res.status(400).json({ error: 'Remarks required for return' });
+
+  od.status = 'returned';
+  await od.save();
+
+  await recordApprovalHistory({
+    requestId: od.requestId,
+    requestType: 'od',
+    actorId: req.user.trackId,
+    actorName: req.user.fullName || req.user.name || '',
+    actorRole: od.currentStage,
+    action: 'returned',
+    comment: remarks,
+    previousState: od.currentStage,
+    newState: 'returned'
+  });
+  await requestNotices.odDecided(od, { outcome: 'returned', by: req.user.fullName || req.user.name, note: remarks });
+
+  return res.json({ ok: true, message: `OD request returned for correction`, request: od });
 }));
 
 // ── POST /api/od/:id/request-principal — Flag for Principal Escalation ──
-router.post('/:id/request-principal', validate(S['POST /:id/request-principal']), asyncHandler(async (req, res, next) => {
-  try {
-    const query = mongoose.isValidObjectId(req.params.id)
-      ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
-      : { requestId: req.params.id };
+router.post('/:id/request-principal', validate(S['POST /:id/request-principal']), asyncHandler(async (req, res) => {
+  const query = mongoose.isValidObjectId(req.params.id)
+    ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
+    : { requestId: req.params.id };
 
-    const od = await M.ODRequest.findOne(query);
-    if (!od) return res.status(404).json({ error: 'OD request not found' });
-    if (od.status !== 'pending') {
-      return res.status(400).json({ error: `Cannot request principal approval for request with status '${od.status}'` });
-    }
-
-    if (!canReviewOd(req.user, od) || !(await isStageApprover(req.user, od, od.currentStage))) {
-      return res.status(403).json({ error: 'Access denied: You are not authorized to request Principal approval for this OD request' });
-    }
-
-    od.requestPrincipal = true;
-    await od.save();
-
-    await recordApprovalHistory({
-      requestId: od.requestId,
-      requestType: 'od',
-      actorId: req.user.trackId,
-      actorName: req.user.fullName || req.user.name || '',
-      actorRole: req.user.role,
-      action: 'requested_principal_approval',
-      comment: sanitizeToString(req.body.remarks) || 'Escalated to require Principal approval'
-    });
-
-    return res.json({ ok: true, message: 'Principal approval will be required', request: od });
-  } catch (err) {
-    return next(err);
+  const od = await M.ODRequest.findOne(query);
+  if (!od) return res.status(404).json({ error: 'OD request not found' });
+  if (od.status !== 'pending') {
+    return res.status(400).json({ error: `Cannot request principal approval for request with status '${od.status}'` });
   }
+
+  if (!canReviewOd(req.user, od) || !(await isStageApprover(req.user, od, od.currentStage))) {
+    return res.status(403).json({ error: 'Access denied: You are not authorized to request Principal approval for this OD request' });
+  }
+
+  od.requestPrincipal = true;
+  await od.save();
+
+  await recordApprovalHistory({
+    requestId: od.requestId,
+    requestType: 'od',
+    actorId: req.user.trackId,
+    actorName: req.user.fullName || req.user.name || '',
+    actorRole: req.user.role,
+    action: 'requested_principal_approval',
+    comment: sanitizeToString(req.body.remarks) || 'Escalated to require Principal approval'
+  });
+
+  return res.json({ ok: true, message: 'Principal approval will be required', request: od });
 }));
 
 // ── POST /api/od/group — Faculty Creates Group OD ──
@@ -1617,14 +1610,7 @@ router.post('/group', validate(S['POST /group']), odCreateLimiter, async (req, r
 
       if (!student) continue;
 
-      let cls = null;
-      if (student.classId) {
-        if (mongoose.isValidObjectId(student.classId)) cls = await M.Class.findById(student.classId).lean();
-        if (!cls) cls = await M.Class.findOne({ trackId: student.classId }).lean();
-      }
-      if (!cls && student.class) {
-        cls = await M.Class.findOne({ $or: [{ name: student.class }, { trackId: student.class }] }).lean();
-      }
+      const cls = await classOf(student);
 
       if (!hasInstReach) {
         const sameDept = matchesUserDept(req.user, {
@@ -1727,6 +1713,7 @@ router.post('/group', validate(S['POST /group']), odCreateLimiter, async (req, r
 
       createdRequests.push(od);
     }
+    await requestNotices.odGroupWaiting(createdRequests, req.user);
 
     return res.json({
       ok: true,
@@ -2068,6 +2055,7 @@ router.post('/group-invites/:id/faculty-finalize', validate(S['POST /group-invit
 
     invite.status = 'completed';
     await invite.save();
+    await requestNotices.odGroupWaiting(createdRequests, req.user);
 
     return res.json({
       ok: true,
@@ -2184,7 +2172,7 @@ router.post('/upload-evidence', fileUploadLimiter, upload.single('file'), valida
     });
 
     if (!result.success) {
-      return res.status(400).json({ error: result.error || 'Security verification failed or upload error' });
+      return res.status(result.status || 400).json({ error: result.error || 'Security verification failed or upload error', ...(result.code ? { code: result.code } : {}) });
     }
 
     if (od) {
@@ -2202,11 +2190,7 @@ router.post('/upload-evidence', fileUploadLimiter, upload.single('file'), valida
 
     return res.status(200).json({
       ok: true,
-      message: result.driveDisabled
-        ? 'Evidence saved locally (Google Drive Sync is turned off in Settings › Google Drive Sync).'
-        : 'Evidence uploaded and verified successfully',
-      driveDisabled: Boolean(result.driveDisabled),
-      warning: result.warning || null,
+      message: 'Evidence uploaded and verified successfully',
       data: {
         fileId: result.fileId,
         driveFileId: result.fileId,
@@ -2238,194 +2222,187 @@ router.post('/upload-evidence', fileUploadLimiter, upload.single('file'), valida
 // ── POST /api/od/:id/outcome — Student Submits Outcome & Evidence ──
 // Students: only at the Outcome step (approved, event over, no certificate waiting). Send the certificate as multipart
 // field "file" (PDF/image, max 5 MB); the earlier JSON form with a Drive id/link still works for the same step.
-router.post('/:id/outcome', certificateUpload, validate(S['POST /:id/outcome']), asyncHandler(async (req, res, next) => {
-  try {
-    const query = mongoose.isValidObjectId(req.params.id)
-      ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
-      : { requestId: req.params.id };
+router.post('/:id/outcome', certificateUpload, validate(S['POST /:id/outcome']), asyncHandler(async (req, res) => {
+  const query = mongoose.isValidObjectId(req.params.id)
+    ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
+    : { requestId: req.params.id };
 
-    const od = await M.ODRequest.findOne(query);
-    if (!od) return res.status(404).json({ error: 'OD request not found' });
+  const od = await M.ODRequest.findOne(query);
+  if (!od) return res.status(404).json({ error: 'OD request not found' });
 
-    const isOwner = req.user.trackId === od.studentTrackId;
-    if (!isOwner && !req.user.isAdmin) {
-      return res.status(403).json({ error: 'Only the participant student may submit outcome' });
-    }
-
-    const today = getTodayIST();
-    if (!req.user.isAdmin && !canUploadCertificate(od, today)) {
-      let why = 'The certificate can be uploaded once the request is fully approved and the event is over.';
-      if (od.status === 'approved' && !eventEnded(od, today)) why = 'The event is not over yet. Upload the certificate after it has ended.';
-      else if (od.outcome && od.outcome.submittedAt) why = 'A certificate has already been uploaded for this request.';
-      return res.status(409).json({ error: why });
-    }
-
-    const { primaryOutcome, driveFileId, webViewLink, md5Checksum, fileName, mimeType, sizeBytes } = req.body || {};
-    let evidence;
-    if (req.file) {
-      const evSettings = await getSettings(['evidence']);
-      const evCfg = evSettings?.evidence || {};
-      const maxMB = Number(evCfg.maxMB ?? 5);
-      if (req.file.size > maxMB * 1024 * 1024) {
-        return res.status(400).json({ error: `Certificate file exceeds maximum allowed size of ${maxMB} MB.` });
-      }
-      const allowedTypes = Array.isArray(evCfg.types) && evCfg.types.length ? evCfg.types : ['pdf', 'jpg', 'png'];
-      const check = validateCertificateFile(req.file, validateEvidenceSecurity);
-      if (!check.ok) return res.status(400).json({ error: check.error });
-      const evCheck = inspectUploadedFile(req.file, 'evidence', { allowedTypes });
-      if (!evCheck.ok) return res.status(400).json({ error: evCheck.error });
-      const up = await uploadODEvidence({
-        buffer: req.file.buffer, originalName: evCheck.safeDisplayName, mimeType: evCheck.mimeType,
-        dept: od.deptCode, className: od.className, studentTrackId: od.studentTrackId, odTrackId: od.requestId
-      });
-      if (!up.success) return res.status(400).json({ error: up.error || 'The file could not be stored' });
-      evidence = {
-        driveFileId: up.fileId, webViewLink: up.driveUrl, md5Checksum: evCheck.md5Checksum,
-        fileName: evCheck.safeDisplayName,
-        mimeType: evCheck.mimeType, sizeBytes: evCheck.sizeBytes
-      };
-    } else {
-      if (!primaryOutcome) {
-        return res.status(400).json({ error: 'Choose a certificate file to upload.' });
-      }
-      if (webViewLink && !isValidDriveUrl(webViewLink)) {
-        return res.status(400).json({ error: 'Invalid evidence link. Only Google Drive or Google Docs https links are accepted.' });
-      }
-      if (driveFileId && !isValidDriveFileId(driveFileId)) {
-        return res.status(400).json({ error: 'Invalid evidence drive ID format.' });
-      }
-      evidence = {
-        driveFileId: sanitizeToString(driveFileId) || null,
-        webViewLink: sanitizeToString(webViewLink) || null,
-        md5Checksum: sanitizeToString(md5Checksum) || null,
-        fileName: sanitizeToString(fileName) || null,
-        mimeType: sanitizeToString(mimeType) || null,
-        sizeBytes: Number(sizeBytes) || 0
-      };
-    }
-
-    const outcomeLabel = sanitizeToString(primaryOutcome) || 'Participated';
-    if (od.status === 'approved') od.status = 'awaiting_outcome'; // event is over; the nightly job has not moved it yet
-
-    od.outcome = {
-      primaryOutcome: outcomeLabel,
-      submittedAt: new Date(),
-      dueAt: od.outcome?.dueAt || null,
-      evidence
-    };
-
-    od.verification = {
-      status: 'pending',
-      verifiedByTrackId: null,
-      verifiedByName: null,
-      verifiedByRole: null,
-      verifiedAt: null,
-      comment: '',
-      duplicateFlag: null
-    };
-
-    od.history.push({ action: 'certificate_uploaded', actorId: req.user.trackId, actorName: req.user.fullName || req.user.name || '', actorRole: 'student', at: new Date(), comment: evidence.fileName || '' });
-    await od.save();
-
-    await recordApprovalHistory({
-      requestId: od.requestId,
-      requestType: 'od',
-      actorId: req.user.trackId,
-      actorName: req.user.fullName || req.user.name || '',
-      actorRole: 'student',
-      action: 'outcome_submitted',
-      comment: `Outcome submitted: ${outcomeLabel}`
-    });
-    await notifyMentor(od, `${od.studentName} uploaded the participation certificate for ${od.requestId}. It is waiting for verification.`);
-
-    return res.json({ ok: true, message: 'Certificate uploaded. It is now under verification.', request: od });
-  } catch (err) {
-    return next(err);
+  const isOwner = req.user.trackId === od.studentTrackId;
+  if (!isOwner && !req.user.isAdmin) {
+    return res.status(403).json({ error: 'Only the participant student may submit outcome' });
   }
+
+  const today = getTodayIST();
+  if (!req.user.isAdmin && !canUploadCertificate(od, today)) {
+    let why = 'The certificate can be uploaded once the request is fully approved and the event is over.';
+    if (od.status === 'approved' && !eventEnded(od, today)) why = 'The event is not over yet. Upload the certificate after it has ended.';
+    else if (od.outcome && od.outcome.submittedAt) why = 'A certificate has already been uploaded for this request.';
+    return res.status(409).json({ error: why });
+  }
+
+  const { primaryOutcome, driveFileId, webViewLink, md5Checksum, fileName, mimeType, sizeBytes } = req.body || {};
+  let evidence;
+  if (req.file) {
+    const evSettings = await getSettings(['evidence']);
+    const evCfg = evSettings?.evidence || {};
+    const maxMB = Number(evCfg.maxMB ?? 5);
+    if (req.file.size > maxMB * 1024 * 1024) {
+      return res.status(400).json({ error: `Certificate file exceeds maximum allowed size of ${maxMB} MB.` });
+    }
+    const allowedTypes = Array.isArray(evCfg.types) && evCfg.types.length ? evCfg.types : ['pdf', 'jpg', 'png'];
+    const check = validateCertificateFile(req.file, validateEvidenceSecurity);
+    if (!check.ok) return res.status(400).json({ error: check.error });
+    const evCheck = inspectUploadedFile(req.file, 'evidence', { allowedTypes });
+    if (!evCheck.ok) return res.status(400).json({ error: evCheck.error });
+    const up = await uploadODEvidence({
+      buffer: req.file.buffer, originalName: evCheck.safeDisplayName, mimeType: evCheck.mimeType,
+      dept: od.deptCode, className: od.className, studentTrackId: od.studentTrackId, odTrackId: od.requestId
+    });
+    if (!up.success) return res.status(400).json({ error: up.error || 'The file could not be stored' });
+    evidence = {
+      driveFileId: up.fileId, webViewLink: up.driveUrl, md5Checksum: evCheck.md5Checksum,
+      fileName: evCheck.safeDisplayName,
+      mimeType: evCheck.mimeType, sizeBytes: evCheck.sizeBytes
+    };
+  } else {
+    if (!primaryOutcome) {
+      return res.status(400).json({ error: 'Choose a certificate file to upload.' });
+    }
+    if (webViewLink && !isValidDriveUrl(webViewLink)) {
+      return res.status(400).json({ error: 'Invalid evidence link. Only Google Drive or Google Docs https links are accepted.' });
+    }
+    if (driveFileId && !isValidDriveFileId(driveFileId)) {
+      return res.status(400).json({ error: 'Invalid evidence drive ID format.' });
+    }
+    evidence = {
+      driveFileId: sanitizeToString(driveFileId) || null,
+      webViewLink: sanitizeToString(webViewLink) || null,
+      md5Checksum: sanitizeToString(md5Checksum) || null,
+      fileName: sanitizeToString(fileName) || null,
+      mimeType: sanitizeToString(mimeType) || null,
+      sizeBytes: Number(sizeBytes) || 0
+    };
+  }
+
+  const outcomeLabel = sanitizeToString(primaryOutcome) || 'Participated';
+  if (od.status === 'approved') od.status = 'awaiting_outcome'; // event is over; the nightly job has not moved it yet
+
+  od.outcome = {
+    primaryOutcome: outcomeLabel,
+    submittedAt: new Date(),
+    dueAt: od.outcome?.dueAt || null,
+    evidence
+  };
+
+  od.verification = {
+    status: 'pending',
+    verifiedByTrackId: null,
+    verifiedByName: null,
+    verifiedByRole: null,
+    verifiedAt: null,
+    comment: '',
+    duplicateFlag: null
+  };
+
+  od.history.push({ action: 'certificate_uploaded', actorId: req.user.trackId, actorName: req.user.fullName || req.user.name || '', actorRole: 'student', at: new Date(), comment: evidence.fileName || '' });
+  await od.save();
+
+  await recordApprovalHistory({
+    requestId: od.requestId,
+    requestType: 'od',
+    actorId: req.user.trackId,
+    actorName: req.user.fullName || req.user.name || '',
+    actorRole: 'student',
+    action: 'outcome_submitted',
+    comment: `Outcome submitted: ${outcomeLabel}`
+  });
+  await notifyMentor(od, `${od.studentName} uploaded the participation certificate for ${od.requestId}. It is waiting for verification.`);
+
+  return res.json({ ok: true, message: 'Certificate uploaded. It is now under verification.', request: od });
 }));
 
 // ── POST /api/od/:id/verify — Advisor / Mentor Verifies Evidence ──
-router.post('/:id/verify', validate(S['POST /:id/verify']), asyncHandler(async (req, res, next) => {
-  try {
-    const query = mongoose.isValidObjectId(req.params.id)
-      ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
-      : { requestId: req.params.id };
+router.post('/:id/verify', validate(S['POST /:id/verify']), asyncHandler(async (req, res) => {
+  const query = mongoose.isValidObjectId(req.params.id)
+    ? { $or: [{ _id: req.params.id }, { requestId: req.params.id }] }
+    : { requestId: req.params.id };
 
-    const od = await M.ODRequest.findOne(query);
-    if (!od) return res.status(404).json({ error: 'OD request not found' });
+  const od = await M.ODRequest.findOne(query);
+  if (!od) return res.status(404).json({ error: 'OD request not found' });
 
-    if (['rejected', 'cancelled'].includes(od.status)) {
-      return res.status(400).json({ error: `Cannot verify OD request with status '${od.status}'` });
-    }
-
-    const isApproverOrAdmin =
-      req.user.isPrincipal || req.user.role === 'principal' ||
-      isSudoAdmin(req.user) || req.user.role === 'sudo' ||
-      (req.user.role === 'admin' && !req.user.deptId) ||
-      isSuperAdminForDept(req.user, od.deptId) ||
-      (req.user.role === 'admin' && req.user.deptId && od.deptId && String(req.user.deptId) === String(od.deptId)) ||
-      (req.user.trackId && (req.user.trackId === od.advisorTrackId || req.user.trackId === od.mentorTrackId)) ||
-      ((req.user.isHod || req.user.role === 'hod') && (
-        (req.user.deptId && od.deptId && String(req.user.deptId) === String(od.deptId)) ||
-        (req.user.deptCode && od.deptCode && req.user.deptCode.toUpperCase() === od.deptCode.toUpperCase()) ||
-        (req.user.department && od.deptCode && req.user.department.toUpperCase() === od.deptCode.toUpperCase())
-      ));
-    if (!isApproverOrAdmin) {
-      return res.status(403).json({ error: 'Access denied: Only the assigned Class Advisor, Mentor, HOD, or Administrator may verify OD outcomes' });
-    }
-
-    const status = sanitizeToString(req.body.status) || 'verified'; // 'verified' | 'invalid' | 'needs_correction'
-    const comment = sanitizeToString(req.body.comment) || '';
-
-    // Check for duplicate evidence MD5 checksums across all other OD requests
-    let duplicateFlag = null;
-    const md5 = od.outcome?.evidence?.md5Checksum;
-    if (md5) {
-      const duplicate = await M.ODRequest.findOne({
-        _id: { $ne: od._id },
-        'outcome.evidence.md5Checksum': md5
-      }).lean();
-
-      if (duplicate) {
-        duplicateFlag = `Duplicate file detected: Also submitted for ${duplicate.requestId} by ${duplicate.studentName}`;
-      }
-    }
-
-    od.verification = {
-      status,
-      verifiedByTrackId: req.user.trackId,
-      verifiedByName: req.user.fullName || req.user.name || '',
-      verifiedByRole: req.user.role,
-      verifiedAt: new Date(),
-      comment,
-      duplicateFlag
-    };
-
-    if (status === 'verified') {
-      od.status = 'completed';
-    }
-
-    await od.save();
-
-    await recordApprovalHistory({
-      requestId: od.requestId,
-      requestType: 'od',
-      actorId: req.user.trackId,
-      actorName: req.user.fullName || req.user.name || '',
-      actorRole: req.user.role,
-      action: `outcome_${status}`,
-      comment: duplicateFlag ? `${comment} [${duplicateFlag}]` : comment
-    });
-
-    return res.json({
-      ok: true,
-      message: `Outcome verification recorded as ${status}`,
-      duplicateWarning: duplicateFlag,
-      request: od
-    });
-  } catch (err) {
-    return next(err);
+  if (['rejected', 'cancelled'].includes(od.status)) {
+    return res.status(400).json({ error: `Cannot verify OD request with status '${od.status}'` });
   }
+
+  const isApproverOrAdmin =
+    req.user.isPrincipal || req.user.role === 'principal' ||
+    isSudoAdmin(req.user) || req.user.role === 'sudo' ||
+    (req.user.role === 'admin' && !req.user.deptId) ||
+    isSuperAdminForDept(req.user, od.deptId) ||
+    (req.user.role === 'admin' && req.user.deptId && od.deptId && String(req.user.deptId) === String(od.deptId)) ||
+    (req.user.trackId && (req.user.trackId === od.advisorTrackId || req.user.trackId === od.mentorTrackId)) ||
+    ((req.user.isHod || req.user.role === 'hod') && (
+      (req.user.deptId && od.deptId && String(req.user.deptId) === String(od.deptId)) ||
+      (req.user.deptCode && od.deptCode && req.user.deptCode.toUpperCase() === od.deptCode.toUpperCase()) ||
+      (req.user.department && od.deptCode && req.user.department.toUpperCase() === od.deptCode.toUpperCase())
+    ));
+  if (!isApproverOrAdmin) {
+    return res.status(403).json({ error: 'Access denied: Only the assigned Class Advisor, Mentor, HOD, or Administrator may verify OD outcomes' });
+  }
+
+  const status = sanitizeToString(req.body.status) || 'verified'; // 'verified' | 'invalid' | 'needs_correction'
+  const comment = sanitizeToString(req.body.comment) || '';
+
+  // Check for duplicate evidence MD5 checksums across all other OD requests
+  let duplicateFlag = null;
+  const md5 = od.outcome?.evidence?.md5Checksum;
+  if (md5) {
+    const duplicate = await M.ODRequest.findOne({
+      _id: { $ne: od._id },
+      'outcome.evidence.md5Checksum': md5
+    }).lean();
+
+    if (duplicate) {
+      duplicateFlag = `Duplicate file detected: Also submitted for ${duplicate.requestId} by ${duplicate.studentName}`;
+    }
+  }
+
+  od.verification = {
+    status,
+    verifiedByTrackId: req.user.trackId,
+    verifiedByName: req.user.fullName || req.user.name || '',
+    verifiedByRole: req.user.role,
+    verifiedAt: new Date(),
+    comment,
+    duplicateFlag
+  };
+
+  if (status === 'verified') {
+    od.status = 'completed';
+  }
+
+  await od.save();
+
+  await recordApprovalHistory({
+    requestId: od.requestId,
+    requestType: 'od',
+    actorId: req.user.trackId,
+    actorName: req.user.fullName || req.user.name || '',
+    actorRole: req.user.role,
+    action: `outcome_${status}`,
+    comment: duplicateFlag ? `${comment} [${duplicateFlag}]` : comment
+  });
+  await requestNotices.odOutcomeChecked(od, { status, by: req.user.fullName || req.user.name, note: comment });
+
+  return res.json({
+    ok: true,
+    message: `Outcome verification recorded as ${status}`,
+    duplicateWarning: duplicateFlag,
+    request: od
+  });
 }));
 
 // ── POST /api/od/:id/reject-approved — Reject already approved OD ──
@@ -2515,6 +2492,7 @@ router.post('/:id/reject-approved', validate(S['POST /:id/reject-approved']), as
       action: 'approved_od_rejected',
       comment: `Approved OD rejected for dates [${dates.join(', ')}]: ${reason}`
     });
+    await requestNotices.odDecided(Object.assign({}, od.toObject(), { dates }), { outcome: 'revoked', by: req.user.fullName || req.user.name, note: reason });
 
     return res.json({
       ok: true,

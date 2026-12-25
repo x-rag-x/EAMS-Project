@@ -10,12 +10,13 @@
 'use strict';
 
 const rateLimit = require('express-rate-limit');
+const cfg = require('../config');
 const existingLimiters = require('../utils/rateLimiters');
 
 // High per-IP ceiling before auth for campus Wi-Fi / NAT bursts (M7)
 const writeIpCeilingLimiter = rateLimit({
   windowMs: 5 * 60 * 1000, // 5 minutes
-  max: 2000, // High NAT backstop per IP; authenticated requests are strictly limited per user via writeRateLimiter
+  max: Math.max(2000, cfg.CAMPUS_PEOPLE * 4), // High NAT backstop per IP; authenticated requests are strictly limited per user via writeRateLimiter
   keyGenerator: (req) => req.ip,
   validate: { keyGeneratorIpFallback: false },
   skip: (req) => {

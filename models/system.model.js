@@ -26,7 +26,7 @@ const LoginHistorySchema = new mongoose.Schema({
     userAgent:    { type: String, maxlength: 2048, trim: true },
     loginTime:    { type: Date },
     logoutTime:   { type: Date },
-    logoutMethod: { type: String, enum: ['manual', 'auto', 'forced', 'admin_reset', 'account_deactivated', 'unknown_report', 'password_change', null], default: null, maxlength: 64, trim: true },
+    logoutMethod: { type: String, enum: ['manual', 'auto', 'forced', 'admin_reset', 'account_deactivated', 'unknown_report', 'password_change', 'security_lock', null], default: null, maxlength: 64, trim: true },
     deviceType:   { type: String, enum: ['Desktop', 'Mobile', 'Tablet', 'Unknown'], maxlength: 64, trim: true },
     browser:      { type: String, enum: ['Chrome','Firefox','Edge','Safari','Opera','Brave','Other'], maxlength: 64, trim: true },
     os:           { type: String, enum: ['Windows','Linux','MacOS','Android','iOS','Other'], maxlength: 64, trim: true },
@@ -259,6 +259,7 @@ const LiveSessionSchema = new mongoose.Schema({
   teacherId:      { type: mongoose.Schema.Types.ObjectId, ref: 'Teacher' },
   teacherTrackId: { type: String, default: '', maxlength: 64, trim: true },
   classId:        { type: mongoose.Schema.Types.ObjectId, ref: 'Class', required: true },
+  combinedClassIds: { type: [mongoose.Schema.Types.ObjectId], ref: 'Class', default: [] },
   subjectId:      { type: mongoose.Schema.Types.ObjectId, ref: 'Subject', required: true },
   roomId:         { type: mongoose.Schema.Types.ObjectId, ref: 'Room', default: null },
   showOnBoard:    { type: Boolean, default: false },
@@ -277,6 +278,7 @@ const LiveSessionSchema = new mongoose.Schema({
   maxRadiusMeters:{ type: Number, default: 200 },
   markedStudents: { type: [{
     studentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Student' },
+    classId:   { type: mongoose.Schema.Types.ObjectId, ref: 'Class', default: null },
     regNo:     { type: String, maxlength: 64, trim: true },
     time:      { type: Date, default: Date.now },
     ip:        { type: String, maxlength: 64, trim: true },
@@ -301,6 +303,10 @@ const LiveSessionSchema = new mongoose.Schema({
     }
   }], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'markedStudents exceeds max length 2000' } }
 }, { timestamps: true });
+// Every open student page asks for its class's live session, and every scan finds its session by trackId
+LiveSessionSchema.index({ classId: 1, active: 1 });
+LiveSessionSchema.index({ combinedClassIds: 1, active: 1 });
+LiveSessionSchema.index({ trackId: 1 });
 
 
 const { LoginSession } = require('./loginSession.model');

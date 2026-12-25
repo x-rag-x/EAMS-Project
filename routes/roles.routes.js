@@ -7,10 +7,12 @@ const mongoose = require('mongoose');
 const M = require('../models');
 const { authMiddleware } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
+const { confirmPassword } = require('../middleware/confirmPassword');
 const { rolesSchema: S } = require('../validation/roles.schema');
 const { requirePage, assertInScope } = require('../middleware/pageAccess');
 const { isSudoAdmin, isSuperAdmin, isPrincipalUser } = require('../utils/access');
 const { parseAllowedTabs, PAGE_REGISTRY } = require('../config/pageRegistry');
+const { resolveAccess } = require('../utils/resolveAccess');
 const { assignRole, endRole } = require('../utils/roleAssign');
 const { sanitizeToString, sanitizeToObjectId } = require('../utils/sanitizeQuery');
 const { logAction } = require('../utils/logAction');
@@ -460,7 +462,7 @@ router.get('/departments/:deptId/staff', authMiddleware, requirePage('admin', 'v
  * Sudo only: lets this department's class advisors use Bulk imports (student imports for the
  * classes they advise, while the import window is open). Stored on Department.bulkAdvisorAccess.
  */
-router.put('/departments/:deptId/bulk-advisor-access', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['PUT /departments/:deptId/bulk-advisor-access']), asyncHandler(async (req, res, next) => {
+router.put('/departments/:deptId/bulk-advisor-access', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['PUT /departments/:deptId/bulk-advisor-access']), confirmPassword('roles'), asyncHandler(async (req, res, next) => {
   try {
     if (!req.user.isSudoAdmin) {
       return res.status(403).json({ error: 'Only Sudo Admin can change who can use Bulk imports.', code: 'FORBIDDEN' });
@@ -516,11 +518,64 @@ router.put('/departments/:deptId/bulk-advisor-access', authMiddleware, requirePa
   }
 }));
 
+/** Assigns the role and answers. Who may do it is checked by each route before this. */
+async function answerAssigned(req, res, { role, scopeId, teacherId }, label) {
+  const expected = req.body.expectedCurrentTeacherId;
+  const assignment = await assignRole({
+    role,
+    scopeId,
+    teacherId,
+    expectedCurrentTeacherId: expected !== undefined ? (sanitizeToObjectId(expected) || null) : undefined,
+    actor: getActor(req),
+    reason: sanitizeToString(req.body.reason)
+  });
+  res.json({ ok: true, message: `${label} assigned successfully.`, assignment });
+}
+
+async function answerRemoved(req, res, { role, scopeId }, label, defaultReason) {
+  const assignment = await endRole({ role, scopeId, actor: getActor(req), reason: sanitizeToString(req.body.reason) || defaultReason });
+  res.json({ ok: true, message: `${label} removed successfully.`, assignment });
+}
+
+/** The id of the class in the address, when it is in the caller's scope. Null when the refusal has already been sent. */
+async function classInScope(req, res) {
+  const refuse = (status, body) => { res.status(status).json(body); return null; };
+  const classId = sanitizeToObjectId(req.params.classId);
+  if (!classId) return refuse(400, { error: 'Invalid class ID' });
+  const classDoc = await M.Class.findById(classId).lean();
+  if (!classDoc) return refuse(404, { error: 'Class not found' });
+  if (!assertInScope(req, classDoc.deptId)) return refuse(403, { error: 'Access denied: class department is outside your assigned scope', code: 'FORBIDDEN' });
+  return classId;
+}
+
+/** Passes every error on; one that carries no status of its own is also written to the server log. */
+const logUnplanned = handler => asyncHandler(async (req, res) => {
+  try {
+    await handler(req, res);
+  } catch (err) {
+    if (!err.status) console.error(`[${req.method} ${req.baseUrl}${req.route?.path || req.path} error]:`, err);
+    throw err;
+  }
+});
+
+const assignAdvisor = (role, label, teacherMissing) => logUnplanned(async (req, res) => {
+  const scopeId = await classInScope(req, res);
+  if (!scopeId) return;
+  const teacherId = sanitizeToObjectId(req.body.teacherId);
+  if (!teacherId) return res.status(400).json({ error: teacherMissing });
+  await answerAssigned(req, res, { role, scopeId, teacherId }, label);
+});
+
+const removeAdvisor = (role, label, defaultReason) => logUnplanned(async (req, res) => {
+  const scopeId = await classInScope(req, res);
+  if (scopeId) await answerRemoved(req, res, { role, scopeId }, label, defaultReason);
+});
+
 /**
  * PUT /api/roles/departments/:deptId/:role
  * Assign / replace department-level role
  */
-router.put('/departments/:deptId/:role', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['PUT /departments/:deptId/:role']), asyncHandler(async (req, res, next) => {
+router.put('/departments/:deptId/:role', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['PUT /departments/:deptId/:role']), confirmPassword('roles'), asyncHandler(async (req, res, next) => {
   try {
     const deptId = sanitizeToObjectId(req.params.deptId);
     const role = sanitizeToString(req.params.role);
@@ -549,25 +604,7 @@ router.put('/departments/:deptId/:role', authMiddleware, requirePage('admin', 'a
       });
     }
 
-    const expectedCurrentTeacherId = req.body.expectedCurrentTeacherId !== undefined
-      ? (sanitizeToObjectId(req.body.expectedCurrentTeacherId) || null)
-      : undefined;
-
-    const assignment = await assignRole({
-      role,
-      scopeId: deptId,
-      teacherId,
-      expectedCurrentTeacherId,
-      actor: getActor(req),
-      reason: sanitizeToString(req.body.reason)
-    });
-
-    const roleLabel = DEPT_ROLE_NAMES[role] || role;
-    res.json({
-      ok: true,
-      message: `${roleLabel} assigned successfully.`,
-      assignment
-    });
+    await answerAssigned(req, res, { role, scopeId: deptId, teacherId }, DEPT_ROLE_NAMES[role] || role);
   } catch (err) {
     if (err.status) {
       return next(err);
@@ -581,7 +618,7 @@ router.put('/departments/:deptId/:role', authMiddleware, requirePage('admin', 'a
  * DELETE /api/roles/departments/:deptId/:role
  * Remove department-level role
  */
-router.delete('/departments/:deptId/:role', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['DELETE /departments/:deptId/:role']), asyncHandler(async (req, res, next) => {
+router.delete('/departments/:deptId/:role', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['DELETE /departments/:deptId/:role']), confirmPassword('roles'), asyncHandler(async (req, res, next) => {
   try {
     const deptId = sanitizeToObjectId(req.params.deptId);
     const role = sanitizeToString(req.params.role);
@@ -598,19 +635,7 @@ router.delete('/departments/:deptId/:role', authMiddleware, requirePage('admin',
       });
     }
 
-    const assignment = await endRole({
-      role,
-      scopeId: deptId,
-      actor: getActor(req),
-      reason: sanitizeToString(req.body.reason) || 'Removed by admin'
-    });
-
-    const roleLabel = DEPT_ROLE_NAMES[role] || role;
-    res.json({
-      ok: true,
-      message: `${roleLabel} removed successfully.`,
-      assignment
-    });
+    await answerRemoved(req, res, { role, scopeId: deptId }, DEPT_ROLE_NAMES[role] || role, 'Removed by admin');
   } catch (err) {
     if (err.status) {
       return next(err);
@@ -670,167 +695,25 @@ router.get('/departments/:deptId/advisors', authMiddleware, requirePage('admin',
  * PUT /api/roles/classes/:classId/advisor
  * Assign / replace class advisor
  */
-router.put('/classes/:classId/advisor', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['PUT /classes/:classId/advisor']), asyncHandler(async (req, res, next) => {
-  try {
-    const classId = sanitizeToObjectId(req.params.classId);
-    if (!classId) return res.status(400).json({ error: 'Invalid class ID' });
-
-    const classDoc = await M.Class.findById(classId).lean();
-    if (!classDoc) return res.status(404).json({ error: 'Class not found' });
-
-    if (!assertInScope(req, classDoc.deptId)) {
-      return res.status(403).json({ error: 'Access denied: class department is outside your assigned scope', code: 'FORBIDDEN' });
-    }
-
-    const teacherId = sanitizeToObjectId(req.body.teacherId);
-    if (!teacherId) return res.status(400).json({ error: 'Advisor faculty member ID is required' });
-
-    const expectedCurrentTeacherId = req.body.expectedCurrentTeacherId !== undefined
-      ? (sanitizeToObjectId(req.body.expectedCurrentTeacherId) || null)
-      : undefined;
-
-    const assignment = await assignRole({
-      role: 'classAdvisor',
-      scopeId: classId,
-      teacherId,
-      expectedCurrentTeacherId,
-      actor: getActor(req),
-      reason: sanitizeToString(req.body.reason)
-    });
-
-    res.json({
-      ok: true,
-      message: 'Class advisor assigned successfully.',
-      assignment
-    });
-  } catch (err) {
-    if (err.status) {
-      return next(err);
-    }
-    console.error('[PUT /api/roles/classes/:classId/advisor error]:', err);
-    return next(err);
-  }
-}));
+router.put('/classes/:classId/advisor', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['PUT /classes/:classId/advisor']), confirmPassword('roles'), assignAdvisor('classAdvisor', 'Class advisor', 'Advisor faculty member ID is required'));
 
 /**
  * DELETE /api/roles/classes/:classId/advisor
  * Remove class advisor
  */
-router.delete('/classes/:classId/advisor', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['DELETE /classes/:classId/advisor']), asyncHandler(async (req, res, next) => {
-  try {
-    const classId = sanitizeToObjectId(req.params.classId);
-    if (!classId) return res.status(400).json({ error: 'Invalid class ID' });
-
-    const classDoc = await M.Class.findById(classId).lean();
-    if (!classDoc) return res.status(404).json({ error: 'Class not found' });
-
-    if (!assertInScope(req, classDoc.deptId)) {
-      return res.status(403).json({ error: 'Access denied: class department is outside your assigned scope', code: 'FORBIDDEN' });
-    }
-
-    const assignment = await endRole({
-      role: 'classAdvisor',
-      scopeId: classId,
-      actor: getActor(req),
-      reason: sanitizeToString(req.body.reason) || 'Removed advisor'
-    });
-
-    res.json({
-      ok: true,
-      message: 'Class advisor removed successfully.',
-      assignment
-    });
-  } catch (err) {
-    if (err.status) {
-      return next(err);
-    }
-    console.error('[DELETE /api/roles/classes/:classId/advisor error]:', err);
-    return next(err);
-  }
-}));
+router.delete('/classes/:classId/advisor', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['DELETE /classes/:classId/advisor']), confirmPassword('roles'), removeAdvisor('classAdvisor', 'Class advisor', 'Removed advisor'));
 
 /**
  * PUT /api/roles/classes/:classId/secondary-advisor
  * Assign / replace secondary class advisor (optional)
  */
-router.put('/classes/:classId/secondary-advisor', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['PUT /classes/:classId/secondary-advisor']), asyncHandler(async (req, res, next) => {
-  try {
-    const classId = sanitizeToObjectId(req.params.classId);
-    if (!classId) return res.status(400).json({ error: 'Invalid class ID' });
-
-    const classDoc = await M.Class.findById(classId).lean();
-    if (!classDoc) return res.status(404).json({ error: 'Class not found' });
-
-    if (!assertInScope(req, classDoc.deptId)) {
-      return res.status(403).json({ error: 'Access denied: class department is outside your assigned scope', code: 'FORBIDDEN' });
-    }
-
-    const teacherId = sanitizeToObjectId(req.body.teacherId);
-    if (!teacherId) return res.status(400).json({ error: 'Secondary advisor faculty member ID is required' });
-
-    const expectedCurrentTeacherId = req.body.expectedCurrentTeacherId !== undefined
-      ? (sanitizeToObjectId(req.body.expectedCurrentTeacherId) || null)
-      : undefined;
-
-    const assignment = await assignRole({
-      role: 'secondaryClassAdvisor',
-      scopeId: classId,
-      teacherId,
-      expectedCurrentTeacherId,
-      actor: getActor(req),
-      reason: sanitizeToString(req.body.reason)
-    });
-
-    res.json({
-      ok: true,
-      message: 'Secondary class advisor assigned successfully.',
-      assignment
-    });
-  } catch (err) {
-    if (err.status) {
-      return next(err);
-    }
-    console.error('[PUT /api/roles/classes/:classId/secondary-advisor error]:', err);
-    return next(err);
-  }
-}));
+router.put('/classes/:classId/secondary-advisor', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['PUT /classes/:classId/secondary-advisor']), confirmPassword('roles'), assignAdvisor('secondaryClassAdvisor', 'Secondary class advisor', 'Secondary advisor faculty member ID is required'));
 
 /**
  * DELETE /api/roles/classes/:classId/secondary-advisor
  * Remove secondary class advisor (optional)
  */
-router.delete('/classes/:classId/secondary-advisor', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['DELETE /classes/:classId/secondary-advisor']), asyncHandler(async (req, res, next) => {
-  try {
-    const classId = sanitizeToObjectId(req.params.classId);
-    if (!classId) return res.status(400).json({ error: 'Invalid class ID' });
-
-    const classDoc = await M.Class.findById(classId).lean();
-    if (!classDoc) return res.status(404).json({ error: 'Class not found' });
-
-    if (!assertInScope(req, classDoc.deptId)) {
-      return res.status(403).json({ error: 'Access denied: class department is outside your assigned scope', code: 'FORBIDDEN' });
-    }
-
-    const assignment = await endRole({
-      role: 'secondaryClassAdvisor',
-      scopeId: classId,
-      actor: getActor(req),
-      reason: sanitizeToString(req.body.reason) || 'Removed secondary advisor'
-    });
-
-    res.json({
-      ok: true,
-      message: 'Secondary class advisor removed successfully.',
-      assignment
-    });
-  } catch (err) {
-    if (err.status) {
-      return next(err);
-    }
-    console.error('[DELETE /api/roles/classes/:classId/secondary-advisor error]:', err);
-    return next(err);
-  }
-}));
+router.delete('/classes/:classId/secondary-advisor', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['DELETE /classes/:classId/secondary-advisor']), confirmPassword('roles'), removeAdvisor('secondaryClassAdvisor', 'Secondary class advisor', 'Removed secondary advisor'));
 
 /**
  * GET /api/roles/wardens
@@ -892,7 +775,7 @@ router.get('/wardens', authMiddleware, requirePage('admin', 'view', { tab: 'role
  * PUT /api/roles/blocks/:blockId/warden
  * Sudo only: assigns hostel block warden
  */
-router.put('/blocks/:blockId/warden', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['PUT /blocks/:blockId/warden']), asyncHandler(async (req, res, next) => {
+router.put('/blocks/:blockId/warden', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['PUT /blocks/:blockId/warden']), confirmPassword('roles'), asyncHandler(async (req, res, next) => {
   try {
     if (!req.user.isSudoAdmin) {
       return res.status(403).json({ error: 'Only Sudo Admin can assign hostel wardens.', code: 'FORBIDDEN' });
@@ -905,24 +788,7 @@ router.put('/blocks/:blockId/warden', authMiddleware, requirePage('admin', 'assi
     const teacherId = sanitizeToObjectId(req.body.teacherId);
     if (!blockId || !teacherId) return res.status(400).json({ error: 'Block ID and Teacher ID are required' });
 
-    const expectedCurrentTeacherId = req.body.expectedCurrentTeacherId !== undefined
-      ? (sanitizeToObjectId(req.body.expectedCurrentTeacherId) || null)
-      : undefined;
-
-    const assignment = await assignRole({
-      role: 'warden',
-      scopeId: blockId,
-      teacherId,
-      expectedCurrentTeacherId,
-      actor: getActor(req),
-      reason: sanitizeToString(req.body.reason)
-    });
-
-    res.json({
-      ok: true,
-      message: 'Hostel block warden assigned successfully.',
-      assignment
-    });
+    await answerAssigned(req, res, { role: 'warden', scopeId: blockId, teacherId }, 'Hostel block warden');
   } catch (err) {
     if (err.status) {
       return next(err);
@@ -936,7 +802,7 @@ router.put('/blocks/:blockId/warden', authMiddleware, requirePage('admin', 'assi
  * DELETE /api/roles/blocks/:blockId/warden
  * Sudo only: removes hostel block warden
  */
-router.delete('/blocks/:blockId/warden', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['DELETE /blocks/:blockId/warden']), asyncHandler(async (req, res, next) => {
+router.delete('/blocks/:blockId/warden', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['DELETE /blocks/:blockId/warden']), confirmPassword('roles'), asyncHandler(async (req, res, next) => {
   try {
     if (!req.user.isSudoAdmin) {
       return res.status(403).json({ error: 'Only Sudo Admin can remove hostel wardens.', code: 'FORBIDDEN' });
@@ -948,18 +814,7 @@ router.delete('/blocks/:blockId/warden', authMiddleware, requirePage('admin', 'a
     const blockId = sanitizeToObjectId(req.params.blockId);
     if (!blockId) return res.status(400).json({ error: 'Invalid block ID' });
 
-    const assignment = await endRole({
-      role: 'warden',
-      scopeId: blockId,
-      actor: getActor(req),
-      reason: sanitizeToString(req.body.reason) || 'Removed warden'
-    });
-
-    res.json({
-      ok: true,
-      message: 'Hostel block warden removed successfully.',
-      assignment
-    });
+    await answerRemoved(req, res, { role: 'warden', scopeId: blockId }, 'Hostel block warden', 'Removed warden');
   } catch (err) {
     if (err.status) {
       return next(err);
@@ -1092,7 +947,7 @@ router.get('/institution', authMiddleware, requirePage('admin', 'view', { tab: '
  * PUT /api/roles/principal
  * Sudo only: appoints institutional Principal
  */
-router.put('/principal', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['PUT /principal']), asyncHandler(async (req, res, next) => {
+router.put('/principal', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['PUT /principal']), confirmPassword('roles'), asyncHandler(async (req, res, next) => {
   try {
     if (!req.user.isSudoAdmin) {
       return res.status(403).json({ error: 'Only Sudo Admin can appoint Principal.', code: 'FORBIDDEN' });
@@ -1132,7 +987,7 @@ router.put('/principal', authMiddleware, requirePage('admin', 'assign', { tab: '
  * PUT /api/roles/super-admin/bulk-toggle
  * Sudo only: enables or disables bulk upload permission for a Super Admin
  */
-router.put('/super-admin/bulk-toggle', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['PUT /super-admin/bulk-toggle']), asyncHandler(async (req, res, next) => {
+router.put('/super-admin/bulk-toggle', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['PUT /super-admin/bulk-toggle']), confirmPassword('roles'), asyncHandler(async (req, res, next) => {
   try {
     if (!req.user.isSudoAdmin) {
       return res.status(403).json({ error: 'Only Sudo Admin can configure bulk upload permissions for Super Admins.', code: 'FORBIDDEN' });
@@ -1311,7 +1166,7 @@ router.get('/grants', authMiddleware, requirePage('admin', 'view', { tab: 'roles
  * POST /api/roles/grants
  * Add privileged staff / sub-admin grant
  */
-router.post('/grants', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['POST /grants']), asyncHandler(async (req, res, next) => {
+router.post('/grants', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['POST /grants']), confirmPassword('roles'), asyncHandler(async (req, res, next) => {
   try {
     const { teacherId, page, module = '*', scope = 'department', actions = ['view'], tabActions, validFrom, validTo, reason } = req.body;
     const tId = sanitizeToObjectId(teacherId);
@@ -1571,7 +1426,7 @@ router.post('/grants', authMiddleware, requirePage('admin', 'assign', { tab: 'ro
  * DELETE /api/roles/grants/:teacherId/:grantId
  * Revoke privileged staff / sub-admin grant
  */
-router.delete('/grants/:teacherId/:grantId', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['DELETE /grants/:teacherId/:grantId']), asyncHandler(async (req, res, next) => {
+router.delete('/grants/:teacherId/:grantId', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['DELETE /grants/:teacherId/:grantId']), confirmPassword('roles'), asyncHandler(async (req, res, next) => {
   try {
     const tId = sanitizeToObjectId(req.params.teacherId);
     const grantId = req.params.grantId;
@@ -1671,7 +1526,7 @@ router.delete('/grants/:teacherId/:grantId', authMiddleware, requirePage('admin'
  * PATCH /api/roles/grants/:teacherId/:grantId
  * Extend or update an active sub-admin grant
  */
-router.patch('/grants/:teacherId/:grantId', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['PATCH /grants/:teacherId/:grantId']), asyncHandler(async (req, res, next) => {
+router.patch('/grants/:teacherId/:grantId', authMiddleware, requirePage('admin', 'assign', { tab: 'roles' }), validate(S['PATCH /grants/:teacherId/:grantId']), confirmPassword('roles'), asyncHandler(async (req, res, next) => {
   try {
     const tId = sanitizeToObjectId(req.params.teacherId);
     const grantId = req.params.grantId;
@@ -1863,6 +1718,767 @@ router.patch('/grants/:teacherId/:grantId', authMiddleware, requirePage('admin',
     });
   } catch (err) {
     console.error('[PATCH /api/roles/grants error]:', err);
+    return next(err);
+  }
+}));
+
+/**
+ * GET /api/roles/page-access
+ * Returns every registered Muster page with all users who currently have access
+ * and their exact effective access (tier, scope, allowed tabs, actions, source, validity).
+ * - Sudo Admin: institution-wide across staff, students, and smart boards.
+ * - Super Admin / delegated admin:roles viewer: strictly scoped to own department.
+ */
+router.get('/page-access', authMiddleware, requirePage('admin', 'view', { tab: 'roles' }), validate(S['GET /page-access']), asyncHandler(async (req, res, next) => {
+  try {
+    const isCallerSudo = isSudoAdmin(req.user) || Boolean(req.access?.flags?.isSudo);
+    const requestedDeptId = req.query.deptId ? sanitizeToObjectId(req.query.deptId) : null;
+    const includeStudents = !['false', '0'].includes(String(req.query.includeStudents || 'true').toLowerCase());
+
+    if (!isCallerSudo && requestedDeptId && !assertInScope(req, requestedDeptId)) {
+      return res.status(403).json({
+        error: 'Access denied: department is outside your assigned scope',
+        code: 'FORBIDDEN'
+      });
+    }
+
+    const now = new Date();
+    // Pages every teacher or student can open list a few names and the total; the People view finds the rest.
+    const EVERYONE_PAGES = new Set(['teacher', 'selector', 'student', 'attendance']);
+    const EVERYONE_SHOWN = 8;
+    const STUDENT_LIMIT = 200;
+
+    const PAGE_CATALOG = [
+      { key: 'admin', name: 'Admin Dashboard', route: '/admin', file: 'admin.html', category: 'management', kind: 'grant', settingKey: null, isEditable: false },
+      { key: 'manage', name: 'Manage Portal', route: '/manage', file: 'manage.html', category: 'management', kind: 'grant', settingKey: 'pageManage', isEditable: true },
+      { key: 'control', name: 'Control Panel', route: '/control', file: 'control.html', category: 'system', kind: 'grant', settingKey: 'pageControl', isEditable: false },
+      { key: 'settings', name: 'System Settings', route: '/settings', file: 'settings.html', category: 'system', kind: 'grant', settingKey: null, isEditable: false },
+      { key: 'bulk', name: 'Bulk Upload', route: '/bulk', file: 'bulk.html', category: 'operations', kind: 'grant', settingKey: 'pageBulk', isEditable: false },
+      { key: 'export', name: 'Export Center', route: '/export', file: 'export.html', category: 'operations', kind: 'grant', settingKey: 'pageExport', isEditable: false },
+      { key: 'logs', name: 'Activity Logs', route: '/logs', file: 'logs.html', category: 'system', kind: 'grant', settingKey: 'pageLogs', isEditable: false },
+      { key: 'rooms', name: 'Room & Board Manager', route: '/rooms', file: 'rooms.html', category: 'operations', kind: 'grant', settingKey: 'pageRooms', isEditable: false },
+      { key: 'timetable', name: 'Timetable Manager', route: '/timetable', file: 'timetable.html', category: 'academic', kind: 'grant', settingKey: 'pageTimeTable', isEditable: false },
+      { key: 'timetable-share', name: 'Shared Timetables', route: '/timetable/share', file: 'timetable-share.html', category: 'academic', kind: 'shared', settingKey: 'pageTimeTable', isEditable: false },
+      { key: 'controller', name: 'Controller Hub', route: '/hod', file: 'controller.html', category: 'leadership', kind: 'role', settingKey: 'pageController', isEditable: false },
+      { key: 'teacher', name: 'Teacher Portal', route: '/teacher', file: 'teacher.html', category: 'portal', kind: 'implicit', settingKey: 'pageTeachers', isEditable: false },
+      { key: 'selector', name: 'App Hub', route: '/home', file: 'selector.html', category: 'portal', kind: 'implicit', settingKey: 'pageSelector', isEditable: false },
+      { key: 'hostel', name: 'Hostel Portal', route: '/hostel', file: 'hostel.html', category: 'portal', kind: 'role', settingKey: 'pageHostel', isEditable: false },
+      { key: 'student', name: 'Student Portal', route: '/student', file: 'student.html', category: 'portal', kind: 'implicit', settingKey: 'pageStudents', isEditable: false },
+      { key: 'attendance', name: 'Attendance Pass', route: '/attendance', file: 'attendance.html', category: 'portal', kind: 'implicit', settingKey: 'pageStudents', isEditable: false },
+      { key: 'board', name: 'Smart Board', route: '/board', file: 'board.html', category: 'device', kind: 'device', settingKey: 'pageRooms', isEditable: false }
+    ];
+
+    const deptMatch = requestedDeptId ? { deptId: requestedDeptId } : {};
+
+    const [
+      pageSettings,
+      departments,
+      teachersRaw,
+      shadowUsers,
+      activeAssignments,
+      activeActingRoles,
+      classesRaw,
+      blocksRaw,
+      workspaceShares,
+      workspaces,
+      studentsRaw,
+      totalStudentsCount,
+      hostelStudentsCount,
+      boardsRaw,
+      roomsRaw
+    ] = await Promise.all([
+      getSetting('pages', {}),
+      M.Department.find({}).select('name code bulkAdvisorAccess').sort({ name: 1 }).lean(),
+      M.Teacher.find(deptMatch)
+        .select('fullName username email department deptId deptCode employeeNo designation trackId specials pageRights isAdmin isSudoAdmin isSuperAdmin isPrincipal isHod isTimeTableCoordinator isSecondaryTimeTableCoordinator TTdeptName active createdAt')
+        .sort({ fullName: 1 })
+        .lean(),
+      M.User.find({ role: { $in: ['teacher', 'student'] } })
+        .select('username trackId role status online')
+        .lean(),
+      M.RoleAssignment.find({ active: true })
+        .select('role scopeType scopeId deptId teacherId teacherTrackId teacherName from')
+        .lean(),
+      M.ActingRole && typeof M.ActingRole.find === 'function'
+        ? M.ActingRole.find({ status: 'active' }).select('role key holderTrackId from to status').lean()
+        : Promise.resolve([]),
+      M.Class.find({}).select('name deptId advisorTeacherId secondaryAdvisorTeacherId').lean(),
+      M.Block && typeof M.Block.find === 'function'
+        ? M.Block.find({}).select('name code hostelId wardenTrackId').populate('hostelId', 'name gender').lean()
+        : Promise.resolve([]),
+      M.WorkspaceShare && typeof M.WorkspaceShare.find === 'function'
+        ? M.WorkspaceShare.find({ status: 'active' }).select('workspaceId userId userName userDeptId toDeptId toDeptName level scope kind expiresAt sharedAt sharedBy').lean()
+        : Promise.resolve([]),
+      M.TimetableWorkspace && typeof M.TimetableWorkspace.find === 'function'
+        ? M.TimetableWorkspace.find({}).select('name trackId deptId deptName').lean()
+        : Promise.resolve([]),
+      includeStudents
+        ? M.Student.find(deptMatch)
+          .select('fullName username email registerNo rollNo class classId department deptId residency trackId')
+          .sort({ fullName: 1 })
+          .limit(STUDENT_LIMIT)
+          .lean()
+        : Promise.resolve([]),
+      includeStudents ? M.Student.countDocuments(deptMatch) : Promise.resolve(0),
+      includeStudents ? M.Student.countDocuments({ ...deptMatch, residency: 'hostel' }) : Promise.resolve(0),
+      isCallerSudo && M.SmartBoard && typeof M.SmartBoard.find === 'function'
+        ? M.SmartBoard.find({}).select('boardName deviceId roomId status connectionStatus networkStatus lastSeenAt').sort({ boardName: 1 }).lean()
+        : Promise.resolve([]),
+      isCallerSudo && M.Room && typeof M.Room.find === 'function'
+        ? M.Room.find({}).select('hallNo deptId buildingId').lean()
+        : Promise.resolve([])
+    ]);
+
+    const normalizeTriState = (val) => {
+      if (val === false) return 'hidden';
+      const s = String(val === undefined || val === null ? 'enabled' : val).trim().toLowerCase();
+      if (['enabled', 'disabled', 'readonly', 'maintenance', 'hidden'].includes(s)) return s;
+      return 'enabled';
+    };
+
+    const deptById = new Map();
+    const visibleDepts = [];
+    for (const d of departments) {
+      deptById.set(String(d._id), d);
+      if (isCallerSudo || assertInScope(req, d._id || d.name)) {
+        visibleDepts.push({
+          _id: String(d._id),
+          name: d.name || d.code || 'Department',
+          code: d.code || ''
+        });
+      }
+    }
+
+    const userStatusByUsername = new Map();
+    const userStatusByTrackId = new Map();
+    for (const u of shadowUsers) {
+      const st = String(u.status || 'active').toLowerCase();
+      if (u.username) userStatusByUsername.set(String(u.username).toLowerCase(), st);
+      if (u.trackId) userStatusByTrackId.set(String(u.trackId), st);
+    }
+
+    const assignmentsByTeacherId = new Map();
+    for (const a of activeAssignments) {
+      const tid = String(a.teacherId || '');
+      if (!tid) continue;
+      if (!assignmentsByTeacherId.has(tid)) assignmentsByTeacherId.set(tid, []);
+      assignmentsByTeacherId.get(tid).push(a);
+    }
+
+    const actingByTrackId = new Map();
+    for (const ar of activeActingRoles) {
+      const tid = String(ar.holderTrackId || '');
+      if (!tid) continue;
+      if (!actingByTrackId.has(tid)) actingByTrackId.set(tid, []);
+      actingByTrackId.get(tid).push(ar);
+    }
+
+    const advisorClassesByTeacherId = new Map();
+    for (const c of classesRaw) {
+      const addAdv = (id) => {
+        if (!id) return;
+        const k = String(id);
+        if (!advisorClassesByTeacherId.has(k)) advisorClassesByTeacherId.set(k, []);
+        advisorClassesByTeacherId.get(k).push(c);
+      };
+      addAdv(c.advisorTeacherId);
+      addAdv(c.secondaryAdvisorTeacherId);
+    }
+
+    const blocksByWardenTrackId = new Map();
+    for (const b of blocksRaw) {
+      if (!b.wardenTrackId) continue;
+      const k = String(b.wardenTrackId);
+      if (!blocksByWardenTrackId.has(k)) blocksByWardenTrackId.set(k, []);
+      blocksByWardenTrackId.get(k).push({
+        id: String(b._id),
+        name: b.name || b.code || 'Block',
+        code: b.code || '',
+        gender: b.hostelId?.gender || ''
+      });
+    }
+
+    const wsById = new Map(workspaces.map(w => [String(w._id), w]));
+    const roomById = new Map(roomsRaw.map(r => [String(r._id), r]));
+
+    // Filter teachers/students strictly within caller scope
+    const teachers = teachersRaw.filter(t => isCallerSudo || assertInScope(req, t.deptId || t.department));
+    const students = studentsRaw.filter(st => isCallerSudo || assertInScope(req, st.deptId || st.department));
+
+    const getTeacherAccountStatus = (t) => {
+      if (t.active === false) return 'inactive';
+      const byTrack = t.trackId ? userStatusByTrackId.get(String(t.trackId)) : null;
+      const byUser = t.username ? userStatusByUsername.get(String(t.username).toLowerCase()) : null;
+      return byTrack || byUser || 'active';
+    };
+
+    const getStudentAccountStatus = (st) => {
+      const byTrack = st.trackId ? userStatusByTrackId.get(String(st.trackId)) : null;
+      const byUser = st.username ? userStatusByUsername.get(String(st.username).toLowerCase()) : null;
+      return byTrack || byUser || 'active';
+    };
+
+    const isGrantCurrentlyLive = (g) => {
+      if (!g || g.enabled === false) return false;
+      const nowMs = now.getTime();
+      if (g.validFrom) {
+        const fromMs = new Date(g.validFrom).getTime();
+        if (!Number.isFinite(fromMs) || fromMs > nowMs) return false;
+      }
+      if (g.validTo) {
+        const toMs = new Date(g.validTo).getTime();
+        if (!Number.isFinite(toMs) || toMs <= nowMs) return false;
+      }
+      return true;
+    };
+
+    const resolveDeptName = (deptIdVal, deptNameVal) => {
+      if (deptNameVal) return String(deptNameVal);
+      if (deptIdVal && deptById.has(String(deptIdVal))) {
+        const d = deptById.get(String(deptIdVal));
+        return d.name || d.code || '';
+      }
+      return '';
+    };
+
+    const formatScopeLabel = (scope, deptIdVal, deptNameVal) => {
+      const s = String(scope || 'department').toLowerCase();
+      if (s === 'institution') return 'Institution-wide';
+      if (s === 'own') return 'Own Records';
+      if (s === 'assigned') return 'Assigned';
+      if (s === 'workspace') return 'Workspace Share';
+      const dName = resolveDeptName(deptIdVal, deptNameVal);
+      return dName ? `Dept: ${dName}` : 'Department';
+    };
+
+    const ROLE_LABELS = {
+      sudoAdmin: 'Sudo Admin',
+      superAdmin: 'Super Admin',
+      subAdmin: 'Sub-Admin',
+      principal: 'Principal',
+      hod: 'HOD',
+      secondaryHod: 'Sec. HOD',
+      ttCoordinator: 'TT Coordinator',
+      secondaryTtCoordinator: 'Sec. TT Coord.',
+      placementCoordinator: 'Placement Coord.',
+      warden: 'Warden',
+      classAdvisor: 'Class Advisor',
+      secondaryClassAdvisor: 'Sec. Advisor'
+    };
+
+    const pagesMap = new Map();
+    for (const meta of PAGE_CATALOG) {
+      const reg = PAGE_REGISTRY[meta.key];
+      const status = meta.settingKey ? normalizeTriState(pageSettings?.[meta.settingKey]) : 'enabled';
+      pagesMap.set(meta.key, {
+        ...meta,
+        status,
+        tabs: reg && Array.isArray(reg.tabs) && reg.tabs.length ? [...reg.tabs] : (meta.key === 'hostel' ? ['tonight', 'leaves', 'rooms', 'history'] : []),
+        availableActions: reg && Array.isArray(reg.actions) ? [...reg.actions] : ['view'],
+        users: []
+      });
+    }
+
+    const teacherById = new Map();
+    const teacherByUsername = new Map();
+    const teacherMetaById = new Map();
+
+    // Helper: push unique user row per page
+    const pageUserSeen = new Map();
+    const addPageUser = (pageKey, row) => {
+      const bucket = pagesMap.get(pageKey);
+      if (!bucket) return;
+      if (!pageUserSeen.has(pageKey)) pageUserSeen.set(pageKey, new Set());
+      const seen = pageUserSeen.get(pageKey);
+      const dedupeKey = `${row.userType || 'teacher'}:${row.userId}`;
+      if (seen.has(dedupeKey)) return;
+      seen.add(dedupeKey);
+      bucket.users.push(row);
+    };
+
+    // 1. Evaluate every teacher via canonical resolveAccess()
+    for (const t of teachers) {
+      const tId = String(t._id);
+      teacherById.set(tId, t);
+      if (t.username) teacherByUsername.set(String(t.username).toLowerCase(), t);
+
+      const assigns = assignmentsByTeacherId.get(tId) || [];
+      const acting = t.trackId ? (actingByTrackId.get(String(t.trackId)) || []) : [];
+      const specials = Array.isArray(t.specials) ? t.specials : [];
+      const resolved = resolveAccess('teacher', t, { env: process.env.NODE_ENV || 'production', now, acting });
+      const flags = resolved.flags || {};
+      const accountStatus = getTeacherAccountStatus(t);
+      const deptName = resolveDeptName(t.deptId, t.department);
+
+      const advClasses = advisorClassesByTeacherId.get(tId) || [];
+      const isAdv = advClasses.length > 0 || specials.some(s => s && (s.option === 'isClassAdvisor' || s.option === 'isSecondaryClassAdvisor') && s.value !== false && s.value !== 'false');
+      const isWarden = (t.trackId && blocksByWardenTrackId.has(String(t.trackId))) ||
+        assigns.some(a => a.role === 'warden') ||
+        specials.some(s => s && s.option === 'isWarden' && s.value !== false && s.value !== 'false');
+      const isActingHod = acting.some(ar => ar && ar.role === 'hod');
+      const isSecHod = assigns.some(a => a.role === 'secondaryHod') || specials.some(s => s && s.option === 'isSecondaryHod' && s.value !== false && s.value !== 'false');
+      const isSecTtc = assigns.some(a => a.role === 'secondaryTtCoordinator') || specials.some(s => s && s.option === 'isSecondaryTimeTableCoordinator' && s.value !== false && s.value !== 'false');
+
+      const extraRoles = [];
+      if (flags.isSudo) extraRoles.push('Sudo Admin');
+      if (flags.isSuper) extraRoles.push('Super Admin');
+      if (flags.isPrincipal) extraRoles.push('Principal');
+      if (flags.isHod) extraRoles.push(isActingHod ? 'Acting HOD' : (isSecHod ? 'Sec. HOD' : 'HOD'));
+      if (flags.isTimeTableCoordinator) extraRoles.push(isSecTtc ? 'Sec. TT Coord.' : 'TT Coord.');
+      if (isWarden) extraRoles.push('Warden');
+      if (isAdv) extraRoles.push('Class Advisor');
+      if (flags.isSub && !extraRoles.length) extraRoles.push('Sub-Admin');
+      for (const a of assigns) {
+        const lbl = ROLE_LABELS[a.role];
+        if (lbl && !extraRoles.includes(lbl)) extraRoles.push(lbl);
+      }
+
+      const primaryRole = flags.isSudo ? 'Sudo Admin'
+        : flags.isSuper ? 'Super Admin'
+          : flags.isPrincipal ? 'Principal'
+            : flags.isHod ? (isActingHod ? 'Acting HOD' : 'HOD')
+              : flags.isSub ? 'Sub-Admin'
+                : flags.isTimeTableCoordinator ? 'TT Coordinator'
+                  : isWarden ? 'Warden'
+                    : isAdv ? 'Class Advisor'
+                      : 'Faculty';
+
+      const rawGrants = Array.isArray(t.pageRights?.grants)
+        ? t.pageRights.grants
+        : (Array.isArray(t.pageRights) ? t.pageRights : []);
+      const liveGrants = rawGrants.filter(isGrantCurrentlyLive);
+
+      teacherMetaById.set(tId, {
+        resolved,
+        flags,
+        accountStatus,
+        deptName,
+        primaryRole,
+        extraRoles,
+        advClasses,
+        isAdv,
+        isWarden,
+        assigns,
+        liveGrants
+      });
+
+      const resolvedPages = resolved.pages || {};
+      const pageKeysToCheck = ['admin', 'manage', 'control', 'settings', 'bulk', 'export', 'logs', 'rooms', 'timetable', 'controller', 'teacher', 'selector'];
+
+      for (const pKey of pageKeysToCheck) {
+        const entry = resolvedPages[pKey];
+        if (!entry) continue;
+
+        const matchingGrant = liveGrants.find(g => g.page === pKey || g.page === '*') || null;
+        const reg = PAGE_REGISTRY[pKey];
+        const allTabs = reg && Array.isArray(reg.tabs) ? reg.tabs : [];
+        const rawAllowed = Array.isArray(entry.allowedTabs) ? entry.allowedTabs : [];
+        const hasAllTabs = !allTabs.length || rawAllowed.includes('*') || (allTabs.length > 0 && allTabs.every(tb => rawAllowed.includes(tb)));
+        const allowedTabs = hasAllTabs && allTabs.length ? [...allTabs] : rawAllowed.filter(tb => tb !== '*');
+
+        let accessSource = 'Implicit';
+        let addedBy = '';
+        let note = '';
+
+        if (flags.isSudo) {
+          accessSource = 'Sudo Admin';
+          addedBy = matchingGrant?.grantedBy?.name || 'System';
+          if (pKey === 'timetable') {
+            note = 'Read-only in workspaces & AutoGen';
+          }
+        } else if (matchingGrant) {
+          accessSource = matchingGrant.source === 'sudo'
+            ? 'Sudo Grant'
+            : (matchingGrant.source === 'superAdmin' ? 'Super Admin Grant' : 'Direct Grant');
+          addedBy = matchingGrant.grantedBy?.name || 'Administrator';
+        } else if (flags.isSuper && ['admin', 'manage', 'export', 'timetable'].includes(pKey)) {
+          accessSource = 'Super Admin Role';
+          addedBy = 'Role Assignment';
+        } else if (pKey === 'controller' && (flags.isPrincipal || flags.isHod)) {
+          accessSource = flags.isPrincipal ? 'Principal Role' : (isActingHod ? 'Acting HOD' : 'HOD Role');
+          addedBy = 'Role Assignment';
+        } else if (pKey === 'timetable' && (flags.isPrincipal || flags.isHod || flags.isTimeTableCoordinator)) {
+          accessSource = flags.isPrincipal ? 'Principal Role' : (flags.isHod ? 'HOD Role' : 'TT Coordinator Role');
+          addedBy = 'Role Assignment';
+          if (flags.isPrincipal) {
+            note = 'Read-only in workspaces & AutoGen';
+          }
+        } else if (pKey === 'export' && (flags.isPrincipal || flags.isTimeTableCoordinator)) {
+          accessSource = flags.isPrincipal ? 'Principal Role' : 'TT Coordinator Role';
+          addedBy = 'Role Assignment';
+        } else if (pKey === 'teacher' || pKey === 'selector') {
+          accessSource = 'Default Staff';
+          addedBy = 'System';
+        }
+
+        const isProtectedTarget = flags.isSudo || flags.isSuper || flags.isPrincipal;
+        const canEditManage = pKey === 'manage' && !flags.isSudo && (isCallerSudo || !isProtectedTarget);
+
+        addPageUser(pKey, {
+          userId: tId,
+          teacherId: tId,
+          grantId: matchingGrant ? String(matchingGrant._id || '') : '',
+          userType: 'teacher',
+          name: t.fullName || t.username || 'Faculty',
+          username: t.username || '',
+          email: t.email || '',
+          department: deptName,
+          deptId: t.deptId ? String(t.deptId) : '',
+          meta: t.designation || t.employeeNo || '',
+          roleLabel: primaryRole,
+          roles: extraRoles,
+          accessTier: resolved.tier || 'none',
+          accountStatus,
+          enabled: matchingGrant ? matchingGrant.enabled !== false : true,
+          isFullAdmin: Boolean(flags.isSudo),
+          accessSource,
+          scope: entry.scope || 'department',
+          scopeLabel: formatScopeLabel(entry.scope || 'department', entry.deptId || t.deptId, entry.dept || deptName),
+          hasAllTabs,
+          allowedTabs,
+          tabActions: entry.tabActions || null,
+          actions: Array.isArray(entry.actions) ? [...entry.actions] : ['view'],
+          addedBy,
+          grantedAt: matchingGrant?.grantedAt || t.createdAt || null,
+          validFrom: matchingGrant?.validFrom || null,
+          validTo: matchingGrant?.validTo || null,
+          note,
+          canEditManage,
+          canRevokeManage: Boolean(canEditManage && matchingGrant)
+        });
+      }
+
+      // Bulk Upload: Class Advisors in departments with bulkAdvisorAccess.enabled
+      if (!resolvedPages.bulk && isAdv) {
+        const advisorDept = advClasses
+          .map(c => (c.deptId ? deptById.get(String(c.deptId)) : null))
+          .find(d => d && d.bulkAdvisorAccess && d.bulkAdvisorAccess.enabled);
+        const ownDept = (!advisorDept && t.deptId) ? deptById.get(String(t.deptId)) : null;
+        const enabledDept = advisorDept || (ownDept && ownDept.bulkAdvisorAccess?.enabled ? ownDept : null);
+        if (enabledDept) {
+          addPageUser('bulk', {
+            userId: tId,
+            teacherId: tId,
+            grantId: '',
+            userType: 'teacher',
+            name: t.fullName || t.username || 'Faculty',
+            username: t.username || '',
+            email: t.email || '',
+            department: deptName,
+            deptId: t.deptId ? String(t.deptId) : '',
+            meta: t.designation || 'Class Advisor',
+            roleLabel: 'Class Advisor',
+            roles: extraRoles,
+            accessTier: resolved.tier || 'none',
+            accountStatus,
+            enabled: true,
+            isFullAdmin: false,
+            accessSource: 'Advisor Bulk Access',
+            scope: 'own',
+            scopeLabel: `Own Classes (${enabledDept.code || enabledDept.name})`,
+            hasAllTabs: false,
+            allowedTabs: parseAllowedTabs('bulk', '-dept'),
+            tabActions: null,
+            actions: ['view', 'create'],
+            addedBy: enabledDept.bulkAdvisorAccess?.updatedBy || 'Department Setting',
+            grantedAt: enabledDept.bulkAdvisorAccess?.updatedAt || null,
+            validFrom: null,
+            validTo: null,
+            note: 'Active while import window is open',
+            canEditManage: false,
+            canRevokeManage: false
+          });
+        }
+      }
+
+      // Hostel Portal: Sudo Admin, Principal, Wardens, and explicit hostel grants
+      const hostelGrant = liveGrants.find(g => g.page === 'hostel' || g.page === '*') || null;
+      if (flags.isSudo || flags.isPrincipal || isWarden || hostelGrant) {
+        const assignedBlocks = t.trackId ? (blocksByWardenTrackId.get(String(t.trackId)) || []) : [];
+        const blockNames = assignedBlocks.map(b => b.name).filter(Boolean);
+        let hActions = ['view'];
+        let hScope = 'own';
+        let hScopeLabel = deptName ? `Dept: ${deptName}` : 'Department';
+        let hSource = 'Role Assignment';
+        let hNote = '';
+
+        if (flags.isSudo) {
+          hActions = ['view', 'create', 'edit', 'approve', 'export'];
+          hScope = 'institution';
+          hScopeLabel = 'Institution-wide';
+          hSource = 'Sudo Admin';
+        } else if (hostelGrant) {
+          hActions = Array.isArray(hostelGrant.actions) && hostelGrant.actions.length ? [...hostelGrant.actions] : ['view'];
+          hScope = hostelGrant.scope || 'department';
+          hScopeLabel = formatScopeLabel(hScope, hostelGrant.deptId || t.deptId, hostelGrant.dept || deptName);
+          hSource = hostelGrant.source === 'sudo' ? 'Sudo Grant' : 'Direct Grant';
+        } else if (isWarden) {
+          hActions = ['view', 'approve'];
+          hScope = 'assigned';
+          hScopeLabel = blockNames.length ? `Blocks: ${blockNames.join(', ')}` : 'Assigned Blocks';
+          hSource = 'Warden Role';
+        } else if (flags.isPrincipal) {
+          hActions = ['view'];
+          hScope = 'institution';
+          hScopeLabel = 'Institution-wide';
+          hSource = 'Principal Role';
+          hNote = 'Overview / snapshot access';
+        }
+
+        addPageUser('hostel', {
+          userId: tId,
+          teacherId: tId,
+          grantId: hostelGrant ? String(hostelGrant._id || '') : '',
+          userType: 'teacher',
+          name: t.fullName || t.username || 'Faculty',
+          username: t.username || '',
+          email: t.email || '',
+          department: deptName,
+          deptId: t.deptId ? String(t.deptId) : '',
+          meta: t.designation || t.employeeNo || '',
+          roleLabel: flags.isSudo ? 'Sudo Admin' : (isWarden ? 'Warden' : primaryRole),
+          roles: extraRoles,
+          accessTier: resolved.tier || 'none',
+          accountStatus,
+          enabled: true,
+          isFullAdmin: Boolean(flags.isSudo),
+          accessSource: hSource,
+          scope: hScope,
+          scopeLabel: hScopeLabel,
+          hasAllTabs: true,
+          allowedTabs: ['tonight', 'leaves', 'rooms', 'history'],
+          tabActions: null,
+          actions: hActions,
+          addedBy: hostelGrant?.grantedBy?.name || 'Role Assignment',
+          grantedAt: hostelGrant?.grantedAt || t.createdAt || null,
+          validFrom: hostelGrant?.validFrom || null,
+          validTo: hostelGrant?.validTo || null,
+          note: hNote,
+          canEditManage: false,
+          canRevokeManage: false
+        });
+      }
+    }
+
+    // 2. Shared Timetables: active WorkspaceShare collaborators
+    const userObjById = new Map(shadowUsers.map(u => [String(u._id), u]));
+    for (const share of workspaceShares) {
+      if (!share.userId) continue;
+      const ws = wsById.get(String(share.workspaceId)) || {};
+      const shUser = userObjById.get(String(share.userId));
+      const matchedTeacher = teacherById.get(String(share.userId)) ||
+        (shUser?.username ? teacherByUsername.get(String(shUser.username).toLowerCase()) : null);
+      if (!matchedTeacher) continue;
+
+      const tId = String(matchedTeacher._id);
+      const tMeta = teacherMetaById.get(tId);
+      const shareLevel = String(share.level || 'view').toLowerCase();
+      const shareActions = shareLevel === 'edit' ? ['view', 'edit', 'comment'] : (shareLevel === 'comment' ? ['view', 'comment'] : ['view']);
+
+      addPageUser('timetable-share', {
+        userId: tId,
+        teacherId: tId,
+        grantId: String(share._id || ''),
+        userType: 'teacher',
+        name: matchedTeacher.fullName || share.userName || matchedTeacher.username,
+        username: matchedTeacher.username || '',
+        email: matchedTeacher.email || '',
+        department: tMeta?.deptName || share.toDeptName || '',
+        deptId: matchedTeacher.deptId ? String(matchedTeacher.deptId) : '',
+        meta: ws.name || ws.trackId || 'Shared Workspace',
+        roleLabel: tMeta?.primaryRole || 'Collaborator',
+        roles: tMeta?.extraRoles || [],
+        accessTier: tMeta?.resolved?.tier || 'none',
+        accountStatus: tMeta?.accountStatus || 'active',
+        enabled: true,
+        isFullAdmin: false,
+        accessSource: 'Workspace Share',
+        scope: 'workspace',
+        scopeLabel: ws.name || ws.trackId || 'Shared Workspace',
+        hasAllTabs: false,
+        allowedTabs: ['grid'],
+        tabActions: null,
+        actions: shareActions,
+        addedBy: share.sharedBy?.name || 'Coordinator',
+        grantedAt: share.sharedAt || null,
+        validFrom: null,
+        validTo: share.expiresAt || null,
+        note: share.kind && share.kind !== 'manual' ? `Share (${share.kind})` : '',
+        canEditManage: false,
+        canRevokeManage: false
+      });
+    }
+
+    // 3. Students: Student Portal, Attendance Pass, and Hostel Residents on Hostel Portal
+    for (const st of students) {
+      const sId = String(st._id);
+      const deptName = resolveDeptName(st.deptId, st.department);
+      const accStatus = getStudentAccountStatus(st);
+      const metaParts = [st.registerNo || st.rollNo, st.class].filter(Boolean);
+
+      const baseStudent = {
+        userId: sId,
+        teacherId: '',
+        grantId: '',
+        userType: 'student',
+        name: st.fullName || st.username || 'Student',
+        username: st.username || '',
+        email: st.email || '',
+        department: deptName,
+        deptId: st.deptId ? String(st.deptId) : '',
+        meta: metaParts.join(' · '),
+        roleLabel: 'Student',
+        roles: ['Student'],
+        accessTier: 'student',
+        accountStatus: accStatus,
+        enabled: true,
+        isFullAdmin: false,
+        scope: 'own',
+        scopeLabel: st.class ? `Own · ${st.class}` : 'Own Records',
+        hasAllTabs: true,
+        allowedTabs: [],
+        tabActions: null,
+        addedBy: 'System',
+        grantedAt: null,
+        validFrom: null,
+        validTo: null,
+        note: '',
+        canEditManage: false,
+        canRevokeManage: false
+      };
+
+      addPageUser('student', {
+        ...baseStudent,
+        accessSource: 'Default Student',
+        actions: ['view']
+      });
+      addPageUser('attendance', {
+        ...baseStudent,
+        accessSource: 'Default Student',
+        actions: ['view', 'create']
+      });
+      if (String(st.residency || '').toLowerCase() === 'hostel') {
+        addPageUser('hostel', {
+          ...baseStudent,
+          roleLabel: 'Hostel Student',
+          roles: ['Student', 'Hostel'],
+          accessSource: 'Hostel Resident',
+          actions: ['view', 'create'],
+          allowedTabs: ['tonight', 'leaves', 'rooms', 'history']
+        });
+      }
+    }
+
+    // 4. Smart Boards (Sudo only)
+    if (isCallerSudo) {
+      for (const b of boardsRaw) {
+        const room = b.roomId ? roomById.get(String(b.roomId)) : null;
+        addPageUser('board', {
+          userId: String(b._id),
+          teacherId: '',
+          grantId: '',
+          userType: 'board',
+          name: b.boardName || b.deviceId || 'Smart Board',
+          username: b.deviceId || '',
+          email: '',
+          department: '',
+          deptId: '',
+          meta: room?.hallNo ? `Room ${room.hallNo}` : 'Unassigned Room',
+          roleLabel: 'Smart Board',
+          roles: ['Smart Board'],
+          accessTier: 'board',
+          accountStatus: String(b.status || 'active').toLowerCase(),
+          enabled: String(b.status || 'Active').toLowerCase() === 'active',
+          isFullAdmin: false,
+          accessSource: 'Device Registry',
+          scope: 'institution',
+          scopeLabel: room?.hallNo ? `Room ${room.hallNo}` : 'Institution Display',
+          hasAllTabs: true,
+          allowedTabs: [],
+          tabActions: null,
+          actions: ['view'],
+          addedBy: 'Device Registry',
+          grantedAt: b.lastSeenAt || null,
+          validFrom: null,
+          validTo: null,
+          note: b.connectionStatus || '',
+          canEditManage: false,
+          canRevokeManage: false
+        });
+      }
+    }
+
+    // Sort users inside each page: Sudo -> Full Admin -> Role/Grant -> Faculty -> Student -> Board, then name
+    const USER_ORDER = (u) => {
+      if (u.isFullAdmin) return 0;
+      if (u.accessTier === 'superAdmin') return 1;
+      if (u.accessTier === 'principal') return 2;
+      if (u.accessTier === 'subAdmin' || (u.accessSource && /Grant/i.test(u.accessSource))) return 3;
+      if (u.userType === 'teacher' && u.accessSource !== 'Default Staff') return 4;
+      if (u.userType === 'teacher') return 5;
+      if (u.userType === 'board') return 6;
+      return 7;
+    };
+
+    const pages = [];
+    let enabledPages = 0;
+    let disabledPages = 0;
+    let hiddenPages = 0;
+    let totalAccessEntries = 0;
+
+    for (const meta of PAGE_CATALOG) {
+      const p = pagesMap.get(meta.key);
+      if (!p) continue;
+      // Non-sudo users don't see device registry unless assigned
+      if (meta.key === 'board' && !isCallerSudo && p.users.length === 0) continue;
+
+      p.users.sort((a, b) => {
+        const diff = USER_ORDER(a) - USER_ORDER(b);
+        if (diff !== 0) return diff;
+        return String(a.name || '').localeCompare(String(b.name || ''));
+      });
+      p.userCount = p.users.length;
+      if (meta.key === 'student' || meta.key === 'attendance') {
+        p.totalAudienceCount = totalStudentsCount;
+        p.userCount = totalStudentsCount;
+      }
+      if (EVERYONE_PAGES.has(meta.key)) p.users = p.users.slice(0, EVERYONE_SHOWN);
+      if (meta.key === 'hostel') {
+        const staff = p.users.filter(u => u.userType !== 'student');
+        p.userCount = staff.length + hostelStudentsCount;
+        p.users = [...staff, ...p.users.filter(u => u.userType === 'student').slice(0, EVERYONE_SHOWN)];
+      }
+      totalAccessEntries += p.userCount;
+      if (p.status === 'hidden') hiddenPages++;
+      else if (p.status === 'disabled' || p.status === 'maintenance') disabledPages++;
+      else enabledPages++;
+      pages.push(p);
+    }
+
+    res.json({
+      ok: true,
+      message: 'Page access directory loaded.',
+      data: {
+        scope: isCallerSudo ? 'institution' : 'department',
+        generatedAt: now.toISOString(),
+        summary: {
+          totalPages: pages.length,
+          enabledPages,
+          disabledPages,
+          hiddenPages,
+          totalStaff: teachers.length,
+          totalStudents: totalStudentsCount,
+          loadedStudents: students.length,
+          totalBoards: boardsRaw.length,
+          totalAccessEntries,
+          studentsTruncated: totalStudentsCount > students.length
+        },
+        departments: visibleDepts,
+        pages
+      }
+    });
+  } catch (err) {
+    console.error('[GET /api/roles/page-access error]:', err);
     return next(err);
   }
 }));

@@ -45,99 +45,87 @@ async function isShiftInCallerDept(req, shift) {
 }
 
 // GET /api/hall-shifts — list hall shifts
-router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res, next) => {
-  try {
-    if (!isTtcOrAdmin(req)) return res.status(403).json({ error: 'Access denied' });
+router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res) => {
+  if (!isTtcOrAdmin(req)) return res.status(403).json({ error: 'Access denied' });
 
-    const filter = {};
-    if (req.query.status) filter.status = sanitizeToString(req.query.status);
-    if (req.query.date) filter.date = sanitizeToString(req.query.date);
-    if (req.query.examId) filter.examId = sanitizeToString(req.query.examId);
-    if (req.query.classId) filter.classId = sanitizeToString(req.query.classId);
+  const filter = {};
+  if (req.query.status) filter.status = sanitizeToString(req.query.status);
+  if (req.query.date) filter.date = sanitizeToString(req.query.date);
+  if (req.query.examId) filter.examId = sanitizeToString(req.query.examId);
+  if (req.query.classId) filter.classId = sanitizeToString(req.query.classId);
 
-    if (!hasInstHallShiftReach(req)) {
-      const deptClassIds = await getCallerDeptClassIds(req.user);
-      if (!deptClassIds.length) {
-        return res.json({ ok: true, data: [] });
-      }
-      if (filter.classId) {
-        if (!deptClassIds.some(id => String(id) === String(filter.classId))) {
-          return res.status(403).json({ error: 'Access denied: Class is outside your department' });
-        }
-      } else {
-        filter.classId = { $in: deptClassIds };
-      }
+  if (!hasInstHallShiftReach(req)) {
+    const deptClassIds = await getCallerDeptClassIds(req.user);
+    if (!deptClassIds.length) {
+      return res.json({ ok: true, data: [] });
     }
-
-    const shifts = await M.HallShift.find(filter)
-      .populate('examId', 'title examType academicYear semester')
-      .populate('currentHallId', 'hallNo name capacity')
-      .populate('suggestedHalls.hallId', 'hallNo name capacity')
-      .sort({ date: 1, createdAt: -1 })
-      .lean();
-
-    return res.json({ ok: true, data: shifts });
-  } catch (err) {
-    return next(err);
+    if (filter.classId) {
+      if (!deptClassIds.some(id => String(id) === String(filter.classId))) {
+        return res.status(403).json({ error: 'Access denied: Class is outside your department' });
+      }
+    } else {
+      filter.classId = { $in: deptClassIds };
+    }
   }
+
+  const shifts = await M.HallShift.find(filter)
+    .populate('examId', 'title examType academicYear semester')
+    .populate('currentHallId', 'hallNo name capacity')
+    .populate('suggestedHalls.hallId', 'hallNo name capacity')
+    .sort({ date: 1, createdAt: -1 })
+    .lean();
+
+  return res.json({ ok: true, data: shifts });
 }));
 
 // POST /api/hall-shifts/:id/accept — accept a hall shift
-router.post('/:id/accept', authMiddleware, validate(S['POST /:id/accept']), asyncHandler(async (req, res, next) => {
-  try {
-    if (!isTtcOrAdmin(req)) return res.status(403).json({ error: 'Access denied' });
+router.post('/:id/accept', authMiddleware, validate(S['POST /:id/accept']), asyncHandler(async (req, res) => {
+  if (!isTtcOrAdmin(req)) return res.status(403).json({ error: 'Access denied' });
 
-    const shift = await M.HallShift.findById(req.params.id).lean();
-    if (!shift) return res.status(404).json({ error: 'Hall shift not found.' });
-    if (!(await isShiftInCallerDept(req, shift))) {
-      return res.status(403).json({ error: 'Access denied: Hall shift belongs to another department' });
-    }
-
-    const actor = req.user.name || req.user.fullName || req.user.username || 'TTC';
-    const chosenHallId = req.body.chosenHallId || null;
-
-    const result = await acceptHallShift(req.params.id, actor, chosenHallId, {
-      user: req.user,
-      ip: req.ip
-    });
-    return res.json(result);
-  } catch (err) {
-    return next(err);
+  const shift = await M.HallShift.findById(req.params.id).lean();
+  if (!shift) return res.status(404).json({ error: 'Hall shift not found.' });
+  if (!(await isShiftInCallerDept(req, shift))) {
+    return res.status(403).json({ error: 'Access denied: Hall shift belongs to another department' });
   }
+
+  const actor = req.user.name || req.user.fullName || req.user.username || 'TTC';
+  const chosenHallId = req.body.chosenHallId || null;
+
+  const result = await acceptHallShift(req.params.id, actor, chosenHallId, {
+    user: req.user,
+    ip: req.ip
+  });
+  return res.json(result);
 }));
 
 // POST /api/hall-shifts/:id/release — release a hall shift
-router.post('/:id/release', authMiddleware, validate(S['POST /:id/release']), asyncHandler(async (req, res, next) => {
-  try {
-    if (!isTtcOrAdmin(req)) return res.status(403).json({ error: 'Access denied' });
+router.post('/:id/release', authMiddleware, validate(S['POST /:id/release']), asyncHandler(async (req, res) => {
+  if (!isTtcOrAdmin(req)) return res.status(403).json({ error: 'Access denied' });
 
-    const shift = await M.HallShift.findById(req.params.id);
-    if (!shift) return res.status(404).json({ error: 'Hall shift not found.' });
-    if (!(await isShiftInCallerDept(req, shift))) {
-      return res.status(403).json({ error: 'Access denied: Hall shift belongs to another department' });
-    }
-
-    shift.status = 'released';
-    await shift.save();
-
-    const nextLogTrackId = await getNextLogTrackId();
-    await logAction(
-      req.user.trackId || req.user._id,
-      req.user.name || req.user.fullName || req.user.username || 'TTC',
-      req.user.role || 'teacher',
-      'Hall Shift Released',
-      `Released hall shift ${shift.trackId || shift._id} for ${shift.date}`,
-      'timetable',
-      'info',
-      req.ip,
-      req.user.sessionId,
-      { module: 'timetable', shiftId: shift._id, date: shift.date, trackId: nextLogTrackId }
-    );
-
-    return res.json({ ok: true, message: 'Hall shift released.' });
-  } catch (err) {
-    return next(err);
+  const shift = await M.HallShift.findById(req.params.id);
+  if (!shift) return res.status(404).json({ error: 'Hall shift not found.' });
+  if (!(await isShiftInCallerDept(req, shift))) {
+    return res.status(403).json({ error: 'Access denied: Hall shift belongs to another department' });
   }
+
+  shift.status = 'released';
+  await shift.save();
+
+  const nextLogTrackId = await getNextLogTrackId();
+  await logAction(
+    req.user.trackId || req.user._id,
+    req.user.name || req.user.fullName || req.user.username || 'TTC',
+    req.user.role || 'teacher',
+    'Hall Shift Released',
+    `Released hall shift ${shift.trackId || shift._id} for ${shift.date}`,
+    'timetable',
+    'info',
+    req.ip,
+    req.user.sessionId,
+    { module: 'timetable', shiftId: shift._id, date: shift.date, trackId: nextLogTrackId }
+  );
+
+  return res.json({ ok: true, message: 'Hall shift released.' });
 }));
 
 module.exports = router;

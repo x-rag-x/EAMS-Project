@@ -3,19 +3,11 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const mongoose = require('mongoose');
 const M = require('../models');
-const {
-  isSudoAdmin,
-  isSuperAdmin,
-  isAdminUser,
-  isPrincipalUser,
-  isHodUser,
-  hasPageRight
-} = require('../utils/access');
-const { assertInScope } = require('../middleware/pageAccess');
-const { invalidateUserStatusCache } = require('../middleware/auth');
-const { terminateUserSessions } = require('../utils/passwordService');
-const { logAction, getNextLogTrackId } = require('../utils/logAction');
+const { isSudoAdmin, isAdminUser, isPrincipalUser, isHodUser } = require('../utils/access');
+const { checkAdvisorAccess } = require('../utils/classRecordAccess');
+const { logAction } = require('../utils/logAction');
 const { sendGenericMail } = require('../utils/mailer');
 const { todayInInstitutionTz } = require('../utils/institutionTime');
 const { isV38ReportType, buildExportArtifact } = require('./export');
@@ -113,6 +105,22 @@ function grantAllowsAction(grant, allowedActions) {
   return allowedActions.some(a => grant.actions.includes(a));
 }
 
+function hasTeacherPortalExportRight(grants) {
+  return grants.some(g => g.page === 'teacher' && grantAllowsAction(g, ['export', 'download']));
+}
+
+/**
+ * Teacher Portal default: every staff member holds the "teacher" page with the "export" action
+ * (config/pageRegistry.js), and that alone covers the portal's own exports. Those files hold only the
+ * rows the page already showed. sourcePortal comes from the browser, so reports the server builds from
+ * the database are never covered here and keep their own page rights.
+ */
+function isTeacherPortalExport(grants, reportType, sourcePortal) {
+  if (sourcePortal !== 'teacher') return false;
+  if (isV38ReportType(reportType) || isOtherPageReportType(reportType)) return false;
+  return hasTeacherPortalExportRight(grants);
+}
+
 function isSameDeptFilter(user, filters, grantDeptId) {
   const allowedDept = grantDeptId || (user && (user.deptId || user.departmentId || user.ttDeptId));
   const reqDept = filters && (filters.departmentId || filters.deptId);
@@ -131,15 +139,41 @@ function isSameDeptFilter(user, filters, grantDeptId) {
  *         "controller", "logs", "rooms", "teacher", "timetable").
  *         For exports initiated inside the Export Center itself (sourcePortal === "export"),
  *         pageRights "export" (or "*") is required.
+ * - Teacher Portal exports are open to every teacher by default (isTeacherPortalExport).
  */
-function hasExportDownloadAccess(req, { reportType = '', sourcePortal = 'export', filters = {} } = {}) {
+function hasExportDownloadAccess(req, { reportType = '', sourcePortal = 'export', filters = {}, options = {} } = {}) {
   const user = req && req.user;
   if (isStudentUser(user)) {
     return { allowed: false, reason: 'Students do not have export or download access.' };
   }
 
   const sp = String(sourcePortal || 'export').trim().toLowerCase() || 'export';
+  const rt = String(reportType || '').trim().toLowerCase();
+
+  // 0. Self-service exception: any authenticated staff member may export their OWN weekly schedule
+  //    from the Teacher Portal without requiring institution-wide "export" pageRights.
+  if (rt === 'teacher-schedule' && sp === 'teacher') {
+    const requestedTeacherId = String(
+      (filters && filters.teacherId) ||
+      (options && options.teacherId) ||
+      ''
+    ).trim();
+    const ownIds = new Set([
+      user && user._id ? String(user._id) : '',
+      user && user.trackId ? String(user.trackId) : ''
+    ].filter(Boolean));
+    if (!requestedTeacherId || ownIds.has(requestedTeacherId)) {
+      return { allowed: true, scope: 'own', via: 'self-teacher-schedule', selfService: true };
+    }
+    // Foreign teacherId falls through to the standard pageRights check below.
+  }
+
   const grants = collectUserPageRights(req, user);
+
+  // 0b. Teacher Portal exports (student list, register, attendance, defaulters, workload, insights)
+  if (rt !== 'teacher-schedule' && isTeacherPortalExport(grants, rt, sp)) {
+    return { allowed: true, scope: 'own', via: 'teacher-portal', selfService: true };
+  }
 
   // 1. Wildcard "*" grant (any staff user with pageRights "*")
   const wildcardGrants = grants.filter(g => (g.page === '*' || g.page === 'all') && grantAllowsAction(g, ['export', 'download']));
@@ -199,67 +233,46 @@ function hasExportDownloadAccess(req, { reportType = '', sourcePortal = 'export'
   };
 }
 
-async function restrictAndSignOutUser(req, reason, meta = {}) {
+/**
+ * hasExportDownloadAccess plus the one Teacher Portal export the server builds itself: the attendance
+ * registry, open to the people who can already view that class's registry (its advisors).
+ */
+async function checkExportAccess(req, descriptor = {}) {
+  const access = hasExportDownloadAccess(req, descriptor);
+  if (access.allowed || isStudentUser(req && req.user)) return access;
+
+  const reportType = String(descriptor.reportType || '').trim().toLowerCase();
+  const sourcePortal = String(descriptor.sourcePortal || '').trim().toLowerCase();
+  if (reportType !== 'registry-export' || sourcePortal !== 'teacher') return access;
+  if (!hasTeacherPortalExportRight(collectUserPageRights(req, req.user))) return access;
+
+  const classId = String(descriptor.filters?.classId || '').trim();
+  if (!classId) return access;
+  const queries = [{ trackId: classId }, { name: classId }];
+  if (mongoose.isValidObjectId(classId)) queries.unshift({ _id: new mongoose.Types.ObjectId(classId) });
+  const cls = await M.Class.findOne({ $or: queries }).lean();
+  if (!cls || !(await checkAdvisorAccess(req.user, cls, req))) {
+    return { allowed: false, reason: 'Only the advisor of this class can export its attendance registry.' };
+  }
+  return { allowed: true, scope: 'own', via: 'teacher-portal', selfService: true };
+}
+
+/** Records a refused export in the audit log. A refusal never restricts the account or ends the session. */
+async function logDeniedExport(req, reason, meta = {}) {
   const user = req && req.user;
   if (!user) return;
-  const now = new Date();
-  const trackId = String(user.trackId || '').trim();
-
-  try {
-    if (trackId) {
-      await M.User.updateOne({ trackId }, { $set: { status: 'restricted' } });
-      if (typeof invalidateUserStatusCache === 'function') {
-        invalidateUserStatusCache(trackId);
-      }
-    }
-    if (trackId) {
-      await terminateUserSessions(trackId, 'forced', { userId: user._id }).catch(() => {});
-    } else if (user.username) {
-      await M.LoginSession.updateMany(
-        { username: String(user.username).trim().toLowerCase(), active: true },
-        { $set: { active: false, logoutAt: now, logoutMethod: 'forced' } }
-      ).catch(() => {});
-      if (user._id && M.ActiveSession) {
-        await M.ActiveSession.deleteMany({ userId: user._id }).catch(() => {});
-      }
-    }
-    if (user._id && M.DeviceSession) {
-      await M.DeviceSession.updateMany(
-        { userId: user._id, active: true },
-        { $set: { active: false, revokedAt: now } }
-      ).catch(() => {});
-    }
-  } catch (err) {
-    console.error('[ExportAuth] Failed to restrict/signout user:', err);
-  }
-
-  try {
-    const logTrackId = await getNextLogTrackId();
-    await logAction(
-      user._id || 'system',
-      user.fullName || user.name || user.username || 'User',
-      user.role || 'teacher',
-      'EXPORT_ACCESS_DENIED_RESTRICTED',
-      { reason, logTrackId, ...meta },
-      'security',
-      'critical',
-      req.ip,
-      user.sessionId || null,
-      {
-        module: 'export',
-        subType: 'security_restrict',
-        logTrackId,
-        targetTrackId: trackId,
-        targetUsername: user.username || '',
-        targetName: user.fullName || user.name || user.username || 'User',
-        targetRole: user.role || 'teacher',
-        previousStatus: 'active',
-        newStatus: 'restricted',
-        reason,
-        ...meta
-      }
-    );
-  } catch (_) {}
+  await logAction(
+    user._id || 'system',
+    user.fullName || user.name || user.username || 'User',
+    user.role || 'teacher',
+    'Export Access Denied',
+    { reason, ...meta },
+    'security',
+    'warning',
+    req.ip,
+    user.sessionId || null,
+    { module: 'export', subType: 'access-denied', trackId: user.trackId || '', reason, ...meta }
+  ).catch(() => {});
 }
 
 function isTimetableReportType(reportType, sourcePortal) {
@@ -280,9 +293,7 @@ function resolveTimetableKind(reportType, kindOpt) {
 async function createExportDraft(req, body = {}) {
   const user = req.user;
   if (isStudentUser(user)) {
-    const err = new Error('Students are not permitted to request exports.');
-    err.status = 403;
-    throw err;
+    throw Object.assign(new Error('Students are not permitted to request exports.'), { status: 403 });
   }
 
   const reportType = String(body.reportType || 'report').trim();
@@ -404,13 +415,6 @@ async function createExportDraft(req, body = {}) {
   };
 }
 
-function escapeCsvCell(val) {
-  if (val === null || val === undefined) return '""';
-  let str = String(val).replace(/"/g, '""');
-  if (/^[=+\-@\t\r]/.test(str)) str = `'${str}`;
-  return `"${str}"`;
-}
-
 async function buildArtifactBuffer(draft, req = null) {
   const snap = draft.payloadSnapshot;
   const rawFmt = String(draft.format || 'xlsx').toLowerCase();
@@ -527,14 +531,14 @@ async function buildArtifactBuffer(draft, req = null) {
 
 async function authorizeAndPrepareExport(req, { trackId, code }) {
   if (isStudentUser(req.user)) {
-    await restrictAndSignOutUser(req, 'Student attempted export authorization', { trackId });
-    return { allowed: false, restricted: true, forceLogout: true, reason: 'Students are not permitted to export data.' };
+    await logDeniedExport(req, 'Student attempted export authorization', { exportTrackId: trackId });
+    return { allowed: false, reason: 'Students are not permitted to export data.' };
   }
 
   const draft = await M.ExportHistory.findOne({ exportTrackId: String(trackId || '').trim() });
   if (!draft) {
-    await restrictAndSignOutUser(req, 'Invalid export Track ID presented', { trackId });
-    return { allowed: false, restricted: true, forceLogout: true, reason: 'Invalid export request.' };
+    await logDeniedExport(req, 'Invalid export Track ID presented', { exportTrackId: trackId });
+    return { allowed: false, reason: 'Invalid export request. Please click Export again.' };
   }
 
   const ownerMatch = String(draft.userId) === String(req.user._id);
@@ -542,13 +546,19 @@ async function authorizeAndPrepareExport(req, { trackId, code }) {
   const providedHash = hashAccessCode(code);
   const codeMatch = Boolean(grant.codeHash && timingSafeHexEqual(providedHash, grant.codeHash));
 
+  // The page to go back to is told only to the person who asked for the export
+  const returnTo = ownerMatch ? (draft.sourcePage || '') : '';
+
   if (!ownerMatch || !codeMatch || grant.usedAt) {
-    await M.ExportHistory.updateOne(
-      { _id: draft._id },
-      { $set: { status: 'denied', 'accessGrant.deniedReason': 'Invalid, reused, or mismatched one-time access code' } }
-    );
-    await restrictAndSignOutUser(req, 'Tampered or reused export access code', { trackId });
-    return { allowed: false, restricted: true, forceLogout: true, reason: 'Invalid or already-used export access code.' };
+    // Only the owner's unused draft is marked: a retry, or someone else, must not relabel a finished export
+    if (ownerMatch && !grant.usedAt) {
+      await M.ExportHistory.updateOne(
+        { _id: draft._id },
+        { $set: { status: 'denied', 'accessGrant.deniedReason': 'Invalid or mismatched one-time access code' } }
+      );
+    }
+    await logDeniedExport(req, 'Invalid or reused export access code', { exportTrackId: draft.exportTrackId });
+    return { allowed: false, returnTo, reason: 'This export code is invalid or already used. Please click Export again.' };
   }
 
   if (grant.expiresAt && new Date(grant.expiresAt) < new Date()) {
@@ -556,7 +566,7 @@ async function authorizeAndPrepareExport(req, { trackId, code }) {
       { _id: draft._id },
       { $set: { status: 'failed', 'accessGrant.deniedReason': 'One-time access code expired' } }
     );
-    return { allowed: false, restricted: false, forceLogout: false, expired: true, reason: 'One-time access code expired. Please click Export again.' };
+    return { allowed: false, expired: true, returnTo, reason: 'One-time access code expired. Please click Export again.' };
   }
 
   // Consume one-time code atomically (strict single-use: fails if already consumed concurrently)
@@ -566,15 +576,16 @@ async function authorizeAndPrepareExport(req, { trackId, code }) {
     { new: true }
   );
   if (!consumed) {
-    await restrictAndSignOutUser(req, 'Concurrent or reused export access code', { trackId });
-    return { allowed: false, restricted: true, forceLogout: true, reason: 'One-time export access code has already been used.' };
+    await logDeniedExport(req, 'Concurrent or reused export access code', { exportTrackId: draft.exportTrackId });
+    return { allowed: false, returnTo, reason: 'This export code has already been used. Please click Export again.' };
   }
 
   // Check role + pageRights + scope access
-  const accessCheck = hasExportDownloadAccess(req, {
+  const accessCheck = await checkExportAccess(req, {
     reportType: draft.reportType,
     sourcePortal: draft.sourcePortal,
-    filters: draft.config?.filters || {}
+    filters: draft.config?.filters || {},
+    options: draft.config?.options || {}
   });
 
   if (!accessCheck.allowed) {
@@ -582,8 +593,8 @@ async function authorizeAndPrepareExport(req, { trackId, code }) {
       { _id: draft._id },
       { $set: { status: 'denied', 'accessGrant.deniedReason': accessCheck.reason } }
     );
-    await restrictAndSignOutUser(req, accessCheck.reason, { trackId, reportType: draft.reportType });
-    return { allowed: false, restricted: true, forceLogout: true, reason: accessCheck.reason };
+    await logDeniedExport(req, accessCheck.reason, { exportTrackId: draft.exportTrackId, reportType: draft.reportType });
+    return { allowed: false, returnTo, reason: accessCheck.reason };
   }
 
   // Client-rendered timetable exports: return authorized payload so /export/authorize
@@ -594,6 +605,7 @@ async function authorizeAndPrepareExport(req, { trackId, code }) {
     const suggestedName = rawBase.includes(draft.exportTrackId) ? `${rawBase}.${ext}` : `${rawBase}_${draft.exportTrackId}.${ext}`;
     return {
       allowed: true,
+      returnTo,
       clientRender: draft.payloadSnapshot.clientRender,
       trackId: draft.exportTrackId,
       format: draft.format,
@@ -618,9 +630,7 @@ async function authorizeAndPrepareExport(req, { trackId, code }) {
     const today = await todayInInstitutionTz().catch(() => new Date().toISOString().slice(0, 10));
     const mailRes = await sendGenericMail({
       to: recipientEmail,
-      subject: `Muster Export Ready (${draft.exportTrackId}) · ${draft.reportType}`,
-      text: `Your authorized export (${draft.exportTrackId}) is attached.\nReport: ${draft.reportType}\nDate: ${today}`,
-      html: `<p>Your authorized Muster export is attached.</p><ul><li><b>Track ID:</b> ${draft.exportTrackId}</li><li><b>Report:</b> ${draft.reportType}</li><li><b>Format:</b> ${String(draft.format).toUpperCase()}</li></ul>`,
+      ...require('./mail/formats').exportReady({ trackId: draft.exportTrackId, report: draft.reportType, format: draft.format, date: today }),
       attachments: [{
         filename: artifact.fileName,
         content: artifact.buffer,
@@ -660,6 +670,7 @@ async function authorizeAndPrepareExport(req, { trackId, code }) {
 
   return {
     allowed: true,
+    returnTo,
     trackId: draft.exportTrackId,
     fileName: artifact.fileName,
     mimeType: artifact.mimeType,
@@ -711,16 +722,11 @@ async function cacheClientRenderedExport(req, { trackId, base64, fileName, mimeT
 
   let emailed = false;
   const recipientEmail = String(req.user.email || '').trim();
-  const escHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   if (recipientEmail && recipientEmail.includes('@')) {
     const today = await todayInInstitutionTz().catch(() => new Date().toISOString().slice(0, 10));
     const mailRes = await sendGenericMail({
       to: recipientEmail,
-      subject: `Muster Export Ready (${draft.exportTrackId}) · ${draft.reportType}`,
-      text: `Your authorized export (${draft.exportTrackId}) is attached.
-Report: ${draft.reportType}
-Date: ${today}`,
-      html: `<p>Your authorized Muster export is attached.</p><ul><li><b>Track ID:</b> ${escHtml(draft.exportTrackId)}</li><li><b>Report:</b> ${escHtml(draft.reportType)}</li><li><b>Format:</b> ${escHtml(String(draft.format).toUpperCase())}</li></ul>`,
+      ...require('./mail/formats').exportReady({ trackId: draft.exportTrackId, report: draft.reportType, format: draft.format, date: today }),
       attachments: [{
         filename: finalName,
         content: buffer,
@@ -777,9 +783,10 @@ function getCachedArtifactPath(historyDoc) {
 }
 
 module.exports = {
+  nextUnifiedExportTrackId,
   generate8CharCode,
   hasExportDownloadAccess,
-  restrictAndSignOutUser,
+  checkExportAccess,
   createExportDraft,
   authorizeAndPrepareExport,
   cacheClientRenderedExport,

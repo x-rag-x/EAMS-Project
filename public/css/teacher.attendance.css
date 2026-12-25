@@ -18,6 +18,11 @@
 #pg-att .hd p{margin:4px 0 0;font-size:13px;color:var(--tmu)}
 #pg-att .hd .sp{margin-left:auto}
 #pg-att .chip{display:inline-flex;flex:none;align-items:center;gap:6px;min-height:28px;padding:3px 12px;border-radius:99px;font-size:12px;font-weight:600;line-height:1.3;white-space:nowrap}
+#pg-att .ta-enf-tip{position:relative;display:inline-flex;align-items:center;cursor:help;outline:none}
+#pg-att .ta-enf-tip:focus-visible .chip{box-shadow:0 0 0 2px #14532d}
+#pg-att .ta-enf-tip::after{content:attr(data-tip);position:absolute;top:calc(100% + 9px);right:0;width:300px;max-width:calc(100vw - 32px);padding:11px 14px;border-radius:12px;background:#143618;color:#f0fdf4;font-size:12px;font-weight:500;line-height:1.45;text-align:left;white-space:normal;box-shadow:0 12px 28px rgba(12,34,16,.28);opacity:0;visibility:hidden;transform:translateY(-4px);transition:opacity 160ms ease,transform 160ms ease,visibility 160ms ease;pointer-events:none;z-index:40}
+#pg-att .ta-enf-tip::before{content:"";position:absolute;top:calc(100% + 3px);right:22px;border:6px solid transparent;border-top:0;border-bottom-color:#143618;opacity:0;visibility:hidden;transform:translateY(-4px);transition:opacity 160ms ease,transform 160ms ease,visibility 160ms ease;pointer-events:none;z-index:41}
+#pg-att .ta-enf-tip:hover::after,#pg-att .ta-enf-tip:hover::before,#pg-att .ta-enf-tip:focus-visible::after,#pg-att .ta-enf-tip:focus-visible::before{opacity:1;visibility:visible;transform:translateY(0)}
 #pg-att .chip.g{background:var(--gLt);color:#1b5e20}
 #pg-att .chip.a{background:#fff3d6;color:#92400e}
 #pg-att .chip.r{background:#fdecec;color:#b42318}
@@ -109,6 +114,8 @@
 #pg-att .tg.rp{background:var(--gLt);color:#1b5e20}
 #pg-att .tg.cg{background:#fff7e6;color:#92400e}
 #pg-att .sbar{position:sticky;bottom:16px;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;margin-top:20px;padding:14px 18px;border-radius:20px;background:#fff;border:1px solid var(--br);box-shadow:0 14px 34px rgba(27,94,32,.16)}
+/* A wrapper that holds only the bar is as tall as the bar, so the bar has no room to stick; the wrapper sticks instead */
+#pg-att .ta-view div:has(> .sbar:only-child){position:sticky;bottom:16px;z-index:5}
 #pg-att .sbar > div{flex:1 1 280px;min-width:0}
 #pg-att .sbar .dot{flex:none;width:10px;height:10px;border-radius:50%;background:#f59e0b;box-shadow:0 0 0 4px rgba(245,158,11,.18)}
 #pg-att .sbar .dot.ok{background:#2e7d32;box-shadow:0 0 0 4px rgba(46,125,50,.16)}
@@ -491,6 +498,36 @@
 #pg-att .ta-v-roll .lr[data-ta]{cursor:pointer}
 #pg-att .mths{margin-left:0;padding:0}
 #pg-att .mc{margin:0;width:auto;max-width:none;min-width:0;flex:none}
+
+/* ── Combined classes: merged indicator, combined/separate switcher, per-class tags and rep cards ── */
+#pg-att .comb-pill{display:inline-flex;align-items:center;margin-left:8px;padding:1px 8px;border-radius:99px;background:var(--gLt);border:1px solid #cfe6d2;color:var(--gD);font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;vertical-align:middle}
+#pg-att .comb-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 14px;padding:10px 14px;border-radius:16px;background:var(--gP);border:1px solid var(--br)}
+#pg-att .comb-lbl{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--gK)}
+#pg-att .comb-seg{display:inline-flex;flex-wrap:wrap;gap:4px;background:#fff;border:1px solid var(--br)}
+#pg-att .comb-seg button{display:inline-flex;align-items:center;gap:6px}
+#pg-att .cls-tag{display:inline-flex;align-items:center;margin-left:6px;padding:1px 7px;border-radius:99px;background:#eef4ec;border:1px solid #cfe6d2;color:var(--gD);font-size:10.5px;font-weight:700;white-space:nowrap;vertical-align:middle}
+#pg-att .cls-dot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none}
+#pg-att .cls-dot.ok{background:#16a34a}
+#pg-att .cls-dot.pd{background:#d97706}
+#pg-att .seg button[aria-pressed="true"] .cls-dot.ok{background:#86efac}
+#pg-att .seg button[aria-pressed="true"] .cls-dot.pd{background:#fde68a}
+#pg-att .comb-breakdown{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+#pg-att .comb-breakdown .cb-item{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:12px;background:var(--gP);border:1px solid var(--br);font-size:12px;font-weight:600;color:var(--td)}
+#pg-att .comb-breakdown .cb-item.saved{background:var(--gLt);border-color:#a5d6a7;color:var(--gD)}
+#pg-att .ta-v-rs .rs-comb-group{margin-bottom:18px;padding:18px 20px;border-radius:20px;background:#fff;border:1.5px solid var(--br)}
+#pg-att .ta-v-rs .rs-comb-hd{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px}
+#pg-att .ta-v-rs .rs-comb-hd h3{margin:0;font-size:15.5px;color:var(--td)}
+#pg-att .ta-v-rs .rs-comb-hd .sp{margin-left:auto;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#pg-att .ta-v-rs .rs-comb-wait{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:14px}
+#pg-att .ta-v-rs .rs-wait-card{display:flex;flex-direction:column;gap:12px;padding:20px 22px;border-radius:22px;background:#fff;border:1.5px solid var(--br)}
+#pg-att .ta-v-rs .rs-wait-card.subm{border-color:#a5d6a7;background:#f4faf4}
+#pg-att .ta-v-rs .rs-wait-card .bar{height:8px;border-radius:99px;background:#e6ede4;overflow:hidden}
+#pg-att .ta-v-rs .rs-wait-card .bar i{display:block;height:100%;background:var(--gK);transition:width .5s ease}
+#pg-att .ta-v-rs .rs-wait-card .big{font-size:28px;font-weight:700;color:var(--td)}
+#pg-att .ta-v-rs .rs-wait-card .big span{font-size:14px;font-weight:600;color:var(--tmu)}
+#pg-att .ta-v-rs .rs-wait-card .who{display:flex;flex-wrap:wrap;gap:6px}
+#pg-att .ta-v-rs .rs-wait-card .who span{padding:4px 10px;border-radius:99px;background:var(--gP);border:1px solid var(--br);font-size:12px;color:var(--td)}
+@media(max-width:1100px){#pg-att .ta-v-rs .rs-comb-wait{grid-template-columns:minmax(0,1fr)}}
 #pg-att re-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;line-height:0}
 #pg-att .srch re-icon{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:#5f7a5f;width:16px;height:16px;pointer-events:none}
 #pg-att .srch re-icon svg{position:static;transform:none;width:16px;height:16px}

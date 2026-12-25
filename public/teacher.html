@@ -2,32 +2,43 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Muster – Teacher Portal</title>
 <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=JetBrains+Mono:wght@500&family=Gabarito:wght@600;700&display=swap" rel="stylesheet" media="(min-width:769px)">
+  <script src="/js/core/netStore.js?v=3.11.3"></script>
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js" defer></script>
-  <script src="/js/core/icons.js" defer></script>
+  <script src="/js/shared/disabledTip.shared.js" defer></script>
+  <script src="/js/core/errorReport.js"></script>
+  <script src="/js/icons/teacher.js" defer></script>
   <script src="/js/core/btnState.js" defer></script>
-  <link rel="stylesheet" href="/css/base.css?v=20261217">
-  <link rel="stylesheet" href="/css/teacher.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/base.css?v=20261223">
+  <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
+  <link rel="stylesheet" href="/css/teacher.css?v=3.0.0-sb3">
   <link rel="stylesheet" href="/css/od-detail-view.css?v=20261217b">
   <link rel="stylesheet" href="/css/mxm.css?v=3.0.0-sb1">
   <link rel="stylesheet" href="/css/control.attendance.css">
-  <link rel="stylesheet" href="/css/teacher.attendance.css?v=20261219d">
+  <link rel="stylesheet" href="/css/teacher.attendance.css?v=3.11.1">
 
   <link rel="stylesheet" href="/css/requestTracker.css">
   <link rel="stylesheet" href="/css/profile.shared.css?v=3.0.0-sb1">
-  <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/sidebar.css?v=5.1.1-head">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
   <link rel="stylesheet" href="/css/role-colours.css">
-  <link rel="stylesheet" href="/css/notifications.css">
+  <link rel="stylesheet" href="/css/notifications.css?v=20261224c">
+  <link rel="stylesheet" href="/css/accountSecurity.css?v=3.11.0">
+  <link rel="stylesheet" href="/css/teacher.materials.css?v=2.3.0">
+  <link rel="stylesheet" href="/css/teacher.insights.css?v=1.0.0">
+  <link rel="stylesheet" href="/css/teacher.grievance.css?v=1.1.0">
 </head>
 <body>
+  <!-- Page loader: drawn at once by the script below it, closed by MusterLoader.done() when the page is ready -->
+  <div id="page-loader" class="plr pl-load pl-teacher ws-teacher" data-portal="teacher" role="status" aria-label="Opening Teacher Portal"></div>
+  <script src="/js/shared/pageLoader.shared.js?v=1.0.0"></script>
 
 
 <div id="app">
@@ -115,7 +126,7 @@
               <span class="msb-lbl-clip"><span class="msb-lbl">Faculty Workload</span></span>
               <span class="sb-badge msb-badge" id="sn-workload-badge">HOD</span>
             </button>
-            <button class="sb-item msb-item" id="sn-controller" style="display:none;" onclick="window.location.href='/hod'" type="button">
+            <button class="sb-item msb-item" id="sn-controller" style="display:none;" onclick="window.location.href='/controller'" type="button">
               <span class="msb-ico"><re-icon icon="radio"></re-icon></span>
               <span class="msb-lbl-clip"><span class="msb-lbl">Controller</span></span>
               <span class="sb-badge msb-badge" id="sn-controller-badge">HOD</span>
@@ -149,7 +160,7 @@
       </div>
     </nav>
 
-<div class="mc" id="maincontent">
+<div class="mc" id="maincontent" role="main">
 <div id="overdue-banner" style="display:none;background:#b91c1c;color:#fff;padding:10px 16px;text-align:center;font-size:13px;font-weight:600;position:sticky;top:0;z-index:9000;box-shadow:0 2px 8px rgba(0,0,0,0.2);">
   <re-icon icon="alert-triangle"></re-icon> <span id="overdue-banner-text">ATTENDANCE OVERDUE: You have an unmarked period exceeding the deadline window.</span>
   <button type="button" onclick="HardOverduePrompt.takeAttendanceNow()" style="background:#fff;color:#b91c1c;border:none;border-radius:4px;padding:3px 12px;font-weight:700;margin-left:12px;cursor:pointer;">Take Attendance Now <re-icon icon="arrow-right"></re-icon></button>
@@ -164,6 +175,22 @@
     <div style="font-size:11px;color:var(--tmu);background:var(--gLt);padding:4px 12px;border-radius:11px;border:1px solid var(--br);font-weight:500;white-space:nowrap;" id="datelbl"></div>
   </div>
   <div style="display:flex;align-items:center;gap:10px;">
+    <!-- The board of the class running now (teacher.boardDock.js) -->
+    <div class="bd" id="bd" hidden>
+      <button type="button" class="bd-btn" id="bd-btn" aria-expanded="false" aria-controls="bd-panel">
+        <re-icon icon="tv" size="15"></re-icon> <span id="bd-btn-text">Board</span>
+      </button>
+      <section class="bd-panel" id="bd-panel" aria-label="Classroom board" hidden>
+        <header class="bd-head">
+          <div><b id="bd-room"></b><span class="bd-state" id="bd-state"></span></div>
+          <button type="button" class="bd-x" id="bd-close" aria-label="Hide the board panel"><re-icon icon="x" size="16"></re-icon></button>
+        </header>
+        <div class="bd-view" id="bd-view"></div>
+        <p class="bd-note" id="bd-note" role="status" hidden></p>
+        <div class="bd-live" id="bd-live" hidden></div>
+        <div class="bd-list" id="bd-list"></div>
+      </section>
+    </div>
     <div class="tb-icon" style="position:relative;" onclick="togNotif(event)" role="button" tabindex="0" aria-label="Open notifications panel" onkeydown="if(event.key==='Enter'||event.key===' '){togNotif(event);event.preventDefault();}">
       <re-icon icon="bell"></re-icon>
       <div class="tb-badge" id="nbadge">0</div>
@@ -186,32 +213,51 @@
 
   
   <div class="dash-kpi-strip" id="dash-kpi-strip">
-    <div class="kpi-card">
-      <div class="kpi-icon green"><re-icon icon="calendar-check"></re-icon></div>
-      <div>
-        <div class="kpi-val" id="kpi-classes-today">—</div>
-        <div class="kpi-lbl">Classes Today</div>
+    <div class="kpi-card kpi-green" role="button" tabindex="0" onclick="nav('sched')" onkeydown="if(event.key==='Enter'||event.key===' ')nav('sched')">
+      <div class="kpi-top">
+        <span class="kpi-lbl">Classes Today</span>
+        <div class="kpi-icon green"><re-icon icon="calendar-check" size="18"></re-icon></div>
+      </div>
+      <div class="kpi-val" id="kpi-classes-today"><span class="ui-skeleton ui-skeleton-inline" style="width:48px;height:22px;border-radius:6px;" aria-label="Loading"></span></div>
+      <div class="kpi-foot">
+        <div class="kpi-bar"><div class="kpi-bar-fill green" id="kpi-classes-bar" style="width:0%"></div></div>
+        <span class="kpi-sub" id="kpi-classes-sub">Today's schedule</span>
       </div>
     </div>
-    <div class="kpi-card">
-      <div class="kpi-icon green"><re-icon icon="trend-up"></re-icon></div>
-      <div>
-        <div class="kpi-val" id="kpi-avg-rate">—</div>
-        <div class="kpi-lbl">Today's Attendance</div>
+
+    <div class="kpi-card kpi-teal" role="button" tabindex="0" onclick="nav('att')" onkeydown="if(event.key==='Enter'||event.key===' ')nav('att')">
+      <div class="kpi-top">
+        <span class="kpi-lbl">Today's Attendance</span>
+        <div class="kpi-icon green"><re-icon icon="trend-up" size="18"></re-icon></div>
+      </div>
+      <div class="kpi-val" id="kpi-avg-rate"><span class="ui-skeleton ui-skeleton-inline" style="width:54px;height:22px;border-radius:6px;" aria-label="Loading"></span></div>
+      <div class="kpi-foot">
+        <div class="kpi-bar"><div class="kpi-bar-fill teal" id="kpi-rate-bar" style="width:0%"></div></div>
+        <span class="kpi-sub" id="kpi-rate-sub">Present rate</span>
       </div>
     </div>
-    <div class="kpi-card">
-      <div class="kpi-icon amber"><re-icon icon="user-x"></re-icon></div>
-      <div>
-        <div class="kpi-val" id="kpi-defaulters-cnt">—</div>
-        <div class="kpi-lbl">Defaulters (&lt;75%)</div>
+
+    <div class="kpi-card kpi-amber" role="button" tabindex="0" onclick="nav('rep-def')" onkeydown="if(event.key==='Enter'||event.key===' ')nav('rep-def')">
+      <div class="kpi-top">
+        <span class="kpi-lbl">Defaulters (&lt;75%)</span>
+        <div class="kpi-icon amber"><re-icon icon="user-x" size="18"></re-icon></div>
+      </div>
+      <div class="kpi-val" id="kpi-defaulters-cnt"><span class="ui-skeleton ui-skeleton-inline" style="width:44px;height:22px;border-radius:6px;" aria-label="Loading"></span></div>
+      <div class="kpi-foot">
+        <span class="kpi-status-pill amber" id="kpi-def-pill">Monitoring</span>
+        <span class="kpi-link">View list &rarr;</span>
       </div>
     </div>
-    <div class="kpi-card">
-      <div class="kpi-icon purple"><re-icon icon="clipboard-list"></re-icon></div>
-      <div>
-        <div class="kpi-val" id="kpi-pending-approvals">—</div>
-        <div class="kpi-lbl">Pending Approvals</div>
+
+    <div class="kpi-card kpi-purple" role="button" tabindex="0" onclick="nav('approvals')" onkeydown="if(event.key==='Enter'||event.key===' ')nav('approvals')">
+      <div class="kpi-top">
+        <span class="kpi-lbl">Pending Approvals</span>
+        <div class="kpi-icon purple"><re-icon icon="clipboard-list" size="18"></re-icon></div>
+      </div>
+      <div class="kpi-val" id="kpi-pending-approvals"><span class="ui-skeleton ui-skeleton-inline" style="width:44px;height:22px;border-radius:6px;" aria-label="Loading"></span></div>
+      <div class="kpi-foot">
+        <span class="kpi-status-pill purple" id="kpi-appr-pill">All caught up</span>
+        <span class="kpi-link">Open inbox &rarr;</span>
       </div>
     </div>
   </div>
@@ -239,10 +285,10 @@
     <div class="card">
       <div class="card-hd"><div class="card-title"><re-icon icon="trend-up" size="16"></re-icon> Attendance Overview</div></div>
       <div class="fwrap" style="padding-top:0;">
-        <div class="fg"><label class="fl">Class</label><select class="fc" id="fc" onchange="renderChart()"><option value="">All</option></select></div>
-        <div class="fg"><label class="fl">Subject</label><select class="fc" id="fs" onchange="renderChart()"><option value="">All</option></select></div>
-        <div class="fg"><label class="fl">From</label><input type="date" class="fc" id="ff" onchange="renderChart()"></div>
-        <div class="fg"><label class="fl">To</label><input type="date" class="fc" id="ft" onchange="renderChart()"></div>
+        <div class="fg"><label for="fc" class="fl">Class</label><select class="fc" id="fc" onchange="renderChart()"><option value="">All</option></select></div>
+        <div class="fg"><label for="fs" class="fl">Subject</label><select class="fc" id="fs" onchange="renderChart()"><option value="">All</option></select></div>
+        <div class="fg"><label for="ff" class="fl">From</label><input type="date" class="fc" id="ff" onchange="renderChart()"></div>
+        <div class="fg"><label for="ft" class="fl">To</label><input type="date" class="fc" id="ft" onchange="renderChart()"></div>
       </div>
       <div style="display:flex;gap:5px;padding:0 18px 10px;flex-wrap:wrap;">
         <button class="rpill act" id="rpw" onclick="setRange('week')">This Week</button>
@@ -277,14 +323,17 @@
     <div>
       <div class="sched-date-badge" id="sched-today-badge"><re-icon icon="calendar" size="13"></re-icon> <span id="sched-today-badge-text">Today</span></div>
       <div class="page-title" style="margin-top:8px;">My Schedule</div>
-      <div class="page-sub">Your published timetable for the week. Click any session for details.</div>
+      <div class="page-sub">Your published timetable for the week. Click a class to open its plan.</div>
     </div>
     <div class="sched-header-actions">
       <div class="sched-toggle-pill" role="tablist" aria-label="Schedule View">
         <button type="button" class="sched-toggle-btn" id="stab-tt" onclick="switchSchedTab('tt')" role="tab" aria-selected="false">Timetable</button>
         <button type="button" class="sched-toggle-btn act" id="stab-week" onclick="switchSchedTab('week')" role="tab" aria-selected="true">Week</button>
         <button type="button" class="sched-toggle-btn" id="stab-day" onclick="switchSchedTab('day')" role="tab" aria-selected="false">Day</button>
+        <button type="button" class="sched-toggle-btn" id="stab-library" onclick="switchSchedTab('library')" role="tab" aria-selected="false">Library</button>
       </div>
+      <button type="button" class="tm-bt" id="tm-boards-btn"><re-icon icon="tv" size="14"></re-icon> <span>Boards &amp; Codes</span></button>
+      <button type="button" class="tm-bt" id="tm-refresh-btn"><re-icon icon="refresh" size="14"></re-icon> <span>Refresh</span></button>
       <button class="btn-pri" id="btn-coord-edit-tt" style="display:none;" onclick="goToTimetable()">
         <re-icon icon="edit" size="14"></re-icon> Edit in Timetable
       </button>
@@ -292,7 +341,7 @@
   </div>
 
   
-  <div class="sched-ctrls-bar">
+  <div class="sched-ctrls-bar" id="sched-ctrls-bar">
     <div class="sched-ctrls-nav" id="sched-nav-controls">
       <button type="button" class="sched-btn-nav" id="sched-btn-prev" onclick="schedNavigateStep(-1)">
         <re-icon icon="arrow-left" size="13"></re-icon> <span id="sched-prev-text">Prev</span>
@@ -312,12 +361,14 @@
       <button type="button" class="sched-btn-export" id="sched-btn-export" onclick="exportTeacherTimetablePDF()">
         <re-icon icon="download" size="13"></re-icon> Export PDF
       </button>
+      <button type="button" class="sched-btn-export" id="sched-btn-ics" hidden title="Download your weekly timetable as an .ics calendar file">
+        <re-icon icon="calendar" size="13"></re-icon> Export .ics
+      </button>
     </div>
   </div>
 
   
   <div id="sched-pub19-notice"></div>
-  <div id="schedule-health-strip" class="sched-health-strip" style="display:none;"></div>
 
   
   <div id="sched-tt-view" style="display:none;">
@@ -348,32 +399,150 @@
     
     <div class="sched-day-layout">
       
-      <div class="sched-timeline-card card">
-        <div class="sched-timeline-header">
-          <div class="sched-timeline-title" id="sched-timeline-title">Saturday timeline</div>
-          <div class="sched-timeline-badge" id="sched-timeline-badge">Showing Set 2 timings</div>
+      <div class="sched-day-sidebar">
+        <div class="sched-timeline-card card">
+          <div class="sched-timeline-header">
+            <div class="sched-timeline-title" id="sched-timeline-title">Classes</div>
+            <div class="sched-timeline-badge" id="sched-timeline-badge">Showing Set 1 timings</div>
+          </div>
+          <div class="sched-timeline-body" id="dayschedcont"></div>
         </div>
-        <div class="sched-timeline-body" id="dayschedcont">
-          
-        </div>
+        <div class="sched-glance-card card" id="sched-glance-card"></div>
+        <div class="sched-history-card card" id="sched-history-card"></div>
       </div>
 
       
-      <div class="sched-day-sidebar">
-        
-        <div class="sched-glance-card card" id="sched-glance-card">
-          
-        </div>
+      <section class="tm-card" id="tm-plan" aria-label="Class plan">
+        <div class="pl-pad" id="tm-plan-none"><div class="tm-empty"><strong>No class to plan</strong><span>Pick another day above.</span></div></div>
+        <div id="tm-plan-main" hidden>
+          <header class="pl-hd">
+            <div class="pl-hd-main">
+              <h2 class="pl-title" id="tm-plan-title"></h2>
+              <p class="pl-sub" id="tm-plan-sub"></p>
+              <div class="pl-chips" id="tm-plan-chips"></div>
+            </div>
+            <div class="pl-hd-act">
+              <span id="tm-plan-att"></span>
+            </div>
+            <div class="pl-acts" id="tm-plan-acts" role="group" aria-label="Actions for this class"></div>
+            <div class="pl-ask-wrap" id="tm-plan-ask" aria-live="polite"></div>
+          </header>
 
-        
-        <div class="sched-history-card card" id="sched-history-card">
-          
+          <div class="pl-pad" id="tm-plan-state" hidden></div>
+          <div class="pl-pad pl-body" id="tm-plan-body" hidden>
+            <p class="pl-lock" id="tm-plan-lock" hidden><re-icon icon="lock" size="14"></re-icon> Topic and notes are locked, because attendance for this class is locked. Files can still be shared.</p>
+            <div class="pl-field">
+              <label class="tm-section-lbl" for="tm-topic">Topic</label>
+              <input type="text" id="tm-topic" class="tm-input" maxlength="120" placeholder="e.g. Binary trees" autocomplete="off" aria-describedby="tm-topic-hint">
+              <span class="tm-section-hint" id="tm-topic-hint">Fills in the topic when you take attendance.</span>
+            </div>
+            <div class="pl-field">
+              <label class="tm-section-lbl" for="tm-notes">Notes</label>
+              <textarea id="tm-notes" class="tm-input pl-notes" rows="3" maxlength="2000" placeholder="e.g. Recap, demo, 2 problems" aria-describedby="tm-notes-hint"></textarea>
+              <span class="tm-section-hint" id="tm-notes-hint">Visible only to you, or to your substitute for this class.</span>
+            </div>
+            <div class="pl-save" id="tm-plan-save" role="status"></div>
+
+            <div class="tm-section">
+              <div class="tm-section-hd">
+                <span class="tm-section-lbl">Materials</span>
+                <span class="tm-section-hint" id="tm-playlist-hint"></span>
+              </div>
+              <div class="tm-mat-list" id="tm-slot-playlist"></div>
+            </div>
+
+            <div class="pl-add" id="tm-add-btns">
+              <button type="button" class="tm-bt sm" data-add="file" aria-expanded="false" aria-controls="tm-composer"><re-icon icon="upload" size="13"></re-icon> Upload</button>
+              <button type="button" class="tm-bt sm" data-add="link" aria-expanded="false" aria-controls="tm-composer"><re-icon icon="link" size="13"></re-icon> Link</button>
+              <button type="button" class="tm-bt sm" data-add="lib" aria-expanded="false" aria-controls="tm-composer"><re-icon icon="folder" size="13"></re-icon> From library</button>
+              <div class="pl-menu-wrap pl-copy">
+                <button type="button" class="tm-bt sm" id="tm-copy-btn" data-menu="tm-copy-menu" aria-expanded="false" hidden><re-icon icon="copy" size="13"></re-icon> Copy files to…</button>
+                <div class="pl-menu" id="tm-copy-menu" hidden></div>
+              </div>
+            </div>
+
+            <div class="tm-composer" id="tm-composer" hidden>
+              <div id="tm-composer-file" class="tm-composer-body" hidden>
+                <input type="text" id="tm-upload-title" class="tm-input" placeholder="Optional display title (defaults to filename)…" aria-label="Material display title">
+                <div class="tm-dropzone" id="tm-dropzone" role="button" tabindex="0" aria-label="Upload PDF, PowerPoint, Video, or Image">
+                  <input type="file" id="tm-file-input" style="display:none;" accept=".pdf,.doc,.docx,.ppt,.pptx,.mkv,.mp4,.webm,.jpg,.jpeg,.png,.webp">
+                  <div class="tm-dz-title">Drop a file here, or <span class="tm-dz-link">browse your computer</span></div>
+                  <div class="tm-dz-formats">
+                    <span>PDF</span>
+                    <span>PPT / PPTX</span>
+                    <span>MP4 / MKV / WEBM</span>
+                    <span>JPG / PNG / WEBP</span>
+                    <span class="tm-dz-cap">Max 250 MB</span>
+                  </div>
+                  <div class="tm-progress-track" id="tm-upload-progress" style="display:none;">
+                    <div class="tm-progress-fill" id="tm-upload-progress-fill"></div>
+                  </div>
+                </div>
+              </div>
+
+              <div id="tm-composer-link" class="tm-composer-body" hidden>
+                <div class="tm-link-row">
+                  <input type="text" id="tm-link-title" class="tm-input" placeholder="Title (e.g., Sorting Visualizer Demo)" aria-label="Link title">
+                  <input type="url" id="tm-link-url" class="tm-input" placeholder="https://youtube.com/... or Google Drive / Docs link" aria-label="Link URL">
+                  <button type="button" class="tm-bt pri" data-plan-act="add-link"><re-icon icon="plus" size="14"></re-icon> <span>Add Link</span></button>
+                </div>
+                <div class="tm-link-hints">
+                  <span>Auto-embeds:</span>
+                  <span>YouTube</span>
+                  <span>Vimeo</span>
+                  <span>Google Drive</span>
+                  <span>Docs / Slides</span>
+                </div>
+              </div>
+
+              <div id="tm-composer-lib" class="tm-composer-body" hidden>
+                <div class="tm-srch">
+                  <re-icon icon="search" size="15"></re-icon>
+                  <input type="search" id="tm-pick-search" class="tm-input tm-input-srch" placeholder="Search your library…" aria-label="Search your library">
+                </div>
+                <div class="tm-mat-list pl-pick" id="tm-pick-list"></div>
+              </div>
+
+              <div class="pl-opts">
+                <label class="tm-lbl-inline" for="tm-upload-vis">Show to</label>
+                <select id="tm-upload-vis" class="tm-select-pill">
+                  <option value="board_only">Board only</option>
+                  <option value="class_students">Board + students</option>
+                </select>
+                <label class="tm-auto-opt" id="tm-auto-opt" hidden><input type="checkbox" id="tm-auto"> <span><b>Auto display</b> opens it on the board when the class starts</span></label>
+              </div>
+              <div id="tm-multi-slots" class="tm-multi-wrap"></div>
+            </div>
+          </div>
         </div>
-      </div>
+      </section>
     </div>
   </div>
-</div>
 
+  
+  <div id="sched-library-view" style="display:none;">
+    <section class="tm-card" aria-label="Library">
+      <div class="pl-pad pl-body">
+        <div class="tm-lib-toolbar">
+          <div class="tm-srch">
+            <re-icon icon="search" size="15"></re-icon>
+            <input type="search" id="tm-lib-search" class="tm-input tm-input-srch" placeholder="Search by title, filename, or subject…" aria-label="Search library">
+          </div>
+          <div class="tm-kind-filters" id="tm-lib-filters" role="group" aria-label="Filter library by file type">
+            <button type="button" class="tm-fpill act" data-kind="all">All</button>
+            <button type="button" class="tm-fpill" data-kind="pdf">PDF</button>
+            <button type="button" class="tm-fpill" data-kind="ppt">PPT</button>
+            <button type="button" class="tm-fpill" data-kind="video">Video</button>
+            <button type="button" class="tm-fpill" data-kind="image">Image</button>
+            <button type="button" class="tm-fpill" data-kind="link">Link</button>
+          </div>
+        </div>
+        <p class="tm-section-hint" id="tm-lib-target"></p>
+        <div class="tm-mat-list" id="tm-library-list"></div>
+      </div>
+    </section>
+  </div>
+</div>
 
 <div class="pg" id="pg-att">
   <!-- Redesigned Take Attendance: start screen and the four session views (public/js/pages/teacher/ta.*.js) -->
@@ -414,14 +583,14 @@
     </div>
 
     <div class="aselrow">
-      <div class="fg fg-class"><label class="fl">Class</label><select class="fc" id="attcls" onchange="attLoadSubs()"><option value="">— Select —</option></select></div>
-      <div class="fg fg-subject"><label class="fl">Subject</label><select class="fc" id="attsub"><option value="">— Select —</option></select></div>
+      <div class="fg fg-class"><label for="attcls" class="fl">Class</label><select class="fc" id="attcls" onchange="attLoadSubs()"><option value="">— Select —</option></select></div>
+      <div class="fg fg-subject"><label for="attsub" class="fl">Subject</label><select class="fc" id="attsub"><option value="">— Select —</option></select></div>
       <div class="fg fg-date">
-        <label class="fl">Date</label>
+        <label for="attdate" class="fl">Date</label>
         <input type="date" class="fc" id="attdate" onchange="handleAttendanceDateChange()">
         <div id="att-date-policy-hint" style="font-size:11px;color:var(--tmu);margin-top:3px;display:none;"></div>
       </div>
-      <div class="fg fg-period"><label class="fl">Period</label><select class="fc" id="attperiod" onchange="handleAttendancePeriodChange()"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option></select></div>
+      <div class="fg fg-period"><label for="attperiod" class="fl">Period</label><select class="fc" id="attperiod" onchange="handleAttendancePeriodChange()"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option></select></div>
       <button type="button" class="btn-pri" id="btn-load-students" onclick="loadAttendanceSheet()" style="white-space:nowrap;height:38px;"><re-icon icon="clipboard-list" size="14"></re-icon> Load Students</button>
     </div>
 
@@ -433,31 +602,31 @@
       </div>
       <div class="att-method-cards">
         <button type="button" class="att-method-card" id="card-quick-pass" onclick="triggerAttendanceMethod('code')">
-          <div class="amc-icon" style="color:#b45309;background:#fef3c7;"><re-icon icon="hashtag"></re-icon></div>
-          <div class="amc-body">
-            <div class="amc-title">Quick Pass</div>
-            <div class="amc-eta" id="eta-quick-pass">2 min session</div>
+          <span class="as-block amc-icon" style="color:#b45309;background:#fef3c7;"><re-icon icon="hashtag"></re-icon></span>
+          <span class="as-block amc-body">
+            <span class="as-block amc-title">Quick Pass</span>
+            <span class="as-block amc-eta" id="eta-quick-pass">2 min session</span>
             <span class="amc-reason-chip" id="reason-quick-pass" style="display:none;"></span>
-          </div>
-          <div class="amc-arrow"><re-icon icon="arrow-right"></re-icon></div>
+          </span>
+          <span class="as-block amc-arrow"><re-icon icon="arrow-right"></re-icon></span>
         </button>
         <button type="button" class="att-method-card" id="card-scan-live" onclick="triggerAttendanceMethod('qr')">
-          <div class="amc-icon" style="color:#4f46e5;background:#e0e7ff;"><re-icon icon="camera"></re-icon></div>
-          <div class="amc-body">
-            <div class="amc-title">Scan Live</div>
-            <div class="amc-eta" id="eta-scan-live">2 min QR code</div>
+          <span class="as-block amc-icon" style="color:#4f46e5;background:#e0e7ff;"><re-icon icon="camera"></re-icon></span>
+          <span class="as-block amc-body">
+            <span class="as-block amc-title">Scan Live</span>
+            <span class="as-block amc-eta" id="eta-scan-live">2 min QR code</span>
             <span class="amc-reason-chip" id="reason-scan-live" style="display:none;"></span>
-          </div>
-          <div class="amc-arrow"><re-icon icon="arrow-right"></re-icon></div>
+          </span>
+          <span class="as-block amc-arrow"><re-icon icon="arrow-right"></re-icon></span>
         </button>
         <button type="button" class="att-method-card" id="card-rep-share" onclick="triggerAttendanceMethod('rep')">
-          <div class="amc-icon" style="color:#15803d;background:#dcfce7;"><re-icon icon="users"></re-icon></div>
-          <div class="amc-body">
-            <div class="amc-title">Rep Share</div>
-            <div class="amc-eta" id="eta-rep-share">Draft by class rep</div>
+          <span class="as-block amc-icon" style="color:#15803d;background:#dcfce7;"><re-icon icon="users"></re-icon></span>
+          <span class="as-block amc-body">
+            <span class="as-block amc-title">Rep Share</span>
+            <span class="as-block amc-eta" id="eta-rep-share">Draft by class rep</span>
             <span class="amc-reason-chip" id="reason-rep-share" style="display:none;"></span>
-          </div>
-          <div class="amc-arrow"><re-icon icon="arrow-right"></re-icon></div>
+          </span>
+          <span class="as-block amc-arrow"><re-icon icon="arrow-right"></re-icon></span>
         </button>
       </div>
     </div>
@@ -625,23 +794,23 @@
   
   <div class="classes-shared-filter" id="my-classes-shared-filter">
     <div class="fg" style="margin-bottom:0;min-width:180px;flex:1;">
-      <label class="fl">Class</label>
+      <label for="mc-filter-class" class="fl">Class</label>
       <select class="fc" id="mc-filter-class" onchange="syncMyClassesFilter('class')"><option value="">All My Assigned Classes</option></select>
     </div>
     <div class="fg" style="margin-bottom:0;min-width:180px;flex:1;" id="mc-fg-subject">
-      <label class="fl">Subject</label>
+      <label for="mc-filter-subject" class="fl">Subject</label>
       <select class="fc" id="mc-filter-subject" onchange="syncMyClassesFilter('subject')"><option value="">All Subjects</option></select>
     </div>
     <div class="fg" style="margin-bottom:0;min-width:140px;" id="mc-fg-from">
-      <label class="fl">From</label>
+      <label for="mc-filter-from" class="fl">From</label>
       <input type="date" class="fc" id="mc-filter-from" onchange="syncMyClassesFilter('from')">
     </div>
     <div class="fg" style="margin-bottom:0;min-width:140px;" id="mc-fg-to">
-      <label class="fl">To</label>
+      <label for="mc-filter-to" class="fl">To</label>
       <input type="date" class="fc" id="mc-filter-to" onchange="syncMyClassesFilter('to')">
     </div>
     <div class="fg" style="margin-bottom:0;min-width:140px;display:none;" id="mc-fg-threshold">
-      <label class="fl">Threshold</label>
+      <label for="mc-filter-threshold" class="fl">Threshold</label>
       <select class="fc" id="mc-filter-threshold" onchange="syncMyClassesFilter('threshold')">
         <option value="75">Below 75%</option>
         <option value="50">Below 50%</option>
@@ -649,7 +818,7 @@
       </select>
     </div>
     <div class="fg" style="margin-bottom:0;min-width:170px;" id="mc-fg-search">
-      <label class="fl">Search</label>
+      <label for="mc-filter-search" class="fl">Search</label>
       <input type="text" class="fc" id="mc-filter-search" placeholder="Name or Reg No…" oninput="syncMyClassesFilter('search')">
     </div>
   </div>
@@ -657,7 +826,7 @@
   <div class="classes-tab-panel" id="mc-panel-stu">
     <div class="card" style="overflow:auto;">
       <table class="tbl">
-        <thead><tr><th>#</th><th>Reg No</th><th>Student Name</th><th>Class</th><th>Section</th><th>Department</th></tr></thead>
+        <thead><tr><th>#</th><th>Reg No</th><th>Student Name</th><th>Class</th><th>Department</th></tr></thead>
         <tbody id="stutbody-mc"></tbody>
       </table>
       <div class="rep-pagination" id="mc-stu-pagination" style="display:flex;align-items:center;justify-content:space-between;padding:12px 18px;border-top:1px solid var(--brl);font-size:12.5px;">
@@ -709,7 +878,7 @@
 
   
   <div class="classes-tab-panel" id="mc-panel-insights" style="display:none;">
-    <div id="mc-insights-content"></div>
+    <div id="mc-insights"></div>
   </div>
 </div>
 
@@ -721,10 +890,10 @@
   </div>
   <div class="card" style="margin-bottom:14px;">
     <div class="fwrap" style="padding-top:14px;padding-bottom:14px;">
-      <div class="fg"><label class="fl">Class</label><select class="fc" id="rfc" onchange="renderAttRec()"><option value="">All</option></select></div>
-      <div class="fg"><label class="fl">Subject</label><select class="fc" id="rfs" onchange="renderAttRec()"><option value="">All</option></select></div>
-      <div class="fg"><label class="fl">From</label><input type="date" class="fc" id="rff" onchange="renderAttRec()"></div>
-      <div class="fg"><label class="fl">To</label><input type="date" class="fc" id="rft" onchange="renderAttRec()"></div>
+      <div class="fg"><label for="rfc" class="fl">Class</label><select class="fc" id="rfc" onchange="renderAttRec()"><option value="">All</option></select></div>
+      <div class="fg"><label for="rfs" class="fl">Subject</label><select class="fc" id="rfs" onchange="renderAttRec()"><option value="">All</option></select></div>
+      <div class="fg"><label for="rff" class="fl">From</label><input type="date" class="fc" id="rff" onchange="renderAttRec()"></div>
+      <div class="fg"><label for="rft" class="fl">To</label><input type="date" class="fc" id="rft" onchange="renderAttRec()"></div>
     </div>
   </div>
   <div class="card"><div class="tw">
@@ -741,133 +910,15 @@
   </div>
   <div class="card" style="margin-bottom:14px;">
     <div class="fwrap" style="padding-top:14px;padding-bottom:14px;grid-template-columns:1fr 1fr 1fr;">
-      <div class="fg"><label class="fl">Class</label><select class="fc" id="dfc" onchange="renderDefs()"><option value="">All</option></select></div>
-      <div class="fg"><label class="fl">Subject</label><select class="fc" id="dfs" onchange="renderDefs()"><option value="">All</option></select></div>
-      <div class="fg"><label class="fl">Threshold</label><select class="fc" id="dfth" onchange="renderDefs()"><option value="75">Below 75%</option><option value="50">Below 50%</option><option value="85">Below 85%</option></select></div>
+      <div class="fg"><label for="dfc" class="fl">Class</label><select class="fc" id="dfc" onchange="renderDefs()"><option value="">All</option></select></div>
+      <div class="fg"><label for="dfs" class="fl">Subject</label><select class="fc" id="dfs" onchange="renderDefs()"><option value="">All</option></select></div>
+      <div class="fg"><label for="dfth" class="fl">Threshold</label><select class="fc" id="dfth" onchange="renderDefs()"><option value="75">Below 75%</option><option value="50">Below 50%</option><option value="85">Below 85%</option></select></div>
     </div>
   </div>
   <div class="card"><div class="tw">
     <table class="tbl"><thead><tr><th>#</th><th>Student</th><th>Reg No</th><th>Class</th><th>Subject</th><th>Present</th><th>Total</th><th>%</th></tr></thead>
     <tbody id="deftbody"></tbody></table>
   </div></div>
-</div>
-
-
-<div class="pg" id="pg-rep-insights">
-  <div class="page-hd">
-    <div>
-      <div class="page-title"><re-icon icon="grid"></re-icon> Attendance Insights &amp; Analytics</div>
-      <div class="page-sub">Comprehensive class attendance trends, method breakdown, and period-wise analytics.</div>
-    </div>
-    <div style="display:flex;align-items:center;gap:8px;">
-      <button class="btno bsm" onclick="exportAttendanceInsightsPDF()"><re-icon icon="printer" size="14"></re-icon> ️ Export Insights</button>
-      <button class="btn-pri bsm" onclick="renderAttendanceInsights()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
-    </div>
-  </div>
-
-  
-  <div class="card" style="padding:14px 18px;margin-bottom:16px;">
-    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-      <div style="flex:1;min-width:180px;">
-        <label class="fl" style="margin-bottom:4px;font-size:11px;">Class / Section</label>
-        <select class="fc2" id="ins-class" onchange="renderAttendanceInsights()">
-          <option value="">All My Assigned Classes</option>
-        </select>
-      </div>
-      <div style="flex:1;min-width:160px;">
-        <label class="fl" style="margin-bottom:4px;font-size:11px;">Subject</label>
-        <select class="fc2" id="ins-subject" onchange="renderAttendanceInsights()">
-          <option value="">All Subjects</option>
-        </select>
-      </div>
-      <div style="min-width:140px;">
-        <label class="fl" style="margin-bottom:4px;font-size:11px;">Time Window</label>
-        <select class="fc2" id="ins-range" onchange="renderAttendanceInsights()">
-          <option value="7">Last 7 Days</option>
-          <option value="15">Last 15 Days</option>
-          <option value="30" selected>Last 30 Days</option>
-          <option value="90">Last 90 Days</option>
-        </select>
-      </div>
-    </div>
-  </div>
-
-  
-  <div class="t-stat-grid" style="margin-bottom:18px;">
-    <div class="t-stat-mini">
-      <div class="t-stat-icon green"><re-icon icon="trend-up"></re-icon></div>
-      <div><div class="t-stat-val" id="ins-kpi-avg">0%</div><div class="t-stat-label">Average Attendance</div></div>
-    </div>
-    <div class="t-stat-mini">
-      <div class="t-stat-icon red"><re-icon icon="alert-triangle"></re-icon></div>
-      <div><div class="t-stat-val" id="ins-kpi-defaulters">0</div><div class="t-stat-label">Below Threshold (&lt;75%)</div></div>
-    </div>
-    <div class="t-stat-mini">
-      <div class="t-stat-icon blue"><re-icon icon="calendar"></re-icon></div>
-      <div><div class="t-stat-val" id="ins-kpi-sessions">0</div><div class="t-stat-label">Class Sessions Held</div></div>
-    </div>
-    <div class="t-stat-mini">
-      <div class="t-stat-icon purple"><re-icon icon="bolt"></re-icon></div>
-      <div><div class="t-stat-val" id="ins-kpi-method">—</div><div class="t-stat-label">Top Marking Method</div></div>
-    </div>
-  </div>
-
-  
-  <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(340px, 1fr));gap:16px;margin-bottom:18px;">
-    
-    <div class="card" style="padding:18px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
-        <strong style="font-size:13px;color:var(--td);"><re-icon icon="monitor"></re-icon> Method-wise Attendance Breakdown</strong>
-        <span style="font-size:11px;color:var(--tmu);">Session Adoption</span>
-      </div>
-      <div id="ins-method-bars" style="display:flex;flex-direction:column;gap:12px;">
-        
-      </div>
-    </div>
-
-    
-    <div class="card" style="padding:18px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
-        <strong style="font-size:13px;color:var(--td);"><re-icon icon="timer"></re-icon> Period-wise Attendance Performance</strong>
-        <span style="font-size:11px;color:var(--tmu);">Time of Day Impact</span>
-      </div>
-      <div id="ins-period-chart" style="display:flex;align-items:flex-end;justify-content:space-between;height:140px;padding:10px 4px 0;gap:6px;">
-        
-      </div>
-      <div style="text-align:center;font-size:11px;color:var(--tmu);margin-top:10px;" id="ins-period-insight">
-        Comparing student turnout across teaching periods
-      </div>
-    </div>
-  </div>
-
-  
-  <div class="card" style="padding:0;overflow:hidden;margin-bottom:18px;">
-    <div style="padding:14px 18px;background:var(--gLt);border-bottom:1px solid var(--br);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-      <div>
-        <strong style="font-size:13px;color:#dc2626;"><re-icon icon="siren"></re-icon> Consecutive Absences &amp; Irregularity Alerts</strong>
-        <div style="font-size:11px;color:var(--tmu);">Students with 3 or more consecutive unexcused absences requiring early intervention.</div>
-      </div>
-      <span class="badge" style="background:#fee2e2;color:#dc2626;font-weight:700;font-size:11px;" id="ins-alerts-count">0 Alerts</span>
-    </div>
-    <div style="overflow-x:auto;">
-      <table class="tbl" style="width:100%;margin:0;">
-        <thead>
-          <tr>
-            <th>Student Name</th>
-            <th>Reg No</th>
-            <th>Class</th>
-            <th>Subject</th>
-            <th>Consecutive Absences</th>
-            <th>Current %</th>
-            <th>Last Attended</th>
-          </tr>
-        </thead>
-        <tbody id="ins-alerts-tbody">
-          <tr><td colspan="7" style="text-align:center;padding:24px;color:var(--tdi);">Analyzing student patterns…</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
 </div>
 
 
@@ -893,8 +944,8 @@
 
   <div class="card" style="margin-bottom:14px;">
     <div class="fwrap" style="padding-top:14px;padding-bottom:14px;grid-template-columns:1fr 1fr;">
-      <div class="fg"><label class="fl">Class Assignment</label><select class="fc" id="slc" onchange="renderStuList()"><option value="">All Assigned Classes</option></select></div>
-      <div class="fg"><label class="fl">Search Student</label><input type="text" class="fc" id="slq" placeholder="Search by name, reg no or roll no…" oninput="renderStuList()"></div>
+      <div class="fg"><label for="slc" class="fl">Class Assignment</label><select class="fc" id="slc" onchange="renderStuList()"><option value="">All Assigned Classes</option></select></div>
+      <div class="fg"><label for="slq" class="fl">Search Student</label><input type="text" class="fc" id="slq" placeholder="Search by name, reg no or roll no…" oninput="renderStuList()"></div>
     </div>
   </div>
 
@@ -1086,15 +1137,15 @@
   <div class="card" style="padding:16px 20px;margin-bottom:18px;">
     <div style="display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;">
       <div style="flex:1;min-width:140px;">
-        <label class="fl" style="font-size:11px;font-weight:700;">From Date</label>
+        <label for="lh-filter-from" class="fl" style="font-size:11px;font-weight:700;">From Date</label>
         <input type="date" class="fc" id="lh-filter-from" onchange="filterTeacherLeaveTable()">
       </div>
       <div style="flex:1;min-width:140px;">
-        <label class="fl" style="font-size:11px;font-weight:700;">To Date</label>
+        <label for="lh-filter-to" class="fl" style="font-size:11px;font-weight:700;">To Date</label>
         <input type="date" class="fc" id="lh-filter-to" onchange="filterTeacherLeaveTable()">
       </div>
       <div style="flex:1;min-width:130px;">
-        <label class="fl" style="font-size:11px;font-weight:700;">Category</label>
+        <label for="lh-filter-cat" class="fl" style="font-size:11px;font-weight:700;">Category</label>
         <select class="fc" id="lh-filter-cat" onchange="filterTeacherLeaveTable()">
           <option value="">All Categories</option>
           <option value="Leave">Leave</option>
@@ -1102,7 +1153,7 @@
         </select>
       </div>
       <div style="flex:1;min-width:130px;">
-        <label class="fl" style="font-size:11px;font-weight:700;">Status</label>
+        <label for="lh-filter-status" class="fl" style="font-size:11px;font-weight:700;">Status</label>
         <select class="fc" id="lh-filter-status" onchange="filterTeacherLeaveTable()">
           <option value="">All Statuses</option>
           <option value="Pending">Pending</option>
@@ -1111,7 +1162,7 @@
         </select>
       </div>
       <div style="flex:1;min-width:160px;">
-        <label class="fl" style="font-size:11px;font-weight:700;">Search Student</label>
+        <label for="lh-filter-search" class="fl" style="font-size:11px;font-weight:700;">Search Student</label>
         <input type="search" class="fc" id="lh-filter-search" name="search_student_leave_query" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" placeholder="Name or Reg No…" oninput="filterTeacherLeaveTable()">
       </div>
       <div style="padding-bottom:2px;">
@@ -1507,7 +1558,7 @@
     </div>
     <div class="page-actions" style="display:flex;gap:8px;">
       <button class="btn-out" onclick="renderGrievances()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
-      <button class="btn-pri" onclick="openModal('mgriev')"><re-icon icon="plus" size="16"></re-icon> New Grievance</button>
+      <button type="button" class="btn-pri" data-gv-new><re-icon icon="plus" size="16"></re-icon> Raise a grievance</button>
     </div>
   </div>
 
@@ -1585,17 +1636,17 @@
     <div class="card" style="margin-bottom:16px;">
       <div class="fwrap" style="padding-top:0;">
         <div class="fg" style="flex:2;min-width:200px;">
-          <label class="fl">Assigned Class</label>
+          <label for="dv-class-select" class="fl">Assigned Class</label>
           <select class="fc" id="dv-class-select" onchange="DeviceVerificationAdvisor.selectClass(this.value)">
             <option value="">Loading classes…</option>
           </select>
         </div>
         <div class="fg" style="flex:2;min-width:200px;">
-          <label class="fl">Search Student</label>
+          <label for="dv-search" class="fl">Search Student</label>
           <input type="search" class="fc" id="dv-search" name="search_student_device_query" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" placeholder="Search by name, reg no, username…" oninput="DeviceVerificationAdvisor.filterAndRenderTable()">
         </div>
         <div class="fg" style="flex:1;min-width:140px;">
-          <label class="fl">Device Status</label>
+          <label for="dv-status-filter" class="fl">Device Status</label>
           <select class="fc" id="dv-status-filter" onchange="DeviceVerificationAdvisor.filterAndRenderTable()">
             <option value="all">All Students</option>
             <option value="trusted">Trusted Devices</option>
@@ -1743,7 +1794,7 @@
         <select id="reg-class-sel" class="att-select"><option value="">Select Class...</option></select>
       </div>
       <div class="att-select-group">
-        <label>Range</label>
+        <label for="reg-from-input">Range</label>
         <input type="date" id="reg-from-input" class="att-input-date">
         <span style="color:var(--tmu);font-size:12px;">to</span>
         <input type="date" id="reg-to-input" class="att-input-date">
@@ -1790,21 +1841,21 @@
     <div class="mbody">
       <input type="hidden" id="schedeid">
       <div class="fr fr2">
-        <div><label class="fl">Class</label><select class="fc2" id="schedcls" onchange="populateSchedSubs()"><option value="">— Select —</option></select></div>
-        <div><label class="fl">Subject</label><select class="fc2" id="schedsub"><option value="">— Select —</option></select></div>
+        <div><label for="schedcls" class="fl">Class</label><select class="fc2" id="schedcls" onchange="populateSchedSubs()"><option value="">— Select —</option></select></div>
+        <div><label for="schedsub" class="fl">Subject</label><select class="fc2" id="schedsub"><option value="">— Select —</option></select></div>
       </div>
       <div class="fr fr3">
-        <div><label class="fl">Day</label><select class="fc2" id="schedday"><option>Mon</option><option>Tue</option><option>Wed</option><option>Thu</option><option>Fri</option><option>Sat</option></select></div>
-        <div><label class="fl">Period</label><select class="fc2" id="schedperiod" onchange="onSchedPeriodChange()"><option value="1">P1 (08:30–09:15)</option><option value="2">P2 (09:15–10:00)</option><option value="3">P3 (10:15–11:00)</option><option value="4">P4 (11:00–11:45)</option><option value="5">P5 (11:45–12:30)</option><option value="6">P6 (01:15–02:00)</option><option value="7">P7 (02:00–02:45)</option><option value="8">P8 (03:00–03:45)</option><option value="9">P9 (03:45–04:30)</option><option value="custom">Custom Timing</option></select></div>
-        <div><label class="fl">Type</label><select class="fc2" id="schedtype" onchange="onSchedTypeChange()"><option value="Theory">Theory</option><option value="Lab">Lab (3 Periods)</option><option value="Combined">Combined</option><option value="Elective">Elective</option></select></div>
+        <div><label for="schedday" class="fl">Day</label><select class="fc2" id="schedday"><option>Mon</option><option>Tue</option><option>Wed</option><option>Thu</option><option>Fri</option><option>Sat</option></select></div>
+        <div><label for="schedperiod" class="fl">Period</label><select class="fc2" id="schedperiod" onchange="onSchedPeriodChange()"><option value="1">P1 (08:30–09:15)</option><option value="2">P2 (09:15–10:00)</option><option value="3">P3 (10:15–11:00)</option><option value="4">P4 (11:00–11:45)</option><option value="5">P5 (11:45–12:30)</option><option value="6">P6 (01:15–02:00)</option><option value="7">P7 (02:00–02:45)</option><option value="8">P8 (03:00–03:45)</option><option value="9">P9 (03:45–04:30)</option><option value="custom">Custom Timing</option></select></div>
+        <div><label for="schedtype" class="fl">Type</label><select class="fc2" id="schedtype" onchange="onSchedTypeChange()"><option value="Theory">Theory</option><option value="Lab">Lab (3 Periods)</option><option value="Combined">Combined</option><option value="Elective">Elective</option></select></div>
       </div>
       <div class="fr fr2">
-        <div><label class="fl">Start Time</label><input type="time" class="fc2" id="schedst" value="08:30"></div>
-        <div><label class="fl">End Time</label><input type="time" class="fc2" id="schedet" value="09:15"></div>
+        <div><label for="schedst" class="fl">Start Time</label><input type="time" class="fc2" id="schedst" value="08:30"></div>
+        <div><label for="schedet" class="fl">End Time</label><input type="time" class="fc2" id="schedet" value="09:15"></div>
       </div>
       <div class="fr fr2">
-        <div><label class="fl">Hall / Room No</label><input type="text" class="fc2" id="schedhall" placeholder="e.g. Hall 204 or Lab 3"></div>
-        <div id="schedcombwrap" style="display:none;"><label class="fl">Combined With Class</label><select class="fc2" id="schedcombcls"><option value="">— Optional second section —</option></select></div>
+        <div><label for="schedhall" class="fl">Hall / Room No</label><input type="text" class="fc2" id="schedhall" placeholder="e.g. Hall 204 or Lab 3"></div>
+        <div id="schedcombwrap" style="display:none;"><label for="schedcombcls" class="fl">Combined With Class</label><select class="fc2" id="schedcombcls"><option value="">— Optional second section —</option></select></div>
       </div>
     </div>
     <div class="modal-actions"><button class="btn-form-ghost" onclick="closeModal('msched')">Cancel</button><button class="btn-form-pri" onclick="saveSlot()">Save Slot</button></div>
@@ -1813,62 +1864,184 @@
 
 
 <div class="modal-bg" id="mgriev">
-  <div class="modal msm" style="max-width:500px;">
+  <div class="modal gf-modal">
+    <div class="modal-hd">
+      <div class="modal-title">Raise a grievance</div>
+      <button type="button" class="modal-close" onclick="closeModal('mgriev')" aria-label="Close"><re-icon icon="x" size="14"></re-icon></button>
+    </div>
+    <form class="gf-form" id="gf-form" novalidate>
+      <div class="mbody gf-body">
+        <div class="gf-main">
+          <fieldset>
+            <legend class="gf-label">What is it about?</legend>
+            <div class="gf-chips">
+              <label><input type="radio" name="gcat" value="attendance" aria-describedby="gf-err-about"><span>Attendance correction</span></label>
+              <label><input type="radio" name="gcat" value="timetable"><span>Timetable</span></label>
+              <label><input type="radio" name="gcat" value="leave_sub"><span>Leave and substitution</span></label>
+              <label><input type="radio" name="gcat" value="od"><span>OD approval</span></label>
+              <label><input type="radio" name="gcat" value="facilities"><span>Facilities</span></label>
+              <label><input type="radio" name="gcat" value="behaviour"><span>Student behaviour</span></label>
+              <label><input type="radio" name="gcat" value="admin"><span>Administrative</span></label>
+              <label><input type="radio" name="gcat" value="other"><span>Other</span></label>
+            </div>
+            <p class="gf-err" id="gf-err-about" role="alert"></p>
+          </fieldset>
+          <div class="gf-field">
+            <label class="gf-label" for="gsubj">Title</label>
+            <input type="text" id="gsubj" name="gsubj" maxlength="140" autocomplete="off" aria-describedby="gf-err-subject">
+            <p class="gf-err" id="gf-err-subject" role="alert"></p>
+          </div>
+          <div class="gf-field">
+            <label class="gf-label" for="gdetail">Details</label>
+            <textarea id="gdetail" name="gdetail" maxlength="4000" aria-describedby="gf-hint gf-err-detail"></textarea>
+            <p class="gf-err" id="gf-err-detail" role="alert"></p>
+            <div class="gf-under"><span id="gf-hint"></span><span id="gf-left" aria-live="polite"></span></div>
+          </div>
+          <div class="gf-pair">
+            <div class="gf-field" id="gf-link-field">
+              <label class="gf-label" for="glink">Class or leave <small>(optional)</small></label>
+              <select id="glink" name="glink"><option value="">None</option></select>
+            </div>
+            <div class="gf-field">
+              <span class="gf-label" id="gf-files-label">Files <small>(optional)</small></span>
+              <label class="gf-files" id="gf-files"><input type="file" id="gfiles" multiple accept=".pdf,.jpg,.jpeg,.png" aria-labelledby="gf-files-label gf-files-add" aria-describedby="gf-files-rule gf-err-files"><re-icon icon="upload" size="15"></re-icon><span id="gf-files-add">Add or drop files here</span></label>
+              <p class="gf-note" id="gf-files-rule"></p>
+            </div>
+          </div>
+          <div class="gf-attached">
+            <ul class="gf-file-list" id="gf-file-list" aria-label="Files to send"></ul>
+            <p class="gf-err" id="gf-err-files" role="alert"></p>
+          </div>
+        </div>
+        <div class="gf-next">
+          <fieldset>
+            <legend class="gf-label">How soon do you need it?</legend>
+            <div class="gf-seg">
+              <label><input type="radio" name="gpriority" value="Low"><span>Low</span></label>
+              <label><input type="radio" name="gpriority" value="Normal" checked><span>Normal</span></label>
+              <label><input type="radio" name="gpriority" value="High"><span>High</span></label>
+              <label><input type="radio" name="gpriority" value="Urgent"><span>Urgent</span></label>
+            </div>
+          </fieldset>
+          <div>
+            <h3 class="gf-label">What happens next</h3>
+            <ol class="gf-track" id="gf-track" aria-live="polite"></ol>
+          </div>
+          <div class="gf-notes">
+            <p class="gf-note" id="gf-hours"></p>
+            <p class="gf-note">Only the people it goes to and the Principal can read it.</p>
+          </div>
+        </div>
+      </div>
+      <div class="modal-actions gf-actions">
+        <p class="gf-err" id="gf-status" role="alert"></p>
+        <button type="button" class="btn-form-ghost" onclick="closeModal('mgriev')">Cancel</button>
+        <button type="submit" class="btn-form-pri" id="gf-send">Raise grievance</button>
+      </div>
+    </form>
+    <div class="gf-done" id="gf-done" hidden>
+      <h3 id="gf-done-title" tabindex="-1"></h3>
+      <p id="gf-done-text"></p>
+      <div>
+        <button type="button" class="btn-form-pri" onclick="closeModal('mgriev')">Done</button>
+        <button type="button" class="btn-form-ghost" id="gf-open">Open the ticket</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-bg" id="m-class-sub" data-no-draft="true">
+  <div class="modal gf-modal">
     <div class="modal-hd">
       <div>
-        <div class="modal-title" style="display:flex;align-items:center;gap:8px;">
-          <re-icon icon="ticket" size="16"></re-icon> Raise Faculty Grievance
-        </div>
-        <div class="modal-sub">Campus administrative office will be notified immediately.</div>
+        <div class="modal-title">Get a substitute</div>
+        <p class="gf-note" id="sb-what"></p>
       </div>
-      <button class="modal-close" onclick="closeModal('mgriev')"><re-icon icon="x" size="14"></re-icon></button>
+      <button type="button" class="modal-close" onclick="closeModal('m-class-sub')" aria-label="Close"><re-icon icon="x" size="14"></re-icon></button>
     </div>
-    <div class="mbody">
-      <div style="margin-bottom:14px;">
-        <label class="fl" for="gsubj">Title / Subject <span style="color:#ef4444;">*</span></label>
-        <input type="text" class="fc2" id="gsubj" maxlength="140" placeholder="e.g. Attendance locked for CSE-B Period 2" required>
-      </div>
-      <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:12px;margin-bottom:14px;">
-        <div>
-          <label class="fl" for="gcat">Category</label>
-          <select class="fc2" id="gcat">
-            <option value="attendance">Attendance correction</option>
-            <option value="timetable">Timetable / scheduling</option>
-            <option value="leave_sub">Leave and substitution</option>
-            <option value="od">OD approval</option>
-            <option value="facilities">Facilities / infrastructure</option>
-            <option value="behaviour">Student behaviour</option>
-            <option value="admin">Administrative</option>
-            <option value="other">Other</option>
-          </select>
+    <form class="gf-form" id="sb-form" novalidate>
+      <div class="mbody gf-body">
+        <div class="gf-main">
+          <div class="gf-field">
+            <div class="sb-top"><span class="gf-label" id="sb-who-label">Who can take it?</span><span class="gf-note" id="sb-count" role="status"></span></div>
+            <input type="text" id="sb-search" placeholder="Search by name or department" aria-label="Search free staff" autocomplete="off">
+            <div class="sb-list" id="sb-list" role="radiogroup" aria-labelledby="sb-who-label"></div>
+            <p class="gf-err" id="sb-err-who" role="alert"></p>
+          </div>
+          <div class="gf-field">
+            <label class="gf-label" for="sb-reason">Why can you not take it?</label>
+            <div class="gf-chips sb-why" role="radiogroup" aria-label="Kind of absence">
+              <label><input type="radio" name="sb-why" value="permission" checked><span>Permission</span></label>
+              <label><input type="radio" name="sb-why" value="duty"><span>On duty</span></label>
+            </div>
+            <textarea id="sb-reason" maxlength="500" placeholder="Meeting with the Principal" aria-describedby="sb-err-reason"></textarea>
+            <p class="gf-err" id="sb-err-reason" role="alert"></p>
+          </div>
         </div>
-        <div>
-          <label class="fl" for="gpriority">Priority</label>
-          <select class="fc2" id="gpriority">
-            <option value="Normal" selected>Normal</option>
-            <option value="High">High</option>
-            <option value="Urgent">Urgent</option>
-            <option value="Low">Low</option>
-          </select>
+        <div class="gf-next">
+          <div>
+            <h3 class="gf-label">What happens next</h3>
+            <ol class="gf-track" id="sb-track" aria-live="polite"></ol>
+          </div>
+          <div class="gf-notes">
+            <p class="gf-note">This uses up no leave days. Your other classes that day stay with you.</p>
+          </div>
         </div>
       </div>
-      <div style="margin-bottom:14px;">
-        <label class="fl" for="gdetail">Details / Explanation <span style="color:#ef4444;">*</span></label>
-        <textarea class="fc2" id="gdetail" rows="4" maxlength="4000" placeholder="Describe the discrepancy, class, date, or administrative assistance required…" required></textarea>
+      <div class="modal-actions gf-actions">
+        <p class="gf-err" id="sb-status" role="alert"></p>
+        <button type="button" class="btn-form-ghost" onclick="closeModal('m-class-sub')">Cancel</button>
+        <button type="submit" class="btn-form-pri" id="sb-send">Send request</button>
       </div>
-      <div style="margin-bottom:14px;">
-        <label class="fl" for="glink">Link a record (optional)</label>
-        <select class="fc2" id="glink"><option value="">No linked record</option></select>
-      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal-bg" id="m-class-swap" data-no-draft="true">
+  <div class="modal gf-modal">
+    <div class="modal-hd">
       <div>
-        <label class="fl" for="gfiles">Attachments (optional, up to 3 PDF, JPG or PNG files, 5 MB each)</label>
-        <input type="file" class="fc2" id="gfiles" multiple accept=".pdf,.jpg,.jpeg,.png">
+        <div class="modal-title">Swap with a colleague</div>
+        <p class="gf-note" id="sw-what"></p>
       </div>
+      <button type="button" class="modal-close" onclick="closeModal('m-class-swap')" aria-label="Close"><re-icon icon="x" size="14"></re-icon></button>
     </div>
-    <div class="modal-actions">
-      <button class="btn-form-ghost" onclick="closeModal('mgriev')">Cancel</button>
-      <button type="button" class="btn-form-pri" data-gv-submit><re-icon icon="upload" size="14"></re-icon> Submit Ticket</button>
-    </div>
+    <form class="gf-form" id="sw-form" novalidate>
+      <div class="mbody gf-body">
+        <div class="gf-main">
+          <div class="gf-field">
+            <div class="sb-top"><span class="gf-label" id="sw-who-label">Who takes your class?</span><span class="gf-note" id="sw-count" role="status"></span></div>
+            <input type="text" id="sw-search" placeholder="Search by name or department" aria-label="Search free staff" autocomplete="off">
+            <div class="sb-list" id="sw-people" role="radiogroup" aria-labelledby="sw-who-label"></div>
+            <p class="gf-err" id="sw-err-who" role="alert"></p>
+          </div>
+          <div class="gf-field">
+            <span class="gf-label" id="sw-class-label">Which class do you take?</span>
+            <div class="sb-list" id="sw-classes" role="radiogroup" aria-labelledby="sw-class-label"></div>
+            <p class="gf-err" id="sw-err-class" role="alert"></p>
+          </div>
+          <div class="gf-field">
+            <label class="gf-label" for="sw-reason">Why do you want to swap?</label>
+            <input type="text" id="sw-reason" maxlength="500" placeholder="Exam duty that morning" aria-describedby="sw-err-reason" autocomplete="off">
+            <p class="gf-err" id="sw-err-reason" role="alert"></p>
+          </div>
+        </div>
+        <div class="gf-next">
+          <div>
+            <h3 class="gf-label">What happens next</h3>
+            <ol class="gf-track" id="sw-track" aria-live="polite"></ol>
+          </div>
+          <div class="gf-notes">
+            <p class="gf-note">A swap uses no leave and does not count as a cover duty.</p>
+          </div>
+        </div>
+      </div>
+      <div class="modal-actions gf-actions">
+        <p class="gf-err" id="sw-status" role="alert"></p>
+        <button type="button" class="btn-form-ghost" onclick="closeModal('m-class-swap')">Cancel</button>
+        <button type="submit" class="btn-form-pri" id="sw-send">Send request</button>
+      </div>
+    </form>
   </div>
 </div>
 
@@ -1931,7 +2104,7 @@
     
     <div id="lr-tracker-panel" style="margin-bottom:14px;"></div>
     <div id="lr-remarks-section" style="margin-bottom:16px;">
-      <label class="fl" style="font-size:12px;font-weight:700;color:var(--td);margin-bottom:5px;display:block;">Class Advisor Remarks (Optional)</label>
+      <label for="lr-remarks" class="fl" style="font-size:12px;font-weight:700;color:var(--td);margin-bottom:5px;display:block;">Class Advisor Remarks (Optional)</label>
       <input type="text" class="fc2" id="lr-remarks" placeholder="Add remarks or instructions for the student…" style="font-size:12.5px;">
     </div>
     
@@ -2002,7 +2175,7 @@
 
       <div class="fr fr3">
         <div>
-          <label class="fl">Category</label>
+          <label for="tl-cat" class="fl">Category</label>
           <select class="fc2" id="tl-cat" onchange="onTeacherLeaveTypeChanged()">
             <option value="Leave">Leave</option>
             <option value="Permission">Permission</option>
@@ -2010,7 +2183,7 @@
           </select>
         </div>
         <div>
-          <label class="fl">Leave Type</label>
+          <label for="tl-type" class="fl">Leave Type</label>
           <select class="fc2" id="tl-type" onchange="onTeacherLeaveTypeChanged()">
             <option value="Casual Leave">Casual Leave (CL)</option>
             <option value="Medical Leave">Medical Leave (ML)</option>
@@ -2020,7 +2193,7 @@
           </select>
         </div>
         <div>
-          <label class="fl">Duration / Slot</label>
+          <label for="tl-slot" class="fl">Duration / Slot</label>
           <select class="fc2" id="tl-slot" onchange="onTeacherLeaveSlotChanged()">
             <option value="Full Day">Full Day (1 day / date)</option>
             <option value="FN">Forenoon (FN: 0.5 day)</option>
@@ -2048,11 +2221,11 @@
 
       <div class="fr fr2">
         <div>
-          <label class="fl">From Date</label>
+          <label for="tl-from" class="fl">From Date</label>
           <input type="date" class="fc2" id="tl-from" max="2099-12-31" onchange="onTeacherLeaveDatesChanged(this)">
         </div>
         <div>
-          <label class="fl">To Date</label>
+          <label for="tl-to" class="fl">To Date</label>
           <input type="date" class="fc2" id="tl-to" max="2099-12-31" onchange="onTeacherLeaveDatesChanged(this)" onblur="onTeacherLeaveToBlur()">
         </div>
       </div>
@@ -2064,13 +2237,13 @@
         </div>
         <div class="fr fr2" id="tl-acting-roles-grid">
           <div id="tl-acting-advisor-wrap" style="display:none;">
-            <label class="fl" id="tl-acting-advisor-label">Acting Class Advisor</label>
+            <label for="tl-acting-advisor" class="fl" id="tl-acting-advisor-label">Acting Class Advisor</label>
             <select class="fc2" id="tl-acting-advisor">
               <option value="">Select Acting Advisor…</option>
             </select>
           </div>
           <div id="tl-acting-hod-wrap" style="display:none;">
-            <label class="fl">Acting Head of Department (HOD)</label>
+            <label for="tl-acting-hod" class="fl">Acting Head of Department (HOD)</label>
             <select class="fc2" id="tl-acting-hod">
               <option value="">Select Acting HOD…</option>
             </select>
@@ -2080,12 +2253,12 @@
 
       
       <div id="tl-doc-wrap" style="display:none;margin-bottom:14px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:10px 14px;">
-        <label class="fl" style="color:#1e40af;"><re-icon icon="pin"></re-icon> Medical Certificate / Document (Required for ML exceeding threshold):</label>
+        <label for="tl-doc-url" class="fl" style="color:#1e40af;"><re-icon icon="pin"></re-icon> Medical Certificate / Document (Required for ML exceeding threshold):</label>
         <input type="text" class="fc2" id="tl-doc-url" placeholder="Paste Google Drive / Medical document link or reference…">
       </div>
 
       <div style="margin-bottom:14px;">
-        <label class="fl">Reason for Leave</label>
+        <label for="tl-reason" class="fl">Reason for Leave</label>
         <textarea class="fc2" id="tl-reason" rows="2" placeholder="State reason for leave or permission…"></textarea>
       </div>
 
@@ -2388,25 +2561,54 @@
 </div>
 
 
-<div class="modal-bg" id="m-live-slot" role="dialog" aria-modal="true" aria-labelledby="mls-title" style="display:none;align-items:center;justify-content:center;">
-  <div class="modal msm" style="max-width:480px;">
-    <div class="modal-hd">
-      <div>
-        <div class="modal-title" id="mls-title"><re-icon icon="check-circle" size="18"></re-icon> Class starting now</div>
-        <div class="modal-sub" id="mls-sub">P3 · 10:15–11:00 · LH 204</div>
+<div class="modal-bg mls-bg" id="m-live-slot" role="dialog" aria-modal="true" aria-labelledby="mls-title" style="display:none;align-items:center;justify-content:center;">
+  <div class="modal mls-modal">
+    <div class="mls-hero">
+      <div class="mls-hero-left">
+        <span class="mls-kicker" id="mls-kicker"><span class="mls-live-dot" aria-hidden="true"></span> Starting Now</span>
+        <div class="mls-title" id="mls-title">Class starting now</div>
+        <div class="mls-meta-row" id="mls-sub">P3 · 10:15 AM – 11:00 AM · LH 204</div>
       </div>
-      <button class="modal-close" onclick="LiveSlotPrompt.close('dismiss')" aria-label="Close"><re-icon icon="x" size="14"></re-icon></button>
+      <button type="button" class="mls-close" onclick="LiveSlotPrompt.close('dismiss')" aria-label="Close">
+        <re-icon icon="x" size="16"></re-icon>
+      </button>
     </div>
-    <div class="mbody" id="mls-body">
-      
-    </div>
-    <div class="modal-actions" style="flex-wrap:wrap;gap:8px;">
-      <button type="button" class="btn-form-pri" onclick="LiveSlotPrompt.startClass()" id="mls-start" style="background:#059669;color:#fff;display:inline-flex;align-items:center;gap:6px;"><re-icon icon="rocket" size="14"></re-icon> Start Class <span style="font-size:11px;opacity:0.9;display:inline-flex;align-items:center;gap:2px;">(<re-icon icon="pin" size="11"></re-icon> GPS)</span></button>
-      <button type="button" class="btn-form-ghost" onclick="LiveSlotPrompt.close('snooze')"><re-icon icon="timer" size="14"></re-icon> Remind in 5 min</button>
-      <button type="button" class="btn-form-ghost" onclick="LiveSlotPrompt.method('rep')" id="mls-rep"><re-icon icon="users" size="14"></re-icon> Rep Share</button>
-      <button type="button" class="btn-form-ghost" onclick="LiveSlotPrompt.method('qr')" id="mls-qr"><re-icon icon="camera" size="14"></re-icon> Scan Live</button>
-      <button type="button" class="btn-form-ghost" onclick="LiveSlotPrompt.method('code')" id="mls-code"><re-icon icon="hashtag" size="14"></re-icon> Quick Pass</button>
-      <button type="button" class="btn-form-pri" onclick="LiveSlotPrompt.method('manual')" id="mls-manual"><re-icon icon="clipboard-list" size="14"></re-icon> Take Attendance</button>
+
+    <div class="mbody mls-body" id="mls-body"></div>
+
+    <div class="mls-actions">
+      <div class="mls-pri-row">
+        <button type="button" class="mls-btn-pri" onclick="LiveSlotPrompt.startClass()" id="mls-start">
+          <re-icon icon="rocket" size="15"></re-icon>
+          <span>Start Class</span>
+          <span class="mls-gps-tag"><re-icon icon="pin" size="11"></re-icon> GPS</span>
+        </button>
+        <button type="button" class="mls-btn-sec" onclick="LiveSlotPrompt.method('manual')" id="mls-manual">
+          <re-icon icon="clipboard-list" size="15"></re-icon>
+          <span>Take Attendance</span>
+        </button>
+      </div>
+
+      <div class="mls-methods-lbl">Quick Attendance</div>
+      <div class="mls-methods-grid">
+        <button type="button" class="mls-method-tile" onclick="LiveSlotPrompt.method('rep')" id="mls-rep">
+          <span class="mls-m-ico" aria-hidden="true"><re-icon icon="users" size="16"></re-icon></span>
+          <span>Rep Share</span>
+        </button>
+        <button type="button" class="mls-method-tile" onclick="LiveSlotPrompt.method('qr')" id="mls-qr">
+          <span class="mls-m-ico" aria-hidden="true"><re-icon icon="camera" size="16"></re-icon></span>
+          <span>Scan Live</span>
+        </button>
+        <button type="button" class="mls-method-tile" onclick="LiveSlotPrompt.method('code')" id="mls-code">
+          <span class="mls-m-ico" aria-hidden="true"><re-icon icon="hashtag" size="16"></re-icon></span>
+          <span>Quick Pass</span>
+        </button>
+      </div>
+
+      <button type="button" class="mls-snooze-btn" onclick="LiveSlotPrompt.close('snooze')">
+        <re-icon icon="timer" size="14"></re-icon>
+        <span>Remind me in 5 minutes</span>
+      </button>
     </div>
   </div>
 </div>
@@ -2426,7 +2628,7 @@
         Attendance for this period was not saved within the required 10-minute institutional window. Institutional regulations require attendance to be recorded immediately.
       </div>
       <div id="hard-problem-form" style="display:none;margin-top:10px;">
-        <label style="font-size:12px;font-weight:700;display:block;margin-bottom:6px;color:#334155;">Report Problem to Department HOD:</label>
+        <label for="hard-problem-reason" style="font-size:12px;font-weight:700;display:block;margin-bottom:6px;color:#334155;">Report Problem to Department HOD:</label>
         <select id="hard-problem-reason" class="fc2" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:8px;font-size:13px;">
           <option value="Class not held">Class not held</option>
           <option value="Class moved / rescheduled">Class moved / rescheduled</option>
@@ -2461,14 +2663,14 @@
 
     <form id="form-advisor-file-leave" onsubmit="submitAdvisorFileLeave(event)">
       <div class="fg" style="margin-bottom:12px;">
-        <label class="fl">Student Register Number <span style="color:#ef4444;">*</span></label>
+        <label for="afl-reg-no" class="fl">Student Register Number <span style="color:#ef4444;">*</span></label>
         <input type="text" class="fc2" id="afl-reg-no" list="afl-students-list" placeholder="e.g. 21CS001" autocomplete="off" required>
         <datalist id="afl-students-list"></datalist>
       </div>
 
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
         <div>
-          <label class="fl">Category</label>
+          <label for="afl-category" class="fl">Category</label>
           <select class="fc2" id="afl-category">
             <option value="Personal">Personal</option>
             <option value="Medical">Medical</option>
@@ -2478,7 +2680,7 @@
           </select>
         </div>
         <div>
-          <label class="fl">Coverage</label>
+          <label for="afl-coverage" class="fl">Coverage</label>
           <select class="fc2" id="afl-coverage">
             <option value="full_day">Full Day</option>
             <option value="fn">Morning (FN)</option>
@@ -2489,17 +2691,17 @@
 
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
         <div>
-          <label class="fl">From Date <span style="color:#ef4444;">*</span></label>
+          <label for="afl-from-date" class="fl">From Date <span style="color:#ef4444;">*</span></label>
           <input type="date" class="fc2" id="afl-from-date" required>
         </div>
         <div>
-          <label class="fl">To Date <span style="color:#ef4444;">*</span></label>
+          <label for="afl-to-date" class="fl">To Date <span style="color:#ef4444;">*</span></label>
           <input type="date" class="fc2" id="afl-to-date" required>
         </div>
       </div>
 
       <div class="fg" style="margin-bottom:16px;">
-        <label class="fl">Reason / Authority Note <span style="color:#ef4444;">*</span></label>
+        <label for="afl-reason" class="fl">Reason / Authority Note <span style="color:#ef4444;">*</span></label>
         <textarea class="fc2" id="afl-reason" rows="2" placeholder="e.g. Student hospitalized; filed by Advisor per parental notification..." required></textarea>
       </div>
 
@@ -2568,7 +2770,7 @@
       </div>
 
       <div class="fg" style="margin-bottom:14px;" id="odr-remarks-section">
-        <label class="fl" style="font-size:12px;font-weight:700;color:var(--td);margin-bottom:4px;display:block;">Review Remarks (Optional)</label>
+        <label for="odr-remarks" class="fl" style="font-size:12px;font-weight:700;color:var(--td);margin-bottom:4px;display:block;">Review Remarks (Optional)</label>
         <input type="text" class="fc2" id="odr-remarks" placeholder="Enter remarks or approval notes…" style="font-size:12.5px;">
       </div>
 
@@ -2596,7 +2798,6 @@
 <div class="modal-bg" id="m-od-outcome-verify">
   <div class="modal" style="max-width:540px;padding:24px;">
     <div class="modal-hd">
-      <div>
       <div class="modal-title" style="font-size:17px;display:flex;align-items:center;gap:8px;">
         <span><re-icon icon="trophy"></re-icon></span> Verify OD Completion Outcome
       </div>
@@ -2618,7 +2819,7 @@
     </div>
 
     <div class="fg" style="margin-bottom:16px;">
-      <label class="fl">Verification Notes (Optional)</label>
+      <label for="odv-notes" class="fl">Verification Notes (Optional)</label>
       <input type="text" class="fc2" id="odv-notes" placeholder="e.g. Verified physical certificate; winner noted.">
     </div>
 
@@ -2654,7 +2855,7 @@
 
       
       <div class="fg" style="margin-bottom:14px;">
-        <label class="fl" style="font-size:12px;font-weight:700;color:var(--td);display:flex;justify-content:space-between;">
+        <label for="god-head-search" class="fl" style="font-size:12px;font-weight:700;color:var(--td);display:flex;justify-content:space-between;">
           <span>Select Team Head (Student) <span style="color:#ef4444;">*</span></span>
           <span style="font-size:11px;color:var(--tmu);font-weight:normal;">Search by name, reg no, or class</span>
         </label>
@@ -2696,11 +2897,11 @@
           <strong>Workflow:</strong> An invite will be dispatched to the Team Head. The student head logs in, enters event details and team members, and returns the request to you for final authorization.
         </div>
         <div class="fg" style="margin-bottom:10px;">
-          <label class="fl">Event Title / Topic (Optional)</label>
+          <label for="god-invite-title" class="fl">Event Title / Topic (Optional)</label>
           <input type="text" class="fc2" id="god-invite-title" placeholder="e.g. Smart India Hackathon 2026">
         </div>
         <div class="fg" style="margin-bottom:14px;">
-          <label class="fl">Instructions / Notes to Team Head (Optional)</label>
+          <label for="god-invite-notes" class="fl">Instructions / Notes to Team Head (Optional)</label>
           <textarea class="fc2" id="god-invite-notes" rows="2" placeholder="e.g. Please add all 4 project members from your class and submit before Friday..."></textarea>
         </div>
         <button type="button" class="btn-pri" onclick="submitGroupODInvite()" style="width:100%;background:#0284c7;padding:10px;font-size:12.5px;font-weight:700;">
@@ -2716,13 +2917,13 @@
         </div>
 
         <div class="fg" style="margin-bottom:10px;">
-          <label class="fl">Event Title <span style="color:#ef4444;">*</span></label>
+          <label for="god-direct-title" class="fl">Event Title <span style="color:#ef4444;">*</span></label>
           <input type="text" class="fc2" id="god-direct-title" placeholder="e.g. National Level Technical Symposium 2026">
         </div>
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
           <div>
-            <label class="fl">Category</label>
+            <label for="god-direct-type" class="fl">Category</label>
             <select class="fc2" id="god-direct-type">
               <option value="Technical">Technical</option>
               <option value="Academic">Academic</option>
@@ -2732,7 +2933,7 @@
             </select>
           </div>
           <div>
-            <label class="fl">Level</label>
+            <label for="god-direct-level" class="fl">Level</label>
             <select class="fc2" id="god-direct-level">
               <option value="Inter-Collegiate">Inter-Collegiate</option>
               <option value="Department">Department</option>
@@ -2746,23 +2947,23 @@
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
           <div>
-            <label class="fl">From Date <span style="color:#ef4444;">*</span></label>
+            <label for="god-direct-from" class="fl">From Date <span style="color:#ef4444;">*</span></label>
             <input type="date" class="fc2" id="god-direct-from">
           </div>
           <div>
-            <label class="fl">To Date <span style="color:#ef4444;">*</span></label>
+            <label for="god-direct-to" class="fl">To Date <span style="color:#ef4444;">*</span></label>
             <input type="date" class="fc2" id="god-direct-to">
           </div>
         </div>
 
         <div class="fg" style="margin-bottom:10px;">
-          <label class="fl">Host College / Venue</label>
+          <label for="god-direct-venue" class="fl">Host College / Venue</label>
           <input type="text" class="fc2" id="god-direct-venue" placeholder="e.g. Anna University, Chennai">
         </div>
 
         
         <div class="fg" style="margin-bottom:10px;">
-          <label class="fl" style="display:flex;justify-content:space-between;">
+          <label for="god-member-search" class="fl" style="display:flex;justify-content:space-between;">
             <span>Additional Team Members</span>
             <span style="font-size:11px;color:var(--tmu);font-weight:normal;">Team head is auto-included</span>
           </label>
@@ -2778,7 +2979,7 @@
         </div>
 
         <div class="fg" style="margin-bottom:14px;">
-          <label class="fl">Event Purpose / Description <span style="color:#ef4444;">*</span></label>
+          <label for="god-direct-desc" class="fl">Event Purpose / Description <span style="color:#ef4444;">*</span></label>
           <textarea class="fc2" id="god-direct-desc" rows="2" placeholder="Description of student participation..."></textarea>
         </div>
 
@@ -2804,29 +3005,39 @@
 <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1" defer></script>
 <script src="/js/core/guard.js?v=3.0.0-sb1" defer></script>
 <script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1" defer></script>
-<script defer src="/js/shared/profile.shared.js?v=3.0.0-sb1"></script>
+<script defer src="/js/core/forgotPw.js?v=3.11.0"></script>
+<script defer src="/js/shared/recentLogins.shared.js?v=3.11.1"></script>
+<script defer src="/js/shared/profile.shared.js?v=3.11.1"></script>
 <script src="/js/core/qrCodeHelper.js" defer></script>
 
 <script src="/js/shared/requestTracker.js" defer></script>
 <script src="/js/core/searchableDropdown.js" defer></script>
-<script src="/js/pages/teacherTimetable.module.js?v=3.0.0-sb1" defer></script>
+<script src="/js/pages/teacherTimetable.module.js?v=3.0.1-comb" defer></script>
 <script src="/js/shared/ttNotice.shared.js" defer></script>
 <script src="/js/shared/mxmReadOnly.shared.js" defer></script>
 <script src="/js/shared/grievance.shared.js" defer></script>
-<script src="/js/pages/teacher/griev.js?v=1.1.0-prefill" defer></script>
+<script src="/js/pages/teacher/griev.js?v=1.2.0" defer></script>
+<script src="/js/pages/teacher/griev.form.js?v=1.1.0" defer></script>
 <script src="/js/od-detail-renderer.js?v=20261217b" defer></script>
-<script src="/js/pages/teacher.page.js?v=3.8.2" defer></script>
 <script src="/js/shared/taLogic.shared.js" defer></script>
 <script src="/js/pages/teacher/ta.core.js" defer></script>
-<script src="/js/pages/teacher/ta.start.js?v=20261219a" defer></script>
-<script src="/js/pages/teacher/ta.rollcall.js?v=20261219l" defer></script>
+<script src="/js/pages/teacher/substitute.js?v=1.0.1" defer></script>
+<script src="/js/pages/teacher/swap.js?v=1.0.0" defer></script>
+<script src="/js/pages/teacher.materials.js?v=2.3.0" defer></script>
+<script src="/js/pages/teacher.boardDock.js?v=1.1.0" defer></script>
+<script src="/js/pages/teacher/insights.js?v=1.0.1" defer></script>
+<script src="/js/core/notifications.page.js?v=20261224b" defer></script>
+<script src="/js/pages/teacher.page.js?v=20261225b" defer></script>
+<script src="/js/pages/teacher/ta.start.js?v=20261225a" defer></script>
+<script src="/js/pages/teacher/ta.rollcall.js?v=20261222a" defer></script>
 <script src="/js/pages/teacher/ta.quickpass.js" defer></script>
+<script src="/js/shared/qrTiny.shared.js" defer></script>
 <script src="/js/pages/teacher/ta.scanlive.js" defer></script>
 <script src="/js/pages/teacher/ta.repshare.js" defer></script>
 <script src="/js/pages/deviceVerification.teacher.js?v=3.0.0-sb1" defer></script>
 <script src="/js/pages/control.roster.js" defer></script>
 <script src="/js/pages/control.registry.js" defer></script>
-<script src="/js/pages/teacher.routes.js?v=1.1.0-prefill" defer></script>
+<script src="/js/pages/teacher.routes.js?v=1.2.0" defer></script>
 
 
 <div class="att-drawer-overlay" id="roster-drawer-overlay"></div>
@@ -2842,7 +3053,6 @@
     
   </div>
 </div>
-<script src="/js/core/notifications.page.js" defer></script>
 
 <!-- ── QR START: PUSH TO SMART BOARD CHOICE MODAL ── -->
 <div id="modal-qr-board-choice" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.78);backdrop-filter:blur(6px);z-index:9995;align-items:center;justify-content:center;padding:16px;">
@@ -2885,11 +3095,11 @@
         <button type="button" onclick="setFacultyBoardPreset('Silence please — Viva / Evaluation in progress.')" style="font-size:11.5px;padding:5px 10px;border-radius:999px;border:1px solid #a7f3d0;background:#ecfdf5;color:#065f46;font-weight:700;cursor:pointer;">Viva in Progress</button>
       </div>
       <div>
-        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Notice Message</label>
+        <label for="fac-board-msg" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Notice Message</label>
         <textarea id="fac-board-msg" rows="3" style="width:100%;padding:10px 12px;border-radius:10px;border:1.5px solid #cbd5e1;font-size:13.5px;box-sizing:border-box;" placeholder="Type a short notice for the classroom Smart Board…" maxlength="240"></textarea>
       </div>
       <div>
-        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Display Duration</label>
+        <label for="fac-board-dur" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Display Duration</label>
         <select id="fac-board-dur" style="width:100%;padding:9px 12px;border-radius:10px;border:1.5px solid #cbd5e1;font-size:13px;">
           <option value="5">5 minutes</option>
           <option value="10" selected>10 minutes</option>

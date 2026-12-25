@@ -222,6 +222,7 @@ async function proposeAllocations(options = {}) {
   const stf5Enabled = ttRulebook.isEnabledInMap(enabledRules, 'STF-5');
   const stf6Enabled = ttRulebook.isEnabledInMap(enabledRules, 'STF-6');
   const stf11Enabled = ttRulebook.isEnabledInMap(enabledRules, 'STF-11');
+  const stf17Enabled = ttRulebook.isEnabledInMap(enabledRules, 'STF-17');
   const gen10Enabled = ttRulebook.isEnabledInMap(enabledRules, 'GEN-10') && ttRulebook.isEnabledInMap(enabledRules, 'ROLE-4');
   const gen12Enabled = ttRulebook.isEnabledInMap(enabledRules, 'GEN-12');
 
@@ -560,7 +561,7 @@ async function proposeAllocations(options = {}) {
     }
   }
 
-  // Helper to rank candidates strictly by: STF-6 (same subject elsewhere) -> STF-11 (seniority) -> lowest total load
+  // Helper to rank candidates strictly by: STF-17 (strong subject) -> STF-6 (same subject elsewhere) -> STF-11 (seniority) -> lowest total load
   const pickBestCandidate = (task, filterFn = null) => {
     const candidates = [];
     for (const t of eligibleTeachers) {
@@ -588,8 +589,11 @@ async function proposeAllocations(options = {}) {
         : 0;
       const projectedTotal = check.loadRes.totalLoad;
 
+      const isStrong = stf17Enabled && (t.strongSubjects || []).some(s => String((s && s._id) || s) === task.subId);
+
       candidates.push({
         tId,
+        isStrong: isStrong ? 1 : 0,
         hasSameSubject: hasSameSubject ? 1 : 0,
         seniority,
         projectedTotal,
@@ -598,6 +602,7 @@ async function proposeAllocations(options = {}) {
     }
 
     candidates.sort((a, b) => {
+      if (b.isStrong !== a.isStrong) return b.isStrong - a.isStrong;                                       // STF-17
       if (stf6Enabled && b.hasSameSubject !== a.hasSameSubject) return b.hasSameSubject - a.hasSameSubject; // STF-6
       if (stf11Enabled && b.seniority !== a.seniority) return b.seniority - a.seniority;                   // STF-11
       return a.projectedTotal - b.projectedTotal;                                                          // lowest load
@@ -766,6 +771,7 @@ async function proposeAllocations(options = {}) {
       const tr = facultyTracker[best.tId];
       const parts = [];
       if (forced) parts.push(`Replaced ${forced.previousTeacherId}: ${forced.reason}`);
+      if (best.isStrong) parts.push('Strong subject in the teacher\'s profile (STF-17)');
       if (best.hasSameSubject) parts.push('Same-subject reuse (STF-6)');
       parts.push(`Seniority & load order (STF-11, ${best.projectedTotal}/${tr.allowed} hrs)`);
       commitTeacherAssignment(

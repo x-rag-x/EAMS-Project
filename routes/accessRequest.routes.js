@@ -10,9 +10,11 @@ const { registerParamChecks } = require('../middleware/paramChecks');
 registerParamChecks(router);
 const mongoose = require('mongoose');
 const M = require('../models');
-const { sendNotice } = require('../services/notify/legacy');
+const { sendNotice, settle } = require('../services/notify/legacy');
+const ACCESS_KINDS = ['accessRequestHod', 'accessRequest'];
 const { authMiddleware } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
+const { confirmPassword } = require('../middleware/confirmPassword');
 const { accessRequestSchema: S } = require('../validation/calendar.schema');
 const { logAction } = require('../utils/logAction');
 const { sanitizeToString, sanitizeToObjectId } = require('../utils/sanitizeQuery');
@@ -27,6 +29,38 @@ async function generateRequestId() {
   if (!exists) return candidate;
   return `AR-${Date.now().toString().slice(-6)}`;
 }
+
+const callerName = user => user.fullName || user.name || user.username;
+const deciderOf = user => ({ teacherId: user.roleDocId || user._id, trackId: user.trackId || String(user._id), name: callerName(user) });
+const hodDecision = (user, status, decisionNote) => ({ status, decidedBy: deciderOf(user), decidedAt: new Date(), decisionNote });
+
+const requestById = id => M.AccessRequest.findOne({
+  $or: [{ requestId: id }, ...(mongoose.Types.ObjectId.isValid(id) ? [{ _id: id }] : [])]
+});
+
+/** Adds approved page grants to the teacher and moves their access version on, so open sessions pick them up. */
+async function addGrants(teacher, grants) {
+  const pr = teacher.pageRights || { accessRole: 'none', version: 0, grants: [] };
+  if (!Array.isArray(pr.grants)) pr.grants = [];
+  pr.grants.push(...grants);
+  if (pr.accessRole === 'none') pr.accessRole = 'subAdmin';
+  pr.version = (pr.version || 0) + 1;
+  teacher.pageRights = { ...pr };
+  teacher.markModified('pageRights');
+  teacher.accessVersion = (teacher.accessVersion || 0) + 1;
+  await teacher.save();
+}
+
+/** Tells the applicant what was decided. Sent on its own, so a failing notice never fails the decision. */
+const tellApplicant = (req, label, fromRole, notice, status) => setImmediate(async () => {
+  try {
+    if (!M.Notification) return;
+    await sendNotice('acc.decided', { type: 'info', from: callerName(req.user), fromRole, ...notice, priority: 'Normal', status: 'Pending' },
+      { reason: 'own_request', params: { status } });
+  } catch (e) {
+    console.warn(`[${label} notify err]:`, e.message);
+  }
+});
 
 /**
  * Check whether a user is the HOD (or acting HOD / Sudo Admin) for a given department
@@ -276,11 +310,7 @@ router.post('/', authMiddleware, validate(S['POST /']), asyncHandler(async (req,
       initialStatus = 'pending_sudo';
       hodApprovalDoc = {
         status: 'approved',
-        decidedBy: {
-          teacherId: req.user.roleDocId || req.user._id,
-          trackId: req.user.trackId || String(req.user._id),
-          name: req.user.fullName || req.user.name || req.user.username
-        },
+        decidedBy: deciderOf(req.user),
         decidedAt: new Date(),
         decisionNote: 'Auto-approved by Department HOD upon creation'
       };
@@ -298,7 +328,7 @@ router.post('/', authMiddleware, validate(S['POST /']), asyncHandler(async (req,
       requestedBy: {
         teacherId: req.user.roleDocId || req.user._id,
         trackId: req.user.trackId || String(req.user._id),
-        name: req.user.fullName || req.user.name || req.user.username,
+        name: callerName(req.user),
         role: requesterRole
       },
       pages: pagesArray,
@@ -312,7 +342,7 @@ router.post('/', authMiddleware, validate(S['POST /']), asyncHandler(async (req,
     setImmediate(async () => {
       try {
         if (M.Notification) {
-          const reqName = req.user.fullName || req.user.name || req.user.username;
+          const reqName = callerName(req.user);
           const pagesStr = pagesArray.join(', ');
           const notifMsg = initialStatus === 'pending_hod'
             ? `New Sub-Admin Access Request [${requestId}]: ${reqName} requested access to "${pagesStr}" for ${targetTeacher.fullName || 'Faculty'}. Awaiting Department HOD approval.`
@@ -334,7 +364,7 @@ router.post('/', authMiddleware, validate(S['POST /']), asyncHandler(async (req,
 
     await logAction(
       req.user.trackId || String(req.user._id),
-      req.user.fullName || req.user.name || req.user.username,
+      callerName(req.user),
       req.user.role || 'teacher',
       'Access Request Submitted',
       `Submitted access request ${requestId} for ${targetTeacher.fullName} (Status: ${initialStatus}). Reason: ${reason}`,
@@ -369,13 +399,7 @@ router.post('/', authMiddleware, validate(S['POST /']), asyncHandler(async (req,
  */
 router.post('/:id/hod-approve', authMiddleware, validate(S['POST /:id/hod-approve']), asyncHandler(async (req, res, next) => {
   try {
-    const reqIdParam = req.params.id;
-    const request = await M.AccessRequest.findOne({
-      $or: [
-        { requestId: reqIdParam },
-        ...(mongoose.Types.ObjectId.isValid(reqIdParam) ? [{ _id: reqIdParam }] : [])
-      ]
-    });
+    const request = await requestById(req.params.id);
 
     if (!request) {
       return res.status(404).json({ error: 'Access request not found', code: 'NOT_FOUND' });
@@ -392,24 +416,16 @@ router.post('/:id/hod-approve', authMiddleware, validate(S['POST /:id/hod-approv
 
     const note = sanitizeToString(req.body.note || req.body.decisionNote) || 'Endorsed by Department HOD';
 
-    request.hodApproval = {
-      status: 'approved',
-      decidedBy: {
-        teacherId: req.user.roleDocId || req.user._id,
-        trackId: req.user.trackId || String(req.user._id),
-        name: req.user.fullName || req.user.name || req.user.username
-      },
-      decidedAt: new Date(),
-      decisionNote: note
-    };
+    request.hodApproval = hodDecision(req.user, 'approved', note);
     request.status = 'pending_sudo';
     await request.save();
+    await settle({ kind: 'accessRequestHod', id: request._id });
 
     // Notify Sudo Admins (non-blocking)
     setImmediate(async () => {
       try {
         if (M.Notification) {
-          const hodName = req.user.fullName || req.user.name || req.user.username;
+          const hodName = callerName(req.user);
           await sendNotice('acc.request', {
             type: 'request',
             from: hodName,
@@ -417,7 +433,7 @@ router.post('/:id/hod-approve', authMiddleware, validate(S['POST /:id/hod-approv
             message: `Sub-Admin Request [${request.requestId}]: HOD ${hodName} endorsed access for ${request.forTeacherName}. Awaiting your Sudo confirmation.`,
             priority: 'High',
             status: 'Pending'
-          }, { to: [require('../services/notify/audience').sudoAdmins()], subject: { kind: 'accessRequest', id: request._id } });
+          }, { to: [require('../services/notify/audience').sudoAdmins()], params: { name: (request.requestedBy && request.requestedBy.name) || hodName }, subject: { kind: 'accessRequest', id: request._id } });
         }
       } catch (e) {
         console.warn('[hod-approve notify err]:', e.message);
@@ -426,7 +442,7 @@ router.post('/:id/hod-approve', authMiddleware, validate(S['POST /:id/hod-approv
 
     await logAction(
       req.user.trackId || String(req.user._id),
-      req.user.fullName || req.user.name || req.user.username,
+      callerName(req.user),
       req.user.role || 'teacher',
       'Access Request HOD Approved',
       `HOD approved request ${request.requestId} for ${request.forTeacherName}. Note: ${note}`,
@@ -459,13 +475,7 @@ router.post('/:id/hod-deny', authMiddleware, validate(S['POST /:id/hod-deny']), 
       return res.status(400).json({ error: 'A denial reason is required.', code: 'REASON_REQUIRED' });
     }
 
-    const reqIdParam = req.params.id;
-    const request = await M.AccessRequest.findOne({
-      $or: [
-        { requestId: reqIdParam },
-        ...(mongoose.Types.ObjectId.isValid(reqIdParam) ? [{ _id: reqIdParam }] : [])
-      ]
-    });
+    const request = await requestById(req.params.id);
 
     if (!request) {
       return res.status(404).json({ error: 'Access request not found', code: 'NOT_FOUND' });
@@ -480,45 +490,22 @@ router.post('/:id/hod-deny', authMiddleware, validate(S['POST /:id/hod-deny']), 
       return res.status(403).json({ error: 'Only the Department HOD (or Sudo Admin) can deny this request.', code: 'FORBIDDEN_HOD' });
     }
 
-    request.hodApproval = {
-      status: 'denied',
-      decidedBy: {
-        teacherId: req.user.roleDocId || req.user._id,
-        trackId: req.user.trackId || String(req.user._id),
-        name: req.user.fullName || req.user.name || req.user.username
-      },
-      decidedAt: new Date(),
-      decisionNote: reason
-    };
+    request.hodApproval = hodDecision(req.user, 'denied', reason);
     request.status = 'denied_by_hod';
     request.decisionNote = `Denied by HOD: ${reason}`;
     await request.save();
+    await settle({ kind: ACCESS_KINDS, id: request._id });
 
-    // In-app notifications
-    setImmediate(async () => {
-      try {
-        if (M.Notification) {
-          const hodName = req.user.fullName || req.user.name || req.user.username;
-          await sendNotice('acc.decided', {
-            type: 'info',
-            from: hodName,
-            fromRole: 'hod',
-            toTeacherId: request.forTeacherId,
-            toTeacherName: request.forTeacherName || '',
-            toTeacherTrackId: request.forTeacherTrackId || '',
-            message: `Access Request Denied by HOD [${request.requestId}]: ${reason}`,
-            priority: 'Normal',
-            status: 'Pending'
-          }, { reason: 'own_request', params: { status: 'denied' } });
-        }
-      } catch (e) {
-        console.warn('[hod-deny notify err]:', e.message);
-      }
-    });
+    tellApplicant(req, 'hod-deny', 'hod', {
+      toTeacherId: request.forTeacherId,
+      toTeacherName: request.forTeacherName || '',
+      toTeacherTrackId: request.forTeacherTrackId || '',
+      message: `Access Request Denied by HOD [${request.requestId}]: ${reason}`
+    }, 'denied');
 
     await logAction(
       req.user.trackId || String(req.user._id),
-      req.user.fullName || req.user.name || req.user.username,
+      callerName(req.user),
       req.user.role || 'teacher',
       'Access Request Denied by HOD',
       `HOD denied request ${request.requestId}. Reason: ${reason}`,
@@ -545,20 +532,14 @@ router.post('/:id/hod-deny', authMiddleware, validate(S['POST /:id/hod-deny']), 
  * Sudo Admin approves the request and provisions grants
  * Final confirmation: transitions status to approved.
  */
-router.post('/:id/approve', authMiddleware, validate(S['POST /:id/approve']), asyncHandler(async (req, res, next) => {
+router.post('/:id/approve', authMiddleware, validate(S['POST /:id/approve']), confirmPassword('roles'), asyncHandler(async (req, res, next) => {
   try {
     const isSudo = Boolean(req.user.isSudoAdmin || req.access?.flags?.isSudo);
     if (!isSudo) {
       return res.status(403).json({ error: 'Only Sudo Administrator can confirm and approve access requests.', code: 'FORBIDDEN' });
     }
 
-    const reqIdParam = req.params.id;
-    const request = await M.AccessRequest.findOne({
-      $or: [
-        { requestId: reqIdParam },
-        ...(mongoose.Types.ObjectId.isValid(reqIdParam) ? [{ _id: reqIdParam }] : [])
-      ]
-    });
+    const request = await requestById(req.params.id);
 
     if (!request) {
       return res.status(404).json({ error: 'Access request not found', code: 'NOT_FOUND' });
@@ -572,10 +553,6 @@ router.post('/:id/approve', authMiddleware, validate(S['POST /:id/approve']), as
     if (!teacher) {
       return res.status(404).json({ error: 'Target faculty member not found', code: 'TEACHER_NOT_FOUND' });
     }
-
-    // Write grants to teacher record
-    let pr = teacher.pageRights || { accessRole: 'none', version: 0, grants: [] };
-    if (!Array.isArray(pr.grants)) pr.grants = [];
 
     const grantsToApply = request.grants.map(g => ({
       _id: new mongoose.Types.ObjectId(),
@@ -592,67 +569,31 @@ router.post('/:id/approve', authMiddleware, validate(S['POST /:id/approve']), as
       requestId: request.requestId,
       grantedBy: {
         trackId: req.user.trackId || String(req.user._id),
-        name: req.user.fullName || req.user.name || req.user.username
+        name: callerName(req.user)
       },
       grantedAt: new Date()
     }));
 
-    pr.grants.push(...grantsToApply);
-    if (pr.accessRole === 'none') {
-      pr.accessRole = 'subAdmin';
-    }
-    pr.version = (pr.version || 0) + 1;
-    teacher.pageRights = { ...pr };
-    teacher.markModified('pageRights');
-    teacher.accessVersion = (teacher.accessVersion || 0) + 1;
-    await teacher.save();
+    await addGrants(teacher, grantsToApply);
 
     // Mark HOD approval satisfied if skipped/overridden by Sudo
     if (!request.hodApproval || request.hodApproval.status === 'pending') {
-      request.hodApproval = {
-        status: 'approved',
-        decidedBy: {
-          teacherId: req.user.roleDocId || req.user._id,
-          trackId: req.user.trackId || String(req.user._id),
-          name: req.user.fullName || req.user.name || req.user.username
-        },
-        decidedAt: new Date(),
-        decisionNote: 'Directly confirmed by Sudo Administrator override'
-      };
+      request.hodApproval = hodDecision(req.user, 'approved', 'Directly confirmed by Sudo Administrator override');
     }
 
     // Mark request approved
     request.status = 'approved';
-    request.decidedBy = {
-      teacherId: req.user.roleDocId || req.user._id,
-      trackId: req.user.trackId || String(req.user._id),
-      name: req.user.fullName || req.user.name || req.user.username
-    };
-    request.decidedAt = new Date();
+    Object.assign(request, { decidedBy: deciderOf(req.user), decidedAt: new Date() });
     request.approvedGrants = request.grants;
     await request.save();
+    await settle({ kind: ACCESS_KINDS, id: request._id });
 
-    // In-app notifications
-    setImmediate(async () => {
-      try {
-        if (M.Notification) {
-          const decName = req.user.fullName || req.user.name || req.user.username;
-          await sendNotice('acc.decided', {
-            type: 'info',
-            from: decName,
-            fromRole: 'sudoAdmin',
-            toTeacherId: teacher._id,
-            toTeacherName: teacher.fullName || '',
-            toTeacherTrackId: teacher.trackId || '',
-            message: `Access Request Approved [${request.requestId}]: Sudo Admin confirmed and provisioned sub-admin access for ${teacher.fullName}.`,
-            priority: 'Normal',
-            status: 'Pending'
-          }, { reason: 'own_request', params: { status: 'approved' } });
-        }
-      } catch (e) {
-        console.warn('[approve notify err]:', e.message);
-      }
-    });
+    tellApplicant(req, 'approve', 'sudoAdmin', {
+      toTeacherId: teacher._id,
+      toTeacherName: teacher.fullName || '',
+      toTeacherTrackId: teacher.trackId || '',
+      message: `Access Request Approved [${request.requestId}]: Sudo Admin confirmed and provisioned sub-admin access for ${teacher.fullName}.`
+    }, 'approved');
 
     await logAction(
       req.user.trackId,
@@ -682,7 +623,7 @@ router.post('/:id/approve', authMiddleware, validate(S['POST /:id/approve']), as
  * POST /api/access-requests/:id/approve-with-changes
  * Sudo Admin approves with customized pages / dates / actions
  */
-router.post('/:id/approve-with-changes', authMiddleware, validate(S['POST /:id/approve-with-changes']), asyncHandler(async (req, res, next) => {
+router.post('/:id/approve-with-changes', authMiddleware, validate(S['POST /:id/approve-with-changes']), confirmPassword('roles'), asyncHandler(async (req, res, next) => {
   try {
     const isSudo = Boolean(req.user.isSudoAdmin || req.access?.flags?.isSudo);
     if (!isSudo) {
@@ -694,13 +635,7 @@ router.post('/:id/approve-with-changes', authMiddleware, validate(S['POST /:id/a
       return res.status(400).json({ error: 'Approved grants array is required when approving with changes.' });
     }
 
-    const reqIdParam = req.params.id;
-    const request = await M.AccessRequest.findOne({
-      $or: [
-        { requestId: reqIdParam },
-        ...(mongoose.Types.ObjectId.isValid(reqIdParam) ? [{ _id: reqIdParam }] : [])
-      ]
-    });
+    const request = await requestById(req.params.id);
 
     if (!request) return res.status(404).json({ error: 'Access request not found' });
     if (!['pending_sudo', 'pending', 'pending_hod'].includes(request.status)) {
@@ -709,9 +644,6 @@ router.post('/:id/approve-with-changes', authMiddleware, validate(S['POST /:id/a
 
     const teacher = await M.Teacher.findById(request.forTeacherId);
     if (!teacher) return res.status(404).json({ error: 'Target faculty member not found' });
-
-    let pr = teacher.pageRights || { accessRole: 'none', version: 0, grants: [] };
-    if (!Array.isArray(pr.grants)) pr.grants = [];
 
     const grantsToApply = approvedGrants.map(g => ({
       _id: new mongoose.Types.ObjectId(),
@@ -728,66 +660,30 @@ router.post('/:id/approve-with-changes', authMiddleware, validate(S['POST /:id/a
       requestId: request.requestId,
       grantedBy: {
         trackId: req.user.trackId || String(req.user._id),
-        name: req.user.fullName || req.user.name || req.user.username
+        name: callerName(req.user)
       },
       grantedAt: new Date()
     }));
 
-    pr.grants.push(...grantsToApply);
-    if (pr.accessRole === 'none') {
-      pr.accessRole = 'subAdmin';
-    }
-    pr.version = (pr.version || 0) + 1;
-    teacher.pageRights = { ...pr };
-    teacher.markModified('pageRights');
-    teacher.accessVersion = (teacher.accessVersion || 0) + 1;
-    await teacher.save();
+    await addGrants(teacher, grantsToApply);
 
     if (!request.hodApproval || request.hodApproval.status === 'pending') {
-      request.hodApproval = {
-        status: 'approved',
-        decidedBy: {
-          teacherId: req.user.roleDocId || req.user._id,
-          trackId: req.user.trackId || String(req.user._id),
-          name: req.user.fullName || req.user.name || req.user.username
-        },
-        decidedAt: new Date(),
-        decisionNote: 'Directly confirmed with adjustments by Sudo Administrator'
-      };
+      request.hodApproval = hodDecision(req.user, 'approved', 'Directly confirmed with adjustments by Sudo Administrator');
     }
 
     request.status = 'approved_with_changes';
     request.decisionNote = sanitizeToString(decisionNote) || 'Approved with adjustments';
-    request.decidedBy = {
-      teacherId: req.user.roleDocId || req.user._id,
-      trackId: req.user.trackId || String(req.user._id),
-      name: req.user.fullName || req.user.name || req.user.username
-    };
-    request.decidedAt = new Date();
+    Object.assign(request, { decidedBy: deciderOf(req.user), decidedAt: new Date() });
     request.approvedGrants = approvedGrants;
     await request.save();
+    await settle({ kind: ACCESS_KINDS, id: request._id });
 
-    // In-app notifications
-    setImmediate(async () => {
-      try {
-        if (M.Notification) {
-          const decName = req.user.fullName || req.user.name || req.user.username;
-          await sendNotice('acc.decided', {
-            type: 'info',
-            from: decName,
-            fromRole: 'sudoAdmin',
-            toTeacherId: teacher._id,
-            toTeacherName: teacher.fullName || '',
-            toTeacherTrackId: teacher.trackId || '',
-            message: `Access Request Approved with Adjustments [${request.requestId}]: ${decisionNote || 'Adjustments made by Sudo Admin.'}`,
-            priority: 'Normal',
-            status: 'Pending'
-          }, { reason: 'own_request', params: { status: 'approved with changes' } });
-        }
-      } catch (e) {
-        console.warn('[approve-modified notify err]:', e.message);
-      }
-    });
+    tellApplicant(req, 'approve-modified', 'sudoAdmin', {
+      toTeacherId: teacher._id,
+      toTeacherName: teacher.fullName || '',
+      toTeacherTrackId: teacher.trackId || '',
+      message: `Access Request Approved with Adjustments [${request.requestId}]: ${decisionNote || 'Adjustments made by Sudo Admin.'}`
+    }, 'approved with changes');
 
     await logAction(
       req.user.trackId,
@@ -829,13 +725,7 @@ router.post('/:id/deny', authMiddleware, validate(S['POST /:id/deny']), asyncHan
       return res.status(400).json({ error: 'A denial reason is required.', code: 'REASON_REQUIRED' });
     }
 
-    const reqIdParam = req.params.id;
-    const request = await M.AccessRequest.findOne({
-      $or: [
-        { requestId: reqIdParam },
-        ...(mongoose.Types.ObjectId.isValid(reqIdParam) ? [{ _id: reqIdParam }] : [])
-      ]
-    });
+    const request = await requestById(req.params.id);
 
     if (!request) return res.status(404).json({ error: 'Access request not found' });
     if (!['pending_sudo', 'pending', 'pending_hod'].includes(request.status)) {
@@ -844,35 +734,16 @@ router.post('/:id/deny', authMiddleware, validate(S['POST /:id/deny']), asyncHan
 
     request.status = 'denied';
     request.decisionNote = reason;
-    request.decidedBy = {
-      teacherId: req.user.roleDocId || req.user._id,
-      trackId: req.user.trackId || String(req.user._id),
-      name: req.user.fullName || req.user.name || req.user.username
-    };
-    request.decidedAt = new Date();
+    Object.assign(request, { decidedBy: deciderOf(req.user), decidedAt: new Date() });
     await request.save();
+    await settle({ kind: ACCESS_KINDS, id: request._id });
 
-    // In-app notifications
-    setImmediate(async () => {
-      try {
-        if (M.Notification) {
-          const decName = req.user.fullName || req.user.name || req.user.username;
-          await sendNotice('acc.decided', {
-            type: 'info',
-            from: decName,
-            fromRole: 'sudoAdmin',
-            toTeacherId: request.forTeacherId?.teacherId || null,
-            toTeacherName: request.forTeacherId?.name || '',
-            toTeacherTrackId: request.forTeacherId?.trackId || '',
-            message: `Access Request Denied [${request.requestId}]: ${reason}`,
-            priority: 'Normal',
-            status: 'Pending'
-          }, { reason: 'own_request', params: { status: 'denied' } });
-        }
-      } catch (e) {
-        console.warn('[deny notify err]:', e.message);
-      }
-    });
+    tellApplicant(req, 'deny', 'sudoAdmin', {
+      toTeacherId: request.forTeacherId?.teacherId || null,
+      toTeacherName: request.forTeacherId?.name || '',
+      toTeacherTrackId: request.forTeacherId?.trackId || '',
+      message: `Access Request Denied [${request.requestId}]: ${reason}`
+    }, 'denied');
 
     await logAction(
       req.user.trackId,
@@ -907,13 +778,7 @@ router.post('/:id/withdraw', authMiddleware, validate(S['POST /:id/withdraw']), 
     const isSudo = Boolean(req.user.isSudoAdmin || req.access?.flags?.isSudo);
     const callerTrackId = req.user.trackId || String(req.user._id);
 
-    const reqIdParam = req.params.id;
-    const request = await M.AccessRequest.findOne({
-      $or: [
-        { requestId: reqIdParam },
-        ...(mongoose.Types.ObjectId.isValid(reqIdParam) ? [{ _id: reqIdParam }] : [])
-      ]
-    });
+    const request = await requestById(req.params.id);
 
     if (!request) return res.status(404).json({ error: 'Access request not found' });
     if (!['pending_sudo', 'pending', 'pending_hod'].includes(request.status)) {
@@ -926,6 +791,7 @@ router.post('/:id/withdraw', authMiddleware, validate(S['POST /:id/withdraw']), 
 
     request.status = 'withdrawn';
     await request.save();
+    await settle({ kind: ACCESS_KINDS, id: request._id, archive: true });
 
     res.json({
       ok: true,

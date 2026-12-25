@@ -5,6 +5,8 @@ const LiveSessionsAttSchema = new mongoose.Schema({
   liveSessionId: { type: mongoose.Schema.Types.ObjectId, ref: 'LiveSession' },
   studentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Student', required: true },
   studentTrackId: { type: String, required: true, index: true, maxlength: 64, trim: true },
+  classId: { type: mongoose.Schema.Types.ObjectId, ref: 'Class', default: null },
+  className: { type: String, default: '', maxlength: 120, trim: true },
   studentName: { type: String, default: '', maxlength: 120, trim: true },
   regNo: { type: String, default: '', maxlength: 64, trim: true },
 
@@ -55,6 +57,9 @@ const LiveSessionsAttSchema = new mongoose.Schema({
     locationOk: { type: Boolean, default: false },
     failReason: { type: String, default: '', maxlength: 500, trim: true }
   },
+
+  // Signed on the phone without network and handed over later (services/lateMark.js)
+  late: { receivedAt: { type: Date }, sentByName: { type: String, maxlength: 120, trim: true }, sentByTrackId: { type: String, maxlength: 64, trim: true } },
 
   // Security & Trust Score snapshot - frozen at mark time
   security: {

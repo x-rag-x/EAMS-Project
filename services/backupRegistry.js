@@ -16,9 +16,9 @@ const GROUPING = require('../config/restoreCollections.json');
 
 const SCHEMA_VERSION = 3;
 
-// Not backed up: sessions, lockouts, caches, short-lived codes and tickets, and the restore
+// Not backed up: sessions, lockouts, caches, short-lived codes and tickets, error reports, and the restore
 // history itself (a restore must never overwrite the record of its own undo).
-const VOLATILE = ['LoginSession', 'LinkCode', 'AggregatedCount', 'SecurityBlock', 'DeviceRegistrationTicket', 'QuickPassSession', 'RestoreRun', 'BackupRecord'];
+const VOLATILE = ['LoginSession', 'LinkCode', 'AggregatedCount', 'SecurityBlock', 'DeviceRegistrationTicket', 'QuickPassSession', 'RestoreRun', 'BackupRecord', 'ErrorReport'];
 
 const LEGACY_KEYS = {
   Student: 'students', Teacher: 'teachers', Department: 'departments', Class: 'classes', Subject: 'subjects',

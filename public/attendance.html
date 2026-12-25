@@ -1,321 +1,110 @@
 <!DOCTYPE html>
-
 <html lang="en">
-
 <head>
-
-  <meta charset="UTF-8">
-
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-
-  <title>Live Attendance – Muster</title>
-  <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
-
-  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-
-  <script src="/js/shared/route.shared.js"></script>
-  <script src="/js/core/escape.js"></script>
-
-  <script src="/js/core/icons.js"></script>
-
-  <link rel="stylesheet" href="/css/base.css?v=20261217">
-
-  <link rel="stylesheet" href="/css/attendance.css">
-
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attendance – Muster</title>
+<link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
+<!-- Kept tiny on purpose: this page must open on a very poor network. No web font, icon file, picture or shared style. -->
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6f3;color:#1a2e1a;font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:#1b5e20;color:#fff;padding:16px 20px;font-weight:700;font-size:17px}
+main{max-width:440px;margin:0 auto;padding:24px 20px 48px}
+[hidden]{display:none!important}
+h1{font-size:23px;line-height:1.2;margin:0 0 6px}
+p{margin:0 0 16px;color:#48634b}
+label{display:block;font-weight:600;font-size:14px;margin:0 0 6px}
+input{width:100%;height:52px;border:1.5px solid #b9cfbb;border-radius:12px;padding:0 14px;font:inherit;background:#fff;color:inherit;margin:0 0 16px}
+input:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid #4caf50;outline-offset:2px}
+#code{height:64px;font:700 23px/1 ui-monospace,Consolas,monospace;letter-spacing:.06em;text-align:center;text-transform:uppercase;padding:0 6px}
+button,.btn{display:block;width:100%;min-height:52px;border:0;border-radius:26px;background:#1b5e20;color:#fff;font:inherit;font-weight:700;padding:14px 18px;text-align:center;text-decoration:none;cursor:pointer;margin:0 0 12px}
+button.alt,.btn.alt{background:#fff;color:#1b5e20;border:1.5px solid #b9cfbb}
+button:disabled{opacity:.55}
+.err{background:#fdecec;color:#8f1d1d;border-radius:12px;padding:12px 14px;margin:0 0 16px}
+.err:empty,.who:empty{display:none}
+.who{font-size:14px;margin:0 0 14px}
+.sign{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:34px;font-weight:700;margin:12px 0 16px;background:#2e7d32}
+.sign.wait{background:#b45309}.sign.bad{background:#b42318}
+#qr{background:#fff;border-radius:16px;padding:14px;text-align:center;margin:0 0 16px}
+#qr svg{width:100%;max-width:320px;height:auto;display:block;margin:0 auto}
+a{color:#1b5e20;font-weight:600}
+.sk-bar,.sk-ldb{position:relative;overflow:hidden;border-radius:6px;background:#e4ece5}
+.sk-ldb{height:3px;margin:0 0 14px}
+.sk-bar{height:12px;margin:0 0 10px}
+.sk-bar::after,.sk-ldb::after{content:"";position:absolute;inset:0;transform:translateX(-100%);will-change:transform}
+.sk-bar::after{background:linear-gradient(90deg,transparent,rgba(255,255,255,.88) 50%,transparent);animation:sks 1.35s ease-in-out infinite}
+.sk-ldb::after{width:38%;background:linear-gradient(90deg,#1b5e20,#43a047);animation:skl 1.3s ease-in-out infinite}
+@keyframes sks{to{transform:translateX(100%)}}
+@keyframes skl{to{transform:translateX(265%)}}
+@media (prefers-reduced-motion:reduce){.sk-bar::after,.sk-ldb::after{animation:none;display:none}}
+</style>
 </head>
-
 <body>
-
-  <div class="att-container">
-
-    <div class="brand-header">
-
-      <div class="brand-badge"><re-icon icon="bolt"></re-icon> Live Attendance</div>
-
-      <div class="brand-title" id="inst-name">Muster Portal</div>
-
-      <div class="brand-sub">Fast &amp; Secure Student Check-in</div>
-
-    </div>
-
-    <div class="mode-switcher" id="mode-switcher">
-
-      <button class="mode-btn active" id="btn-mode-qp" data-action="switch-quick-pass"><re-icon icon="hashtag" size="14"></re-icon> Quick Pass</button>
-
-      <button class="mode-btn" id="btn-mode-qr" data-action="switch-qr"><re-icon icon="camera" size="14"></re-icon> QR Scan</button>
-
-    </div>
-
-    <div id="view-quick-pass" class="view-panel active">
-
-      <div id="student-pill-qp" class="user-pill" style="display:none;">
-
-        <div class="user-pill-dot"></div>
-
-        <span id="student-name-qp">Student</span>
-
-      </div>
-
-      <div style="font-size:18px;font-weight:800;color:var(--text-main);margin-bottom:6px;">Enter Quick Pass Code</div>
-
-      <div style="font-size:12px;color:var(--text-muted);margin-bottom:14px;line-height:1.4;">
-
-        Enter the 12-character passcode displayed on the classroom screen.
-
-      </div>
-
-      <div id="qp-input-error" class="alert-box" style="display:none;margin-bottom:14px;"></div>
-
-      <div class="otp-group-wrapper">
-
-        <div class="otp-row">
-
-          <input type="text" class="otp-box" maxlength="1" inputmode="text" data-idx="0" autofocus>
-
-          <input type="text" class="otp-box" maxlength="1" inputmode="text" data-idx="1">
-
-          <input type="text" class="otp-box" maxlength="1" inputmode="text" data-idx="2">
-
-          <input type="text" class="otp-box" maxlength="1" inputmode="text" data-idx="3">
-
-        </div>
-
-        <div class="otp-row">
-
-          <input type="text" class="otp-box" maxlength="1" inputmode="text" data-idx="4">
-
-          <input type="text" class="otp-box" maxlength="1" inputmode="text" data-idx="5">
-
-          <input type="text" class="otp-box" maxlength="1" inputmode="text" data-idx="6">
-
-          <input type="text" class="otp-box" maxlength="1" inputmode="text" data-idx="7">
-
-        </div>
-
-        <div class="otp-row">
-
-          <input type="text" class="otp-box" maxlength="1" inputmode="text" data-idx="8">
-
-          <input type="text" class="otp-box" maxlength="1" inputmode="text" data-idx="9">
-
-          <input type="text" class="otp-box" maxlength="1" inputmode="text" data-idx="10">
-
-          <input type="text" class="otp-box" maxlength="1" inputmode="text" data-idx="11">
-
-        </div>
-
-      </div>
-
-      <button type="button" id="btn-submit-qp" class="btn-primary" >
-
-        <span><re-icon icon="check-circle"></re-icon> Mark Attendance</span>
-
-      </button>
-
-      <div style="margin-top:14px;font-size:11px;color:var(--text-muted);">
-
-        Typing is auto-spaced. No copy-pasting permitted.
-
-      </div>
-
-    </div>
-
-    <div id="view-qr-prompt" class="view-panel">
-
-      <div style="font-size:42px;margin-bottom:12px;"><re-icon icon="camera"></re-icon></div>
-
-      <div style="font-size:18px;font-weight:800;color:var(--text-main);margin-bottom:8px;">Scan Live QR Code</div>
-
-      <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:20px;line-height:1.5;">
-
-        Open your phone's camera or QR scanner app and point it at the QR code projected on the classroom screen.
-
-      </div>
-
-      <div style="background:rgba(46,125,50,0.08);border:1px solid rgba(46,125,50,0.2);border-radius:12px;padding:12px 14px;font-size:11.5px;color:#166534;margin-bottom:18px;text-align:left;">
-
-        <re-icon icon="lightbulb"></re-icon> <b>Tip:</b> If your phone can't scan QR directly, ask your teacher for the 12-character <b>Quick Pass code</b> and switch to Quick Pass mode.
-
-      </div>
-
-      <button class="btn-primary" data-action="switch-quick-pass">
-
-        <span><re-icon icon="hashtag"></re-icon> Enter Quick Pass Code Instead</span>
-
-      </button>
-
-    </div>
-
-    <div id="view-login" class="view-panel">
-
-      <div style="font-size:16px;font-weight:800;color:var(--text-main);margin-bottom:6px;">Student Sign In</div>
-
-      <div style="font-size:12px;color:var(--text-muted);margin-bottom:14px;">Sign in with your student credentials to record attendance</div>
-
-      <div id="login-error" class="alert-box" style="display:none;margin-bottom:12px;"></div>
-
-      <form id="login-form" >
-
-        <div class="form-group">
-
-          <label class="form-label" for="username">Student Roll / Reg No / Username</label>
-
-          <input type="text" id="username" class="form-input" placeholder="Enter your roll / username" required autocomplete="username">
-
-        </div>
-
-        <div class="form-group">
-
-          <label class="form-label" for="password">Password</label>
-
-          <input type="password" id="password" class="form-input" placeholder="Enter your password" required autocomplete="current-password">
-
-        </div>
-
-        <button type="submit" id="btn-login" class="btn-primary">
-
-          <span>Sign In &amp; Continue</span>
-
-        </button>
-
-      </form>
-
-    </div>
-
-    <div id="view-verifying" class="view-panel">
-
-      <div id="student-pill-verifying" class="user-pill" style="display:none;">
-
-        <div class="user-pill-dot"></div>
-
-        <span id="student-name-verifying">Student</span>
-
-      </div>
-
-      <div class="status-icon-wrap verifying">
-
-        <div class="spinner"></div>
-
-      </div>
-
-      <div class="status-title">Verifying Attendance</div>
-
-      <div class="status-desc">Please wait while the server secures your participation record...</div>
-
-    </div>
-
-    <div id="view-completed" class="view-panel">
-
-      <div class="status-icon-wrap success">
-
-        <div class="status-symbol" style="color: var(--success);"><re-icon icon="check"></re-icon></div>
-
-      </div>
-
-      <div class="status-title success">ATTENDANCE SAVED</div>
-
-      <div class="status-desc">
-
-        Your attendance participation has been recorded successfully.<br>
-
-        The teacher will mark the final attendance for this period.
-
-      </div>
-
-      <div class="countdown-box">
-
-        Closing in <span id="countdown-num" class="countdown-val">10</span> seconds...
-
-      </div>
-
-      <div id="close-fallback-msg" style="display:none; margin-top:14px; font-size:12px; color:#94a3b8;">
-
-        Attendance completed. You may close this tab now or <a href="/student" style="color:var(--gM, #2d6a4f);font-weight:700;text-decoration:underline;">return to Student Portal</a>.
-
-      </div>
-
-    </div>
-
-    <div id="view-pending" class="view-panel">
-
-      <div class="status-icon-wrap pending">
-
-        <div class="status-symbol" style="color: var(--pending);"><re-icon icon="clock"></re-icon></div>
-
-      </div>
-
-      <div class="status-title pending">VERIFICATION PENDING</div>
-
-      <div class="status-desc">
-
-        Your attendance attempt has been recorded and is pending verification.<br>
-
-        The teacher will review and finalize it.
-
-      </div>
-
-      <div id="pending-reason-box" style="font-size:12px; color:#f59e0b; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.25); border-radius:10px; padding:8px 12px; margin-bottom:16px;">
-
-        Reason: <span id="pending-reason-txt">Under review</span>
-
-      </div>
-
-      <div class="countdown-box" id="pending-countdown-box" style="margin-bottom:16px;">
-
-        Closing in <span id="pending-countdown-num" class="countdown-val">15</span> seconds...
-
-      </div>
-
-      <div id="pending-close-fallback-msg" style="display:none; margin-bottom:14px; font-size:12px; color:#94a3b8;">
-
-        Verification recorded. You may close this tab, retry below, or <a href="/student" style="color:var(--gM, #2d6a4f);font-weight:700;text-decoration:underline;">return to Student Portal</a>.
-
-      </div>
-
-      <button class="btn-primary" data-action="retry" style="background:#334155; box-shadow:none;">
-
-        <span>Retry Verification</span>
-
-      </button>
-
-    </div>
-
-    <div id="view-error" class="view-panel">
-
-      <div class="status-icon-wrap error">
-
-        <div class="status-symbol" style="color: var(--danger);"><re-icon icon="x"></re-icon></div>
-
-      </div>
-
-      <div class="status-title error">Attendance Failed</div>
-
-      <div id="error-desc-txt" class="status-desc">Could not verify attendance session.</div>
-
-      <button class="btn-primary" data-action="retry">
-
-        <span>Try Again</span>
-
-      </button>
-
-    </div>
-
-  </div>
-
-  <script src="/js/core/toast.js?v=20261217"></script>
-  <script src="/js/core/btnState.js"></script>
-
-  <script src="/js/core/modal.js"></script>
-
-  <script src="/js/core/popup.js"></script>
-
-  <script src="/js/core/deviceKey.js"></script>
-
-  <script src="/js/core/guard.js?v=3.0.0-sb1"></script>
-
-  <script src="/js/pages/attendance-live.js"></script>
-
+<header>Muster attendance</header>
+<main>
+  <section id="v-work"><div class="sk-ldb" aria-hidden="true"></div><h1 id="work-h">Opening…</h1><p id="work-p" role="status">One moment.</p><div aria-hidden="true"><div class="sk-bar" style="width:72%;height:14px"></div><div class="sk-bar" style="width:100%;height:52px;border-radius:12px"></div><div class="sk-bar" style="width:88%;height:48px;border-radius:24px;margin-top:14px"></div></div>
+    <button type="button" class="alt" data-do="late" id="work-late" hidden>Keep my mark and send it later</button></section>
+
+  <section id="v-code" hidden>
+    <p class="who" data-who></p>
+    <h1>Enter the Quick Pass code</h1>
+    <p>Type the 12 characters shown on the classroom screen.</p>
+    <div class="err" id="code-err" role="alert"></div>
+    <form id="f-code" autocomplete="off">
+      <label for="code">Code</label>
+      <input id="code" inputmode="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="14" placeholder="XXXX XXXX XXXX">
+      <button id="b-code">Mark my attendance</button>
+    </form>
+    <p>Is there a QR code on the screen? Close this page and scan it with your phone's camera.</p>
+  </section>
+
+  <section id="v-login" hidden>
+    <h1 id="login-h">Sign in</h1>
+    <p id="login-p">Sign in with your student account to mark attendance.</p>
+    <div class="err" id="login-err" role="alert"></div>
+    <form id="f-login">
+      <label for="user">Username or register number</label>
+      <input id="user" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      <label for="pass">Password</label>
+      <input id="pass" type="password" autocomplete="current-password" required>
+      <button id="b-login">Sign in</button>
+    </form>
+    <p id="loc-note">Muster asks for your location when you sign in. Please allow it.</p>
+    <p><a href="/signin" id="full-signin">Forgot password, or a new phone</a></p>
+  </section>
+
+  <section id="v-done" hidden><div class="sign" aria-hidden="true">✓</div>
+    <h1 id="done-h" tabindex="-1">Attendance marked</h1><p id="done-p">Your teacher saves the final attendance for this period.</p>
+    <a class="btn alt" href="/student">Open my student page</a></section>
+
+  <section id="v-pending" hidden><div class="sign wait" aria-hidden="true">!</div>
+    <h1 id="pend-h" tabindex="-1">Waiting for your teacher</h1><p id="pend-p"></p>
+    <a class="btn alt" href="/student">Open my student page</a></section>
+
+  <section id="v-error" hidden><div class="sign bad" aria-hidden="true">×</div>
+    <h1 id="err-h" tabindex="-1">Not marked</h1><p id="err-p"></p>
+    <button type="button" data-do="retry">Try again</button>
+    <button type="button" class="alt" data-do="late" id="err-late" hidden>Keep my mark and send it later</button></section>
+
+  <section id="v-kept" hidden><div class="sign wait" aria-hidden="true">!</div>
+    <h1 id="kept-h" tabindex="-1">Kept on this phone</h1>
+    <p id="kept-p">There is no network. Your mark is signed and saved here. Keep this page open: it is sent as soon as the network is back. Your teacher then checks it.</p>
+    <button type="button" data-do="send">Send now</button>
+    <button type="button" class="alt" data-do="relay">Send it through a classmate's phone</button></section>
+
+  <section id="v-relay" hidden>
+    <h1 tabindex="-1">Ask a classmate to scan this</h1>
+    <p>They scan it with their phone's camera and press Send. It only works for you, only for this code, and only for a few minutes.</p>
+    <div id="qr"></div>
+    <button type="button" class="alt" data-do="kept">Back</button></section>
+
+  <section id="v-carry" hidden>
+    <h1 tabindex="-1">Send a classmate's mark?</h1>
+    <p>Their phone has no network. Your phone passes their mark to the server. It does not mark you.</p>
+    <button type="button" data-do="carry">Send it</button></section>
+</main>
+<script src="/js/core/deviceKey.js" defer></script>
+<script src="/js/pages/attendance-live.js" defer></script>
 </body>
-
 </html>
-

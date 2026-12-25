@@ -250,11 +250,10 @@
     });
   }
 
+  /** My newest notices, as /api/inbox gives them. */
   function getNotifs() {
-    var raw = (typeof DB !== 'undefined' && DB.get) ? (DB.get('notifications') || []) : [];
-    return raw.filter(function (n) {
-      return n.type !== 'timetable-verification' && !(n.message && n.message.toLowerCase().includes('timetable verification'));
-    }).slice().reverse();
+    var rows = (typeof DB !== 'undefined' && DB.get) ? (DB.get('notifications') || []) : [];
+    return rows.filter(function (n) { return n && n.id; });
   }
 
   // ── Data Fetching ──
@@ -771,17 +770,15 @@
       });
     }
     if (tab === 'msg') {
-      return getNotifs().slice(0, 20).map(function (x) {
-        var unread = !x.read && x.status !== 'Read';
-        var tone = x.type === 'error' ? 'bad' : (x.type === 'request' ? 'warn' : '');
-        var icon = x.type === 'error' ? 'alert-triangle' : (x.type === 'request' ? 'inbox' : 'envelope');
+      return getNotifs().map(function (x) {
+        var asks = (x.actions || []).length > 0;
         return {
-          tone: tone,
-          icon: icon,
-          title: x.from || 'Notice',
-          sub: (x.message || '') + ' · ' + (typeof window.timeAgo === 'function' ? window.timeAgo(x.time || x.createdAt) : ''),
-          acts: unread ? '<button type="button" class="btn sm" data-act="read" data-id="' + esc(x._id) + '">Mark read</button>' : '<span class="pill">Read</span>',
-          open: unread
+          tone: x.priority === 'Urgent' ? 'bad' : (asks ? 'warn' : ''),
+          icon: x.priority === 'Urgent' ? 'alert-triangle' : (asks ? 'inbox' : 'envelope'),
+          title: x.title,
+          sub: (x.body || '') + ' · ' + (typeof window.timeAgo === 'function' ? window.timeAgo(x.createdAt) : ''),
+          acts: '<button type="button" class="btn sm" data-act="read" data-id="' + esc(x.id) + '">' + (asks ? 'Answer' : 'Read') + '</button>',
+          open: x.state === 'unread' || asks
         };
       });
     }
@@ -975,9 +972,11 @@
     authFetch('/api/dashboard/notify-teachers', {
       method: 'POST',
       body: JSON.stringify({ recipients: recipients, priority: priority || 'High', message: customMsg || '' })
-    }).then(function () {
+    }).then(function (res) {
+      var reached = (res.data && res.data.count) || 0;
+      if (!reached) throw new Error('No reminder was delivered. The teacher account was not found or is not active.');
       var who = list.length === 1 ? list[0].teacherName : (list.length + ' teachers');
-      toast('Reminder sent to ' + who);
+      toast(reached < list.length ? reached + ' of ' + list.length + ' reminders delivered' : 'Reminder sent to ' + who);
     }).catch(function (err) {
       list.forEach(function (u) { store.sentIds.delete(u._key); });
       refreshAll();
@@ -1318,19 +1317,20 @@
     });
   }
 
-  function markRead(list) {
-    if (!list.length) return toast('Nothing is unread');
-    if (list.length === 1 && typeof window.markNotificationRead === 'function') {
-      window.markNotificationRead(list[0]._id);
+  function readNotice(id) {
+    if (window.MusterNotifications) window.MusterNotifications.openNext(id);
+    window.toggleNotificationDropdown();
+  }
+
+  function markAllRead() {
+    closeOverlay();
+    authFetch('/api/inbox/read', { method: 'POST', body: '{}' }).then(function () {
+      DB.set('notifications', getNotifs().map(function (n) { return Object.assign({}, n, { state: 'read' }); }));
       refreshAll();
-      toast('Marked read');
-      return;
-    }
-    if (typeof window.clearAllNotifications === 'function') {
-      window.clearAllNotifications();
-      refreshAll();
-      toast(list.length + ' marked read');
-    }
+      toast('All marked read');
+    }).catch(function (err) {
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t mark them as read', 'error', err);
+    });
   }
 
   function copyCsv() {
@@ -1374,8 +1374,8 @@
       refreshAnalytics();
     },
     inbox: function (d) { state.inbox = d.v; refreshAll(); },
-    read: function (d) { markRead(getNotifs().filter(function (x) { return String(x._id) === String(d.id); })); },
-    'read-all': function () { closeOverlay(); markRead(getNotifs().filter(function (x) { return !x.read && x.status !== 'Read'; })); },
+    read: function (d) { readNotice(d.id); },
+    'read-all': markAllRead,
     ticket: function (d) { ticketDrawer(d.id); },
     'dev-yes': function (d) { decideDevice(d.id, true); },
     'dev-no': function (d) { decideDevice(d.id, false); },

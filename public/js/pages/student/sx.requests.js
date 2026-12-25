@@ -249,7 +249,7 @@
     var s = (L.data && L.data.stats) || { approvedDays: 0, pending: 0 };
     var a = L.advisor, name = a && a.advisor ? (a.advisor.name || a.advisor.fullName || 'Class advisor') : null;
     var advCls = a ? ((a.className || '') + (a.advisor && a.advisor.designation ? ' — ' + a.advisor.designation : '')) : '';
-    el.innerHTML = '<div class="tile hero"><i class="ti">' + ICON.spark + '</i><div><small>Class advisor</small><b style="font-size:18px">' + esc(name || (a ? 'No class advisor assigned' : 'Loading…')) + '</b><p>' + esc(advCls) + '</p></div></div>' +
+    el.innerHTML = '<div class="tile hero"><i class="ti">' + ICON.spark + '</i><div><small>Class advisor</small><b style="font-size:18px">' + (name ? esc(name) : (a ? 'No class advisor assigned' : (window.MusterSkeleton ? window.MusterSkeleton.inline('140px') : 'Loading…'))) + '</b><p>' + esc(advCls) + '</p></div></div>' +
       tile(ICON.ok, '', 'Leaves approved', esc(SX.plural(s.approvedDays, 'Day'))) + tile(ICON.hour, 'am', 'Pending requests', esc(s.pending));
   }
   function stepsFor(r) {
@@ -638,9 +638,7 @@
   function setTab(next, fromRadio) {
     tab = next;
     var m = $(next === 'od' ? 'm2' : 'm1'); if (m && !m.checked) m.checked = true;
-    var want = '#requests/' + next;
     if (fromRadio && window.MusterRouter && window.MusterRouter.now()) window.MusterRouter.go({ legacyTab: next }); // URL plan 7d: /student/requests/od
-    else if (fromRadio && window.location.hash.indexOf(want) !== 0) { try { history.replaceState(null, '', want); } catch (e) { window.location.hash = want; } }
     var lbl = document.getElementById('tb-page-label'); if (lbl) lbl.textContent = 'Leave & OD';
     if (next === 'od') { loadMentors(); if (!O.data && !O.busy) loadOd(); } else if (!L.data && !L.busy) loadLeave();
   }

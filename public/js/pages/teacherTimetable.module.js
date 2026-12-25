@@ -319,6 +319,67 @@
              hasFork: groups.some(function (g) { return g.type === 'fork'; }) };
   }
 
+  /* ── combined classes: one session taught to several classes together (PER-6)
+     Every member class stores its own copy of the slot, so a staff or room grid
+     receives the same session once per class. The copies are never a clash, and
+     the read-only grids fold them into one card that names every class.        */
+  function normKey(v) { return String(v == null ? '' : v).trim().toLowerCase(); }
+  function isSameSession(a, b) {
+    if (a.day !== b.day || a.s !== b.s || a.e !== b.e) return false;
+    var x = a.raw, y = b.raw;
+    if (x.combinedGroupId && y.combinedGroupId) return String(x.combinedGroupId) === String(y.combinedGroupId);
+    if (!a.isCombined || !b.isCombined) return false;
+    var subject = normKey(x.subjectId || x.subject || x.subjectName);
+    return Boolean(subject) && subject === normKey(y.subjectId || y.subject || y.subjectName) &&
+      normKey(x.teacherId || x.teacher) === normKey(y.teacherId || y.teacher) &&
+      normKey(x.hallNo || x.room) === normKey(y.hallNo || y.room);
+  }
+  function foldCombined(list) {
+    var out = [];
+    list.forEach(function (r) {
+      var host = out.filter(function (o) { return isSameSession(o, r); })[0];
+      if (host) host.peers.push(r.raw);
+      else { r.peers = []; out.push(r); }
+    });
+    return out;
+  }
+  function markClashes(list) {
+    list.forEach(function (a, i) {
+      for (var j = i + 1; j < list.length; j++) {
+        if (list[j].s < a.e && a.s < list[j].e && !isSameSession(a, list[j])) { a.clash = true; list[j].clash = true; }
+      }
+    });
+  }
+  function isDbId(v) { return /^[0-9a-f]{24}$/i.test(String(v || '')); }
+  function classIdOf(raw) {
+    var c = raw.classId;
+    return String((c && typeof c === 'object') ? (c._id || c.id || '') : (c || ''));
+  }
+  /* class id -> name, from the slots being drawn and the class list when there is one */
+  function classNameLookup(slots, classes) {
+    var map = {};
+    var known = (Array.isArray(classes) && classes.length) ? classes
+      : ((typeof _masterData !== 'undefined' && _masterData && Array.isArray(_masterData.classes)) ? _masterData.classes : []);
+    known.forEach(function (c) { if (c && c.name) map[String(c._id || c.id)] = c.name; });
+    (slots || []).forEach(function (s) {
+      var id = s && classIdOf(s), name = s && (s.className || s.section);
+      if (id && name && !map[id]) map[id] = name;
+    });
+    return map;
+  }
+  /* the other classes of a combined class, by name; an id that has no name is left out */
+  function combinedPeerNames(r, ownName, names) {
+    var out = [];
+    var add = function (v) {
+      var name = isDbId(v) ? names[String(v)] : String(v || '').trim();
+      if (name && name !== ownName && out.indexOf(name) === -1) out.push(name);
+    };
+    (r.peers || []).forEach(function (p) { add(names[classIdOf(p)] || p.className || p.section); });
+    (Array.isArray(r.raw.combinedWith) ? r.raw.combinedWith : []).forEach(add);
+    return out.sort(function (a, b) { return a.localeCompare(b, undefined, { numeric: true }); });
+  }
+  function combinedLabel(peerNames) { return peerNames.length ? 'Comb: ' + peerNames.join(' + ') : 'Combined'; }
+
   /* ── the pure model (no DOM) – also handy for unit tests ─── */
   function colAtStart(axis, t) {
     var sg = axis.segs, k;
@@ -334,7 +395,7 @@
     for (k = sg.length - 1; k >= 0; k--) if (sg[k].e <= t) return { c: k + 1, exact: false };
     return { c: 1, exact: false };
   }
-  function computeModel(rawSets, rawSlots, days) {
+  function computeModel(rawSets, rawSlots, days, opts) {
     var cleanSets = sanitizeSets(rawSets);
     var sets = (cleanSets || []).map(normaliseSet).filter(function (s) { return s.items.length; });
     sets.sort(function (a, b) {                 // Set 1 = first row, Set 2 = second row
@@ -357,7 +418,7 @@
     });
 
     var visible = sets;            // always both (all) timing sets
-    var shown = resolved;
+    var shown = (opts && opts.foldCombined) ? foldCombined(resolved) : resolved;
     var axis = buildAxis(visible);
 
     shown.forEach(function (r) {
@@ -369,11 +430,7 @@
       var k = dayKey(d[0]);
       var list = shown.filter(function (r) { return r.day === k; }).sort(function (a, b) { return a.s - b.s || a.e - b.e; });
       // real clashes (time overlap), regardless of how they are drawn
-      list.forEach(function (a, i) {
-        for (var j = i + 1; j < list.length; j++) {
-          if (list[j].s < a.e && a.s < list[j].e) { a.clash = true; list[j].clash = true; }
-        }
-      });
+      markClashes(list);
       // greedy lane packing on columns -> overlapping cards stack instead of hiding each other
       var laneEnds = [];
       list.forEach(function (r) {
@@ -387,7 +444,7 @@
 
     return { empty: false, sets: sets, visible: visible, axis: axis, rows: rows, unplaced: unplaced,
              clashes: shown.filter(function (r) { return r.clash; }).length,
-             classColorMap: classColorMap };
+             classColorMap: classColorMap, classNames: classNameLookup(nonContinuationSlots, opts && opts.classes) };
   }
 
   /* ── DOM helpers (textContent only – no innerHTML with data) ─── */
@@ -414,6 +471,21 @@
     var todayKey = dayKey(opts.today || ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][(typeof todayIST === 'function' ? new Date(todayIST() + 'T00:00:00') : new Date()).getDay()]);
     var model = null;
 
+    function applyChipHighlight(wrap, classKey) {
+      if (!wrap) return;
+      var normTarget = String(classKey || '').trim().toLowerCase();
+      if (!normTarget) {
+        wrap.classList.remove('ttx-has-hover');
+        wrap.querySelectorAll('.ttx-card.ttx-slot-hl').forEach(function (c) { c.classList.remove('ttx-slot-hl'); });
+        return;
+      }
+      wrap.classList.add('ttx-has-hover');
+      wrap.querySelectorAll('.ttx-card').forEach(function (c) {
+        var cVal = String(c.getAttribute('data-ttx-class') || '').trim().toLowerCase();
+        c.classList.toggle('ttx-slot-hl', cVal === normTarget);
+      });
+    }
+
     function render() {
       model = computeModel(state.timingSets, state.slots, days);
       root.replaceChildren();
@@ -423,7 +495,7 @@
 
       var tb = buildToolbar();
       if (tb) wrap.appendChild(tb);
-      wrap.appendChild(buildLegend());
+      wrap.appendChild(buildLegend(wrap));
       wrap.appendChild(buildGrid());
     }
 
@@ -434,7 +506,7 @@
       return bar.children.length ? bar : null;
     }
 
-    function buildLegend() {
+    function buildLegend(wrap) {
       var lg = h('div', 'ttx-legend');
       [['theory', 'Theory'], ['lab', 'Lab / multi-period'], ['comb', 'Combined'], ['sub', 'Substitute']].forEach(function (x) {
         var s = h('span'); s.appendChild(h('i', 'ttx-sw ' + x[0])); s.appendChild(document.createTextNode(x[1])); lg.appendChild(s);
@@ -453,7 +525,10 @@
         var labelSpan = h('span', 'ttx-legend-cls-label', 'Classes:');
         lg.appendChild(labelSpan);
         model.classColorMap.forEach(function (col, clsName) {
-          var s = h('span', 'ttx-legend-cls-chip');
+          var s = h('button', 'ttx-legend-cls-chip');
+          s.type = 'button';
+          s.setAttribute('data-ttx-hl-class', clsName);
+          s.setAttribute('title', 'Hover or click to highlight ' + clsName);
           s.style.setProperty('--cls-bg', col.bg);
           s.style.setProperty('--cls-border', col.border);
           s.style.setProperty('--cls-text', col.text);
@@ -461,6 +536,30 @@
           dot.style.setProperty('--lane', col.border);
           s.appendChild(dot);
           s.appendChild(document.createTextNode(clsName));
+          s.addEventListener('mouseenter', function () {
+            applyChipHighlight(wrap, clsName);
+          });
+          s.addEventListener('mouseleave', function () {
+            var activeChip = lg.querySelector('.ttx-legend-cls-chip.is-active');
+            applyChipHighlight(wrap, activeChip ? activeChip.getAttribute('data-ttx-hl-class') : '');
+          });
+          s.addEventListener('focus', function () {
+            applyChipHighlight(wrap, clsName);
+          });
+          s.addEventListener('blur', function () {
+            var activeChip = lg.querySelector('.ttx-legend-cls-chip.is-active');
+            applyChipHighlight(wrap, activeChip ? activeChip.getAttribute('data-ttx-hl-class') : '');
+          });
+          s.addEventListener('click', function () {
+            var wasActive = s.classList.contains('is-active');
+            lg.querySelectorAll('.ttx-legend-cls-chip.is-active').forEach(function (c) { c.classList.remove('is-active'); });
+            if (wasActive) {
+              applyChipHighlight(wrap, '');
+            } else {
+              s.classList.add('is-active');
+              applyChipHighlight(wrap, clsName);
+            }
+          });
           lg.appendChild(s);
         });
       }
@@ -564,6 +663,7 @@
           var card = h('button', 'ttx-card ' + r.variant + (r.clash ? ' clash' : '')); card.type = 'button';
 
           var cKey = getClassKey(raw);
+          if (cKey) card.setAttribute('data-ttx-class', cKey);
           var col = getClassColor(cKey, model.classColorMap);
           if (col) {
             card.classList.add('has-class-color');
@@ -614,7 +714,7 @@
             meta.appendChild(h('span', 'ttx-badge lab-badge', 'Double · 2p'));
           }
           if (r.isCombined) {
-            var combTxt = (Array.isArray(raw.combinedWith) && raw.combinedWith.length) ? ('Comb: ' + raw.combinedWith.join('+')) : 'Combined';
+            var combTxt = combinedLabel(combinedPeerNames(r, raw.className || raw.section || '', model.classNames));
             meta.appendChild(h('span', 'ttx-badge comb', combTxt));
           }
           if (r.clash) meta.appendChild(h('span', 'ttx-badge clash', '⚠ Clash'));
@@ -798,7 +898,7 @@
     var tf = opts.timeFormat || '12h';
     var theme = opts.theme || 'light';
     var todayKey = dayKey(opts.today || ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][(typeof todayIST === 'function' ? new Date(todayIST() + 'T00:00:00') : new Date()).getDay()]);
-    var model = computeModel(rawSets, slots, days);
+    var model = computeModel(rawSets, slots, days, { foldCombined: true, classes: opts.classes });
 
     if (model.empty) {
       return '<div class="ttx ttx-theme-' + escHtml(theme) + '"><div class="ttx-empty">No timing sets are configured yet, so the timetable matrix cannot be drawn.</div></div>';
@@ -876,6 +976,8 @@
         if (!clsName && raw.classId && typeof raw.classId === 'object' && raw.classId.name) {
           clsName = raw.classId.name;
         }
+        var peerNames = r.isCombined ? combinedPeerNames(r, clsName, model.classNames) : [];
+        var allClsNames = [clsName].concat(peerNames).filter(Boolean).join(', ');
         var isLab = r.variant === 'lab' || (subName || '').toLowerCase().includes('lab') || (raw.type === 'Lab');
         var bk = ttxBaseKey(subName);
         var pal = TTX_WM_PALETTE[(subjColorMap[bk] || 0) % TTX_WM_PALETTE.length];
@@ -890,9 +992,9 @@
         var chipText = [setLabel, pLabel].filter(Boolean).join(' · ');
         var blendLabel = (opts && opts.blendEnabled === false) ? '' : (raw.blendTeachersLabel || (Array.isArray(raw.blendTeachers) && raw.blendTeachers.length > 1 ? raw.blendTeachers.join(' & ') : ''));
 
-        var titleAttr = escHtml(subName + '\n' + clsName + (room ? ' • Room ' + room : '') + '\n' + range(r.s, r.e, tf) + ' · ' + (chipText || r.setCode || '') + (blendLabel ? '\nBlend: ' + blendLabel : ''));
+        var titleAttr = escHtml(subName + '\n' + allClsNames + (room ? ' • Room ' + room : '') + '\n' + range(r.s, r.e, tf) + ' · ' + (chipText || r.setCode || '') + (blendLabel ? '\nBlend: ' + blendLabel : ''));
 
-        html += '<div class="' + cardCls + '" data-ttx-subject="' + escHtml(subName) + '" data-ttx-subject-raw="' + escHtml(raw.subject || '') + '" data-ttx-section="' + escHtml(clsName || raw.section || '') + '" data-ttx-room="' + escHtml(room) + '" style="grid-column:' + (r.c0 + 2) + '/' + (r.c1 + 2) + ';grid-row:' + (r0 + r.lane) + '/' + (r0 + r.lane + 1) + ';--t:' + cardBg + ';--b:' + cardBorder + ';" title="' + titleAttr + '">';
+        html += '<div class="' + cardCls + '" data-ttx-subject="' + escHtml(subName) + '" data-ttx-subject-raw="' + escHtml(raw.subject || '') + '" data-ttx-section="' + escHtml(allClsNames || raw.section || '') + '" data-ttx-room="' + escHtml(room) + '" style="grid-column:' + (r.c0 + 2) + '/' + (r.c1 + 2) + ';grid-row:' + (r0 + r.lane) + '/' + (r0 + r.lane + 1) + ';--t:' + cardBg + ';--b:' + cardBorder + ';" title="' + titleAttr + '">';
         html += '<div class="faculty-slot-top">';
         html += '<b class="faculty-slot-sub" title="' + escHtml(subName) + '">' + escHtml(subName) + '</b>';
         if (chipText) {
@@ -916,7 +1018,7 @@
           html += '<span class="pill ttx-span-pill" style="font-size:9.5px;padding:1px 4px;background:#fef3c7;color:#92400e;">Double · 2p</span>';
         }
         if (r.isCombined) {
-          var combText = (Array.isArray(raw.combinedWith) && raw.combinedWith.length) ? ('Comb: ' + raw.combinedWith.join('+')) : 'Combined';
+          var combText = combinedLabel(peerNames);
           html += '<span class="pill" style="font-size:9.5px;padding:1px 4px;background:#ede9fe;color:#5b21b6;">' + escHtml(combText) + '</span>';
         }
         if (r.clash) {
@@ -977,6 +1079,8 @@
       r.c0 = a.c; r.c1 = Math.max(z.c, a.c + 1); r.snapped = !(a.exact && z.exact);
       resolved.push(r);
     });
+    resolved = foldCombined(resolved);
+    var classNames = classNameLookup(nonContinuationSlots, opts.classes);
 
     var isWeeklyRoom = Boolean(opts.days);
     var rowItems = isWeeklyRoom
@@ -998,11 +1102,7 @@
 
     rowItems.forEach(function (row) {
       row.slots.sort(function (a, b) { return a.s - b.s || a.e - b.e; });
-      row.slots.forEach(function (a, i) {
-        for (var j = i + 1; j < row.slots.length; j++) {
-          if (row.slots[j].s < a.e && a.s < row.slots[j].e) { a.clash = true; row.slots[j].clash = true; }
-        }
-      });
+      markClashes(row.slots);
       var laneEnds = [];
       row.slots.forEach(function (r) {
         var l = 0; while (l < laneEnds.length && laneEnds[l] > r.c0) l++;
@@ -1095,6 +1195,8 @@
         var raw = r.raw;
         var subName = resolveSubjectName(raw);
         var clsName = raw.className || raw.class || raw.section || '';
+        var peerNames = r.isCombined ? combinedPeerNames(r, clsName, classNames) : [];
+        var allClsNames = [clsName].concat(peerNames).filter(Boolean).join(', ');
         var teacher = raw.teacher || '';
         var isLab = r.variant === 'lab' || (subName || '').toLowerCase().includes('lab') || (raw.type === 'Lab');
         var rmBk = rmBaseKey(subName);
@@ -1107,10 +1209,10 @@
         var setLabel = (r.setCode || '').replace(/^SET[_\s-]*/i, 'S');
         var pLabel = r.periodNum ? ('P' + r.periodNum + (r.span > 1 ? '–P' + (r.periodNum + r.span - 1) : '')) : '';
         var chipText = [setLabel, pLabel].filter(Boolean).join(' · ');
-        var titleAttr = escHtml(subName + '\n' + clsName + (teacher ? ' · ' + teacher : '') + '\n' + range(r.s, r.e, tf) + ' · ' + (chipText || r.setCode || ''));
+        var titleAttr = escHtml(subName + '\n' + allClsNames + (teacher ? ' · ' + teacher : '') + '\n' + range(r.s, r.e, tf) + ' · ' + (chipText || r.setCode || ''));
         var clickAttr = (!isWeeklyRoom && row.roomName) ? ' onclick="event.stopPropagation(); selectRoom(\'' + escHtml(row.roomName) + '\');"' : '';
 
-        html += '<div class="' + cardCls + '" data-ttx-subject="' + escHtml(subName) + '" data-ttx-section="' + escHtml(clsName || raw.section || '') + '" data-ttx-teacher="' + escHtml(teacher) + '" style="grid-column:' + (r.c0 + 2) + '/' + (r.c1 + 2) + ';grid-row:' + (r0 + r.lane) + '/' + (r0 + r.lane + 1) + ';--t:' + rmBg + ';--b:' + rmBr + ';" title="' + titleAttr + '"' + clickAttr + '>';
+        html += '<div class="' + cardCls + '" data-ttx-subject="' + escHtml(subName) + '" data-ttx-section="' + escHtml(allClsNames || raw.section || '') + '" data-ttx-teacher="' + escHtml(teacher) + '" style="grid-column:' + (r.c0 + 2) + '/' + (r.c1 + 2) + ';grid-row:' + (r0 + r.lane) + '/' + (r0 + r.lane + 1) + ';--t:' + rmBg + ';--b:' + rmBr + ';" title="' + titleAttr + '"' + clickAttr + '>';
         html += '<div class="faculty-slot-top">';
         html += '<b class="faculty-slot-sub" title="' + escHtml(subName) + '">' + escHtml(subName) + '</b>';
         if (chipText) {
@@ -1134,7 +1236,7 @@
           html += '<span class="pill ttx-span-pill" style="font-size:9.5px;padding:1px 4px;background:#fef3c7;color:#92400e;">Double · 2p</span>';
         }
         if (r.isCombined) {
-          var combText = (Array.isArray(raw.combinedWith) && raw.combinedWith.length) ? ('Comb: ' + raw.combinedWith.join('+')) : 'Combined';
+          var combText = combinedLabel(peerNames);
           html += '<span class="pill" style="font-size:9.5px;padding:1px 4px;background:#ede9fe;color:#5b21b6;">' + escHtml(combText) + '</span>';
         }
         if (r.clash) {

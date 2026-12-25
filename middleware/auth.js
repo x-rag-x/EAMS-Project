@@ -10,8 +10,6 @@ const { enforceSystemMaintenanceGate } = require('./maintenance');
 const { writeRateLimiter } = require('./rateLimiter');
 const { createPwChangeToken } = require('../utils/passwordService');
 
-// Throttle DB activity writes to at most once per 60 seconds per session
-const ACTIVITY_DB_WRITE_INTERVAL_MS = 60 * 1000;
 const sessionActivityWriteMap = new Map();
 const sessionLocationMap = new Map();
 const sessionLocationTs = new Map();
@@ -121,9 +119,7 @@ const {
   isPrincipalUser,
   isHodUser,
   hasInstitutionReach,
-  resolveAccess,
-  hasSpecial,
-  getPrecomputedAccess
+  resolveAccess
 } = require('../utils/access');
 
 // Periodic cleanup to avoid memory growth for stale sessions and cached locations
@@ -301,7 +297,7 @@ async function authMiddleware(req, res, next) {
     // Check if this request is an automated background poller (should NOT reset user inactivity)
     const reqPathForBg = String(req.originalUrl || req.url || '').split('?')[0];
     const isBackgroundReq = req.headers['x-background-request'] === 'true' ||
-                            reqPathForBg.startsWith('/api/notifications');
+                            reqPathForBg === '/api/inbox/summary';
 
     // For user-initiated API calls: extend sliding expiry ONLY for non-device sessions.
     // 15-day student-device sessions must keep their original 15-day expiresAt (F1).

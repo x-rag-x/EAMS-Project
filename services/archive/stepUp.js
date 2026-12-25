@@ -46,7 +46,7 @@ async function passwordMatches(user, password) {
 async function start(user, purpose) {
   if (!PURPOSES.includes(purpose)) throw new StepUpError(400, 'BAD_PURPOSE', 'Unknown action');
   if (!user.email) throw new StepUpError(409, 'NO_EMAIL', 'Your account has no email address to send the code to');
-  const recent = await M.StepUpCode.countDocuments({ userId: user.id, createdAt: { $gte: new Date(Date.now() - START_WINDOW) } });
+  const recent = await M.StepUpCode.countDocuments({ userId: user.id, purpose: { $in: PURPOSES }, createdAt: { $gte: new Date(Date.now() - START_WINDOW) } });
   if (recent >= MAX_STARTS) throw new StepUpError(429, 'TOO_MANY', 'Too many codes asked for. Try again in 15 minutes');
 
   const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
@@ -56,8 +56,7 @@ async function start(user, purpose) {
   });
   const sent = await mailer.sendGenericMail({
     to: user.email,
-    subject: 'Your Muster confirmation code',
-    text: `Your code is ${code}. It works for 5 minutes, once. If you did not ask for it, change your password.`
+    ...require('../mail/formats').confirmCode({ code, minutes: LIFETIME / 60000 })
   });
   if (sent && sent.disabled) throw new StepUpError(403, 'MAIL_DISABLED', 'Mail notifications are turned off in Settings › Mail Notifications. Turn Mail on to receive a confirmation code.');
   if (!sent || !sent.sent) throw new StepUpError(503, 'MAIL_FAILED', 'The code could not be emailed');
@@ -99,4 +98,4 @@ async function consume(user, stepUpId, purpose) {
   if (!res.modifiedCount) throw refuse();
 }
 
-module.exports = { start, verify, consume, StepUpError, PURPOSES };
+module.exports = { start, verify, consume, passwordMatches, StepUpError, PURPOSES };

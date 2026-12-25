@@ -7,12 +7,16 @@
   <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=DM+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=DM+Mono:wght@400;500;600&family=Gabarito:wght@600;700&display=swap" rel="stylesheet">
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js"></script>
+  <script src="/js/shared/disabledTip.shared.js" defer></script>
+  <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js"></script>
   <link rel="stylesheet" href="/css/base.css?v=20261217">
+  <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
+  <link rel="stylesheet" href="/css/bell.css?v=20261223n">
   <link rel="stylesheet" href="/css/hostel.css">
   
   <script src="https://unpkg.com/qrcode-generator@1.4.4/qrcode.js" integrity="sha256-GK45n4EYK8nekW6cd7GV3yDMWNby1VpisIWimfG/F4A=" crossorigin=""></script>
@@ -21,10 +25,9 @@
 <body>
 
   
-  <div id="page-loader">
-    <div class="loader-brand"><re-icon icon="building"></re-icon> Muster Hostel Portal</div>
-    <div class="loader-msg">Loading Night Roll-Call Roster…</div>
-  </div>
+  <!-- Page loader: drawn at once by the script below it, closed by MusterLoader.done() when the page is ready -->
+  <div id="page-loader" class="plr pl-load pl-hostel ws-hostel" data-portal="hostel" role="status" aria-label="Opening Hostel Management Portal"></div>
+  <script src="/js/shared/pageLoader.shared.js?v=1.0.0"></script>
 
   <div class="hostel-container">
 
@@ -47,6 +50,7 @@
         <button type="button" class="btn-out" id="close-rollcall-btn" style="display:none;color:#dc2626;border-color:#dc2626;"><re-icon icon="pause" size="14"></re-icon> Close & Spot Check</button>
         <button type="button" class="btn-pri" id="verify-rollcall-btn" style="display:none;background:#0d9488;border-color:#0d9488;"><re-icon icon="check-circle" size="14"></re-icon> Finalize Verification</button>
         <a href="/admin" class="btn-out" style="text-decoration:none;">Dashboard</a>
+        <a class="mbell" href="/teacher/notifications" data-muster-bell aria-label="Notifications" title="Notifications"><re-icon icon="bell" size="18"></re-icon><span class="mbell-n" hidden></span></a>
       </div>
     </header>
 
@@ -107,7 +111,9 @@
       </div>
 
       <div class="roster-grid" id="roster-cards-container">
-        
+        <div class="ui-skeleton-card" aria-hidden="true"><div class="ui-skeleton-header"><div class="ui-skeleton ui-skeleton-avatar"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:68%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:44%;"></div></div></div><div class="ui-skeleton-pills"><div class="ui-skeleton ui-skeleton-pill"></div><div class="ui-skeleton ui-skeleton-pill"></div></div><div class="ui-skeleton ui-skeleton-btn"></div></div>
+        <div class="ui-skeleton-card" aria-hidden="true"><div class="ui-skeleton-header"><div class="ui-skeleton ui-skeleton-avatar"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:74%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:48%;"></div></div></div><div class="ui-skeleton-pills"><div class="ui-skeleton ui-skeleton-pill"></div><div class="ui-skeleton ui-skeleton-pill"></div></div><div class="ui-skeleton ui-skeleton-btn"></div></div>
+        <div class="ui-skeleton-card" aria-hidden="true"><div class="ui-skeleton-header"><div class="ui-skeleton ui-skeleton-avatar"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:62%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:40%;"></div></div></div><div class="ui-skeleton-pills"><div class="ui-skeleton ui-skeleton-pill"></div><div class="ui-skeleton ui-skeleton-pill"></div></div><div class="ui-skeleton ui-skeleton-btn"></div></div>
       </div>
     </main>
 
@@ -221,6 +227,7 @@
 
   
   <script src="/js/core/session.js?v=3.0.0-sb1"></script>
+  <script src="/js/core/notifications.page.js?v=20261224a"></script>
   <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js"></script>
   <script src="/js/core/toast.js?v=20261217"></script>

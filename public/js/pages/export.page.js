@@ -40,7 +40,7 @@ document.addEventListener('DOMContentLoaded', async function () {
   var initialTab = urlParams.get('tab') || 'dash';
   var initParsed = window.MusterRoute && window.MusterRoute.parse(window.location.pathname, window.location.search);
   var isAuthzRoute = Boolean(initParsed && initParsed.legacyTab === 'authorize');
-  var isReportPopRefresh = Boolean(initParsed && initParsed.pop === 'b86f9m' && exportType !== 'timetable');
+  var isReportPopRefresh = Boolean(initParsed && initParsed.popId === 'modal-report-config' && exportType !== 'timetable');
 
   // Remove stale cross-report modal draft saved under the shared #modal-report-config key
   try { window.sessionStorage.removeItem(LEGACY_MODAL_DRAFT_KEY); } catch (_) {}
@@ -194,7 +194,39 @@ function nav(pageName) {
 }
 window.nav = nav;
 
+var AUTHZ_RETURN_SECONDS = 10;
 var _authzInFlight = false;
+var _authzReturnTo = '';
+var _authzLeaving = false;
+
+// Back to the page the export was started from. A tab opened only for the export is closed instead.
+function leaveExportAuthorize() {
+  if (_authzLeaving) return;
+  _authzLeaving = true;
+  if (window.history.length > 1) window.history.back();
+  else window.close();
+  // Still here (nothing to go back to, or the browser kept the tab open): open that page directly
+  setTimeout(function () {
+    var known = /^\/(?![\/\\])/.test(_authzReturnTo) && !/^\/export\/authorize/i.test(_authzReturnTo);
+    window.location.replace(known ? _authzReturnTo : '/home');
+  }, 1200);
+}
+
+function startAuthzReturnCountdown() {
+  var note = document.getElementById('authz-return-note');
+  var left = AUTHZ_RETURN_SECONDS;
+  function show() {
+    if (note) note.textContent = 'Going back in ' + left + (left === 1 ? ' second…' : ' seconds…');
+  }
+  show();
+  var timer = setInterval(function () {
+    left -= 1;
+    if (left > 0) { show(); return; }
+    clearInterval(timer);
+    leaveExportAuthorize();
+  }, 1000);
+}
+
 async function runExportAuthorizeFlow() {
   if (_authzInFlight) return;
   _authzInFlight = true;
@@ -216,6 +248,8 @@ async function runExportAuthorizeFlow() {
   var barEl = document.getElementById('authz-progress-bar');
   var pctEl = document.getElementById('authz-progress-pct');
   var progLabelEl = document.getElementById('authz-progress-label');
+  var backBtn = document.getElementById('authz-back-btn');
+  if (backBtn) backBtn.onclick = leaveExportAuthorize;
 
   function setAuthzBadge(state, label) {
     if (badgeEl) {
@@ -289,6 +323,7 @@ async function runExportAuthorizeFlow() {
 
     if (rawResult.ok && res && res.ok && res.data && res.data.allowed) {
       var info = res.data;
+      _authzReturnTo = info.returnTo || '';
       var resolvedTrackId = info.trackId || trackId;
       if (trackEl) trackEl.textContent = resolvedTrackId;
       setAuthzStep(1, 'done');
@@ -405,31 +440,53 @@ async function runExportAuthorizeFlow() {
 
       var downloadUrl = info.downloadUrl || ('/api/export/download/' + encodeURIComponent(resolvedTrackId));
       var downloadedOk = false;
-      try {
-        var blob = clientBlob;
-        if (!blob) {
-          var fileRes = await fetch(downloadUrl, {
-            credentials: 'include',
-            headers: authToken ? { 'Authorization': 'Bearer ' + authToken } : {}
-          });
-          if (fileRes.ok) blob = await fileRes.blob();
+      var lastDlErr = '';
+
+      async function triggerBlobDownload(blobObj) {
+        var blobUrl = URL.createObjectURL(blobObj);
+        if (dlBtn) {
+          dlBtn.onclick = null;
+          dlBtn.href = blobUrl;
+          dlBtn.download = finalFileName;
+          dlBtn.style.display = 'inline-flex';
         }
-        if (blob) {
-          var blobUrl = URL.createObjectURL(blob);
-          if (dlBtn) {
-            dlBtn.href = blobUrl;
-            dlBtn.download = finalFileName;
-            dlBtn.style.display = 'inline-flex';
+        var a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = finalFileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        return true;
+      }
+
+      async function fetchExportBlob() {
+        var attempts = 3;
+        for (var i = 0; i < attempts; i++) {
+          try {
+            var fileRes = await fetch(downloadUrl, {
+              credentials: 'include',
+              headers: authToken ? { 'Authorization': 'Bearer ' + authToken } : {}
+            });
+            if (fileRes.ok) return await fileRes.blob();
+            var errBody = await fileRes.json().catch(function () { return {}; });
+            lastDlErr = (errBody && errBody.error) || ('HTTP ' + fileRes.status);
+            if (fileRes.status !== 502 && fileRes.status !== 503 && fileRes.status !== 504) break;
+          } catch (dlFetchErr) {
+            lastDlErr = (dlFetchErr && dlFetchErr.message) || 'Network error (server may be restarting)';
           }
-          var a = document.createElement('a');
-          a.href = blobUrl;
-          a.download = finalFileName;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          downloadedOk = true;
+          if (i < attempts - 1) await new Promise(function (r) { setTimeout(r, 1200); });
         }
-      } catch (_dlErr) { /* fallback link remains visible */ }
+        return null;
+      }
+
+      try {
+        var blob = clientBlob || await fetchExportBlob();
+        if (blob) {
+          downloadedOk = await triggerBlobDownload(blob);
+        }
+      } catch (_dlErr) {
+        lastDlErr = (_dlErr && _dlErr.message) || lastDlErr;
+      }
 
       if (downloadedOk) {
         var okMsg = 'Downloaded ' + finalFileName + (emailedFlag ? ' & emailed!' : '');
@@ -438,42 +495,63 @@ async function runExportAuthorizeFlow() {
         } else if (typeof dbToast === 'function') {
           dbToast(okMsg, 'success');
         }
+        startAuthzReturnCountdown();
+      } else {
+        if (subEl) {
+          subEl.textContent = 'Your file is ready, but the download did not start'
+            + (lastDlErr ? ' (' + lastDlErr + ').' : '.')
+            + ' Click Download File to retry.';
+        }
+        if (dlBtn) {
+          dlBtn.textContent = 'Download File';
+          dlBtn.href = '#';
+          dlBtn.removeAttribute('download');
+          dlBtn.style.display = 'inline-flex';
+          dlBtn.onclick = async function (ev) {
+            ev.preventDefault();
+            dlBtn.style.pointerEvents = 'none';
+            dlBtn.textContent = 'Downloading…';
+            lastDlErr = '';
+            var retryBlob = await fetchExportBlob();
+            dlBtn.style.pointerEvents = '';
+            if (retryBlob) {
+              await triggerBlobDownload(retryBlob);
+              dlBtn.textContent = 'Download Again';
+              if (subEl) subEl.textContent = 'Your document has been stamped with ' + resolvedTrackId + ' and downloaded.';
+              if (typeof window.dbToast === 'function') window.dbToast('Downloaded ' + finalFileName, 'success');
+              startAuthzReturnCountdown();
+            } else {
+              dlBtn.textContent = 'Retry Download';
+              if (typeof window.dbToast === 'function') window.dbToast('Download failed: ' + (lastDlErr || 'server unavailable'), 'error');
+            }
+          };
+        }
       }
-
-      if (typeof loadHistory === 'function') loadHistory(1);
     } else {
       var denyErr = new Error((res && res.error) || 'Authorization denied');
+      denyErr.refused = true;
       denyErr.details = (res && res.details) || {};
       throw denyErr;
     }
   } catch (err) {
-    var details = (err && err.details) || (err && err.data && err.data.details) || {};
-    var forceLogout = !!(details && details.forceLogout);
+    // A refusal is only a message: the account and the session stay as they are
+    var details = (err && err.details) || {};
+    var refused = Boolean(err && err.refused);
+    var label = details.expired ? 'Code Expired' : (refused ? 'Not Allowed' : 'Export Failed');
+    _authzReturnTo = details.returnTo || _authzReturnTo;
     if (cardEl) cardEl.classList.add('is-err');
     if (orbEl) orbEl.classList.add('is-err');
     if (orbGlyphEl) orbGlyphEl.textContent = '✕';
-    setAuthzStep(2, 'err');
-    setAuthzProgress(100, forceLogout ? 'Account Restricted' : 'Access Denied');
-    setAuthzBadge('err', forceLogout ? 'Account Restricted' : 'Access Denied');
-    if (titleEl) titleEl.textContent = forceLogout ? 'Unauthorized Export — Account Restricted' : 'Export Authorization Denied';
-    if (subEl) subEl.textContent = (err && err.message) || 'You do not have permission to export or download this document.';
+    setAuthzStep(refused ? 2 : 3, 'err');
+    if (refused) setAuthzStep(3, ''); // the timed animation may have started it already
+    setAuthzProgress(100, label);
+    setAuthzBadge('err', label);
+    if (titleEl) titleEl.textContent = refused ? 'This export was not allowed' : 'The export could not be completed';
+    if (subEl) subEl.textContent = (err && err.message) || 'You do not have permission to export this document.';
     if (detailsEl) {
-      detailsEl.textContent = forceLogout
-        ? 'Your account has been restricted for security review and your session is being signed out.'
-        : 'This 8-character token is invalid, expired, or already used.';
-    }
-
-    if (forceLogout) {
-      try {
-        localStorage.removeItem('eams_token');
-        localStorage.removeItem('token');
-        localStorage.removeItem('eams_user');
-        localStorage.removeItem('user');
-        sessionStorage.clear();
-      } catch (_e) {}
-      setTimeout(function () {
-        window.location.replace('/index.html?logout=restricted');
-      }, 1500);
+      detailsEl.textContent = refused && !details.expired
+        ? 'No file was downloaded, and your account is not affected. Ask your administrator if you need this export.'
+        : 'No file was downloaded. Go back and click Export again.';
     }
   } finally {
     _authzInFlight = false;
@@ -1643,7 +1721,7 @@ function openReportConfig(reportType, presetConfig) {
     } catch (_) {}
   }
   if (!resolvedType || !REPORT_SCHEMAS[resolvedType]) {
-    // Avoid opening a broken generic "Report" modal when a stale ?pop=b86f9m URL is opened without report context
+    // Avoid opening a broken generic "Report" modal when a stale ?pop=report-config URL is opened without report context
     return false;
   }
 
@@ -2201,6 +2279,57 @@ function resolveTTPageRoomBlock(rDoc) {
   return String((rDoc && ((rDoc.buildingId && rDoc.buildingId.name) || rDoc.buildingName || rDoc.building || rDoc.block)) || 'Academic Block').trim() || 'Academic Block';
 }
 
+// ─── TIME TABLE EXPORTS: STATE AND ENVIRONMENT ───
+var ttState = {
+  env: 'production',
+  devLock: '', // why Development is locked on the toggle; empty when it is open
+  classes: [],
+  masterData: null,
+  timingSets: [],
+  publicSettings: null,
+  slotSourceByEnv: { production: null, development: null },
+  periods: [
+    ['P1', '08:30', '09:15', 'Period 1'],
+    ['P2', '09:15', '10:00', 'Period 2'],
+    ['P3', '10:15', '11:00', 'Period 3'],
+    ['P4', '11:00', '11:45', 'Period 4'],
+    ['P5', '11:45', '12:30', 'Period 5'],
+    ['P6', '12:30', '13:15', 'Period 6'],
+    ['P7', '14:00', '14:45', 'Period 7'],
+    ['P8', '14:45', '15:30', 'Period 8'],
+    ['P9', '15:45', '16:30', 'Period 9']
+  ],
+  days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'],
+  loading: false,
+  initialized: false
+};
+var ttEnvToggle = null;
+
+function mountTTPageEnvToggle() {
+  var host = document.getElementById('tt-export-env-toggle');
+  if (!host || !window.MusterEnvToggle) return;
+  // Same accounts the server refuses at once (requireDevAccess); anyone else is locked when it answers 403
+  if (currentUser && (isSudoAdmin(currentUser) || ['admin', 'sudo'].includes(currentUser.role))) {
+    ttState.devLock = window.MusterEnvToggle.NO_DRAFTS;
+  }
+  ttEnvToggle = window.MusterEnvToggle.mount(host, {
+    id: 'ttExportEnvToggle',
+    mode: ttState.env,
+    locks: { development: ttState.devLock },
+    onChange: async function (env) {
+      setTTPageEnv(env);
+      await ensureTTPageSlotSource(true);
+      renderTTPageDropdowns();
+    }
+  });
+}
+
+function setTTPageEnv(env) {
+  ttState.env = env;
+  updateTTPageEnvPills();
+  if (ttEnvToggle) ttEnvToggle.set({ mode: env, locks: { development: ttState.devLock } });
+}
+
 function updateTTPageEnvPills() {
   var isDev = ttState.env === 'development';
   document.querySelectorAll('#pg-tt .tt-env-pill').forEach(function (el) {
@@ -2222,10 +2351,8 @@ async function ensureTTPageSlotSource(force) {
   } catch (err) {
     if (env === 'development') {
       dbToast((err && err.message) || 'Development draft access is restricted.', 'warn');
-      ttState.env = 'production';
-      var envSel = document.getElementById('tt-export-env-select');
-      if (envSel) envSel.value = 'production';
-      updateTTPageEnvPills();
+      if (err && err.status === 403) ttState.devLock = err.message;
+      setTTPageEnv('production');
       return ensureTTPageSlotSource(force);
     }
     return ttState.slotSourceByEnv[env] || [];
@@ -2269,15 +2396,7 @@ async function initTTExportTab() {
 
   if (!ttState.initialized) {
     ttState.initialized = true;
-    var envSel = document.getElementById('tt-export-env-select');
-    if (envSel) {
-      envSel.addEventListener('change', async function (e) {
-        ttState.env = e.target.value === 'development' ? 'development' : 'production';
-        updateTTPageEnvPills();
-        await ensureTTPageSlotSource(true);
-        renderTTPageDropdowns();
-      });
-    }
+    mountTTPageEnvToggle();
     var histBtn = document.getElementById('tt-page-export-history-refresh');
     if (histBtn) {
       histBtn.addEventListener('click', function () { loadTTExportHistory(); });
@@ -2437,15 +2556,21 @@ function renderTTPageDropdowns() {
     if (prevBatch && batches.indexOf(prevBatch) !== -1) batchSel.value = prevBatch;
   }
 
-  var depts = (md.departments || []).map(function (d) {
-    return { id: String(d._id || d.id || ''), name: d.name || d.code || '' };
+  var allDepts = (md.departments || []).map(function (d) {
+    return {
+      id: String(d._id || d.id || ''),
+      name: d.name || d.code || '',
+      category: String(d.category || 'programme').trim().toLowerCase()
+    };
   }).filter(function (d) { return d.name; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+  var classDepts = allDepts.filter(function (d) { return d.category !== 'supporting' && d.category !== 'service'; });
   ['tt-export-dept-select', 'tt-export-all-faculty-dept-select'].forEach(function (selId) {
     var dSel = document.getElementById(selId);
     if (!dSel) return;
     var prevD = dSel.value;
+    var list = selId === 'tt-export-dept-select' ? classDepts : allDepts;
     dSel.innerHTML = '<option value="__all__">All Departments</option>' +
-      depts.map(function (d) { return '<option value="' + escapeHtml(d.id || d.name) + '">' + escapeHtml(d.name) + '</option>'; }).join('');
+      list.map(function (d) { return '<option value="' + escapeHtml(d.id || d.name) + '">' + escapeHtml(d.name) + '</option>'; }).join('');
     if (prevD && dSel.querySelector('option[value="' + CSS.escape(prevD) + '"]')) dSel.value = prevD;
   });
 
@@ -2455,7 +2580,6 @@ function renderTTPageDropdowns() {
 function attachTTPageSearchableDropdowns() {
   if (typeof window.SearchableDropdown === 'undefined') return;
   [
-    { id: 'tt-export-env-select', kind: 'status', search: false, placeholder: 'Select Environment' },
     { id: 'tt-export-class-select', kind: 'class', search: true, placeholder: 'Select Class / Section', searchPlaceholder: 'Search class or section…' },
     { id: 'tt-export-faculty-select', kind: 'teacher', search: true, placeholder: 'Select Faculty', searchPlaceholder: 'Search faculty name…' },
     { id: 'tt-export-room-block-select', kind: 'room', search: true, placeholder: 'Select Block / Room Mode', searchPlaceholder: 'Search block or room option…' },

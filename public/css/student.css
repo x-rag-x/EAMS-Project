@@ -1919,3 +1919,13 @@
     margin-top: 6px;
   }
 }
+
+/* Student Timetable skeleton tuned to Muster green */
+#view-timetable .mt .sk {
+  background: #e3efe5;
+}
+
+#view-timetable .mt .mt-ro-skel-card {
+  border-color: rgba(27, 94, 32, 0.12);
+  box-shadow: 0 2px 10px rgba(20, 83, 45, 0.04);
+}

@@ -16,7 +16,7 @@ const JSZip = require('jszip');
 const mongoose = require('mongoose');
 const M = require('../models');
 const registry = require('./backupRegistry');
-const { encryptBackupPayload, decryptBackupPayload } = require('../utils/backupCrypto');
+const { encryptBackupPayload, decryptBackupPayload, openBackup } = require('../utils/backupCrypto');
 const { compareCollectionData, getDocumentUniqueKey, findDifferences, swapCollection } = require('./backupRestoreService');
 const restoreLock = require('./restoreLock');
 const { logAction } = require('../utils/logAction');
@@ -86,7 +86,7 @@ async function openArchive(buffer, password) {
   const ciphertext = await dataFile.async('nodebuffer');
   let payload;
   try {
-    payload = decryptBackupPayload({ salt: manifest.salt, iv: manifest.iv, authTag: manifest.authTag, ciphertext }, password || '');
+    payload = openBackup(manifest, ciphertext, password);
   } catch (_) {
     throw readable(password
       ? 'This backup didn’t open with that key. Use the key from the backup email.'
@@ -97,7 +97,7 @@ async function openArchive(buffer, password) {
   const integrity = [];
   const legacyNames = Boolean(zip.file('manifest.eams'));
   integrity.push({ key: 'genuine', status: 'ok', label: 'Genuine Muster backup', detail: legacyNames ? 'Older .eams file names · ' + (manifest.backupId || '') : (manifest.backupId || 'manifest and data found') });
-  integrity.push({ key: 'key', status: 'ok', label: 'Opens with the saved key', detail: password ? 'Opened with the key from the email' : 'Opened with the server key' });
+  integrity.push({ key: 'key', status: 'ok', label: 'Opens with the saved key', detail: password ? 'Opened with the key from the email' : manifest.recovery ? 'Opened with the recovery key' : 'Opened with the server key' });
 
   // Not changed since it was made: the GCM seal (checked by decrypt) plus each collection's SHA-256
   const metaByKey = manifest.collectionMeta || null;
@@ -459,17 +459,10 @@ async function notifyReport(run, user) {
     const { getSudoRecipients } = require('./bulk/notifications');
     const { sendGenericMail } = require('../utils/mailer');
     const sudos = await getSudoRecipients();
-    const t = run.totals || {};
-    const text = [
-      `Restore ${run.runId} by ${run.by} finished: ${run.status}.`,
-      `Backup: ${run.backupId || 'uploaded file'}. Safety snapshot: ${run.snapshotId}.`,
-      `Records back: ${t.back || 0} · changed: ${t.changed || 0} · removed: ${t.removed || 0} · skipped: ${t.skipped || 0}.`,
-      ...run.collections.map(c => `- ${c.label} (${c.strategy}): ${c.back} back, ${c.changed} changed, ${c.removed} removed, ${c.skipped} skipped${c.error ? ' · ' + c.error : ''}`),
-      run.status === 'done' ? 'You can undo it for 24 hours from Bulk imports › Restore from backup.' : ''
-    ].join('\n');
+    const mail = require('./mail/formats').restoreReport(run);
     for (const sdo of sudos) {
       if (sdo.email && sdo.email.includes('@')) {
-        sendGenericMail({ to: sdo.email, subject: `[Muster] Restore ${run.status === 'done' ? 'finished' : 'failed'}: ${run.runId}`, text }).catch(() => {});
+        sendGenericMail({ to: sdo.email, ...mail }).catch(() => {});
       }
     }
   } catch (err) {

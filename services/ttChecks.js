@@ -18,6 +18,7 @@
 
 const mongoose = require('mongoose');
 const M = require('../models');
+const { isModelQueryable } = require('../utils/dbQuery');
 const TTRules = require('../public/js/shared/ttRules.shared');
 const TTTime = require('../public/js/shared/ttTime.shared');
 const TTBlocks = require('../public/js/shared/ttBlocks.shared');
@@ -27,14 +28,9 @@ const { isPristineDraft } = require('./pristineDraft');
 const { getCoordinator } = require('../utils/departmentCoordinator');
 const ttRulebook = require('./ttRulebook');
 const timingSetsService = require('./timingSets.service');
+const { deriveStaffLinks } = require('./autogen/slotKit');
 
 const OBJECT_ID = /^[0-9a-f]{24}$/i;
-
-const isModelQueryable = (model, method = 'find') => {
-  if (!model || typeof model[method] !== 'function') return false;
-  if (mongoose.connection && mongoose.connection.readyState === 1) return true;
-  return Object.prototype.hasOwnProperty.call(model, method) || (mongoose.Model && model[method] !== mongoose.Model[method]);
-};
 
 const safeExec = q => {
   if (!q) return Promise.resolve([]);
@@ -252,38 +248,6 @@ async function buildCheckContext(params = {}) {
     classId: currentClassId,
     workspaceId: currentWsId
   };
-}
-
-/**
- * The staff links of a grid: who teaches which part of which subject in which class. The drafts hold
- * them in the slots themselves, so they are read from there (STF-1, STF-2, STF-3, PER-11).
- * A blend subject's own theory and lab teachers fill a part the grid does not show yet.
- */
-function deriveStaffLinks(slots = [], subjects = []) {
-  const seen = new Set();
-  const links = [];
-  const add = (classId, subjectId, teacherId, part) => {
-    if (!classId || !subjectId || !teacherId) return;
-    const key = [classId, subjectId, teacherId, part].join('|');
-    if (seen.has(key)) return;
-    seen.add(key);
-    links.push({ classId: String(classId), subjectId: String(subjectId), teacherId: String(teacherId), part });
-  };
-  const classIds = new Set();
-  for (const sl of slots) {
-    if (!sl || sl.isSpanContinuation === true || (typeof sl.spanIndex === 'number' && sl.spanIndex > 0)) continue;
-    const part = sl.part || (sl.kind === 'lab' || sl.isLab || Number(sl.span) === 3 ? 'lab' : 'theory');
-    add(sl.classId, sl.subjectId || sl.subject, sl.teacherId || sl.teacherTrackId, part);
-    if (sl.classId) classIds.add(String(sl.classId));
-  }
-  for (const sub of subjects) {
-    if (!sub || !sub.isBlend) continue;
-    for (const cId of classIds) {
-      if (!links.some(l => l.classId === cId && l.subjectId === String(sub._id) && l.part === 'theory')) add(cId, sub._id, sub.theoryTeacherId, 'theory');
-      if (!links.some(l => l.classId === cId && l.subjectId === String(sub._id) && l.part === 'lab')) add(cId, sub._id, sub.labTeacherId, 'lab');
-    }
-  }
-  return links;
 }
 
 /** The ids of the teachers and combined groups a grid uses. */

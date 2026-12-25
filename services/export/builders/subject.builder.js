@@ -1,6 +1,5 @@
 'use strict';
 
-const mongoose = require('mongoose');
 const M = require('../../../models');
 const {
   safeDateStr,
@@ -13,8 +12,7 @@ const {
   resolveScopedClasses,
   buildClassAttendanceKeys,
   resolveScopedStudents,
-  getSubjectAndTeacherMaps,
-  getStudentComplianceMaps
+  getSubjectAndTeacherMaps
 } = require('./helpers');
 
 /**

@@ -5,12 +5,14 @@
  */
 
 const mongoose = require('mongoose');
-const M = require('../models');
 const { resolveRoomCurrentContext } = require('../utils/timetableResolver');
 const { pushContextToRoomBoards, activeBoardSockets } = require('./board.socket');
+const { openAutoFile } = require('./boardMaterials.service');
 
 let schedulerInterval = null;
 let lastKnownPeriods = new Map(); // roomId -> { periodNumber, scheduleStatus }
+const ROOMS_AT_ONCE = 6; // with 70+ boards one room after the other takes longer than a tick, all together would fill the database pool
+let isTicking = false;
 
 /**
  * Start the bell scheduler
@@ -48,54 +50,43 @@ function stopBellScheduler() {
  * Main scheduler tick - check all connected boards for period changes
  */
 async function tick() {
-  if (!mongoose.connection || mongoose.connection.readyState !== 1) return;
-  const roomsToUpdate = new Set();
-
-  // Check each connected board's room for period boundary changes
-  for (const [deviceId, session] of activeBoardSockets.entries()) {
-    const roomId = session.roomId;
-    if (!roomId) continue;
-
-    try {
-      const context = await resolveRoomCurrentContext(roomId);
-
-      const currentPeriodNum = context.period?.periodNumber || null;
-      const currentStatus = context.state;
-      const currentClassId = context.slot?.classId ? String(context.slot.classId) : null;
-
-      const key = String(roomId);
-      const last = lastKnownPeriods.get(key);
-
-      // Detect period boundary crossing or occupant class switch
-      if (last) {
-        const periodChanged = last.periodNumber !== currentPeriodNum;
-        const statusChanged = last.scheduleStatus !== currentStatus;
-        const classChanged = last.classId !== currentClassId;
-
-        if (periodChanged || statusChanged || classChanged) {
-          console.log(`[BellScheduler] Room ${roomId}: period ${last.periodNumber}->${currentPeriodNum}, status ${last.scheduleStatus}->${currentStatus}, class ${last.classId}->${currentClassId}`);
-          roomsToUpdate.add(roomId);
-        }
-      }
-
-      // Update last known state
-      lastKnownPeriods.set(key, {
-        periodNumber: currentPeriodNum,
-        scheduleStatus: currentStatus,
-        classId: currentClassId
-      });
-    } catch (err) {
-      console.error(`[BellScheduler] Error resolving context for room ${roomId}:`, err.message);
+  if (isTicking || !mongoose.connection || mongoose.connection.readyState !== 1) return;
+  isTicking = true;
+  try {
+    const waiting = new Map(); // two boards in one room are checked once
+    for (const { roomId } of activeBoardSockets.values()) {
+      if (roomId) waiting.set(String(roomId), roomId);
     }
+    const rooms = [...waiting.values()];
+    await Promise.all(Array.from({ length: ROOMS_AT_ONCE }, async () => {
+      while (rooms.length) await checkRoom(rooms.shift());
+    }));
+  } finally {
+    isTicking = false;
   }
+}
 
-  // Push context updates to affected rooms
-  for (const roomId of roomsToUpdate) {
-    try {
+/**
+ * Push the timetable to the boards of a room when its period, state or class changed, and open the file of the class
+ */
+async function checkRoom(roomId) {
+  try {
+    const context = await resolveRoomCurrentContext(roomId);
+    const now = {
+      periodNumber: context.period?.periodNumber || null,
+      scheduleStatus: context.state,
+      classId: context.slot?.classId ? String(context.slot.classId) : null
+    };
+    const key = String(roomId);
+    const last = lastKnownPeriods.get(key);
+    lastKnownPeriods.set(key, now);
+    if (last && (last.periodNumber !== now.periodNumber || last.scheduleStatus !== now.scheduleStatus || last.classId !== now.classId)) {
+      console.log(`[BellScheduler] Room ${roomId}: period ${last.periodNumber}->${now.periodNumber}, status ${last.scheduleStatus}->${now.scheduleStatus}, class ${last.classId}->${now.classId}`);
       await pushContextToRoomBoards(roomId);
-    } catch (err) {
-      console.error(`[BellScheduler] Failed to push context to room ${roomId}:`, err.message);
     }
+    await openAutoFile(roomId, context);
+  } catch (err) {
+    console.error(`[BellScheduler] Error updating room ${roomId}:`, err.message);
   }
 }
 

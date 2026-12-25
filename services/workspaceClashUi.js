@@ -14,6 +14,8 @@ const { recordHistoryEvents } = require('./draftOps');
 const { buildWorkspaceSnapshot } = require('./autogen/snapshot');
 const { buildConditionPolicy } = require('./autogen/conditions');
 const clashResolver = require('./autogen/clashResolver');
+const { spanOf, endOf, roomIdOf, idOf, isPinned } = require('./autogen/slotKit');
+const { lookupsOf } = require('./autogen/slotMatch');
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const SHORT_DAY = { Monday: 'Mon', Tuesday: 'Tue', Wednesday: 'Wed', Thursday: 'Thu', Friday: 'Fri', Saturday: 'Sat' };
@@ -23,11 +25,14 @@ function normDay(raw) {
   return DAYS.find(d => d.toLowerCase() === s || d.slice(0, 3).toLowerCase() === s) || String(raw || '');
 }
 
+/** The slot is on this day and its block includes this period. */
+const covers = (s, day, period) => Boolean(s && normDay(s.day) === day && Number(s.period) <= period && endOf(s) >= period);
+
 function formatSlotMeta(slot, className = '') {
   if (!slot) return '';
   const dShort = SHORT_DAY[normDay(slot.day)] || String(slot.day || '').slice(0, 3);
   const p = Number(slot.period || 1);
-  const sp = Math.max(1, Number(slot.span || 1) || 1);
+  const sp = spanOf(slot);
   const pLbl = sp > 1 ? `P${p} to P${p + sp - 1}` : `P${p}`;
   const parts = [
     `${dShort} ${pLbl}`,
@@ -63,8 +68,7 @@ function buildResourceWeekGrid({
       : clashResolver.slotTeachersMatch(slot, targetTeacher);
     if (!match) return;
     const day = normDay(slot.day);
-    const sp = Math.max(1, Number(slot.span || 1) || 1);
-    for (let off = 0; off < sp; off++) {
+    for (let off = 0; off < spanOf(slot); off++) {
       const k = `${day}_${Number(slot.period) + off}`;
       if (!busyMap.has(k)) busyMap.set(k, []);
       busyMap.get(k).push({
@@ -131,84 +135,66 @@ function collectCandidateFixes({
   const optionSlots = [];
   const seen = new Set();
 
+  const addFix = (key, fix) => {
+    if (seen.has(key) || candidates.length >= 3) return false;
+    seen.add(key);
+    candidates.push({ id: key, ...fix });
+    return true;
+  };
+
   const tryOnSide = (cid) => {
     if (!cid || !gridsByClass[cid]) return;
-    const grid = gridsByClass[cid] || [];
-    const idx = grid.findIndex(s => s && normDay(s.day) === targetDay && Number(s.period) <= targetPeriod && (Number(s.period) + Math.max(1, Number(s.span || 1)) - 1) >= targetPeriod);
+    const grid = gridsByClass[cid];
+    const idx = grid.findIndex(s => covers(s, targetDay, targetPeriod));
     if (idx < 0) return;
     const slot = grid[idx];
-    if (slot.pinned || slot.isPinned || slot.combinedGroupId) return;
+    if (isPinned(slot) || slot.combinedGroupId) return;
     const cName = classNameMap.get(cid) || cid;
     const subjLabel = clashResolver.getSlotLabel(slot);
     const ignoreSelf = (cId, sIdx) => cId === cid && sIdx === idx;
+    const curHid = roomIdOf(slot);
+    const dayLabel = SHORT_DAY[normDay(slot.day)] || slot.day;
+    const isFree = (change, day, period, hallId) => clashResolver.isPlacementValid({
+      slot: { ...slot, ...change }, cid, day, period, hallId, gridsByClass, classTimingMap, snapshot, policy, teacherById, ignorePred: ignoreSelf
+    });
+    const inHall = (hallId, room) => ({ hallId, roomId: hallId, room, hallNo: room });
 
     // 1. Hall reassignments first when it is a hall clash
     if (isHall) {
-      const isLab = Boolean(slot.isLab || slot.kind === 'lab');
-      const curHid = String(slot.hallId || slot.roomId || '');
-      const availHalls = (snapshot.halls || []).filter(h =>
-        (Boolean(h.isLab || h.type === 'Lab' || h.rawType === 'Lab') === isLab)
-        && (!policy.isEnabled('HALL-5') || h.status === 'Available' || !h.status)
-      );
-      for (const h of availHalls) {
-        const hid = String(h.id || h._id);
-        if (hid === curHid) continue;
+      for (const h of clashResolver.hallsOfSameKind(slot, snapshot, policy)) {
+        const hid = idOf(h);
         const newRoom = h.hallNo || h.name || hid;
-        const probeSlot = { ...slot, hallId: hid, roomId: hid, room: newRoom, hallNo: newRoom };
-        if (clashResolver.isPlacementValid({ slot: probeSlot, cid, day: slot.day, period: Number(slot.period), hallId: hid, gridsByClass, classTimingMap, snapshot, policy, teacherById, ignorePred: ignoreSelf })) {
-          const key = `room:${cid}:${hid}`;
-          if (!seen.has(key) && candidates.length < 3) {
-            seen.add(key);
-            candidates.push({
-              id: key,
-              title: `Move ${cName} to ${newRoom}`,
-              desc: `Free on ${SHORT_DAY[normDay(slot.day)] || slot.day} P${slot.period}${Number(slot.span || 1) > 1 ? ` to P${Number(slot.period) + Number(slot.span) - 1}` : ''}`,
-              classId: cid,
-              strategy: 'room',
-              payload: { slotIndex: idx, day: slot.day, period: Number(slot.period), hallId: hid, room: newRoom }
-            });
-          }
-        }
+        if (hid === curHid || !isFree(inHall(hid, newRoom), slot.day, Number(slot.period), hid)) continue;
+        addFix(`room:${cid}:${hid}`, {
+          title: `Move ${cName} to ${newRoom}`,
+          desc: `Free on ${dayLabel} P${slot.period}${Number(slot.span || 1) > 1 ? ` to P${Number(slot.period) + Number(slot.span) - 1}` : ''}`,
+          classId: cid,
+          strategy: 'room',
+          payload: { slotIndex: idx, day: slot.day, period: Number(slot.period), hallId: hid, room: newRoom }
+        });
       }
     }
 
     // 2. Move to empty slot
     const cfg = (snapshot.classConfigs && snapshot.classConfigs[cid]) || {};
-    const workingDays = (Array.isArray(cfg.workingDays) && cfg.workingDays.length ? cfg.workingDays : DAYS.slice(0, 5))
-      .filter(d => !(snapshot.saturdayMode === 'Mode 1' && d === 'Saturday'));
     const maxPeriod = Math.max(1, Number(cfg.maxPeriod || 9) || 9);
-    const halls = clashResolver.candidateHallsForSlot(slot, cid, snapshot, policy);
-    const curHid = String(slot.hallId || slot.roomId || '');
-    const orderedHalls = [
-      ...halls.filter(h => String(h.id || h._id) === curHid),
-      ...halls.filter(h => String(h.id || h._id) !== curHid)
-    ];
+    const halls = clashResolver.hallsCurrentFirst(slot, cid, snapshot, policy);
 
-    for (const d of workingDays) {
-      for (let p = 1; p <= maxPeriod; p++) {
+    for (const d of clashResolver.openDaysOf(cfg, snapshot)) {
+      for (let p = 1; p <= maxPeriod && candidates.length < 3; p++) {
         if (normDay(d) === targetDay && p === Number(slot.period)) continue;
-        for (const h of orderedHalls) {
-          const hid = String(h.id || h._id);
-          const newRoom = h.hallNo || h.name || slot.room || '';
-          const probeSlot = { ...slot, hallId: hid, roomId: hid, room: newRoom, hallNo: newRoom };
-          if (clashResolver.isPlacementValid({ slot: probeSlot, cid, day: d, period: p, hallId: hid, gridsByClass, classTimingMap, snapshot, policy, teacherById, ignorePred: ignoreSelf })) {
-            const key = `move:${cid}:${d}:${p}`;
-            if (!seen.has(key) && candidates.length < 3) {
-              seen.add(key);
-              optionSlots.push({ day: d, period: p });
-              candidates.push({
-                id: key,
-                title: `Move ${cName} ${subjLabel} to ${SHORT_DAY[normDay(d)] || d} P${p}`,
-                desc: `${cName}${slot.teacher ? `, ${slot.teacher}` : ''} and ${newRoom || 'room'} are all free`,
-                classId: cid,
-                strategy: 'move',
-                payload: { slotIndex: idx, fromDay: slot.day, fromPeriod: Number(slot.period), toDay: d, toPeriod: p, hallId: hid, room: newRoom }
-              });
-            }
-            break;
-          }
-        }
-        if (candidates.length >= 3) break;
+        const roomOf = (h) => h.hallNo || h.name || slot.room || '';
+        const hall = halls.find(h => isFree(inHall(idOf(h), roomOf(h)), d, p, idOf(h)));
+        if (!hall) continue;
+        const newRoom = roomOf(hall);
+        const isAdded = addFix(`move:${cid}:${d}:${p}`, {
+          title: `Move ${cName} ${subjLabel} to ${SHORT_DAY[normDay(d)] || d} P${p}`,
+          desc: `${cName}${slot.teacher ? `, ${slot.teacher}` : ''} and ${newRoom || 'room'} are all free`,
+          classId: cid,
+          strategy: 'move',
+          payload: { slotIndex: idx, fromDay: slot.day, fromPeriod: Number(slot.period), toDay: d, toPeriod: p, hallId: idOf(hall), room: newRoom }
+        });
+        if (isAdded) optionSlots.push({ day: d, period: p });
       }
       if (candidates.length >= 3) break;
     }
@@ -217,30 +203,23 @@ function collectCandidateFixes({
     if (!isHall && candidates.length < 3) {
       const subjId = String(slot.subjectId || '');
       const oldTid = String(slot.teacherId || '');
-      const subjDoc = (cfg.subjects || []).find(s => String(s.id || s._id) === subjId)
-        || (snapshot.subjects || []).find(s => String(s.id || s._id) === subjId)
+      const subjDoc = (cfg.subjects || []).find(s => idOf(s) === subjId)
+        || (snapshot.subjects || []).find(s => idOf(s) === subjId)
         || {};
       const subjDeptId = String(subjDoc.departmentId || subjDoc.deptId || '').trim();
       for (const candT of snapshot.teachers || []) {
-        const newTid = String(candT.id || candT._id);
+        const newTid = idOf(candT);
         if (!newTid || newTid === oldTid) continue;
         if (subjDeptId && String(candT.departmentId || candT.deptId || '').trim() !== subjDeptId) continue;
         const newTName = candT.fullName || candT.name || newTid;
-        const probe = { ...slot, teacherId: newTid, teacherName: newTName, teacher: newTName };
-        if (clashResolver.isPlacementValid({ slot: probe, cid, day: slot.day, period: Number(slot.period), hallId: curHid, gridsByClass, classTimingMap, snapshot, policy, teacherById, ignorePred: ignoreSelf })) {
-          const key = `restaff:${cid}:${newTid}`;
-          if (!seen.has(key) && candidates.length < 3) {
-            seen.add(key);
-            candidates.push({
-              id: key,
-              title: `Give ${SHORT_DAY[normDay(slot.day)] || slot.day} P${slot.period} to ${newTName}`,
-              desc: `Free then and eligible in this department`,
-              classId: cid,
-              strategy: 'restaff',
-              payload: { slotIndex: idx, day: slot.day, period: Number(slot.period), teacherId: newTid, teacherName: newTName }
-            });
-          }
-        }
+        if (!isFree({ teacherId: newTid, teacherName: newTName, teacher: newTName }, slot.day, Number(slot.period), curHid)) continue;
+        addFix(`restaff:${cid}:${newTid}`, {
+          title: `Give ${dayLabel} P${slot.period} to ${newTName}`,
+          desc: `Free then and eligible in this department`,
+          classId: cid,
+          strategy: 'restaff',
+          payload: { slotIndex: idx, day: slot.day, period: Number(slot.period), teacherId: newTid, teacherName: newTName }
+        });
       }
     }
   };
@@ -269,34 +248,22 @@ async function inspectWorkspaceClash({ workspaceId, clash = {} }) {
     gridsByClass[cid] = TTBlocks.blocksOf(d.grid || []);
     classNameMap.set(cid, d.className || cid);
   }
-  const classTimingMap = new Map();
   for (const c of snapshot.classes || []) {
-    const cid = String(c.id || c._id);
-    classTimingMap.set(cid, c.timingSetCode || 'SET_1');
-    if (!classNameMap.has(cid)) classNameMap.set(cid, c.name || cid);
+    if (!classNameMap.has(idOf(c))) classNameMap.set(idOf(c), c.name || idOf(c));
   }
-  for (const cid of Object.keys(snapshot.classConfigs || {})) {
-    classTimingMap.set(cid, snapshot.classConfigs[cid].timingSetCode || classTimingMap.get(cid) || 'SET_1');
-  }
-
-  const teacherById = new Map((snapshot.teachers || []).map(t => [String(t.id || t._id), t]));
+  const { timing: classTimingMap, teacherById } = lookupsOf(snapshot);
   const policy = buildConditionPolicy([]);
   const targetDay = normDay(clash.day);
   const targetPeriod = Number(clash.period || 0);
   const cidA = clash.classId ? String(clash.classId) : '';
   const cidB = clash.otherClassId ? String(clash.otherClassId) : '';
 
-  const findSlot = (cid) => {
-    const grid = gridsByClass[cid] || [];
-    return grid.find(s => s && normDay(s.day) === targetDay && Number(s.period) <= targetPeriod && (Number(s.period) + Math.max(1, Number(s.span || 1)) - 1) >= targetPeriod) || null;
-  };
+  const findSlot = (cid) => (gridsByClass[cid] || []).find(s => covers(s, targetDay, targetPeriod)) || null;
   const slotA = cidA ? findSlot(cidA) : null;
   let slotB = cidB ? findSlot(cidB) : null;
   if (!slotB) {
     slotB = (snapshot.productionSlots || []).find(s =>
-      s && normDay(s.day) === targetDay &&
-      Number(s.period) <= targetPeriod &&
-      (Number(s.period) + Math.max(1, Number(s.span || 1)) - 1) >= targetPeriod &&
+      covers(s, targetDay, targetPeriod) &&
       (!cidB || String(s.classId || '') === cidB) &&
       ((clash.kind === 'hall' || clash.kind === 'room')
         ? clashResolver.slotRoomsMatch(s, { hallId: clash.roomId, roomId: clash.roomId, room: clash.roomName })
@@ -352,9 +319,7 @@ async function inspectWorkspaceClash({ workspaceId, clash = {} }) {
 async function applyWorkspaceClashFix({ workspaceId, classId, strategy, payload = {}, actor = {} }) {
   const draft = await M.WorkspaceClassDraft.findOne({ workspaceId, classId }).lean();
   if (!draft) {
-    const err = new Error('Class draft not found in this workspace');
-    err.statusCode = 404;
-    throw err;
+    throw Object.assign(new Error('Class draft not found in this workspace'), { statusCode: 404 });
   }
   const grid = JSON.parse(JSON.stringify(TTBlocks.blocksOf(draft.grid || [])));
   const idx = Number(payload.slotIndex);
@@ -366,9 +331,7 @@ async function applyWorkspaceClashFix({ workspaceId, classId, strategy, payload 
     slot = grid.find(s => s && normDay(s.day) === normDay(payload.fromDay) && Number(s.period) === Number(payload.fromPeriod));
   }
   if (!slot) {
-    const err = new Error('Target slot was changed or moved. Refresh and try again.');
-    err.statusCode = 409;
-    throw err;
+    throw Object.assign(new Error('Target slot was changed or moved. Refresh and try again.'), { statusCode: 409 });
   }
 
   let summary = '';
@@ -395,9 +358,7 @@ async function applyWorkspaceClashFix({ workspaceId, classId, strategy, payload 
     slot.teacher = String(payload.teacherName || '');
     summary = `${slot.teacherName || 'Faculty'} assigned to ${clashResolver.getSlotLabel(slot)} on ${slot.day} P${slot.period}.`;
   } else {
-    const err = new Error(`Unsupported clash fix strategy '${strategy}'`);
-    err.statusCode = 400;
-    throw err;
+    throw Object.assign(new Error(`Unsupported clash fix strategy '${strategy}'`), { statusCode: 400 });
   }
 
   await applyGridToDraft({

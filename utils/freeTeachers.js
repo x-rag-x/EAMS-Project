@@ -1,6 +1,8 @@
 const M = require('../models');
-const { todayIST } = require('./institutionTime');
 const { getTimetable } = require('../services/timetableEffective');
+const { blockRows } = require('./sessionBlocks');
+const { staffAwayOn } = require('./staffLeave');
+const { coverCounts, coverText, UNDECIDED } = require('../services/coverDuties');
 
 /**
  * Free-Teacher Finder Engine
@@ -11,7 +13,7 @@ const { getTimetable } = require('../services/timetableEffective');
  * - Ranking:
  *   Can teach the subject (teaches subject in this or another section)
  *   Same department as the class
- *   Lowest substitution load this week (fewest substitutions taken)
+ *   Fewest cover duties this semester
  *   Schedule spacing: not teaching immediately adjacent periods (P-1 or P+1 today)
  * @param {Object} params
  * @param {string} params.dateStr - YYYY-MM-DD (IST)
@@ -42,7 +44,7 @@ async function getFreeTeachers({
   };
 
   const allTeachers = await M.Teacher.find(teacherFilter)
-    .select('trackId fullName name email phone department deptId deptCode')
+    .select('trackId fullName name department deptId deptCode')
     .lean();
 
   if (!allTeachers || allTeachers.length === 0) {
@@ -59,13 +61,16 @@ async function getFreeTeachers({
 
   const busyTeacherTrackIds = new Set();
   const adjacentTeacherTrackIds = new Set();
+  const dailyLoadMap = new Map();
 
   for (const sess of dateSessions) {
-    const sessP = Number(sess.periodNumber);
+    // A lab has one row per period; its span counts from the first of them
+    const sessP = Number(blockRows(dateSessions, sess)[0].periodNumber);
     const teacherId = sess.actualTeacher?.trackId || sess.scheduledTeacher?.trackId;
     if (!teacherId) continue;
 
     const span = Math.max(1, Number(sess.span || 1));
+    if (Number(sess.periodNumber) === sessP) dailyLoadMap.set(teacherId, (dailyLoadMap.get(teacherId) || 0) + span);
     const isBusyInPeriod = (sessP === pNum) || (sessP <= pNum && pNum < sessP + span);
 
     if (isBusyInPeriod) {
@@ -97,32 +102,20 @@ async function getFreeTeachers({
     }
   }
 
-  // Fetch approved TeacherLeaveRequests covering this date & period
-  const leaveDocs = await M.TeacherLeaveRequest.find({
-    dates: targetDate,
-    status: 'Approved'
-  }).lean();
-
-  for (const lv of leaveDocs) {
-    // If leave covers full day or slot covers pNum
-    if (!lv.substitutions || lv.substitutions.length === 0) {
-      // Full day absence
-      busyTeacherTrackIds.add(lv.teacherTrackId);
-    } else {
-      const coversP = lv.substitutions.some(s => {
-        const sP = Number(s.periodNumber);
-        const sSpan = Math.max(1, Number(s.span || 1));
-        return sP === pNum || (sP <= pNum && pNum < sP + sSpan);
-      });
-      if (coversP) {
-        busyTeacherTrackIds.add(lv.teacherTrackId);
-      }
-    }
+  const [away, covers, covering] = await Promise.all([
+    staffAwayOn(targetDate),
+    coverCounts(targetDate),
+    // Covering another class then. On a day whose sessions are not made yet, only the override knows
+    M.Override.find({ date: new Date(targetDate + 'T00:00:00.000Z'), type: 'substitute', status: 'confirmed', period: pNum }).select('substituteTeacher newSlot').lean()
+  ]);
+  for (const ov of covering) {
+    const taker = ov.substituteTeacher?.trackId || ov.newSlot?.teacherTrackId;
+    if (taker) busyTeacherTrackIds.add(taker);
   }
 
   // Check for RESERVED teachers (holding an accepted-but-pending substitution)
   const pendingLeaves = await M.TeacherLeaveRequest.find({
-    status: 'Pending',
+    status: { $in: UNDECIDED },
     'substitutions.date': targetDate,
     'substitutions.periodNumber': pNum,
     'substitutions.status': 'accepted'
@@ -134,22 +127,6 @@ async function getFreeTeachers({
       if (sub.date === targetDate && Number(sub.periodNumber) === pNum && sub.status === 'accepted') {
         reservedTeacherTrackIds.add(sub.substituteTeacherTrackId);
       }
-    }
-  }
-
-  // Calculate weekly substitution load per teacher (past 7 days)
-  const past7DaysStart = todayIST(new Date(new Date(targetDate).getTime() - 7 * 86400000));
-  const weeklySubs = await M.ClassSession.find({
-    date: { $gte: past7DaysStart, $lte: targetDate },
-    source: 'substitution',
-    status: { $ne: 'cancelled' }
-  }).lean();
-
-  const subLoadMap = new Map();
-  for (const s of weeklySubs) {
-    const tId = s.actualTeacher?.trackId;
-    if (tId) {
-      subLoadMap.set(tId, (subLoadMap.get(tId) || 0) + 1);
     }
   }
 
@@ -182,30 +159,34 @@ async function getFreeTeachers({
 
   // Filter and Score Candidates
   const candidates = [];
+  const isFree = t => !busyTeacherTrackIds.has(t.trackId) && !away(t.trackId, pNum);
+  const fewest = Math.min(...allTeachers.filter(isFree).map(t => covers.get(t.trackId) || 0));
 
   for (const t of allTeachers) {
-    const isBusy = busyTeacherTrackIds.has(t.trackId);
-    if (isBusy) continue; // Completely unavailable
+    if (!isFree(t)) continue;
 
     const isReserved = reservedTeacherTrackIds.has(t.trackId);
     const isSameDept = deptCode && (t.deptCode === deptCode || t.department?.toUpperCase().includes(deptCode.toUpperCase()));
     const canTeachSubject = familiarTeacherTrackIds.has(t.trackId);
     const hasAdjacentPeriod = adjacentTeacherTrackIds.has(t.trackId);
-    const loadThisWeek = subLoadMap.get(t.trackId) || 0;
+    const duties = covers.get(t.trackId) || 0;
+    const dailyLoad = dailyLoadMap.get(t.trackId) || 0;
 
     // Score calculation (higher is better)
     let score = 100;
 
     if (canTeachSubject) score += 50;
     if (isSameDept) score += 30;
-    score -= loadThisWeek * 5; // Penalty for each substitution already taken this week
+    score -= (duties - fewest) * 20; // Fair cover: those with the fewest duties this semester come first
+    score -= dailyLoad * 4; // Fairness penalty for heavy teaching load today
     if (hasAdjacentPeriod) score -= 10; // Slight penalty for back-to-back periods
     if (isReserved) score -= 40; // Heavy penalty if reserved
 
     const tags = [];
     if (canTeachSubject) tags.push('Subject Match');
     if (isSameDept) tags.push('Same Dept');
-    if (loadThisWeek === 0) tags.push('No Subs This Week');
+    if (dailyLoad <= 2) tags.push('Light Day (' + dailyLoad + 'p)');
+    tags.push(coverText(duties));
     if (isReserved) tags.push('RESERVED');
     if (hasAdjacentPeriod) tags.push('Adjacent Class');
 
@@ -214,16 +195,15 @@ async function getFreeTeachers({
       trackId: t.trackId,
       fullName: t.fullName || t.name,
       name: t.name || t.fullName,
-      email: t.email,
-      phone: t.phone || '',
       department: t.department,
       deptCode: t.deptCode || deptCode || '',
-      matchScore: Math.max(score, 0),
+      dailyLoad,
+      covers: duties,
+      matchScore: score,
       isReserved,
       isSameDept: Boolean(isSameDept),
       canTeachSubject: Boolean(canTeachSubject),
       hasAdjacentPeriod: Boolean(hasAdjacentPeriod),
-      loadThisWeek,
       tags
     });
   }
@@ -232,7 +212,7 @@ async function getFreeTeachers({
   candidates.sort((a, b) => {
     if (a.isReserved !== b.isReserved) return a.isReserved ? 1 : -1;
     if (b.matchScore !== a.matchScore) return b.matchScore - a.matchScore;
-    return a.loadThisWeek - b.loadThisWeek;
+    return a.covers - b.covers;
   });
 
   return candidates;

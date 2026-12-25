@@ -353,7 +353,7 @@
                 </div>
               </div>
               <div style="display:flex;gap:8px;align-items:center;">
-                <input type="text" class="fv-input" id="tt-link-url" readonly value="Loading…" style="font-family:'JetBrains Mono',monospace;font-size:12px;flex:1;height:40px;">
+                <input type="text" class="fv-input" id="tt-link-url" readonly value="" placeholder="Fetching share link…" style="font-family:'JetBrains Mono',monospace;font-size:12px;flex:1;height:40px;">
                 <button type="button" class="btn sm lt" id="tt-link-copy-btn">Copy link</button>
                 <button type="button" class="btn sm lt" id="tt-link-reset-btn" style="color:#b3361b;" title="Rotate link code so old links stop working">Reset link</button>
               </div>

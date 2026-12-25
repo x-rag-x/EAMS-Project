@@ -16,6 +16,7 @@ const { authMiddleware, isSudo, assertInScope } = require('../middleware/auth');
 const { isTabAllowed } = require('../config/pageRegistry');
 const { isSudoAdmin, isSuperAdmin, isPrincipalUser } = require('../utils/access');
 const { validate } = require('../middleware/validate');
+const { confirmPassword } = require('../middleware/confirmPassword');
 const S = require('../validation/manageAdmins.schema');
 const { logAction } = require('../utils/logAction');
 const { sanitizeToObjectId } = require('../utils/sanitizeQuery');
@@ -171,7 +172,7 @@ router.get('/', authMiddleware, requirePortalAdminsAccess('view'), validate(S['G
  * POST /api/manage-admins
  * Grant Manage portal access to a teacher
  */
-router.post('/', authMiddleware, requirePortalAdminsAccess('edit'), validate(S['POST /']), asyncHandler(async (req, res, next) => {
+router.post('/', authMiddleware, requirePortalAdminsAccess('edit'), validate(S['POST /']), confirmPassword('roles'), asyncHandler(async (req, res, next) => {
   try {
     const { teacherId, permissions } = req.body;
     const tId = sanitizeToObjectId(teacherId);
@@ -306,7 +307,7 @@ router.post('/', authMiddleware, requirePortalAdminsAccess('edit'), validate(S['
  * DELETE /api/manage-admins/:id
  * Revoke Manage portal access from a teacher or grant
  */
-router.delete('/:id', authMiddleware, requirePortalAdminsAccess('edit'), validate(S['DELETE /:id']), asyncHandler(async (req, res, next) => {
+router.delete('/:id', authMiddleware, requirePortalAdminsAccess('edit'), validate(S['DELETE /:id']), confirmPassword('roles'), asyncHandler(async (req, res, next) => {
   try {
     const idStr = String(req.params.id);
     let teacher = null;

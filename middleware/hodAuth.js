@@ -1,5 +1,12 @@
 const M = require('../models');
 const { isSudoAdmin } = require('../utils/access');
+const controllerRights = require('../services/controllerRights');
+
+/** What this person may do here (v3.11 plan 9). Read before the route runs, so requireCan() can answer at once. */
+async function withRights(req, next, sudo) {
+  req.controllerRights = await controllerRights.forContext(req.controllerContext, sudo);
+  return next();
+}
 
 async function controllerAuth(req, res, next) {
   if (!req.user) {
@@ -22,7 +29,7 @@ async function controllerAuth(req, res, next) {
         email: req.user.email || '',
         adminFlag: 'principal'
       };
-      return next();
+      return await withRights(req, next, flags.isSudo || isSudoAdmin(req.user));
     }
 
     // Check for Sudo Admin authorization (institution-wide, treated as principal scope)
@@ -36,7 +43,7 @@ async function controllerAuth(req, res, next) {
         email: req.user.email || '',
         adminFlag: req.user.isPrincipal ? 'principal' : 'superadmin'
       };
-      return next();
+      return await withRights(req, next, true);
     }
 
     // Check for HOD role via scope (including Acting HOD), flags, role, or teacher specials
@@ -88,6 +95,13 @@ async function controllerAuth(req, res, next) {
         }).lean();
       }
 
+      // Without a department every "if (deptId)" filter downstream would widen to the whole college, so stop here.
+      if (!deptDoc && (isActingHod || !req.user.deptId)) {
+        return res.status(403).json({
+          error: 'Access denied: your HOD role has no department assigned. Ask an administrator to set it.'
+        });
+      }
+
       const resolvedDeptCode = deptDoc ? deptDoc.code : (req.user.deptCode || req.user.dept || '');
       const resolvedDeptName = deptDoc ? deptDoc.name : (req.user.department || req.user.dept || 'Department');
 
@@ -104,7 +118,7 @@ async function controllerAuth(req, res, next) {
         trackId: req.user.trackId,
         email: req.user.email || ''
       };
-      return next();
+      return await withRights(req, next, false);
     }
 
     return res.status(403).json({

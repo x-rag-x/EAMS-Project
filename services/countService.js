@@ -387,10 +387,7 @@ function buildDiscrepancyMap(details) {
  */
 async function recountAll(triggeredBy = 'system', options = {}) {
   if (isRecountInProgress) {
-    const conflictErr = new Error('Recount already in progress. Please wait.');
-    conflictErr.code = 'RECOUNT_IN_PROGRESS';
-    conflictErr.statusCode = 409;
-    throw conflictErr;
+    throw Object.assign(new Error('Recount already in progress. Please wait.'), { code: 'RECOUNT_IN_PROGRESS', statusCode: 409 });
   }
 
   isRecountInProgress = true;

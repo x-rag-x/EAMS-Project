@@ -452,6 +452,7 @@ function buildEffectiveModels(mods) {
     modelUndo: m.modelUndo !== false,
     modelSmartBoards: m.modelSmartBoards !== false,
     modelBlendSubjects: m.modelBlendSubjects === true,
+    modelPersonalIcsExport: m.modelPersonalIcsExport === true,
     timetable: m.timetable || (DEFAULT_SETTINGS_MAP.models?.value?.timetable || {}),
     smartBoard: sanitizeSmartBoardPolicy(m.smartBoard),
     disabledReasons,
@@ -465,6 +466,37 @@ router.get('/version', authMiddleware, settingsVersionLimiter, validate(S['GET /
 });
 
 // GET /api/settings/public — Public endpoint for pre-auth status & portal availability
+// Pictures of the institution are stored inside the settings as text (up to 900 KB each). They are handed out as
+// normal picture files with a version, so a browser downloads each one once instead of with every settings answer.
+const LOGO_FIELDS = { logo: i => i.institutionLogoUrl || i.logoUrl || i.logo1, logo2: i => i.institutionLogoUrl2 || i.logo2, logo3: i => i.institutionLogoUrl3 || i.logo3, header: i => i.collegeHeaderLogo || i.collegeHeaderLogoUrl || i.institutionHeaderLogoUrl };
+const logoFiles = new Map();
+function logoFile(name, inst) {
+  const src = LOGO_FIELDS[name](inst) || '';
+  const m = /^data:(image\/(?:png|jpe?g|gif|webp|svg\+xml));base64,(.+)$/i.exec(src);
+  if (!m) return { url: src };
+  let file = logoFiles.get(name);
+  if (!file || file.src !== src) {
+    const version = require('crypto').createHash('sha1').update(src).digest('hex').slice(0, 12);
+    file = { src, version, type: m[1].toLowerCase(), data: Buffer.from(m[2], 'base64'), url: `/api/settings/logo/${name}?v=${version}` };
+    logoFiles.set(name, file);
+  }
+  return file;
+}
+
+router.get('/logo/:name', publicSettingsLimiter, validate(S['GET /logo/:name']), async (req, res) => {
+  try {
+    const inst = (await getSettings(['institution'])).institution || {};
+    const file = logoFile(req.params.name, inst);
+    if (!file.data) return res.status(404).json({ error: 'No picture is set' });
+    res.removeHeader('Pragma'); res.removeHeader('Expires');
+    res.set('Cache-Control', req.query.v === file.version ? 'public, max-age=31536000, immutable' : 'no-cache');
+    res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox"); // an SVG opened by itself runs nothing
+    res.type(file.type).send(file.data);
+  } catch (err) {
+    sendError(res, err, 500);
+  }
+});
+
 router.get('/public', publicSettingsLimiter, validate(S['GET /public']), async (req, res) => {
   try {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -494,10 +526,7 @@ router.get('/public', publicSettingsLimiter, validate(S['GET /public']), async (
       }
     } catch (_) {}
 
-    const logoResolved = inst.institutionLogoUrl || inst.logoUrl || inst.logo1 || '';
-    const logoResolved2 = inst.institutionLogoUrl2 || inst.logo2 || '';
-    const logoResolved3 = inst.institutionLogoUrl3 || inst.logo3 || '';
-    const collegeHeaderLogoResolved = inst.collegeHeaderLogo || inst.collegeHeaderLogoUrl || inst.institutionHeaderLogoUrl || '';
+    const [logoResolved, logoResolved2, logoResolved3, collegeHeaderLogoResolved] = ['logo', 'logo2', 'logo3', 'header'].map(n => logoFile(n, inst).url);
     let principalNameResolved = (inst.principalName || '').trim();
     if (!principalNameResolved && M.Teacher && typeof M.Teacher.findOne === 'function') {
       try {
@@ -602,7 +631,7 @@ router.get('/live-broadcasts', authMiddleware, validate(S['GET /live-broadcasts'
 // GET /api/settings/teacher-portal — Authenticated endpoint returning effective teacher portal policies
 router.get('/teacher-portal', authMiddleware, validate(S['GET /teacher-portal']), requireRole('teacher', 'admin', 'hod', 'principal'), async (req, res) => {
   try {
-    const settingsMap = await getSettings(['attendance', 'academic', 'models', 'controller', 'institution', 'teachers', 'security', 'pages', 'broadcast']);
+    const settingsMap = await getSettings(['attendance', 'academic', 'models', 'controller', 'institution', 'teachers', 'security', 'pages', 'broadcast', 'substitution']);
     const sec = settingsMap.security || DEFAULT_SETTINGS_MAP.security?.value || {};
     const att = settingsMap.attendance || DEFAULT_SETTINGS_MAP.attendance?.value || {};
     const acad = settingsMap.academic || DEFAULT_SETTINGS_MAP.academic?.value || {};
@@ -690,7 +719,9 @@ router.get('/teacher-portal', authMiddleware, validate(S['GET /teacher-portal'])
         casualLeaveAllowance: Number(tea.casualLeaveAllowance ?? 12),
         medicalLeaveAllowance: Number(tea.medicalLeaveAllowance ?? 10),
         earnedLeaveAllowance: Number(tea.earnedLeaveAllowance ?? 15),
-        allowPeriodLeave: tea.allowPeriodLeave !== false
+        allowPeriodLeave: tea.allowPeriodLeave !== false,
+        allowSwaps: tea.allowSwaps !== false,
+        substituteAnswerMin: Number(settingsMap.substitution?.expireBeforePeriodMin ?? 120)
       },
       controller: {
         attendanceDeadlineMin: Number(ctrl.attendanceDeadlineMin ?? 10),
@@ -1072,10 +1103,10 @@ router.get('/:key', authMiddleware, validate(S['GET /:key']), requireSettingsOrM
 
 async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
   if (!key || key === 'special_delete_password' || !VALID_SETTING_KEYS.has(key)) {
-    const err = new Error('Unknown or restricted setting domain');
-    err.status = 400;
-    err.details = [{ path: 'key', code: 'invalid_key', message: 'Unknown or restricted setting domain' }];
-    throw err;
+    throw Object.assign(new Error('Unknown or restricted setting domain'), { status: 400, details: [{ path: 'key', code: 'invalid_key', message: 'Unknown or restricted setting domain' }] });
+  }
+  if (key === 'controllerRights') { // one place only: PUT /api/controller/rights, for the Sudo Admin
+    throw Object.assign(new Error('These rights are changed in Controller, Management, Rights'), { status: 400 });
   }
 
   let incomingSmartBoardPolicy = null;
@@ -1087,10 +1118,7 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
   }
   const checked = validateSettingDomain(key, valueForSchema);
   if (!checked.ok) {
-    const err = new Error(checked.error || 'Validation failed');
-    err.status = 400;
-    err.details = checked.details;
-    throw err;
+    throw Object.assign(new Error(checked.error || 'Validation failed'), { status: 400, details: checked.details });
   }
   const newValue = (key === 'models' && incomingSmartBoardPolicy && isPlainObject(checked.value))
     ? { ...checked.value, smartBoard: incomingSmartBoardPolicy }
@@ -1112,10 +1140,7 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
   if (key === 'security') {
     const { isSudoAdmin } = require('../utils/access');
     if (!isSudoAdmin(user)) {
-      const err = new Error('Only Sudo Admin can modify global security settings.');
-      err.status = 403;
-      err.expose = true;
-      throw err;
+      throw Object.assign(new Error('Only Sudo Admin can modify global security settings.'), { status: 403, expose: true });
     }
   }
 
@@ -1129,10 +1154,7 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
       const specialsChanged = incomingValue?.specialUsers !== undefined &&
         JSON.stringify(incomingValue.specialUsers || []) !== JSON.stringify(prevValue?.specialUsers || []);
       if (rolesChanged || specialsChanged) {
-        const err = new Error('Only Sudo Admin can change blocked roles or special access.');
-        err.status = 403;
-        err.expose = true;
-        throw err;
+        throw Object.assign(new Error('Only Sudo Admin can change blocked roles or special access.'), { status: 403, expose: true });
       }
     }
 

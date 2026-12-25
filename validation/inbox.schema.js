@@ -38,10 +38,16 @@ module.exports = {
       cat: category.optional()
     }).strict()
   },
+  'POST /move': {
+    body: z.object({
+      ids: z.array(f.objectId).min(1).max(200),
+      to: z.enum(['unread', 'archive', 'restore'])
+    }).strict()
+  },
   'POST /:id/act': {
     params: z.object({ id: f.objectId }).strict(),
     body: z.object({
-      action: z.enum(['approve', 'decline', 'accept', 'confirm', 'reopen']),
+      action: z.enum(['approve', 'decline', 'accept', 'confirm', 'reopen', 'cancel']),
       note: optText(500, 'note').optional()
     }).strict()
   },

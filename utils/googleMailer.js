@@ -8,6 +8,8 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
+const escH = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
 const GMAIL_KEYS_PATH = path.join(os.homedir(), '.gmail-mcp', 'gcp-oauth.keys.json');
 const GMAIL_CREDS_PATH = path.join(os.homedir(), '.gmail-mcp', 'credentials.json');
 
@@ -86,7 +88,6 @@ function buildBackupEmailHtml({
   requesterInfo,
   deviceInfo
 }) {
-  const escH = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const safeDriveUrl = /^https?:\/\//i.test(String(driveUrl || '').trim()) ? String(driveUrl).trim() : '#';
   const collectionRows = Object.entries(collectionsSummary || {})
     .filter(([_, count]) => count > 0)
@@ -272,62 +273,8 @@ async function sendBackupNotificationMail({
     deviceInfo
   });
 
-  const accessToken = await getGmailAccessToken();
-
-  if (accessToken) {
-    try {
-      let fromName = 'Muster Institutional Core';
-      let senderEmail = process.env.GMAIL_SENDER_EMAIL || 'emas.project.siet@gmail.com';
-      try {
-        const { getSettings } = require('./settingsCache');
-        const s = await getSettings(['mailer', 'institution']);
-        const mailCfg = (s && s.mailer) || {};
-        const instCfg = (s && s.institution) || {};
-        fromName = String(mailCfg.fromName || mailCfg.senderName || instCfg.institutionName || fromName).trim();
-        senderEmail = String(mailCfg.fromEmail || mailCfg.senderEmail || senderEmail).trim();
-      } catch (_) {}
-      const stripHdr = (v) => String(v ?? '').replace(/[\r\n\0]+/g, ' ').trim();
-      fromName = stripHdr(fromName);
-      senderEmail = stripHdr(senderEmail);
-      const cleanRecip = stripHdr(recipient);
-      if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(cleanRecip)) return { sent: false, error: 'Invalid recipient email' };
-      const fromAddr = `${fromName} <${senderEmail}>`;
-      const rawMessage = [
-        `From: ${fromAddr}`,
-        `To: ${cleanRecip}`,
-        `Subject: =?UTF-8?B?${Buffer.from(stripHdr(subject)).toString('base64')}?=`,
-        'MIME-Version: 1.0',
-        'Content-Type: text/html; charset=UTF-8',
-        'Content-Transfer-Encoding: 7bit',
-        '',
-        htmlContent
-      ].join('\r\n');
-
-      const base64UrlMessage = Buffer.from(rawMessage).toString('base64url');
-
-      const response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ raw: base64UrlMessage })
-      });
-
-      const result = await response.json();
-      if (result.id) {
-        console.log(`[GoogleMailer] Successfully dispatched backup notification to ${recipient} (Msg ID: ${result.id})`);
-        return { sent: true, provider: 'gmail-api', messageId: result.id };
-      }
-      console.warn('[GoogleMailer] Gmail API send returned unexpected response:', result);
-    } catch (err) {
-      console.warn('[GoogleMailer] Gmail API send error:', err.message);
-    }
-  }
-
-  // Fallback to simulated delivery if Gmail API is unavailable
-  console.log(`[GoogleMailer:Simulated] Backup notification dispatched to ${recipient} (Drive URL: ${driveUrl})`);
-  return { sent: true, simulated: true, provider: 'simulated' };
+  // Same road as every other email: Gmail, then SMTP
+  return require('./mailer').sendGenericMail({ to: recipient, subject, html: htmlContent, eventKey: 'notifySudoOnBackup' });
 }
 
 /**
@@ -348,7 +295,6 @@ async function sendExportPasswordMail({ to, recipientName, dataset, format, rowC
     return { sent: false, simulated: false, disabled: true, provider: 'disabled', error: 'Mail notifications are turned off in Settings › Mail Notifications.' };
   }
 
-  const escH = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const stripHdr = (v) => String(v ?? '').replace(/[\r\n\0]+/g, ' ').trim();
   const subject = `🔐 Muster Data Export Key [${stripHdr(String(dataset || 'data').toUpperCase())}]`;
   const htmlContent = `
@@ -368,34 +314,7 @@ async function sendExportPasswordMail({ to, recipientName, dataset, format, rowC
       </div>
     </div>`;
 
-  const accessToken = await getGmailAccessToken();
-  if (accessToken) {
-    try {
-      const fromName = stripHdr(mailCfg.fromName || 'Muster Security');
-      const senderEmail = stripHdr(mailCfg.fromEmail || process.env.GMAIL_SENDER_EMAIL || 'emas.project.siet@gmail.com');
-      const cleanRecip = stripHdr(recipient);
-      const rawMessage = [
-        `From: ${fromName} <${senderEmail}>`,
-        `To: ${cleanRecip}`,
-        `Subject: =?UTF-8?B?${Buffer.from(subject).toString('base64')}?=`,
-        'MIME-Version: 1.0',
-        'Content-Type: text/html; charset=UTF-8',
-        'Content-Transfer-Encoding: 7bit',
-        '',
-        htmlContent
-      ].join('\r\n');
-      const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ raw: Buffer.from(rawMessage).toString('base64url') })
-      });
-      const result = await res.json();
-      if (result.id) return { sent: true, provider: 'gmail-api', messageId: result.id };
-    } catch (err) {
-      console.warn('[GoogleMailer] Export mail error:', err.message);
-    }
-  }
-  return { sent: true, simulated: true, provider: 'simulated' };
+  return require('./mailer').sendGenericMail({ to: recipient, subject, html: htmlContent });
 }
 
 module.exports = {

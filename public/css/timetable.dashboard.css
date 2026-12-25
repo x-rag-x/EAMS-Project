@@ -50,6 +50,23 @@
   --toast-act: #b3361b;
   --woven: #d9d6f4;
   --on-woven: #1d1b3a;
+  --loom-bg: #f3f1fa;
+  --loom-bg-alt: #ece9f6;
+  --loom-bg-hover: #e4e0f2;
+  --loom-axis-bg: #f7f6fc;
+  --loom-name-bg: #faf9fe;
+  --loom-grid: rgba(59, 55, 112, .11);
+  --done-bd: #b6b0e5;
+  --next-bg: #e7f1fc;
+  --next-bd: #9fc0ea;
+  --next-ink: #1c3252;
+  --next-hover-bg: #dceafa;
+  --next-lab-bg: #e1f5f1;
+  --next-lab-bd: #80c7b9;
+  --next-lab-ink: #13423b;
+  --next-lab-hover-bg: #d3eee8;
+  --act-bg: rgba(255, 255, 255, .66);
+  --act-bd: #9e99be;
   --hero: linear-gradient(115deg, #ffffff 0%, #f3f2fc 55%, #fff1ed 100%);
   --hero-ink: #1d1b3a;
   --hero-mu: #5c5a80;
@@ -1013,8 +1030,12 @@
 
 .wf-dash .loom-scroll {
   overflow-x: auto;
-  padding: 0 0 4px;
+  padding: 0;
+  margin: 0 16px;
   scrollbar-width: thin;
+  border: 1px solid var(--br);
+  border-radius: 12px;
+  background: linear-gradient(to bottom, var(--loom-axis-bg) 0 29px, var(--br) 29px 30px, transparent 30px);
 }
 
 .wf-dash .loom {
@@ -1023,7 +1044,6 @@
   --name: 140px;
   padding-top: 30px;
   padding-right: 0;
-  margin-right: 16px;
 }
 
 .wf-dash .lrow {
@@ -1040,7 +1060,7 @@
   position: sticky;
   left: 0;
   z-index: 4;
-  background: var(--card);
+  background: var(--loom-name-bg);
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -1049,7 +1069,9 @@
   font-size: 12px;
   font-weight: 600;
   line-height: 1.3;
+  border-right: 1px solid var(--br);
   border-bottom: 1px solid var(--br);
+  transition: background-color .18s ease, color .18s ease;
 }
 
 .wf-dash .lname small {
@@ -1067,7 +1089,23 @@
   position: relative;
   height: 46px;
   border-bottom: 1px solid var(--br);
-  background: repeating-linear-gradient(90deg, transparent 0 calc(6.25% - 1px), var(--br) calc(6.25% - 1px) 6.25%, transparent 6.25% 12.5%);
+  background-color: var(--loom-bg);
+  background-image: repeating-linear-gradient(90deg, transparent 0 calc(6.25% - 1px), var(--loom-grid) calc(6.25% - 1px) 6.25%, transparent 6.25% 12.5%);
+  transition: background-color .18s ease;
+}
+
+.wf-dash .lrow:nth-child(odd) .track {
+  background-color: var(--loom-bg-alt);
+}
+
+.wf-dash .lrow:last-of-type .lname,
+.wf-dash .lrow:last-of-type .track {
+  border-bottom: 0;
+}
+
+.wf-dash .lrow:hover .track,
+.wf-dash .lrow:hover .lname {
+  background-color: var(--loom-bg-hover);
 }
 
 .wf-dash .cell {
@@ -1083,7 +1121,7 @@
   text-align: left;
   line-height: 1.2;
   border: 1.5px solid transparent;
-  transition: background .35s, color .35s, border-color .35s, opacity .25s, transform .15s;
+  transition: background .35s, color .35s, border-color .35s, opacity .25s, transform .18s, bottom .18s, box-shadow .18s;
 }
 
 .wf-dash .cell b {
@@ -1096,16 +1134,37 @@
 
 .wf-dash .cell small {
   font-size: 9.5px;
-  opacity: .82;
+  opacity: .88;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.wf-dash .cell:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--sh);
+/* Lift, ring and shadow in the slot's own colour. The bottom edge grows by the lift,
+   so a pointer resting on it does not fall off the slot and make it flicker. */
+.wf-dash button.cell:hover,
+.wf-dash button.cell:focus-visible {
+  transform: translateY(-3px);
+  bottom: 1px;
+  border-color: currentColor;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 18%, transparent), 0 8px 16px -4px color-mix(in srgb, currentColor 45%, transparent);
   z-index: 3;
+  transition-duration: .18s;
+}
+
+.wf-dash button.cell:hover small {
+  opacity: 1;
+}
+
+.wf-dash button.cell:active {
+  transform: translateY(-1px);
+  bottom: 3px;
+}
+
+/* The glow of a running slot would paint over the hover shadow */
+.wf-dash button.s-open:hover,
+.wf-dash button.s-open:focus-visible {
+  animation: none;
 }
 
 .wf-dash .weaving .cell {
@@ -1126,18 +1185,37 @@
 .wf-dash .s-done,
 .wf-dash .s-live {
   background: var(--woven);
+  border-color: var(--done-bd);
   color: var(--on-woven);
 }
 
 .wf-dash .s-live {
   background: #c8c3f0;
+  border-color: transparent;
   box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px var(--gB);
   z-index: 1;
 }
 
 .wf-dash .s-next {
-  background: var(--card);
-  border-color: var(--gLr);
+  background: var(--next-bg);
+  border-color: var(--next-bd);
+  color: var(--next-ink);
+  box-shadow: 0 1px 2px rgba(29, 27, 58, .05);
+}
+
+.wf-dash button.s-next:hover {
+  background: var(--next-hover-bg);
+}
+
+.wf-dash .s-next.t-lab {
+  background: var(--next-lab-bg);
+  border-color: var(--next-lab-bd);
+  border-left-width: 3px;
+  color: var(--next-lab-ink);
+}
+
+.wf-dash button.s-next.t-lab:hover {
+  background: var(--next-lab-hover-bg);
 }
 
 .wf-dash .s-open {
@@ -1172,8 +1250,8 @@
 }
 
 .wf-dash .s-act {
-  background: transparent;
-  border: 1px dotted var(--gLr);
+  background: var(--act-bg);
+  border: 1.5px dotted var(--act-bd);
   color: var(--tmu);
 }
 
@@ -1188,6 +1266,11 @@
 
 .wf-dash .loom[data-hl] .cell {
   opacity: .16;
+}
+
+.wf-dash .loom[data-hl] button.cell:hover,
+.wf-dash .loom[data-hl] button.cell:focus-visible {
+  opacity: 1;
 }
 
 .wf-dash .loom[data-hl="gap"] .s-gap,
@@ -1361,8 +1444,8 @@
 .wf-dash .legend i {
   width: 18px;
   height: 12px;
+  padding: 0;
   border-radius: 4px;
-  border: 1.5px solid transparent;
   position: static;
   box-shadow: none;
   animation: none;
@@ -1372,12 +1455,8 @@
   box-shadow: 0 0 0 1px var(--card), 0 0 0 2.5px var(--gB);
 }
 
-.wf-dash .legend i.s-next {
-  border-color: var(--gLr);
-}
-
-.wf-dash .legend i.s-act {
-  border: 1.5px dotted var(--tmu);
+.wf-dash .legend i.s-gap {
+  background: repeating-linear-gradient(135deg, var(--bad-bg) 0 3px, transparent 3px 5.5px), var(--card);
 }
 
 .wf-dash .axis span.hid {
@@ -2055,7 +2134,7 @@
 }
 
 .wf-dash .hero .sk {
-  background: #e9e7f8;
+  background: var(--sk-a);
 }
 
 .wf-dash .noanim .item,
@@ -2401,12 +2480,75 @@
   }
 }
 
+/* Hover text of a slot (js/shared/slotTip.shared.js). It sits on <body>, outside .wf-dash. */
+.slot-tip {
+  --tip-bg: #1d1b3a;
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 9000;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-sizing: border-box;
+  max-width: 300px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--tip-bg);
+  box-shadow: 0 10px 26px rgba(20, 24, 40, .28);
+  color: #fff;
+  font: 12px/1.5 'Poppins', system-ui, sans-serif;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(3px);
+  transition: opacity .14s, transform .14s, visibility .14s;
+}
+
+.slot-tip.is-below {
+  transform: translateY(-3px);
+}
+
+.slot-tip.is-open {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+}
+
+.slot-tip b {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.slot-tip span {
+  color: rgba(255, 255, 255, .86);
+}
+
+.slot-tip::after {
+  content: "";
+  position: absolute;
+  left: var(--tip-arrow, 50%);
+  bottom: -4px;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  background: var(--tip-bg);
+  transform: rotate(45deg);
+}
+
+.slot-tip.is-below::after {
+  top: -4px;
+  bottom: auto;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .wf-dash *,
   .wf-dash *::before,
   .wf-dash *::after,
   .wf-layer *,
-  .wf-toasts * {
+  .wf-toasts *,
+  .slot-tip {
     animation-duration: .01ms !important;
     animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;

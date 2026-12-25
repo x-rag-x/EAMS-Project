@@ -7,8 +7,8 @@
  */
 'use strict';
 
-const mongoose = require('mongoose');
 const M = require('../models');
+const { isDbConnected, isModelOverridden, safeExec } = require('../utils/dbQuery');
 const TTTime = require('../public/js/shared/ttTime.shared');
 const { invalidateSettingsCache } = require('../utils/settingsCache');
 const { logAction, getNextLogTrackId } = require('../utils/logAction');
@@ -20,21 +20,6 @@ const CACHE_TTL_MS = 60 * 1000;
 let _cachedSets = null;
 let _cachedAt = 0;
 let _testTimingOverride = null;
-
-function isDbConnected() {
-  return Boolean(mongoose && mongoose.connection && mongoose.connection.readyState === 1);
-}
-
-function isModelOverridden(model, method) {
-  return Boolean(model && typeof model[method] === 'function' && (!mongoose.Model || model[method] !== mongoose.Model[method]));
-}
-
-async function execQuery(q) {
-  if (!q) return null;
-  if (typeof q.lean === 'function') q = q.lean();
-  if (q && typeof q.exec === 'function') return q.exec();
-  return q;
-}
 
 function setTestTimingSetsOverride(setsOrNull) {
   _testTimingOverride = Array.isArray(setsOrNull) && setsOrNull.length
@@ -73,14 +58,10 @@ function invalidateTimingSetsCache() {
  */
 function validateAndNormalizeTimingSets(rawSets) {
   if (!Array.isArray(rawSets) || rawSets.length === 0) {
-    const err = new Error('At least one Timing Set is required.');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('At least one Timing Set is required.'), { status: 400 });
   }
   if (rawSets.length > 8) {
-    const err = new Error('At most 8 institutional Timing Sets are supported.');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('At most 8 institutional Timing Sets are supported.'), { status: 400 });
   }
 
   const hhmmRe = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -89,15 +70,11 @@ function validateAndNormalizeTimingSets(rawSets) {
 
   rawSets.forEach((raw, idx) => {
     if (!raw || typeof raw !== 'object') {
-      const err = new Error(`Timing Set #${idx + 1} must be an object.`);
-      err.status = 400;
-      throw err;
+      throw Object.assign(new Error(`Timing Set #${idx + 1} must be an object.`), { status: 400 });
     }
     const rawPeriods = Array.isArray(raw.periods) ? raw.periods : [];
     if (rawPeriods.length === 0) {
-      const err = new Error(`Timing Set "${raw.name || raw.code || idx + 1}" must define at least one period.`);
-      err.status = 400;
-      throw err;
+      throw Object.assign(new Error(`Timing Set "${raw.name || raw.code || idx + 1}" must define at least one period.`), { status: 400 });
     }
 
     for (let rIdx = 0; rIdx < rawPeriods.length; rIdx++) {
@@ -105,30 +82,22 @@ function validateAndNormalizeTimingSets(rawSets) {
       const sStr = String((r && r.start) || '').trim();
       const eStr = String((r && r.end) || '').trim();
       if (!hhmmRe.test(sStr) || !hhmmRe.test(eStr)) {
-        const err = new Error(`Invalid time format in set "${raw.code || idx + 1}" row #${rIdx + 1}; expected HH:MM (24h).`);
-        err.status = 400;
-        throw err;
+        throw Object.assign(new Error(`Invalid time format in set "${raw.code || idx + 1}" row #${rIdx + 1}; expected HH:MM (24h).`), { status: 400 });
       }
       if (TTTime.toMinutes(eStr) <= TTTime.toMinutes(sStr)) {
-        const err = new Error(`End time (${eStr}) must be after start time (${sStr}) in "${raw.name || raw.code || idx + 1}".`);
-        err.status = 400;
-        throw err;
+        throw Object.assign(new Error(`End time (${eStr}) must be after start time (${sStr}) in "${raw.name || raw.code || idx + 1}".`), { status: 400 });
       }
     }
 
     const derived = TTTime.deriveSetMetadata(raw, idx);
     if (seenCodes.has(derived.code)) {
-      const err = new Error(`Duplicate Timing Set code "${derived.code}".`);
-      err.status = 400;
-      throw err;
+      throw Object.assign(new Error(`Duplicate Timing Set code "${derived.code}".`), { status: 400 });
     }
     seenCodes.add(derived.code);
 
     const teachingRows = derived.periods.filter((p) => !p.isBreak);
     if (teachingRows.length === 0) {
-      const err = new Error(`Timing Set "${derived.code}" must contain at least one teaching period.`);
-      err.status = 400;
-      throw err;
+      throw Object.assign(new Error(`Timing Set "${derived.code}" must contain at least one teaching period.`), { status: 400 });
     }
 
     // Check monotonic non-overlapping schedule across periods and breaks
@@ -136,11 +105,9 @@ function validateAndNormalizeTimingSets(rawSets) {
       const prev = derived.periods[i - 1];
       const cur = derived.periods[i];
       if (cur.startMin < prev.endMin) {
-        const err = new Error(
+        throw Object.assign(new Error(
           `Timing overlap in "${derived.name}": ${prev.label} (${prev.start}–${prev.end}) overlaps ${cur.label} (${cur.start}–${cur.end}).`
-        );
-        err.status = 400;
-        throw err;
+        ), { status: 400 });
       }
     }
 
@@ -172,12 +139,12 @@ async function getTimingSets({ bypassCache = false } = {}) {
   if (isDbConnected() || isModelOverridden(M.TimingSet, 'find')) {
     try {
       const q = M.TimingSet.find({});
-      docs = await execQuery(q && typeof q.sort === 'function' ? q.sort({ code: 1 }) : q);
+      docs = await safeExec(q && typeof q.sort === 'function' ? q.sort({ code: 1 }) : q);
       if ((!docs || !docs.length) && isDbConnected() && typeof M.TimingSet.insertMany === 'function') {
         try {
           await M.TimingSet.insertMany(TTTime.DEFAULT_TIMING_SETS);
           const q2 = M.TimingSet.find({});
-          docs = await execQuery(q2 && typeof q2.sort === 'function' ? q2.sort({ code: 1 }) : q2);
+          docs = await safeExec(q2 && typeof q2.sort === 'function' ? q2.sort({ code: 1 }) : q2);
         } catch { /* non-fatal seed retry */ }
       }
     } catch {
@@ -209,7 +176,7 @@ async function saveTimingSets({ sets, actor = {} }) {
   if (isDbConnected() || isModelOverridden(M.TimingSet, 'findOneAndUpdate')) {
     const activeCodes = normalized.map((s) => s.code);
     for (const s of normalized) {
-      await execQuery(M.TimingSet.findOneAndUpdate(
+      await safeExec(M.TimingSet.findOneAndUpdate(
         { code: s.code },
         {
           $set: {
@@ -236,11 +203,11 @@ async function saveTimingSets({ sets, actor = {} }) {
     }
 
     if (typeof M.TimingSet.deleteMany === 'function') {
-      await execQuery(M.TimingSet.deleteMany({ code: { $nin: activeCodes } })).catch(() => null);
+      await safeExec(M.TimingSet.deleteMany({ code: { $nin: activeCodes } })).catch(() => null);
     }
 
     if (M.Settings && (isDbConnected() || isModelOverridden(M.Settings, 'findOneAndUpdate'))) {
-      await execQuery(M.Settings.findOneAndUpdate(
+      await safeExec(M.Settings.findOneAndUpdate(
         { key: TIMING_SETTING_KEY },
         {
           $set: {

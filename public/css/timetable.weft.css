@@ -74,9 +74,6 @@ body,
 /* ── Workspace Mode Accent (Dev Indigo vs Prod Coral) ────────────────────────────────── */
 [data-tt-mode] { --mode-accent: #b3361b; --mode-accent-soft: #fff0ec; --mode-accent-rgb: 179, 54, 27; }
 [data-tt-mode="development"] { --mode-accent: #3b3770; --mode-accent-soft: #ecebf7; --mode-accent-rgb: 59, 55, 112; }
-.env-toggle-wrapper.prod-only .mode-toggle { background: var(--tt-prod-bg); border-color: rgba(179, 54, 27, 0.25); }
-.env-toggle-wrapper.prod-only .mode-thumb { box-shadow: 0 1px 4px rgba(179, 54, 27, 0.16); }
-.env-toggle-wrapper.prod-only .mode[data-mode="production"] { color: var(--tt-prod-ink); }
 
 /* ── Shared Sidebar (.msb.sb) ────────────────────────────────────────────────────────── */
 .msb.sb {

@@ -11,6 +11,10 @@ const mongoose = require('mongoose');
 const M = require('../models');
 const { getFreeTeachers } = require('../utils/freeTeachers');
 const timetableEffective = require('./timetableEffective');
+const mxmService = require('./mxmService');
+const { coverCounts, coverText } = require('./coverDuties');
+
+const PER_DUTY = 12; // score lost for each cover duty above the lowest count
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -169,8 +173,9 @@ function designationJuniorScore(designation) {
  * 3. Prioritizes lesser weekly & daily workload.
  * 4. Rewards faculty who recently took leave (reciprocity).
  * 5. Applies a +30% score boost to faculty who already teach the affected class.
+ * 6. Puts those with the fewest cover duties this semester first.
  */
-async function autoSuggestSubstitutes({ dateStr, periodNumber, classId = null, deptCode = '', excludeTeacherTrackIds = [] }) {
+async function autoSuggestSubstitutes({ dateStr, periodNumber, classId = null, deptCode = '', excludeTeacherTrackIds = [], covers = null }) {
   const pNum = Number(periodNumber);
   const weekday = weekdayOfYmd(dateStr) || 'Monday';
   const excludeSet = new Set((excludeTeacherTrackIds || []).map(x => normStr(x)).filter(Boolean));
@@ -179,7 +184,7 @@ async function autoSuggestSubstitutes({ dateStr, periodNumber, classId = null, d
 
   const sixtyDaysAgo = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
 
-  const [teachers, timetables, leavesOnDate, recentLeaves, actingHods] = await Promise.all([
+  const [teachers, timetables, leavesOnDate, recentLeaves, actingHods, duties, coveringNow] = await Promise.all([
     M.Teacher.find({ status: { $ne: 'archived' } })
       .select('_id trackId name fullName role designation deptId deptCode department isHod isPrincipal isSudo specials')
       .lean(),
@@ -198,8 +203,12 @@ async function autoSuggestSubstitutes({ dateStr, periodNumber, classId = null, d
       status: { $in: ['active', 'pending'] },
       from: { $lte: dateStr },
       to: { $gte: dateStr }
-    }).select('holderTrackId').lean().catch(() => []) : Promise.resolve([])
+    }).select('holderTrackId').lean().catch(() => []) : Promise.resolve([]),
+    covers || coverCounts(dateStr),
+    // Already covering another class at that time
+    M.Override.find({ date: new Date(`${dateStr}T00:00:00.000Z`), type: 'substitute', status: 'confirmed', $or: [{ period: pNum }, { periodNumber: pNum }] }).select('substituteTeacher newSlot').lean()
   ]);
+  const covering = new Set(coveringNow.map(o => normStr((o.substituteTeacher && o.substituteTeacher.trackId) || (o.newSlot && o.newSlot.teacherTrackId))).filter(Boolean));
 
   const onLeaveIds = new Set();
   (leavesOnDate || []).forEach(l => {
@@ -260,7 +269,7 @@ async function autoSuggestSubstitutes({ dateStr, periodNumber, classId = null, d
 
     if (trNorm && (excludeSet.has(trNorm) || actingHodTracks.has(trNorm))) continue;
     if (idStr && excludeSet.has(normStr(idStr))) continue;
-    if (onLeaveIds.has(idStr) || (trNorm && onLeaveIds.has(trNorm))) continue;
+    if (onLeaveIds.has(idStr) || (trNorm && (onLeaveIds.has(trNorm) || covering.has(trNorm)))) continue;
     if (busyAtSlot.has(idStr) || (trNorm && busyAtSlot.has(trNorm)) || busyAtSlot.has(nmKey)) continue;
 
     const todayPeriods = Math.max(todayLoadMap.get(idStr) || 0, todayLoadMap.get(trNorm) || 0, todayLoadMap.get(nmKey) || 0);
@@ -288,6 +297,7 @@ async function autoSuggestSubstitutes({ dateStr, periodNumber, classId = null, d
     if (prevLeaveHits > 0) tags.push('Recent Leave Reciprocity');
     if (todayPeriods <= 2) tags.push('Low Load');
     if (sameDept) tags.push(t.deptCode || 'Same Dept');
+    tags.push(coverText(duties.get(t.trackId) || 0));
 
     scored.push({
       _id: t._id,
@@ -301,13 +311,18 @@ async function autoSuggestSubstitutes({ dateStr, periodNumber, classId = null, d
       weeklyPeriods,
       teachesThisClass,
       recentLeaveCount: prevLeaveHits,
+      covers: duties.get(t.trackId) || 0,
       score: totalScore,
       tags
     });
   }
 
+  // Fair cover: two duties more than the colleague with the fewest weigh more than being in the same department
+  const fewest = Math.min(...scored.map(t => t.covers));
+  scored.forEach(t => { t.score = Math.round((t.score - (t.covers - fewest) * PER_DUTY) * 10) / 10; });
   scored.sort((a, b) =>
     b.score - a.score ||
+    a.covers - b.covers ||
     a.todayPeriods - b.todayPeriods ||
     a.weeklyPeriods - b.weeklyPeriods ||
     a.name.localeCompare(b.name)
@@ -414,12 +429,15 @@ async function getLeaveAffectedSlotsWithCandidates({ leaveReq }) {
 
   // Attach ranked free teacher candidates per (date, period, deptCode)
   const candCache = new Map();
+  const duties = new Map(); // date -> cover counts, asked once per day
   for (const sl of slots) {
     const cacheKey = `${sl.date}|${sl.periodNumber}|${sl.deptCode || ''}|${sl.classId || ''}|${sl.subjectCode || ''}`;
     let candidates = candCache.get(cacheKey);
     if (!candidates) {
       try {
+        if (!duties.has(sl.date)) duties.set(sl.date, await coverCounts(sl.date));
         candidates = await autoSuggestSubstitutes({
+          covers: duties.get(sl.date),
           dateStr: sl.date,
           periodNumber: sl.periodNumber,
           deptCode: sl.deptCode || leaveReq.deptCode || '',
@@ -448,6 +466,63 @@ async function getLeaveAffectedSlotsWithCandidates({ leaveReq }) {
   return slots;
 }
 
+/** The Production month-timetable day of a class. A day nobody has opened yet is created from the timetable first. */
+async function loadProductionDay(classDoc, date, actor) {
+  const who = actor ? { _id: actor._id, name: actor.fullName || actor.name || '' } : null;
+  try {
+    return await mxmService.ensurePersistedDay(classDoc, date, 'production', who);
+  } catch (err) {
+    if (err && err.code === 11000) { // created by another request at the same moment
+      const day = await M.MxmDay.findOne({ classId: classDoc._id, date, env: 'production' });
+      if (day) return day;
+    }
+    throw err;
+  }
+}
+
+/** Save a changed day together with its operation entry and version, like an edit made in Manage x Matrix. */
+async function saveDayWithHistory(dayDoc, { classDoc, period, action, summary, diffText, actor, actorName }) {
+  dayDoc.rev = Number(dayDoc.rev || 1) + 1;
+  dayDoc.updatedBy = actorName;
+  dayDoc.updatedAt = new Date();
+  dayDoc.markModified('slots');
+  await dayDoc.save();
+
+  const key = { classId: classDoc._id, date: dayDoc.date, env: 'production' };
+  try {
+    const lastVer = await M.MxmVersion.findOne(key).sort({ versionNumber: -1 }).lean();
+    await Promise.all([
+      M.MxmOp.create({
+        ...key,
+        trackId: mxmService.makeTrackId('TR-MXMO'),
+        dayId: dayDoc._id,
+        className: classDoc.name || '',
+        period,
+        action,
+        summary: summary.slice(0, 300),
+        after: dayDoc.slots,
+        who: actorName,
+        whoRole: 'Teacher',
+        whoId: safeOid(actor && actor._id)
+      }),
+      M.MxmVersion.create({
+        ...key,
+        trackId: mxmService.makeTrackId('TR-MXMV'),
+        dayId: dayDoc._id,
+        versionNumber: ((lastVer && lastVer.versionNumber) || 0) + 1,
+        trigger: 'edit',
+        summary: summary.slice(0, 300),
+        diffText: diffText.slice(0, 500),
+        authorName: actorName,
+        authorRole: 'Teacher',
+        snapshot: { dayType: dayDoc.dayType, source: dayDoc.source, slots: dayDoc.slots, rev: dayDoc.rev }
+      })
+    ]);
+  } catch (err) {
+    console.warn('[Substitution] Day saved, but its history entry was not:', err.message);
+  }
+}
+
 /**
  * Syncs an approved/accepted substitution across:
  * - Manage X Matrix (M.MxmDay, M.MxmOp, M.MxmVersion) for the affected class + date
@@ -469,9 +544,7 @@ async function syncAcceptedSubstitutionToMatrices({ leaveReq, slot, actor = null
   if (!slot || !result.date || !result.periodNumber) return result;
 
   const weekday = slot.day || weekdayOfYmd(result.date) || 'Monday';
-  const monthKey = result.date.slice(0, 7);
   const actorName = (actor && (actor.fullName || actor.name || actor.username)) || slot.substituteTeacherName || 'Substitute';
-  const actorId = (actor && (actor.trackId || String(actor._id || ''))) || slot.substituteTeacherTrackId || '';
 
   // 1. Resolve classDoc
   let classDoc = null;
@@ -516,57 +589,7 @@ async function syncAcceptedSubstitutionToMatrices({ leaveReq, slot, actor = null
     result.classId = String(classDoc._id);
 
     // Load or initialize M.MxmDay for production
-    let mxmDoc = await M.MxmDay.findOne({ classId: classDoc._id, date: result.date, env: 'production' });
-    if (!mxmDoc) {
-      const tt = await M.SectionTimetable.findOne({ classId: classDoc._id }).lean();
-      const dayEntries = tt ? extractDayPeriodSlots(normalizeSlotsContainer(tt.slots), weekday) : [];
-      const maxP = Math.max(8, result.periodNumber, ...dayEntries.map(e => e.periodNumber));
-      const initialSlots = [];
-      for (let p = 1; p <= maxP; p++) {
-        const hit = dayEntries.find(e => e.periodNumber === p);
-        const e = hit ? hit.entry : null;
-        const baseObj = e ? {
-          subject: e.subject || e.subjectName || '',
-          subjectCode: e.subjectCode || e.code || '',
-          teacher: e.teacher || e.teacherName || '',
-          teacherId: safeOid(e.teacherId),
-          teacherTrackId: e.teacherTrackId || '',
-          hall: e.hall || e.hallNo || e.room || '',
-          roomId: safeOid(e.roomId),
-          isLab: Boolean(e.isLab)
-        } : {
-          subject: '',
-          subjectCode: '',
-          teacher: '',
-          teacherId: null,
-          teacherTrackId: '',
-          hall: '',
-          roomId: null,
-          isLab: false
-        };
-        initialSlots.push({
-          period: p,
-          kind: baseObj.subject ? (baseObj.isLab ? 'lab' : 'single') : 'free',
-          span: (e && Number(e.span)) || 1,
-          base: baseObj,
-          now: { ...baseObj },
-          state: 'same',
-          sub: {}
-        });
-      }
-      mxmDoc = await M.MxmDay.create({
-        classId: classDoc._id,
-        className: classDoc.name || slot.className || '',
-        deptId: classDoc.deptId || leaveReq.deptId || null,
-        deptName: classDoc.deptName || leaveReq.deptName || '',
-        date: result.date,
-        month: monthKey,
-        env: 'production',
-        weekday,
-        slots: initialSlots,
-        updatedBy: actorName
-      });
-    }
+    const mxmDoc = await loadProductionDay(classDoc, result.date, actor);
 
     let sl = (mxmDoc.slots || []).find(s => Number(s.period) === result.periodNumber);
     if (!sl) {
@@ -597,6 +620,9 @@ async function syncAcceptedSubstitutionToMatrices({ leaveReq, slot, actor = null
       sl = mxmDoc.slots[mxmDoc.slots.length - 1];
     }
 
+    // Exam periods are edited only in the Exam tab (Rule M5), and a holiday has no class to cover
+    if (sl.state === 'exam' || mxmDoc.dayType === 'leave') return result;
+
     const prevNow = sl.now && typeof sl.now.toObject === 'function' ? sl.now.toObject() : (sl.now || {});
     sl.sub = {
       fromName,
@@ -621,49 +647,16 @@ async function syncAcceptedSubstitutionToMatrices({ leaveReq, slot, actor = null
     sl.updatedAt = new Date();
     sl.updatedBy = actorName;
 
-    mxmDoc.updatedBy = actorName;
-    mxmDoc.markModified('slots');
-    await mxmDoc.save();
     result.mxmUpdated = true;
-
-    // Record MxM audit trail (MxmOp + MxmVersion)
-    const summary = `Approved substitution: ${toName} covers ${fromName} on P${result.periodNumber} ${sl.now.subject || ''}`.trim();
-    const diffText = `P${result.periodNumber} ${sl.now.subject || ''} teacher ${fromName} -> ${toName}`;
-    try {
-      if (M.MxmOp) {
-        await M.MxmOp.create({
-          classId: classDoc._id,
-          deptId: classDoc.deptId || leaveReq.deptId || null,
-          date: result.date,
-          env: 'production',
-          action: 'substitute',
-          period: result.periodNumber,
-          summary,
-          diffText,
-          actorId,
-          actorName,
-          when: new Date()
-        });
-      }
-      if (M.MxmVersion) {
-        const lastVer = await M.MxmVersion.findOne({ classId: classDoc._id, date: result.date, env: 'production' })
-          .sort({ versionNumber: -1 })
-          .lean();
-        await M.MxmVersion.create({
-          classId: classDoc._id,
-          deptId: classDoc.deptId || leaveReq.deptId || null,
-          date: result.date,
-          env: 'production',
-          versionNumber: (lastVer && lastVer.versionNumber ? lastVer.versionNumber : 0) + 1,
-          summary,
-          actorId,
-          actorName,
-          snapshot: mxmDoc.slots
-        });
-      }
-    } catch (_) {
-      // Non-fatal if optional audit collections have stricter schemas
-    }
+    await saveDayWithHistory(mxmDoc, {
+      classDoc,
+      period: result.periodNumber,
+      action: 'substitute',
+      summary: `Approved substitution: ${toName} covers ${fromName} on P${result.periodNumber} ${sl.now.subject || ''}`.trim(),
+      diffText: `P${result.periodNumber} ${sl.now.subject || ''} teacher ${fromName} -> ${toName}`,
+      actor,
+      actorName
+    });
 
     // 2. Sync any existing live ClassSession for this class + date + period
     try {
@@ -716,7 +709,56 @@ async function syncAcceptedSubstitutionToMatrices({ leaveReq, slot, actor = null
   return result;
 }
 
+/**
+ * Give the classes of a leave back to their own teacher in the month timetable, when the leave is rejected, cancelled or
+ * withdrawn, or when the substitute declines after accepting. Only a substitution made for this leave is undone.
+ * Never throws: the decision on the leave stands even when the month timetable cannot be updated.
+ */
+async function releaseSubstitutionsFromMatrices({ leaveReq, slots = null, actor = null }) {
+  let released = 0;
+  const actorName = (actor && (actor.fullName || actor.name || actor.username)) || 'Automatic';
+  for (const sub of (slots || leaveReq.substitutions || [])) {
+    try {
+      const date = String(sub.date || '').slice(0, 10);
+      const period = Number(sub.periodNumber);
+      if (!date || !period || !sub.substituteTeacherTrackId) continue;
+      const classDoc = sub.classId
+        ? await M.Class.findById(sub.classId).lean()
+        : (sub.className ? await M.Class.findOne({ name: sub.className }).lean() : null);
+      const day = classDoc && await M.MxmDay.findOne({ classId: classDoc._id, date, env: 'production' });
+      const sl = day && day.slots.find(s => Number(s.period) === period);
+      if (!sl || sl.state !== 'sub' || sl.sub.toTrackId !== sub.substituteTeacherTrackId) continue;
+      if (leaveReq.teacherTrackId && sl.sub.fromTrackId !== leaveReq.teacherTrackId) continue;
+
+      const { fromName, fromId, fromTrackId, toName } = sl.sub;
+      const now = sl.now.toObject();
+      const base = sl.base.toObject();
+      const untouched = (now.subject || '') === (base.subject || '') && (now.hall || '') === (base.hall || '');
+      sl.now = untouched ? base : { ...now, teacher: fromName, teacherId: fromId, teacherTrackId: fromTrackId };
+      sl.state = untouched ? 'same' : 'edited';
+      sl.sub = {};
+      sl.updatedAt = new Date();
+      sl.updatedBy = actorName;
+      await saveDayWithHistory(day, {
+        classDoc,
+        period,
+        action: 'reset_slot',
+        summary: `Substitution ended: ${fromName} takes P${period} ${now.subject || ''} again`,
+        diffText: `P${period} ${now.subject || ''} teacher ${toName} -> ${fromName}`,
+        actor,
+        actorName
+      });
+      released++;
+    } catch (err) {
+      console.warn('[Substitution] Could not undo a substitution in the month timetable:', err.message);
+    }
+  }
+  if (released) timetableEffective.invalidateEffectiveCache();
+  return released;
+}
+
 module.exports = {
+  releaseSubstitutionsFromMatrices,
   autoSuggestSubstitutes,
   getLeaveAffectedSlotsWithCandidates,
   syncAcceptedSubstitutionToMatrices,

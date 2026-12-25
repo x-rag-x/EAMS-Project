@@ -2358,3 +2358,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.tt-wm .tt-off-badge { margin-top: auto; white-space: nowrap; padding: 2px 9px; border-radius: 99px; background: #fee2e2; color: #b91c1c; font-size: 11px; font-weight: 700; width: fit-content; max-width: 100%; }
+.tt-wm .tt-off-badge.is-replace { cursor: pointer; }
+.tt-wm .tt-off-badge.is-replace:hover { background: #fecaca; }

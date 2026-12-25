@@ -1,11 +1,143 @@
 const mongoose = require('mongoose');
 const M = require('../models');
 
+// What the totals need from a register; the marks' history and sources stay in the database
+const REGISTER_FIELDS = 'sem periods.subjectTrackId periods.periodNumbers periods.records.studentTrackId periods.records.studentId periods.records.status';
+
+/** Every id a register may hold a class by: the values given, and the class's own _id and track id. */
+async function resolveClassIds(refs) {
+  const wanted = [...new Set(refs.filter(Boolean).map(String))];
+  if (!wanted.length) return [];
+  const classes = await M.Class.find({
+    $or: [
+      { _id: { $in: wanted.filter(id => mongoose.isValidObjectId(id)) } },
+      { classTrackId: { $in: wanted } },
+      { trackId: { $in: wanted } },
+      { name: { $in: wanted } }
+    ]
+  }).select('_id classTrackId').lean();
+  return [...new Set([...wanted, ...classes.flatMap(c => [String(c._id), c.classTrackId]).filter(Boolean)])];
+}
+
+/** Adds one register to the totals of the students in it. `byId` maps every id of a student to their sums. */
+function addRegister(doc, byId) {
+  for (const period of doc.periods || []) {
+    const weight = Array.isArray(period.periodNumbers) && period.periodNumbers.length > 0 ? period.periodNumbers.length : 1;
+    const subject = period.subjectTrackId || 'DEFAULT';
+    const counted = new Set(); // a student counts once per period
+    for (const rec of period.records || []) {
+      const sums = byId.get(rec.studentTrackId) || byId.get(String(rec.studentId)) || [];
+      for (const sum of sums) {
+        if (counted.has(sum)) continue;
+        counted.add(sum);
+        if (!sum.subjects[subject]) {
+          sum.subjects[subject] = { subjectTrackId: subject, sem: doc.sem || 1, classesHeld: 0, classesAttended: 0 };
+        }
+        sum.subjects[subject].classesHeld += weight;
+        sum.held += weight;
+        if (rec.status === 'P' || rec.status === 'PRESENT') {
+          sum.subjects[subject].classesAttended += weight;
+          sum.attended += weight;
+        }
+      }
+    }
+  }
+}
+
 /**
- * Computes live attendance statistics for a single student across all class attendance records,
- * persists the overall percentage and subject counts to StudentAttendance,
- * and updates the Student document's attendancePercentage field for fast institutional reporting.
- * Resolves Finding A13.
+ * Computes the attendance totals of a group of students from one read of their registers, and keeps them:
+ * per subject in StudentAttendance, and the percentage in Student for the fast reports (Finding A13).
+ * Registers of an earlier class count too.
+ * @param {Iterable<string>} studentIds - Student trackIds or ObjectIds
+ * @param {string} [targetClassId] - Optional explicit classId
+ * @returns {Promise<Map<string, { overallPercentage: number, totalHeld: number, totalAttended: number, subjects: Array }>>}
+ *   by the id asked for; a student who does not exist is left out
+ */
+async function computeStudentsAttendance(studentIds, targetClassId) {
+  const { calculateAttendancePct } = require('./attendanceCalc');
+  const result = new Map();
+  const asked = [...new Set([...(studentIds || [])].filter(Boolean).map(String))];
+  if (!asked.length) return result;
+
+  const students = await M.Student.find({
+    $or: [{ trackId: { $in: asked } }, { _id: { $in: asked.filter(id => mongoose.isValidObjectId(id)) } }]
+  }).select('_id trackId registerNo classId class batch deptCode department').lean();
+  if (!students.length) return result;
+
+  const trackIdOf = (s) => s.trackId || String(s._id);
+  const answer = (s, value) => asked.filter(id => id === s.trackId || id === String(s._id)).forEach(id => result.set(id, value));
+
+  // An arrear student whose class registers are archived keeps the totals as they were (Archive).
+  const frozen = await M.StudentAttendance.find({ studentTrackId: { $in: students.map(trackIdOf) }, frozenAt: { $ne: null } }).lean();
+  const frozenOf = new Map(frozen.map(f => [f.studentTrackId, f]));
+
+  const byId = new Map();
+  const sums = [];
+  for (const student of students) {
+    const kept = frozenOf.get(trackIdOf(student));
+    if (kept) {
+      const records = kept.records || [];
+      answer(student, {
+        overallPercentage: kept.overallPercentage,
+        totalHeld: records.reduce((n, r) => n + (r.classesHeld || 0), 0),
+        totalAttended: records.reduce((n, r) => n + (r.classesAttended || 0), 0),
+        subjects: records,
+        frozen: true
+      });
+      continue;
+    }
+    const sum = { student, held: 0, attended: 0, subjects: {} };
+    sums.push(sum);
+    for (const id of new Set([trackIdOf(student), student.registerNo, String(student._id)].filter(Boolean))) {
+      byId.set(id, [...(byId.get(id) || []), sum]);
+    }
+  }
+  if (!sums.length) return result;
+
+  const classIds = await resolveClassIds([targetClassId, ...sums.flatMap(s => [s.student.classId, s.student.class])]);
+  const registers = await M.ClassAttendance.find({
+    $or: [
+      { 'periods.records.studentTrackId': { $in: [...byId.keys()] } },
+      ...(classIds.length ? [{ classId: { $in: classIds } }] : [])
+    ]
+  }).select(REGISTER_FIELDS).lean();
+  registers.forEach(doc => addRegister(doc, byId));
+
+  const now = new Date();
+  const totals = sums.map(({ student, held, attended, subjects }) => ({
+    student,
+    overallPercentage: calculateAttendancePct(attended, held), // 0% while no class has been held yet (B33)
+    totalHeld: held,
+    totalAttended: attended,
+    subjects: Object.values(subjects).map(s => ({ ...s, updatedAt: now }))
+  }));
+
+  await M.StudentAttendance.bulkWrite(totals.map(({ student, overallPercentage, subjects }) => ({
+    updateOne: {
+      filter: { studentTrackId: trackIdOf(student) },
+      update: {
+        $set: {
+          batch: student.batch || '2025-2029',
+          departmentCode: student.deptCode || student.department || 'GEN',
+          classId: String(targetClassId || student.classId || student.class || ''),
+          overallPercentage,
+          records: subjects
+        }
+      },
+      upsert: true
+    }
+  })), { ordered: false });
+
+  await M.Student.bulkWrite(totals.map(({ student, overallPercentage }) => ({
+    updateOne: { filter: { _id: student._id }, update: { $set: { attendancePercentage: overallPercentage } } }
+  })), { ordered: false });
+
+  totals.forEach(({ student, ...value }) => answer(student, value));
+  return result;
+}
+
+/**
+ * The same for a single student.
  * @param {string} studentTrackId - Student trackId or ObjectId
  * @param {string} [targetClassId] - Optional explicit classId
  * @returns {Promise<{ overallPercentage: number, totalHeld: number, totalAttended: number, subjects: Array } | null>}
@@ -13,138 +145,7 @@ const M = require('../models');
 async function computeStudentAttendance(studentTrackId, targetClassId) {
   try {
     if (!studentTrackId) return null;
-
-    const studentQuery = [{ trackId: studentTrackId }];
-    if (mongoose.isValidObjectId(studentTrackId)) {
-      studentQuery.unshift({ _id: studentTrackId });
-    }
-
-    const student = await M.Student.findOne({ $or: studentQuery }).select('-password').lean();
-    if (!student) return null;
-
-    const studentEffectiveTrackId = student.trackId || String(student._id);
-    // An arrear student whose class registers are archived keeps the totals as they were (Archive).
-    const kept = await M.StudentAttendance.findOne({ studentTrackId: studentEffectiveTrackId }).lean();
-    if (kept && kept.frozenAt) {
-      const records = kept.records || [];
-      return {
-        overallPercentage: kept.overallPercentage,
-        totalHeld: records.reduce((n, r) => n + (r.classesHeld || 0), 0),
-        totalAttended: records.reduce((n, r) => n + (r.classesAttended || 0), 0),
-        subjects: records,
-        frozen: true
-      };
-    }
-    const studentIdentifiers = [
-      studentEffectiveTrackId,
-      student.registerNo,
-      String(student._id)
-    ].filter(Boolean);
-
-    // Resolve class query
-    const classId = targetClassId || student.classId || student.class;
-    const uniqueClassIds = [];
-    if (classId) uniqueClassIds.push(String(classId));
-    if (student.classId) uniqueClassIds.push(String(student.classId));
-    if (student.class) uniqueClassIds.push(String(student.class));
-
-    if (classId) {
-      const cls = await M.Class.findOne({
-        $or: [
-          ...(mongoose.isValidObjectId(classId) ? [{ _id: classId }] : []),
-          { classTrackId: classId },
-          { trackId: classId },
-          { name: classId }
-        ]
-      }).lean();
-      if (cls) {
-        uniqueClassIds.push(String(cls._id));
-        if (cls.classTrackId) uniqueClassIds.push(cls.classTrackId);
-      }
-    }
-
-    const classAttQuery = [
-      { 'periods.records.studentTrackId': { $in: studentIdentifiers } }
-    ];
-    if (uniqueClassIds.length > 0) {
-      classAttQuery.push({ classId: { $in: [...new Set(uniqueClassIds)] } });
-    }
-
-    const classAttDocs = await M.ClassAttendance.find({ $or: classAttQuery }).lean();
-
-    let totalHeld = 0;
-    let totalAttended = 0;
-    const subjectStats = {};
-
-    for (const doc of classAttDocs) {
-      for (const period of doc.periods || []) {
-        const stuRec = (period.records || []).find(r =>
-          studentIdentifiers.includes(r.studentTrackId) ||
-          studentIdentifiers.includes(String(r.studentId))
-        );
-
-        if (stuRec) {
-          const sid = period.subjectTrackId || 'DEFAULT';
-          if (!subjectStats[sid]) {
-            subjectStats[sid] = {
-              subjectTrackId: sid,
-              sem: doc.sem || 1,
-              classesHeld: 0,
-              classesAttended: 0
-            };
-          }
-
-          const pWeight = Array.isArray(period.periodNumbers) && period.periodNumbers.length > 0
-            ? period.periodNumbers.length
-            : 1;
-
-          subjectStats[sid].classesHeld += pWeight;
-          totalHeld += pWeight;
-
-          if (stuRec.status === 'P' || stuRec.status === 'PRESENT') {
-            subjectStats[sid].classesAttended += pWeight;
-            totalAttended += pWeight;
-          }
-        }
-      }
-    }
-
-    // Default to 0% if no classes have been held yet (B33)
-    const { calculateAttendancePct } = require('./attendanceCalc');
-    const overallPercentage = calculateAttendancePct(totalAttended, totalHeld);
-
-    const records = Object.values(subjectStats).map(st => ({
-      ...st,
-      updatedAt: new Date()
-    }));
-
-    // Update StudentAttendance document
-    await M.StudentAttendance.findOneAndUpdate(
-      { studentTrackId: studentEffectiveTrackId },
-      {
-        $set: {
-          batch: student.batch || '2025-2029',
-          departmentCode: student.deptCode || student.department || 'GEN',
-          classId: String(classId || ''),
-          overallPercentage,
-          records
-        }
-      },
-      { upsert: true, returnDocument: 'after' }
-    );
-
-    // Update Student document directly for fast defaulters query
-    await M.Student.updateOne(
-      { _id: student._id },
-      { $set: { attendancePercentage: overallPercentage } }
-    );
-
-    return {
-      overallPercentage,
-      totalHeld,
-      totalAttended,
-      subjects: records
-    };
+    return (await computeStudentsAttendance([studentTrackId], targetClassId)).get(String(studentTrackId)) || null;
   } catch (err) {
     console.error('[computeStudentAttendance Error]:', err);
     return null;
@@ -173,9 +174,7 @@ async function recalculateClassAttendancePercentages(classIdInput) {
     };
 
     const students = await M.Student.find(studentFilter).select('_id trackId').lean();
-    for (const stu of students) {
-      await computeStudentAttendance(stu.trackId || String(stu._id), classIdInput);
-    }
+    await computeStudentsAttendance(students.map(stu => stu.trackId || String(stu._id)), classIdInput);
 
     return students.length;
   } catch (err) {
@@ -186,5 +185,6 @@ async function recalculateClassAttendancePercentages(classIdInput) {
 
 module.exports = {
   computeStudentAttendance,
+  computeStudentsAttendance,
   recalculateClassAttendancePercentages
 };

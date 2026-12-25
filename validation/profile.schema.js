@@ -7,6 +7,7 @@ const { optText, optCacheBuster } = require('./attendance.common');
 const slotSchema = z.object({
   day: f.weekday('short'),
   period: f.period,
+  setCode: z.string().trim().max(64).regex(/^[A-Za-z0-9_-]*$/, 'Invalid timing set').optional(),
   reason: optText(200, 'reason').optional()
 }).strict();
 
@@ -61,8 +62,11 @@ module.exports = {
   },
   'PUT /strong-subjects': {
     body: z.object({
-      subjectIds: z.array(f.objectId).max(100)
+      subjectIds: z.array(f.objectId).max(5, 'You can list up to 5 strong subjects')
     }).strict()
+  },
+  'GET /unavailable-slots': {
+    query: z.object({ _t: optCacheBuster }).strict()
   },
   'PUT /unavailable-slots': {
     body: z.object({

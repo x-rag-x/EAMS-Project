@@ -5,30 +5,26 @@ const { registerParamChecks } = require('../middleware/paramChecks');
 registerParamChecks(router);
 const mongoose = require('mongoose');
 const M = require('../models');
+const { classOf } = require('../utils/studentAdvisor');
 const { authMiddleware } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/participation.schema');
 const { isSudo, isSudoAdmin, hasInstitutionReach } = require('../utils/access');
+const { getSetting } = require('../utils/settingsCache');
+const controllerRights = require('../services/controllerRights');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { buildSearch } = require('../utils/search');
 const { getNextRequestId } = require('../utils/requestIds');
 const { recordApprovalHistory } = require('../utils/approvalWorkflow');
-const { calculateParticipationRecord, calculateODVerificationScore, calculateRequestEvidence } = require('../utils/participationScore');
+const { calculateParticipationRecord, calculateODVerificationScore } = require('../utils/participationScore');
 const { getTodayIST } = require('../middleware/scope');
 const { participationLimiter } = require('../utils/rateLimiters');
+const { matchesUserDept } = require('../utils/leaveAuth');
+const { logAction } = require('../utils/logAction');
+const { escapeCsv } = require('../utils/textEscape');
 
 router.use(authMiddleware);
 router.use(participationLimiter);
-
-// Helper to escape CSV fields
-function escapeCsv(val) {
-  if (val === null || val === undefined) return '""';
-  let str = String(val).replace(/"/g, '""');
-  if (/^[=+\-@\t\r]/.test(str)) {
-    str = `'${str}`;
-  }
-  return `"${str}"`;
-}
 
 // ── POST /api/participation/log — Log Participation (No-OD Events, ) ──
 router.post('/log', validate(S['POST /log']), asyncHandler(async (req, res, next) => {
@@ -46,13 +42,13 @@ router.post('/log', validate(S['POST /log']), asyncHandler(async (req, res, next
       }).lean();
     } else {
       // Faculty logging participation on behalf of student
-      const { studentTrackId, studentRegNo } = req.body;
-      student = await M.Student.findOne({
-        $or: [
-          { trackId: studentTrackId },
-          { registerNo: studentRegNo }
-        ].filter(Boolean)
-      }).lean();
+      const wanted = [];
+      if (req.body.studentTrackId) wanted.push({ trackId: sanitizeToString(req.body.studentTrackId) });
+      if (req.body.studentRegNo) wanted.push({ registerNo: sanitizeToString(req.body.studentRegNo) });
+      if (!wanted.length) {
+        return res.status(400).json({ error: 'Student track ID or register number is required' });
+      }
+      student = await M.Student.findOne({ $and: wanted }).lean();
     }
 
     if (!student) {
@@ -69,13 +65,23 @@ router.post('/log', validate(S['POST /log']), asyncHandler(async (req, res, next
     }
 
     // Resolve Class and Advisor
-    let cls = null;
-    if (student.classId) {
-      if (mongoose.isValidObjectId(student.classId)) cls = await M.Class.findById(student.classId).lean();
-      if (!cls) cls = await M.Class.findOne({ trackId: student.classId }).lean();
-    }
-    if (!cls && student.class) {
-      cls = await M.Class.findOne({ $or: [{ name: student.class }, { trackId: student.class }] }).lean();
+    const cls = await classOf(student);
+
+    if (!isStudent) {
+      const myTrackId = String(req.user.trackId || '');
+      const isAdvisorOrMentor = Boolean(myTrackId) && [
+        student.advisorTrackId, student.mentorTrackId, cls?.advisorTeacherTrackId, cls?.secondaryAdvisorTeacherTrackId
+      ].includes(myTrackId);
+      const hasInstReach = isSudo(req) || isSudoAdmin(req.user) || req.user.isPrincipal ||
+                           req.user.role === 'principal' || hasInstitutionReach(req.user);
+      const inDept = matchesUserDept(req.user, {
+        deptId: student.deptId || cls?.deptId,
+        deptCode: student.deptCode || cls?.deptCode,
+        deptName: student.department || cls?.deptName
+      });
+      if (!hasInstReach && !isAdvisorOrMentor && !inDept) {
+        return res.status(403).json({ error: 'Access denied: Student belongs to another department' });
+      }
     }
 
     const requestId = await getNextRequestId('LOG');
@@ -147,6 +153,15 @@ router.post('/log', validate(S['POST /log']), asyncHandler(async (req, res, next
       actorRole: req.user.role,
       action: 'participation_logged',
       comment: `Academic Participation logged: ${eventName} (No-OD)`
+    });
+
+    await logAction({
+      req,
+      action: 'PARTICIPATION_LOGGED',
+      target: student.trackId,
+      details: `Logged participation "${sanitizeToString(eventName)}" for ${newRecord.studentName} (${requestId})`,
+      category: 'data',
+      module: 'participation'
     });
 
     return res.json({
@@ -595,6 +610,10 @@ router.get('/tracker/export.csv', validate(S['GET /tracker/export.csv']), async 
 
     const isPrincipal = req.user.isPrincipal || req.user.role === 'principal' || isSudoAdmin(req.user);
     const isHod = req.user.isHod || req.user.role === 'hod';
+    // The download right of the Controller page (Management, Rights)
+    if ((isPrincipal || isHod) && !isSudoAdmin(req.user) && !controllerRights.resolve(isPrincipal ? 'principal' : 'hod', await getSetting('controllerRights')).export) {
+      return res.status(403).json({ error: 'The Sudo Admin has turned off downloads for your role' });
+    }
 
     const filter = {};
     if (!isPrincipal) {

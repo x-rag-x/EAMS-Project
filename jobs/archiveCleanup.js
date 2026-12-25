@@ -1,10 +1,10 @@
 'use strict';
 
-/** Deletes safety snapshots once their 7 days are over (card A1.5). Runs hourly. */
+/** Deletes stored files whose time is over: safety snapshots after 7 days (card A1.5), files of deleted class materials after 10. Runs hourly. */
 const M = require('../models');
+const { sweepDeletedFiles } = require('../services/materialUpload.service');
 const { createDrive } = require('../services/archive/drive');
-
-let timer = null;
+const jobTimer = require('../utils/jobTimer');
 
 /** Returns how many snapshots were deleted. */
 async function cleanup({ drive = createDrive(), now = new Date() } = {}) {
@@ -25,15 +25,9 @@ async function cleanup({ drive = createDrive(), now = new Date() } = {}) {
   return deleted;
 }
 
-function startJob(intervalMs = 60 * 60 * 1000) {
-  if (timer) return;
-  timer = setInterval(() => cleanup().catch(err => console.warn('[archive] cleanup failed', err.name)), intervalMs);
-  timer.unref();
-}
+const timer = jobTimer(() => {
+  cleanup().catch(err => console.warn('[archive] cleanup failed', err.name));
+  sweepDeletedFiles().catch(err => console.warn('[materials] file cleanup failed', err.name));
+}, 60 * 60 * 1000);
 
-function stopJob() {
-  if (timer) clearInterval(timer);
-  timer = null;
-}
-
-module.exports = { cleanup, startJob, stopJob };
+module.exports = { cleanup, ...timer };

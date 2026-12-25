@@ -12,7 +12,8 @@
 
 const mongoose = require('mongoose');
 const M = require('../models');
-const { sendNotice } = require('../services/notify/legacy');
+const { isModelQueryable, safeExec } = require('../utils/dbQuery');
+const { sendNotice, alreadySent } = require('../services/notify/legacy');
 const TTBlocks = require('../utils/spanBlocks');
 const { diffGrids } = require('../services/timetableDiff');
 const { resolveCommittedMatrixForClass, toIstDateKey } = require('../services/timetableEffective');
@@ -26,19 +27,6 @@ const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frid
 const ACTIVE_LEAVE_SUB_STATUSES = new Set(['pending', 'requested', 'accepted', 'confirmed']);
 const ACTIVE_OVERRIDE_STATUSES = new Set(['tentative', 'confirmed']);
 const ACTIVE_SUB_REQ_STATUSES = new Set(['pending', 'approved']);
-
-function isQueryable(model, method = 'find') {
-  if (!model || typeof model[method] !== 'function') return false;
-  if (mongoose.connection && mongoose.connection.readyState === 1) return true;
-  return Object.prototype.hasOwnProperty.call(model, method);
-}
-
-async function safeExec(q) {
-  if (!q) return null;
-  if (typeof q.lean === 'function') q = q.lean();
-  if (q && typeof q.exec === 'function') return q.exec();
-  return q;
-}
 
 function normalizeDayName(rawDay, dateKey = '') {
   const s = String(rawDay || '').trim().toLowerCase();
@@ -86,7 +74,7 @@ function collectChangedCellKeys(prodSlots = {}, committedGrid = []) {
 
 async function resolveTeacherObjectId(refId, trackId) {
   if (refId && mongoose.isValidObjectId(refId)) return refId;
-  if (trackId && isQueryable(M.Teacher, 'findOne')) {
+  if (trackId && isModelQueryable(M.Teacher, 'findOne')) {
     try {
       const t = await safeExec(M.Teacher.findOne({ trackId: String(trackId).trim() }).select('_id'));
       if (t?._id) return t._id;
@@ -96,15 +84,12 @@ async function resolveTeacherObjectId(refId, trackId) {
 }
 
 async function sendCancellationNotice({ teacherId, trackId, dedupeKey, title, message, link, meta }) {
-  if (!isQueryable(M.Notification, 'create')) return false;
+  if (!isModelQueryable(M.Notification, 'create')) return false;
   try {
     const resolvedTeacherId = await resolveTeacherObjectId(teacherId, trackId);
     if (!resolvedTeacherId) return false;
-    if (dedupeKey && isQueryable(M.Notification, 'findOne')) {
-      const existing = await safeExec(M.Notification.findOne({ dedupeKey }));
-      if (existing) return false;
-    }
-    await sendNotice('sub.cancelled', {
+    if (dedupeKey && await alreadySent(dedupeKey)) return false;
+    const out = await sendNotice('sub.cancelled', {
       toTeacherId: resolvedTeacherId,
       role: 'teacher',
       type: 'substitution_cancelled',
@@ -114,8 +99,8 @@ async function sendCancellationNotice({ teacherId, trackId, dedupeKey, title, me
       priority: 'high',
       dedupeKey,
       meta: meta || {}
-    }, { reason: 'chosen' });
-    return true;
+    }, { reason: 'chosen', once: true });
+    return out.recipients > 0;
   } catch (_) {
     return false;
   }
@@ -131,7 +116,7 @@ async function cancelConflictingSubstitutionsForClass({ commit, classId, classNa
   if (!effKey) return { cancelledCount: 0, noticesSent: 0 };
 
   let prodDoc = null;
-  if (isQueryable(M.SectionTimetable, 'findOne')) {
+  if (isModelQueryable(M.SectionTimetable, 'findOne')) {
     prodDoc = await safeExec(M.SectionTimetable.findOne({ classId }));
   }
   const { grid: committedGrid } = await resolveCommittedMatrixForClass(
@@ -149,7 +134,7 @@ async function cancelConflictingSubstitutionsForClass({ commit, classId, classNa
   const reasonText = `Cancelled automatically at view run for timetable ${commit.trackId} (effective ${effKey}) (Rule PUB-16)`;
 
   // 1. TeacherLeaveRequest.substitutions[]
-  if (isQueryable(M.TeacherLeaveRequest, 'find')) {
+  if (isModelQueryable(M.TeacherLeaveRequest, 'find')) {
     try {
       const leaves = await M.TeacherLeaveRequest.find({
         status: { $nin: ['rejected', 'withdrawn', 'cancelled', 'Rejected', 'Cancelled', 'Withdrawn'] },
@@ -201,7 +186,7 @@ async function cancelConflictingSubstitutionsForClass({ commit, classId, classNa
   }
 
   // 2. Override (type: 'substitute')
-  if (isQueryable(M.Override, 'find')) {
+  if (isModelQueryable(M.Override, 'find')) {
     try {
       const ovs = await M.Override.find({
         type: 'substitute',
@@ -252,7 +237,7 @@ async function cancelConflictingSubstitutionsForClass({ commit, classId, classNa
   }
 
   // 3. SubstitutionRequest
-  if (isQueryable(M.SubstitutionRequest, 'find')) {
+  if (isModelQueryable(M.SubstitutionRequest, 'find')) {
     try {
       const subReqs = await M.SubstitutionRequest.find({
         status: { $in: Array.from(ACTIVE_SUB_REQ_STATUSES) },
@@ -326,7 +311,7 @@ async function checkAndRunViewRuns(now = new Date(), opts = {}) {
   let noticesSent = 0;
 
   try {
-    if (!isQueryable(M.TimetableCommit, 'find')) {
+    if (!isModelQueryable(M.TimetableCommit, 'find')) {
       return { processedCommits, completedClasses, cancelledSubstitutions, noticesSent };
     }
 
@@ -355,7 +340,7 @@ async function checkAndRunViewRuns(now = new Date(), opts = {}) {
         processedCommits++;
         for (const pc of dueEntries) {
           let claimed = false;
-          if (typeof M.TimetableCommit.findOneAndUpdate === 'function' && isQueryable(M.TimetableCommit, 'findOneAndUpdate')) {
+          if (typeof M.TimetableCommit.findOneAndUpdate === 'function' && isModelQueryable(M.TimetableCommit, 'findOneAndUpdate')) {
             const updated = await safeExec(M.TimetableCommit.findOneAndUpdate(
               {
                 _id: commit._id,
@@ -412,7 +397,7 @@ async function checkAndRunViewRuns(now = new Date(), opts = {}) {
         : Boolean(commit.viewRun?.scheduledAt && new Date(commit.viewRun.scheduledAt).getTime() <= nowMs);
 
       if (allDone && commit.viewRun?.status === 'scheduled') {
-        if (isQueryable(M.TimetableCommit, 'findOneAndUpdate')) {
+        if (isModelQueryable(M.TimetableCommit, 'findOneAndUpdate')) {
           await safeExec(M.TimetableCommit.findOneAndUpdate(
             { _id: commit._id, 'viewRun.status': 'scheduled' },
             { $set: { 'viewRun.status': 'completed', 'viewRun.completedAt': refNow } },
@@ -436,7 +421,7 @@ async function checkAndRunViewRuns(now = new Date(), opts = {}) {
         }
       }
 
-      if (commitTouched && typeof commit.save === 'function' && !isQueryable(M.TimetableCommit, 'findOneAndUpdate')) {
+      if (commitTouched && typeof commit.save === 'function' && !isModelQueryable(M.TimetableCommit, 'findOneAndUpdate')) {
         await commit.save();
       }
 

@@ -10,6 +10,7 @@ const { resolveSaturdayWeekday } = require('../utils/timetableResolver');
 const { getSettings } = require('../utils/settingsCache');
 const { logAction } = require('../utils/logAction');
 const { sendNotice } = require('./notify/legacy');
+const { calendarForClass } = require('./deptHolidays');
 const TTBlocks = require('../utils/spanBlocks');
 const { timingSetCodeForYear } = require('../utils/timingSet');
 
@@ -126,9 +127,7 @@ function isTimeOverlap(s1, e1, s2, e2) {
 async function resolveMxmScope(req) {
   const user = req.user;
   if (!user || user.role === 'student' || user.kind === 'student' || user.role === 'board') {
-    const err = new Error('Timetable access is restricted to staff');
-    err.status = 403;
-    throw err;
+    throw Object.assign(new Error('Timetable access is restricted to staff'), { status: 403 });
   }
 
   const caller = await ttAccess.resolveCallerContext(req);
@@ -240,14 +239,92 @@ async function resolveMxmScope(req) {
 
 function assertEnvAccess(scope, env) {
   if (normEnv(env) === 'development' && !scope.canAccessDev) {
-    const err = new Error('Development environment access is restricted to HODs, Principals, and Timetable Coordinators.');
-    err.status = 403;
-    throw err;
+    throw Object.assign(new Error('Development environment access is restricted to HODs, Principals, and Timetable Coordinators.'), { status: 403 });
   }
+}
+
+function hasCombinedMeta(obj) {
+  if (!obj) return false;
+  return Boolean(
+    obj.isCombined ||
+    obj.type === 'Combined' ||
+    obj.kind === 'combined' ||
+    (Array.isArray(obj.combinedWith) && obj.combinedWith.length > 0) ||
+    obj.combinedGroupId ||
+    obj.combinedSessionId
+  );
+}
+
+function copyCombinedMeta(target, src) {
+  return {
+    ...target,
+    type: target.type || src.type || (hasCombinedMeta(src) ? 'Combined' : ''),
+    combinedWith: (Array.isArray(target.combinedWith) && target.combinedWith.length) ? target.combinedWith : (Array.isArray(src.combinedWith) ? src.combinedWith.slice() : []),
+    combinedGroupId: target.combinedGroupId || src.combinedGroupId || '',
+    combinedSessionId: target.combinedSessionId || src.combinedSessionId || '',
+    primaryClassId: target.primaryClassId || src.primaryClassId || '',
+    primaryClassName: target.primaryClassName || src.primaryClassName || ''
+  };
+}
+
+function resolveCombinedSlotMeta(sl, allClasses, preferBase = false) {
+  const first = preferBase ? sl.base : sl.now;
+  const second = preferBase ? sl.now : sl.base;
+  const src = hasCombinedMeta(first)
+    ? first
+    : (sl.state === 'sub' || preferBase || sl.state === 'same' ? (hasCombinedMeta(second) ? second : (first || {})) : (first || {}));
+  const rawRefs = Array.isArray(src.combinedWith) ? src.combinedWith.filter(Boolean).map(String) : [];
+  const combinedGroupId = src.combinedGroupId ? String(src.combinedGroupId) : '';
+  const combinedSessionId = src.combinedSessionId ? String(src.combinedSessionId) : '';
+  const primaryClassId = src.primaryClassId ? String(src.primaryClassId) : '';
+  const primaryClassName = src.primaryClassName ? String(src.primaryClassName) : '';
+  const isCombined = Boolean(
+    (sl.kind === 'combined' && sl.state !== 'edited' && sl.state !== 'added') ||
+    hasCombinedMeta(src)
+  );
+  const combinedClassIds = [];
+  const combinedNames = [];
+  if (isCombined && Array.isArray(allClasses)) {
+    rawRefs.forEach(ref => {
+      const needle = ref.toLowerCase().trim();
+      const found = allClasses.find(c =>
+        (c._id && String(c._id).toLowerCase() === needle) ||
+        (c.trackId && String(c.trackId).toLowerCase().trim() === needle) ||
+        (c.classTrackId && String(c.classTrackId).toLowerCase().trim() === needle) ||
+        (c.name && c.name.toLowerCase().trim() === needle)
+      );
+      if (found) {
+        const fid = String(found._id);
+        if (!combinedClassIds.includes(fid)) combinedClassIds.push(fid);
+        if (found.name && !combinedNames.includes(found.name)) combinedNames.push(found.name);
+      } else if (ref && !/^[0-9a-f]{24}$/i.test(needle) && !combinedNames.includes(ref)) {
+        combinedNames.push(ref);
+      }
+    });
+  }
+  return {
+    type: src.type || (isCombined ? 'Combined' : (src.isLab ? 'Lab' : 'Theory')),
+    isCombined,
+    combinedWith: combinedNames.length ? combinedNames : rawRefs,
+    combinedClassIds,
+    combinedGroupId,
+    combinedSessionId,
+    primaryClassId,
+    primaryClassName
+  };
 }
 
 function pickSlotText(raw) {
   if (!raw) return null;
+  const combinedWith = Array.isArray(raw.combinedWith) ? raw.combinedWith.filter(Boolean).map(String) : [];
+  const isCombined = Boolean(
+    raw.isCombined ||
+    raw.type === 'Combined' ||
+    raw.kind === 'combined' ||
+    combinedWith.length > 0 ||
+    raw.combinedGroupId ||
+    raw.combinedSessionId
+  );
   return {
     subject: String(raw.subject || raw.activityLabel || raw.subjectName || '').trim(),
     subjectId: raw.subjectId || null,
@@ -257,9 +334,15 @@ function pickSlotText(raw) {
     teacherTrackId: String(raw.teacherTrackId || '').trim(),
     hall: String(raw.room || raw.hall || raw.hallNo || '').trim(),
     roomId: raw.roomId || null,
-    kind: raw.kind || (raw.isLab ? 'lab' : 'single'),
+    kind: raw.kind || (raw.isLab ? 'lab' : (isCombined ? 'combined' : 'single')),
+    type: String(raw.type || (isCombined ? 'Combined' : '')).trim(),
     span: Math.max(1, Number(raw.span || 1)),
     isLab: Boolean(raw.isLab || raw.kind === 'lab'),
+    combinedWith,
+    combinedGroupId: String(raw.combinedGroupId || '').trim(),
+    combinedSessionId: String(raw.combinedSessionId || '').trim(),
+    primaryClassId: String(raw.primaryClassId || '').trim(),
+    primaryClassName: String(raw.primaryClassName || '').trim(),
     note: String(raw.note || '').trim()
   };
 }
@@ -366,6 +449,85 @@ function examMatchesClass(exam, classDoc) {
   return true;
 }
 
+const LEAVE_DAY_TYPES = ['leave', 'holiday', 'vacation'];
+const EDITED_STATES = ['edited', 'sub', 'cancelled', 'added'];
+const isEditedSlot = slot => EDITED_STATES.includes(slot.state);
+
+// The short records every payload carries.
+const deptBrief = dept => (dept ? { _id: dept._id, name: dept.name, code: dept.code } : null);
+const classBrief = c => ({ _id: c._id, name: c.name, year: normalizeYearRoman(c.year), sem: c.sem });
+const timingSetLabelOf = (cls, set) => (set?.code === 'SET_2' || cls.timingSetCode === 'SET_2' ? 'Timing set 2' : 'Timing set 1');
+const classInfoOf = (cls, set, { dept = false, hall = false } = {}) => ({
+  ...classBrief(cls),
+  ...(dept && { deptName: cls.deptName || '' }),
+  ...(hall && { hallNo: cls.hallNo || '' }),
+  timingSetLabel: timingSetLabelOf(cls, set)
+});
+const facultyInfoOf = t => ({
+  _id: t._id,
+  name: t.name || t.fullName || '',
+  fullName: t.fullName || t.name || '',
+  displayName: (t.displayName && String(t.displayName).trim()) || t.fullName || t.name || '',
+  trackId: t.trackId || ''
+});
+const roomInfoOf = r => ({
+  _id: r._id,
+  hallNo: r.hallNo || r.name,
+  name: r.name || r.hallNo,
+  type: r.type || r.category || 'Lecture Hall',
+  capacity: r.capacity || 60
+});
+
+// Date filter covering whole days, first to last.
+const inDays = (first, last = first) => ({ date: { $gte: new Date(`${first}T00:00:00.000Z`), $lte: new Date(`${last}T23:59:59.999Z`) } });
+const examIsOn = (ex, date) => (ex.Dates || []).includes(date) || (ex.sessions || []).some(s => String(s.date).slice(0, 10) === date);
+const examsOn = (exams, date) => exams.filter(ex => examIsOn(ex, date));
+const examsBetween = dates => M.Exam.find({
+  status: { $in: ['upcoming', 'ongoing'] },
+  $or: [{ Dates: { $in: dates } }, { 'sessions.date': { $in: dates } }]
+}).lean();
+const leavesBetween = (dates, status = { $in: ['Approved', 'approved'] }) => M.TeacherLeaveRequest.find({
+  status,
+  $or: [{ dates: { $in: dates } }, { fromDate: { $lte: dates[dates.length - 1] }, toDate: { $gte: dates[0] } }]
+}).lean();
+// One date: its college calendar row, its exams and the approved leaves.
+const dayQueries = date => [
+  M.CalendarDay.findOne(inDays(date)).lean(),
+  M.Exam.find({ status: { $in: ['upcoming', 'ongoing'] }, $or: [{ Dates: date }, { 'sessions.date': date }] }).lean(),
+  M.TeacherLeaveRequest.find({ status: 'Approved', $or: [{ dates: date }, { fromDate: { $lte: date }, toDate: { $gte: date } }] }).lean()
+];
+
+function calendarByDate(calDocs) {
+  const byDate = new Map();
+  for (const cd of calDocs) {
+    const key = cd.date instanceof Date ? todayIST(cd.date) : String(cd.date || '').slice(0, 10);
+    if (key) byDate.set(key, cd);
+  }
+  return byDate;
+}
+
+const weekdayOf = dateStr => new Date(`${dateStr}T00:00:00Z`).getUTCDay();
+
+function dayTypeFrom(raw, fallback) {
+  const type = String(raw || '').toLowerCase();
+  if (LEAVE_DAY_TYPES.includes(type)) return 'leave';
+  return type === 'half-day' || type === 'half' ? 'half' : fallback;
+}
+
+// What the college calendar says about a date, before any class timetable is looked at.
+function calendarDayOf(calDay, dateStr) {
+  const dow = weekdayOf(dateStr);
+  const hasDetails = Boolean(calDay && Array.isArray(calDay.details) && calDay.details.length);
+  const detail = hasDetails ? calDay.details[0] : null;
+  const declared = dayTypeFrom(detail?.dayType, null);
+  return {
+    dow,
+    hasDetails,
+    dayType: declared || (dow === 0 ? 'leave' : 'working'),
+    holidayReason: declared === 'leave' ? detail?.holidayReason || calDay.comment || 'College Holiday' : (dow === 0 ? 'Sunday' : '')
+  };
+}
+
 async function computeComputedDay({ classDoc, dateStr, env, ctx, calDay, examsOnDate, leavesOnDate, existingMxm }) {
   const timingSet = resolveTimingSetForClass(classDoc, ctx.timingSets);
   const { lunchAfter, maxPeriod } = getPeriodCountAndLunch(timingSet, classDoc);
@@ -380,8 +542,9 @@ async function computeComputedDay({ classDoc, dateStr, env, ctx, calDay, examsOn
   let dayType = dow === 0 ? 'leave' : 'working';
   let calendarComment = '';
   let saturdayFollows = '';
-  if (calDay && Array.isArray(calDay.details) && calDay.details.length) {
-    const det = calDay.details.find(x => normalizeYearRoman(x.year) === yrRoman) || calDay.details[0];
+  const classDay = await calendarForClass(calDay, classDoc, dateStr);
+  if (classDay && Array.isArray(classDay.details) && classDay.details.length) {
+    const det = classDay.details.find(x => normalizeYearRoman(x.year) === yrRoman) || classDay.details[0];
     if (det) {
       const dtLower = String(det.dayType || '').toLowerCase();
       if (['leave', 'holiday', 'vacation'].includes(dtLower)) dayType = 'leave';
@@ -544,14 +707,20 @@ async function computeComputedDay({ classDoc, dateStr, env, ctx, calDay, examsOn
     if (prevSlot && prevSlot.state && prevSlot.state !== 'same') {
       // M1 & M6: Preserve day edit even if template changed underneath; flag if base differs
       const tplChanged = !sameBaseSlot(prevSlot.base, baseData);
+      let baseObj = prevSlot.base || baseData;
+      let nowObj = prevSlot.now || baseData;
+      if (hasCombinedMeta(baseData) && !tplChanged) {
+        if (!hasCombinedMeta(baseObj)) baseObj = copyCombinedMeta(baseObj, baseData);
+        if (prevSlot.state !== 'added' && !hasCombinedMeta(nowObj)) nowObj = copyCombinedMeta(nowObj, baseData);
+      }
       slotObj = {
         period: p,
-        kind: prevSlot.kind || prevSlot.now?.kind || baseData.kind || 'single',
+        kind: prevSlot.kind || nowObj?.kind || baseObj?.kind || 'single',
         span: prevSlot.span || 1,
         spanRootPeriod: prevSlot.spanRootPeriod || null,
         isSpanContinuation: Boolean(prevSlot.isSpanContinuation),
-        base: prevSlot.base || baseData,
-        now: prevSlot.now || baseData,
+        base: baseObj,
+        now: nowObj,
         state: prevSlot.state,
         sub: prevSlot.sub || {},
         exam: null,
@@ -628,7 +797,7 @@ async function computeComputedDay({ classDoc, dateStr, env, ctx, calDay, examsOn
     }
   }
 
-  const editCount = slots.filter(s => ['edited', 'sub', 'cancelled', 'added'].includes(s.state)).length;
+  const editCount = slots.filter(isEditedSlot).length;
   const subCount = slots.filter(s => s.state === 'sub').length;
   const activePeriods = slots.filter(s => s.state !== 'cancelled' && s.state !== 'exam' && (s.now?.subject || s.base?.subject)).length;
 
@@ -677,58 +846,127 @@ async function isMonthSavedInManage(monthKey) {
   const [yyyy, mm] = String(monthKey || '').split('-');
   if (!yyyy || !mm) return false;
   const bounds = getMonthBounds(monthKey);
-  const startDt = new Date(`${bounds.firstDate}T00:00:00.000Z`);
-  const endDt = new Date(`${bounds.lastDate}T23:59:59.999Z`);
-  const exists = await M.CalendarDay.exists({
-    $or: [
-      { month: mm, year: yyyy },
-      { date: { $gte: startDt, $lte: endDt } }
-    ]
-  });
+  const exists = await M.CalendarDay.exists({ $or: [{ month: mm, year: yyyy }, inDays(bounds.firstDate, bounds.lastDate)] });
   return Boolean(exists);
 }
 
 async function fetchMonthSupportData(monthBounds, classIds, env) {
-  const startDt = new Date(`${monthBounds.firstDate}T00:00:00.000Z`);
-  const endDt = new Date(`${monthBounds.lastDate}T23:59:59.999Z`);
   const [yyyy, mm] = String(monthBounds.monthKey || '').split('-');
 
   const [calDocs, exams, leaves, mxmDocs] = await Promise.all([
     M.CalendarDay.find({
-      $or: [
-        { date: { $gte: startDt, $lte: endDt } },
-        ...(yyyy && mm ? [{ month: mm, year: yyyy }] : [])
-      ]
+      $or: [inDays(monthBounds.firstDate, monthBounds.lastDate), ...(yyyy && mm ? [{ month: mm, year: yyyy }] : [])]
     }).lean(),
-    M.Exam.find({
-      status: { $in: ['upcoming', 'ongoing'] },
-      $or: [
-        { Dates: { $in: monthBounds.dates } },
-        { 'sessions.date': { $in: monthBounds.dates } }
-      ]
-    }).lean(),
-    M.TeacherLeaveRequest.find({
-      status: { $in: ['Approved', 'approved'] },
-      $or: [
-        { dates: { $in: monthBounds.dates } },
-        { fromDate: { $lte: monthBounds.lastDate }, toDate: { $gte: monthBounds.firstDate } }
-      ]
-    }).lean(),
+    examsBetween(monthBounds.dates),
+    leavesBetween(monthBounds.dates),
     M.MxmDay.find({ classId: { $in: classIds }, month: monthBounds.monthKey, env }).lean()
   ]);
 
-  const calByDate = new Map();
-  for (const cd of calDocs) {
-    const key = cd.date instanceof Date ? todayIST(cd.date) : String(cd.date || '').slice(0, 10);
-    if (key) calByDate.set(key, cd);
-  }
-
+  const calByDate = calendarByDate(calDocs);
   const mxmByClassDate = new Map();
   for (const doc of mxmDocs) {
     mxmByClassDate.set(`${String(doc.classId)}_${doc.date}`, doc);
   }
 
   return { calByDate, exams, leaves, mxmByClassDate, monthSavedInManage: calDocs.length > 0 };
+}
+
+// Every day of the month for one class, from data that is already loaded.
+async function computeMonthDays(cls, bounds, env, ctx, support) {
+  const days = [];
+  for (const dateStr of bounds.dates) {
+    days.push(await computeComputedDay({
+      classDoc: cls,
+      dateStr,
+      env,
+      ctx,
+      calDay: support.calByDate.get(dateStr) || null,
+      examsOnDate: examsOn(support.exams, dateStr),
+      leavesOnDate: support.leaves,
+      existingMxm: support.mxmByClassDate.get(`${String(cls._id)}_${dateStr}`) || null
+    }));
+  }
+  return days;
+}
+
+function monthKpis(days, { countEdits = true } = {}) {
+  const count = type => days.filter(d => d.dayType === type).length;
+  return {
+    workingCount: count('working'),
+    halfDayCount: count('half'),
+    examCount: count('exam'),
+    leaveCount: count('leave'),
+    editedDaysCount: countEdits ? days.filter(d => d.editCount > 0).length : 0
+  };
+}
+
+// The day worked out again from the timetable, ignoring exams and leave.
+async function freshDayOf(cls, dateStr, env, ctx, existingMxm) {
+  const calDay = await M.CalendarDay.findOne(inDays(dateStr)).lean();
+  return computeComputedDay({ classDoc: cls, dateStr, env, ctx, calDay, examsOnDate: [], leavesOnDate: [], existingMxm });
+}
+
+const freeSlotText = () => ({ subject: '', teacher: '', hall: '', kind: 'free', span: 1, isLab: false });
+// Slots put back to the timetable. Exam slots stay as they are.
+const slotsResetTo = (fresh, slots, actorName, whenMissing) => slots.map(s => {
+  if (s.state === 'exam') return s;
+  const match = fresh.slots.find(f => Number(f.period) === Number(s.period));
+  const base = match ? match.base : whenMissing(s);
+  return {
+    ...(s.toObject ? s.toObject() : s),
+    base,
+    now: { ...base },
+    state: 'same',
+    sub: {},
+    templateChangedUnderneath: false,
+    updatedAt: new Date(),
+    updatedBy: actorName
+  };
+});
+
+// Save a changed day, then write its history: one operation row and one full version. `log` adds the audit entry.
+async function saveDayWithHistory({ dayDoc, cls, dateStr, env, scope, actorName, before, period = null, action, summary, trigger, diffText, log }) {
+  await dayDoc.save();
+  const lastVer = await M.MxmVersion.findOne({ classId: cls._id, date: dateStr, env }).sort({ versionNumber: -1 }).lean();
+  await Promise.all([
+    M.MxmOp.create({
+      trackId: makeTrackId('TR-MXMO'),
+      dayId: dayDoc._id,
+      classId: cls._id,
+      className: cls.name,
+      date: dateStr,
+      env,
+      period,
+      action,
+      summary,
+      before,
+      after: dayDoc.slots,
+      who: actorName,
+      whoRole: scope.roleLabel,
+      whoId: scope.user._id || null,
+      when: new Date()
+    }),
+    M.MxmVersion.create({
+      trackId: makeTrackId('TR-MXMV'),
+      dayId: dayDoc._id,
+      classId: cls._id,
+      date: dateStr,
+      env,
+      versionNumber: (lastVer?.versionNumber || 0) + 1,
+      trigger,
+      summary,
+      diffText,
+      authorName: actorName,
+      authorRole: scope.roleLabel,
+      snapshot: { dayType: dayDoc.dayType, source: dayDoc.source, slots: dayDoc.slots, rev: dayDoc.rev }
+    }),
+    ...(log ? [log()] : [])
+  ]);
+}
+
+async function requireSavedMonth(monthKey) {
+  if (await isMonthSavedInManage(monthKey)) return;
+  throw Object.assign(new Error(`Month ${monthKey} is not weaved yet. Save this month in Manage → College Days first.`), { status: 400 });
 }
 
 async function getOverviewPayload(req, { month, env, deptId } = {}) {
@@ -749,7 +987,7 @@ async function getOverviewPayload(req, { month, env, deptId } = {}) {
   const editedDaysByClass = new Map();
   const subsByClass = new Map();
   for (const d of mxmMonthDocs) {
-    const edits = (d.slots || []).filter(s => ['edited', 'sub', 'cancelled', 'added'].includes(s.state));
+    const edits = (d.slots || []).filter(isEditedSlot);
     if (edits.length > 0) {
       const did = String(d.deptId || '');
       const cid = String(d.classId || '');
@@ -791,26 +1029,17 @@ async function getOverviewPayload(req, { month, env, deptId } = {}) {
     const heatmap = [];
     if (support.monthSavedInManage) {
       for (const dateStr of bounds.dates) {
-        const calDay = support.calByDate.get(dateStr) || null;
+        const calDay = await calendarForClass(support.calByDate.get(dateStr) || null, cls, dateStr);
         const mxmDoc = support.mxmByClassDate.get(`${cid}_${dateStr}`) || null;
-        const dt = new Date(`${dateStr}T00:00:00Z`);
-        const dow = dt.getUTCDay();
-        let type = dow === 0 ? 'leave' : 'working';
-        if (calDay && Array.isArray(calDay.details) && calDay.details.length) {
-          const det = calDay.details.find(x => normalizeYearRoman(x.year) === normalizeYearRoman(cls.year)) || calDay.details[0];
-          const l = String(det?.dayType || '').toLowerCase();
-          if (['leave', 'holiday', 'vacation'].includes(l)) type = 'leave';
-          else if (l === 'half-day' || l === 'half') type = 'half';
-        }
-        const hasExam = support.exams.some(ex =>
-          examMatchesClass(ex, cls) &&
-          ((ex.Dates || []).includes(dateStr) || (ex.sessions || []).some(s => String(s.date).slice(0, 10) === dateStr))
-        );
-        if (hasExam) {
+        const dow = weekdayOf(dateStr);
+        const details = calDay && Array.isArray(calDay.details) ? calDay.details : [];
+        const detail = details.find(x => normalizeYearRoman(x.year) === normalizeYearRoman(cls.year)) || details[0];
+        let type = dayTypeFrom(detail?.dayType, dow === 0 ? 'leave' : 'working');
+        if (support.exams.some(ex => examMatchesClass(ex, cls) && examIsOn(ex, dateStr))) {
           type = 'exam';
           examDays++;
         }
-        const hasEdits = mxmDoc ? (mxmDoc.slots || []).some(s => ['edited', 'sub', 'cancelled', 'added'].includes(s.state)) : false;
+        const hasEdits = mxmDoc ? (mxmDoc.slots || []).some(isEditedSlot) : false;
         heatmap.push({ date: dateStr, dow, type, edited: hasEdits });
       }
     }
@@ -825,7 +1054,7 @@ async function getOverviewPayload(req, { month, env, deptId } = {}) {
       sem: cls.sem,
       hallNo: cls.hallNo || '',
       timingSetCode: ts?.code || cls.timingSetCode || 'SET_1',
-      timingSetLabel: (ts?.code === 'SET_2' || cls.timingSetCode === 'SET_2') ? 'Timing set 2' : 'Timing set 1',
+      timingSetLabel: timingSetLabelOf(cls, ts),
       draftLabel: tpl.label,
       editedDaysCount: editedDaysByClass.get(cid) || 0,
       subsCount: subsByClass.get(cid) || 0,
@@ -905,9 +1134,7 @@ async function getDepartmentBoardPayload(req, deptId, { month, env } = {}) {
   const bounds = getMonthBounds(month);
   const dept = scope.depts.find(d => String(d._id) === String(deptId) || (d.code && String(d.code) === String(deptId)));
   if (!dept) {
-    const err = new Error('Department not found or access denied');
-    err.status = 404;
-    throw err;
+    throw Object.assign(new Error('Department not found or access denied'), { status: 404 });
   }
 
   const deptClasses = scope.classes.filter(c => String(c.deptId) === String(dept._id));
@@ -951,29 +1178,13 @@ async function getDepartmentBoardPayload(req, deptId, { month, env } = {}) {
   }
 
   for (const cls of deptClasses) {
-    const cid = String(cls._id);
-    const tpl = getTemplateForClass(cls, normE, ctx);
-    draftLabel = tpl.label;
+    draftLabel = getTemplateForClass(cls, normE, ctx).label;
     const days = [];
     let clsEditedCount = 0;
+    const monthDays = await computeMonthDays(cls, bounds, normE, ctx, support);
 
-    for (const dateStr of bounds.dates) {
-      const calDay = support.calByDate.get(dateStr) || null;
-      const mxmDoc = support.mxmByClassDate.get(`${cid}_${dateStr}`) || null;
-      const examsOnDate = support.exams.filter(ex =>
-        (ex.Dates || []).includes(dateStr) || (ex.sessions || []).some(s => String(s.date).slice(0, 10) === dateStr)
-      );
-      const computed = await computeComputedDay({
-        classDoc: cls,
-        dateStr,
-        env: normE,
-        ctx,
-        calDay,
-        examsOnDate,
-        leavesOnDate: support.leaves,
-        existingMxm: mxmDoc
-      });
-
+    for (const [i, computed] of monthDays.entries()) {
+      const dateStr = bounds.dates[i];
       if (computed.editCount > 0) {
         clsEditedCount++;
         editedDaysTotal++;
@@ -996,7 +1207,7 @@ async function getDepartmentBoardPayload(req, deptId, { month, env } = {}) {
       days.push({
         date: dateStr,
         dayNum: Number(dateStr.slice(8, 10)),
-        dow: SHORT_DAYS[new Date(`${dateStr}T00:00:00Z`).getUTCDay()].slice(0, 1),
+        dow: SHORT_DAYS[weekdayOf(dateStr)].slice(0, 1),
         dayType: computed.dayType,
         edited: computed.editCount > 0,
         editCount: computed.editCount,
@@ -1049,9 +1260,7 @@ async function getDepartmentBoardPayload(req, deptId, { month, env } = {}) {
 async function resolveTargetClass(scope, classIdParam) {
   const cls = scope.classes.find(c => String(c._id) === String(classIdParam) || (c.trackId && String(c.trackId) === String(classIdParam)));
   if (!cls) {
-    const err = new Error('Class not found or access denied');
-    err.status = 404;
-    throw err;
+    throw Object.assign(new Error('Class not found or access denied'), { status: 404 });
   }
   return cls;
 }
@@ -1074,15 +1283,8 @@ async function getClassMonthPayload(req, classId, { month, env } = {}) {
 
   if (!support.monthSavedInManage) {
     return {
-      department: dept ? { _id: dept._id, name: dept.name, code: dept.code } : null,
-      classInfo: {
-        _id: cls._id,
-        name: cls.name,
-        year: normalizeYearRoman(cls.year),
-        sem: cls.sem,
-        hallNo: cls.hallNo || '',
-        timingSetLabel: (timingSet?.code === 'SET_2' || cls.timingSetCode === 'SET_2') ? 'Timing set 2' : 'Timing set 1'
-      },
+      department: deptBrief(dept),
+      classInfo: classInfoOf(cls, timingSet, { hall: true }),
       canEdit: scope.canEditDept(cls.deptId),
       month: bounds.monthKey,
       monthSavedInManage: false,
@@ -1090,7 +1292,7 @@ async function getClassMonthPayload(req, classId, { month, env } = {}) {
       env: normE,
       today: await todayInInstitutionTz(),
       draftLabel: tpl.label,
-      kpis: { workingCount: 0, halfDayCount: 0, examCount: 0, leaveCount: 0, editedDaysCount: 0 },
+      kpis: monthKpis([]),
       days: []
     };
   }
@@ -1100,15 +1302,8 @@ async function getClassMonthPayload(req, classId, { month, env } = {}) {
 
   if (mxmMonthStatus === 'not_filled') {
     return {
-      department: dept ? { _id: dept._id, name: dept.name, code: dept.code } : null,
-      classInfo: {
-        _id: cls._id,
-        name: cls.name,
-        year: normalizeYearRoman(cls.year),
-        sem: cls.sem,
-        hallNo: cls.hallNo || '',
-        timingSetLabel: (timingSet?.code === 'SET_2' || cls.timingSetCode === 'SET_2') ? 'Timing set 2' : 'Timing set 1'
-      },
+      department: deptBrief(dept),
+      classInfo: classInfoOf(cls, timingSet, { hall: true }),
       canEdit: scope.canEditDept(cls.deptId),
       month: bounds.monthKey,
       monthSavedInManage: true,
@@ -1118,7 +1313,7 @@ async function getClassMonthPayload(req, classId, { month, env } = {}) {
       env: normE,
       today: await todayInInstitutionTz(),
       draftLabel: tpl.label,
-      kpis: { workingCount: 0, halfDayCount: 0, examCount: 0, leaveCount: 0, editedDaysCount: 0 },
+      kpis: monthKpis([]),
       days: bounds.dates.map(dateStr => ({
         date: dateStr,
         month: bounds.monthKey,
@@ -1132,49 +1327,10 @@ async function getClassMonthPayload(req, classId, { month, env } = {}) {
     };
   }
 
-  let workingCount = 0;
-  let halfDayCount = 0;
-  let examCount = 0;
-  let leaveCount = 0;
-  let editedDaysCount = 0;
-
-  const days = [];
-  for (const dateStr of bounds.dates) {
-    const calDay = support.calByDate.get(dateStr) || null;
-    const mxmDoc = support.mxmByClassDate.get(`${String(cls._id)}_${dateStr}`) || null;
-    const examsOnDate = support.exams.filter(ex =>
-      (ex.Dates || []).includes(dateStr) || (ex.sessions || []).some(s => String(s.date).slice(0, 10) === dateStr)
-    );
-    const dayObj = await computeComputedDay({
-      classDoc: cls,
-      dateStr,
-      env: normE,
-      ctx,
-      calDay,
-      examsOnDate,
-      leavesOnDate: support.leaves,
-      existingMxm: mxmDoc
-    });
-
-    if (dayObj.dayType === 'working') workingCount++;
-    else if (dayObj.dayType === 'half') halfDayCount++;
-    else if (dayObj.dayType === 'exam') examCount++;
-    else if (dayObj.dayType === 'leave') leaveCount++;
-    if (dayObj.editCount > 0) editedDaysCount++;
-
-    days.push(dayObj);
-  }
-
+  const days = await computeMonthDays(cls, bounds, normE, ctx, support);
   return {
-    department: dept ? { _id: dept._id, name: dept.name, code: dept.code } : null,
-    classInfo: {
-      _id: cls._id,
-      name: cls.name,
-      year: normalizeYearRoman(cls.year),
-      sem: cls.sem,
-      hallNo: cls.hallNo || '',
-      timingSetLabel: (timingSet?.code === 'SET_2' || cls.timingSetCode === 'SET_2') ? 'Timing set 2' : 'Timing set 1'
-    },
+    department: deptBrief(dept),
+    classInfo: classInfoOf(cls, timingSet, { hall: true }),
     canEdit: scope.canEditDept(cls.deptId),
     month: bounds.monthKey,
     monthSavedInManage: true,
@@ -1184,7 +1340,7 @@ async function getClassMonthPayload(req, classId, { month, env } = {}) {
     env: normE,
     today: await todayInInstitutionTz(),
     draftLabel: tpl.label,
-    kpis: { workingCount, halfDayCount, examCount, leaveCount, editedDaysCount },
+    kpis: monthKpis(days),
     days
   };
 }
@@ -1197,23 +1353,15 @@ async function getClassWeekPayload(req, classId, { date, env } = {}) {
   const anchorDate = date || await todayInInstitutionTz();
   const weekDates = getWeekDates(anchorDate);
 
-  const startDt = new Date(`${weekDates[0]}T00:00:00.000Z`);
-  const endDt = new Date(`${weekDates[5]}T23:59:59.999Z`);
   const [ctx, calDocs, exams, leaves, mxmDocs] = await Promise.all([
     loadDeptTemplateContext([cls.deptId], [cls], normE),
-    M.CalendarDay.find({ date: { $gte: startDt, $lte: endDt } }).lean(),
-    M.Exam.find({
-      status: { $in: ['upcoming', 'ongoing'] },
-      $or: [{ Dates: { $in: weekDates } }, { 'sessions.date': { $in: weekDates } }]
-    }).lean(),
-    M.TeacherLeaveRequest.find({
-      status: 'Approved',
-      $or: [{ dates: { $in: weekDates } }, { fromDate: { $lte: weekDates[5] }, toDate: { $gte: weekDates[0] } }]
-    }).lean(),
+    M.CalendarDay.find(inDays(weekDates[0], weekDates[5])).lean(),
+    examsBetween(weekDates),
+    leavesBetween(weekDates, 'Approved'),
     M.MxmDay.find({ classId: cls._id, date: { $in: weekDates }, env: normE }).lean()
   ]);
 
-  const calByDate = new Map(calDocs.map(cd => [cd.date instanceof Date ? todayIST(cd.date) : String(cd.date).slice(0, 10), cd]));
+  const calByDate = calendarByDate(calDocs);
   const mxmByDate = new Map(mxmDocs.map(d => [d.date, d]));
   const tpl = getTemplateForClass(cls, normE, ctx);
   const timingSet = resolveTimingSetForClass(cls, ctx.timingSets);
@@ -1226,14 +1374,8 @@ async function getClassWeekPayload(req, classId, { date, env } = {}) {
   }
   if (savedWeekMonths.size === 0) {
     return {
-      department: dept ? { _id: dept._id, name: dept.name, code: dept.code } : null,
-      classInfo: {
-        _id: cls._id,
-        name: cls.name,
-        year: normalizeYearRoman(cls.year),
-        sem: cls.sem,
-        timingSetLabel: (timingSet?.code === 'SET_2' || cls.timingSetCode === 'SET_2') ? 'Timing set 2' : 'Timing set 1'
-      },
+      department: deptBrief(dept),
+      classInfo: classInfoOf(cls, timingSet),
       canEdit: scope.canEditDept(cls.deptId),
       env: normE,
       monthSavedInManage: false,
@@ -1261,9 +1403,7 @@ async function getClassWeekPayload(req, classId, { date, env } = {}) {
       });
       continue;
     }
-    const examsOnDate = exams.filter(ex =>
-      (ex.Dates || []).includes(dateStr) || (ex.sessions || []).some(s => String(s.date).slice(0, 10) === dateStr)
-    );
+    const examsOnDate = examsOn(exams, dateStr);
     const dayObj = await computeComputedDay({
       classDoc: cls,
       dateStr,
@@ -1277,7 +1417,7 @@ async function getClassWeekPayload(req, classId, { date, env } = {}) {
     days.push(dayObj);
 
     for (const sl of dayObj.slots) {
-      if (['edited', 'sub', 'cancelled', 'added'].includes(sl.state)) {
+      if (isEditedSlot(sl)) {
         changes.push({
           date: dateStr,
           period: sl.period,
@@ -1311,14 +1451,8 @@ async function getClassWeekPayload(req, classId, { date, env } = {}) {
   }
 
   return {
-    department: dept ? { _id: dept._id, name: dept.name, code: dept.code } : null,
-    classInfo: {
-      _id: cls._id,
-      name: cls.name,
-      year: normalizeYearRoman(cls.year),
-      sem: cls.sem,
-      timingSetLabel: (timingSet?.code === 'SET_2' || cls.timingSetCode === 'SET_2') ? 'Timing set 2' : 'Timing set 1'
-    },
+    department: deptBrief(dept),
+    classInfo: classInfoOf(cls, timingSet),
     canEdit: scope.canEditDept(cls.deptId),
     env: normE,
     monthSavedInManage: true,
@@ -1336,19 +1470,7 @@ async function ensurePersistedDay(cls, dateStr, env, actor, ctx = null) {
   if (existing) return existing;
 
   const localCtx = ctx || await loadDeptTemplateContext([cls.deptId], [cls], normE);
-  const startDt = new Date(`${dateStr}T00:00:00.000Z`);
-  const endDt = new Date(`${dateStr}T23:59:59.999Z`);
-  const [calDay, examsOnDate, leavesOnDate] = await Promise.all([
-    M.CalendarDay.findOne({ date: { $gte: startDt, $lte: endDt } }).lean(),
-    M.Exam.find({
-      status: { $in: ['upcoming', 'ongoing'] },
-      $or: [{ Dates: dateStr }, { 'sessions.date': dateStr }]
-    }).lean(),
-    M.TeacherLeaveRequest.find({
-      status: 'Approved',
-      $or: [{ dates: dateStr }, { fromDate: { $lte: dateStr }, toDate: { $gte: dateStr } }]
-    }).lean()
-  ]);
+  const [calDay, examsOnDate, leavesOnDate] = await Promise.all(dayQueries(dateStr));
 
   const computed = await computeComputedDay({
     classDoc: cls,
@@ -1416,15 +1538,8 @@ async function getOrCreateDayPayload(req, classId, dateStr, { env } = {}) {
     const tpl = getTemplateForClass(cls, normE, ctx);
     const timingSet = resolveTimingSetForClass(cls, ctx.timingSets);
     return {
-      department: dept ? { _id: dept._id, name: dept.name, code: dept.code } : null,
-      classInfo: {
-        _id: cls._id,
-        name: cls.name,
-        year: normalizeYearRoman(cls.year),
-        sem: cls.sem,
-        hallNo: cls.hallNo || '',
-        timingSetLabel: (timingSet?.code === 'SET_2' || cls.timingSetCode === 'SET_2') ? 'Timing set 2' : 'Timing set 1'
-      },
+      department: deptBrief(dept),
+      classInfo: classInfoOf(cls, timingSet, { hall: true }),
       canEdit: scope.canEditDept(cls.deptId),
       monthSavedInManage: false,
       day: {
@@ -1443,18 +1558,8 @@ async function getOrCreateDayPayload(req, classId, dateStr, { env } = {}) {
 
   const persisted = await ensurePersistedDay(cls, dateStr, normE, scope.user, ctx);
 
-  const startDt = new Date(`${dateStr}T00:00:00.000Z`);
-  const endDt = new Date(`${dateStr}T23:59:59.999Z`);
   const [calDay, examsOnDate, leavesOnDate, versions, ops] = await Promise.all([
-    M.CalendarDay.findOne({ date: { $gte: startDt, $lte: endDt } }).lean(),
-    M.Exam.find({
-      status: { $in: ['upcoming', 'ongoing'] },
-      $or: [{ Dates: dateStr }, { 'sessions.date': dateStr }]
-    }).lean(),
-    M.TeacherLeaveRequest.find({
-      status: 'Approved',
-      $or: [{ dates: dateStr }, { fromDate: { $lte: dateStr }, toDate: { $gte: dateStr } }]
-    }).lean(),
+    ...dayQueries(dateStr),
     M.MxmVersion.find({ classId: cls._id, date: dateStr, env: normE }).sort({ versionNumber: -1 }).limit(30).lean(),
     M.MxmOp.find({ classId: cls._id, date: dateStr, env: normE }).sort({ when: -1 }).limit(40).lean()
   ]);
@@ -1471,15 +1576,8 @@ async function getOrCreateDayPayload(req, classId, dateStr, { env } = {}) {
   });
 
   return {
-    department: dept ? { _id: dept._id, name: dept.name, code: dept.code } : null,
-    classInfo: {
-      _id: cls._id,
-      name: cls.name,
-      year: normalizeYearRoman(cls.year),
-      sem: cls.sem,
-      hallNo: cls.hallNo || '',
-      timingSetLabel: (computed.timingSet?.code === 'SET_2' || cls.timingSetCode === 'SET_2') ? 'Timing set 2' : 'Timing set 1'
-    },
+    department: deptBrief(dept),
+    classInfo: classInfoOf(cls, computed.timingSet, { hall: true }),
     canEdit: scope.canEditDept(cls.deptId),
     monthSavedInManage: true,
     day: computed,
@@ -1503,7 +1601,7 @@ async function notifyMxmProductionOrSub({ req, cls, dateStr, env, summary, actio
       }).select('_id trackId name').lean().catch(() => []);
       for (const hod of hods) {
         if (String(hod._id) === String(req.user?._id)) continue;
-        await sendNotice('mxm_prod_day_edit', {
+        await sendNotice('tt.update', {
           toTeacherId: hod._id,
           toTeacherTrackId: hod.trackId || '',
           from: actorName,
@@ -1511,7 +1609,7 @@ async function notifyMxmProductionOrSub({ req, cls, dateStr, env, summary, actio
           title: `Manage × Matrix · ${cls.name} (${dateStr})`,
           message: `${actorName} updated ${cls.name} on ${dateStr}: ${summary}`,
           priority: 'Normal'
-        }, { actor: req.user, reason: 'hod_notice' }).catch(() => {});
+        }, { actor: req.user, reason: 'hod_of' }).catch(() => {});
       }
       void coord;
     }
@@ -1536,15 +1634,15 @@ async function notifyMxmProductionOrSub({ req, cls, dateStr, env, summary, actio
         const dedupKey = String(targetId || targetTrackId);
         if (seenTeacherIds.has(dedupKey)) continue;
         seenTeacherIds.add(dedupKey);
-        await sendNotice('mxm_substitution', {
+        await sendNotice('sub.changed', {
           toTeacherId: targetId || undefined,
           toTeacherTrackId: targetTrackId || undefined,
           from: actorName,
           fromRole: 'coordinator',
           title: `Substitution update · ${cls.name} (${dateStr})`,
-          message: summary,
+          message: `${cls.name} on ${dateStr}: ${summary}`,
           priority: 'High'
-        }, { actor: req.user, reason: 'substitution' }).catch(() => {});
+        }, { actor: req.user, reason: 'chosen' }).catch(() => {});
       }
     }
   } catch { /* ignore notification errors */ }
@@ -1554,18 +1652,12 @@ async function performDayAction(req, classId, dateStr, body) {
   const scope = await resolveMxmScope(req);
   const cls = await resolveTargetClass(scope, classId);
   if (!scope.canEditDept(cls.deptId)) {
-    const err = new Error('Only the department Timetable Coordinator can edit Manage × Matrix for this department (Rule M8)');
-    err.status = 403;
-    throw err;
+    throw Object.assign(new Error('Only the department Timetable Coordinator can edit Manage × Matrix for this department (Rule M8)'), { status: 403 });
   }
 
   const normE = normEnv(body.env);
   assertEnvAccess(scope, normE);
-  if (!(await isMonthSavedInManage(dateStr.slice(0, 7)))) {
-    const err = new Error(`Month ${dateStr.slice(0, 7)} is not weaved yet. Save this month in Manage → College Days first.`);
-    err.status = 400;
-    throw err;
-  }
+  await requireSavedMonth(dateStr.slice(0, 7));
   const ctx = await loadDeptTemplateContext([cls.deptId], [cls], normE);
   const dayDoc = await ensurePersistedDay(cls, dateStr, normE, scope.user, ctx);
 
@@ -1584,108 +1676,45 @@ async function performDayAction(req, classId, dateStr, body) {
   const findSlot = (p) => slots.find(s => Number(s.period) === Number(p));
 
   if (action === 'set_saturday_mode') {
-    const dt = new Date(`${dateStr}T00:00:00.000Z`);
-    if (dt.getUTCDay() !== 6) {
-      const err = new Error('Saturday mode can only be changed on a Saturday');
-      err.status = 400;
-      throw err;
+    if (weekdayOf(dateStr) !== 6) {
+      throw Object.assign(new Error('Saturday mode can only be changed on a Saturday'), { status: 400 });
     }
     const tpl = getTemplateForClass(cls, normE, ctx);
     const hasSep = hasSeparateSaturdayTemplate(tpl.slotsObj);
     const reqMode = body.saturdayMode || (hasSep ? 'Mode 1' : 'Mode 2');
     if (reqMode === 'Mode 1' && !hasSep) {
-      const err = new Error('No separate Saturday timetable found for this class; use Mode 2 to select Day Order');
-      err.status = 400;
-      throw err;
+      throw Object.assign(new Error('No separate Saturday timetable found for this class; use Mode 2 to select Day Order'), { status: 400 });
     }
     const chosenOrder = reqMode === 'Mode 2' ? (body.saturdayDayOrder || dayDoc.saturdayDayOrder || 'Monday') : '';
     dayDoc.saturdayMode = reqMode;
     dayDoc.saturdayDayOrder = chosenOrder;
     dayDoc.notes = reqMode === 'Mode 1' ? 'Sat TT (Mode 1)' : `Follows ${chosenOrder.slice(0, 3)}`;
 
-    const startDt = new Date(`${dateStr}T00:00:00.000Z`);
-    const endDt = new Date(`${dateStr}T23:59:59.999Z`);
-    const calDay = await M.CalendarDay.findOne({ date: { $gte: startDt, $lte: endDt } }).lean();
-    const computedFresh = await computeComputedDay({
-      classDoc: cls,
-      dateStr,
-      env: normE,
-      ctx,
-      calDay,
-      examsOnDate: [],
-      leavesOnDate: [],
-      existingMxm: { saturdayMode: reqMode, saturdayDayOrder: chosenOrder }
-    });
-    dayDoc.slots = slots.map(s => {
-      if (s.state === 'exam') return s;
-      const freshMatch = computedFresh.slots.find(f => Number(f.period) === Number(s.period));
-      const base = freshMatch ? freshMatch.base : { subject: '', teacher: '', hall: '', kind: 'free', span: 1, isLab: false };
-      return {
-        ...s.toObject ? s.toObject() : s,
-        base,
-        now: { ...base },
-        state: 'same',
-        sub: {},
-        templateChangedUnderneath: false,
-        updatedAt: new Date(),
-        updatedBy: actorName
-      };
-    });
+    const fresh = await freshDayOf(cls, dateStr, normE, ctx, { saturdayMode: reqMode, saturdayDayOrder: chosenOrder });
+    dayDoc.slots = slotsResetTo(fresh, slots, actorName, freeSlotText);
     summary = reqMode === 'Mode 1'
       ? 'Saturday Mode 1 (Separate Saturday TT)'
       : `Saturday Mode 2 (Day Order: ${chosenOrder})`;
     diffText = summary;
   } else if (action === 'reset_day') {
-    const startDt = new Date(`${dateStr}T00:00:00.000Z`);
-    const endDt = new Date(`${dateStr}T23:59:59.999Z`);
-    const calDay = await M.CalendarDay.findOne({ date: { $gte: startDt, $lte: endDt } }).lean();
-    const computedFresh = await computeComputedDay({
-      classDoc: cls,
-      dateStr,
-      env: normE,
-      ctx,
-      calDay,
-      examsOnDate: [],
-      leavesOnDate: [],
-      existingMxm: dayDoc.saturdayMode ? { saturdayMode: dayDoc.saturdayMode, saturdayDayOrder: dayDoc.saturdayDayOrder } : null
-    });
+    const fresh = await freshDayOf(cls, dateStr, normE, ctx, dayDoc.saturdayMode ? { saturdayMode: dayDoc.saturdayMode, saturdayDayOrder: dayDoc.saturdayDayOrder } : null);
     // Preserve exam slots if any, reset all non-exam slots to base
-    dayDoc.slots = slots.map(s => {
-      if (s.state === 'exam') return s;
-      const freshMatch = computedFresh.slots.find(f => Number(f.period) === Number(s.period));
-      const base = freshMatch ? freshMatch.base : s.base;
-      return {
-        ...s.toObject ? s.toObject() : s,
-        base,
-        now: { ...base },
-        state: 'same',
-        sub: {},
-        templateChangedUnderneath: false,
-        updatedAt: new Date(),
-        updatedBy: actorName
-      };
-    });
+    dayDoc.slots = slotsResetTo(fresh, slots, actorName, s => s.base);
     summary = `Reset ${dateStr} to ${dayDoc.source?.label || normE}`;
     diffText = `All day edits cleared; follows ${dayDoc.source?.label || normE}`;
   } else {
     const sl = findSlot(period);
     if (!sl) {
-      const err = new Error(`Period P${period} not found on ${dateStr}`);
-      err.status = 400;
-      throw err;
+      throw Object.assign(new Error(`Period P${period} not found on ${dateStr}`), { status: 400 });
     }
     if (sl.state === 'exam') {
-      const err = new Error('Exam periods are edited only in the Exam tab (Rule M5)');
-      err.status = 400;
-      throw err;
+      throw Object.assign(new Error('Exam periods are edited only in the Exam tab (Rule M5)'), { status: 400 });
     }
 
     if (action === 'edit_slot' || action === 'add_slot') {
       const nextSubj = body.subject !== undefined ? String(body.subject).trim() : (sl.now?.subject || '');
       if (!nextSubj) {
-        const err = new Error('Subject or event name is required');
-        err.status = 400;
-        throw err;
+        throw Object.assign(new Error('Subject or event name is required'), { status: 400 });
       }
       sl.now = {
         ...sl.now,
@@ -1709,9 +1738,7 @@ async function performDayAction(req, classId, dateStr, body) {
       const fromName = sl.now?.teacher || sl.base?.teacher || 'Assigned faculty';
       const toName = String(body.teacher || body.substituteName || '').trim();
       if (!toName) {
-        const err = new Error('Substitute teacher name is required');
-        err.status = 400;
-        throw err;
+        throw Object.assign(new Error('Substitute teacher name is required'), { status: 400 });
       }
       subNotifyFrom = { teacherId: sl.now?.teacherId || sl.base?.teacherId, trackId: sl.now?.teacherTrackId || sl.base?.teacherTrackId, name: fromName };
       subNotifyTo = { teacherId: safeOid(body.teacherId), trackId: body.teacherTrackId || '', name: toName };
@@ -1739,9 +1766,7 @@ async function performDayAction(req, classId, dateStr, body) {
     } else if (action === 'change_hall') {
       const nextHall = String(body.hall || '').trim();
       if (!nextHall) {
-        const err = new Error('Hall number is required');
-        err.status = 400;
-        throw err;
+        throw Object.assign(new Error('Hall number is required'), { status: 400 });
       }
       const prevHall = sl.now?.hall || sl.base?.hall || '—';
       sl.now = { ...sl.now, hall: nextHall, roomId: safeOid(body.roomId) };
@@ -1753,15 +1778,11 @@ async function performDayAction(req, classId, dateStr, body) {
     } else if (action === 'swap') {
       const targetP = Number(body.targetPeriod);
       if (!Number.isInteger(targetP) || targetP === Number(period)) {
-        const err = new Error('Choose a different target period to swap');
-        err.status = 400;
-        throw err;
+        throw Object.assign(new Error('Choose a different target period to swap'), { status: 400 });
       }
       const targetSlot = findSlot(targetP);
       if (!targetSlot || targetSlot.state === 'exam') {
-        const err = new Error('Target period cannot be swapped');
-        err.status = 400;
-        throw err;
+        throw Object.assign(new Error('Target period cannot be swapped'), { status: 400 });
       }
       const copyA = JSON.parse(JSON.stringify(sl.now || {}));
       const copyB = JSON.parse(JSON.stringify(targetSlot.now || {}));
@@ -1802,11 +1823,11 @@ async function performDayAction(req, classId, dateStr, body) {
       diffText = `P${period} kept ${sl.now?.subject || 'edit'}`;
     } else if (action === 'take_template') {
       const tpl = getTemplateForClass(cls, normE, ctx);
-      const dt = new Date(`${dateStr}T00:00:00Z`);
-      const effDay = dt.getUTCDay() === 6
+      const dow = weekdayOf(dateStr);
+      const effDay = dow === 6
         ? (dayDoc.saturdayMode === 'Mode 1' ? 'Saturday' : (dayDoc.saturdayDayOrder || 'Monday'))
-        : DAY_NAMES[dt.getUTCDay()];
-      const freshBase = pickSlotText(lookupTemplateSlot(tpl.slotsObj, effDay, period)) || { subject: '', teacher: '', hall: '', kind: 'free', span: 1, isLab: false };
+        : DAY_NAMES[dow];
+      const freshBase = pickSlotText(lookupTemplateSlot(tpl.slotsObj, effDay, period)) || freeSlotText();
       sl.base = freshBase;
       sl.now = { ...freshBase };
       sl.state = 'same';
@@ -1817,9 +1838,7 @@ async function performDayAction(req, classId, dateStr, body) {
       summary = `Accepted new template on P${period}`;
       diffText = `P${period} updated to template ${freshBase.subject || 'Free'}`;
     } else {
-      const err = new Error(`Unsupported MxM action: ${action}`);
-      err.status = 400;
-      throw err;
+      throw Object.assign(new Error(`Unsupported MxM action: ${action}`), { status: 400 });
     }
   }
 
@@ -1827,44 +1846,10 @@ async function performDayAction(req, classId, dateStr, body) {
   dayDoc.updatedBy = actorName;
   dayDoc.updatedById = scope.user._id || null;
   dayDoc.updatedAt = new Date();
-  await dayDoc.save();
-
-  const lastVer = await M.MxmVersion.findOne({ classId: cls._id, date: dateStr, env: normE }).sort({ versionNumber: -1 }).lean();
-  const nextVerNum = (lastVer?.versionNumber || 0) + 1;
-
-  await Promise.all([
-    M.MxmOp.create({
-      trackId: makeTrackId('TR-MXMO'),
-      dayId: dayDoc._id,
-      classId: cls._id,
-      className: cls.name,
-      date: dateStr,
-      env: normE,
-      period,
-      action,
-      summary,
-      before: beforeSlots,
-      after: dayDoc.slots,
-      who: actorName,
-      whoRole: scope.roleLabel,
-      whoId: scope.user._id || null,
-      when: new Date()
-    }),
-    M.MxmVersion.create({
-      trackId: makeTrackId('TR-MXMV'),
-      dayId: dayDoc._id,
-      classId: cls._id,
-      date: dateStr,
-      env: normE,
-      versionNumber: nextVerNum,
-      trigger: action === 'reset_day' ? 'reset' : 'edit',
-      summary,
-      diffText,
-      authorName: actorName,
-      authorRole: scope.roleLabel,
-      snapshot: { dayType: dayDoc.dayType, source: dayDoc.source, slots: dayDoc.slots, rev: dayDoc.rev }
-    }),
-    logAction({
+  await saveDayWithHistory({
+    dayDoc, cls, dateStr, env: normE, scope, actorName, before: beforeSlots, period, action, summary, diffText,
+    trigger: action === 'reset_day' ? 'reset' : 'edit',
+    log: () => logAction({
       user: req.user,
       req,
       action: `mxm_${action}`,
@@ -1873,7 +1858,7 @@ async function performDayAction(req, classId, dateStr, body) {
       details: `${cls.name} (${dateStr}, ${normE}): ${summary}`,
       changes: { before: beforeSlots, after: dayDoc.slots }
     })
-  ]);
+  });
 
   await notifyMxmProductionOrSub({
     req,
@@ -1905,9 +1890,7 @@ async function restoreDayVersion(req, classId, dateStr, { env, versionNumber, ve
   const scope = await resolveMxmScope(req);
   const cls = await resolveTargetClass(scope, classId);
   if (!scope.canEditDept(cls.deptId)) {
-    const err = new Error('Only the department Timetable Coordinator can restore MxM versions');
-    err.status = 403;
-    throw err;
+    throw Object.assign(new Error('Only the department Timetable Coordinator can restore MxM versions'), { status: 403 });
   }
 
   const normE = normEnv(env);
@@ -1919,9 +1902,7 @@ async function restoreDayVersion(req, classId, dateStr, { env, versionNumber, ve
 
   const targetVer = await M.MxmVersion.findOne(targetQuery).lean();
   if (!targetVer || !targetVer.snapshot || !Array.isArray(targetVer.snapshot.slots)) {
-    const err = new Error('Target version snapshot not found');
-    err.status = 404;
-    throw err;
+    throw Object.assign(new Error('Target version snapshot not found'), { status: 404 });
   }
 
   const actorName = scope.user.name || scope.user.fullName || 'TTC';
@@ -1931,45 +1912,12 @@ async function restoreDayVersion(req, classId, dateStr, { env, versionNumber, ve
   dayDoc.updatedBy = actorName;
   dayDoc.updatedById = scope.user._id || null;
   dayDoc.updatedAt = new Date();
-  await dayDoc.save();
 
-  const lastVer = await M.MxmVersion.findOne({ classId: cls._id, date: dateStr, env: normE }).sort({ versionNumber: -1 }).lean();
-  const nextVerNum = (lastVer?.versionNumber || 0) + 1;
   const summary = `Restored version ${targetVer.versionNumber}`;
-
-  await Promise.all([
-    M.MxmOp.create({
-      trackId: makeTrackId('TR-MXMO'),
-      dayId: dayDoc._id,
-      classId: cls._id,
-      className: cls.name,
-      date: dateStr,
-      env: normE,
-      period: null,
-      action: 'restore',
-      summary,
-      before: beforeSlots,
-      after: dayDoc.slots,
-      who: actorName,
-      whoRole: scope.roleLabel,
-      whoId: scope.user._id || null,
-      when: new Date()
-    }),
-    M.MxmVersion.create({
-      trackId: makeTrackId('TR-MXMV'),
-      dayId: dayDoc._id,
-      classId: cls._id,
-      date: dateStr,
-      env: normE,
-      versionNumber: nextVerNum,
-      trigger: 'restore',
-      summary,
-      diffText: `Restored state from version ${targetVer.versionNumber}`,
-      authorName: actorName,
-      authorRole: scope.roleLabel,
-      snapshot: { dayType: dayDoc.dayType, source: dayDoc.source, slots: dayDoc.slots, rev: dayDoc.rev }
-    }),
-    logAction({
+  await saveDayWithHistory({
+    dayDoc, cls, dateStr, env: normE, scope, actorName, before: beforeSlots, action: 'restore', summary, trigger: 'restore',
+    diffText: `Restored state from version ${targetVer.versionNumber}`,
+    log: () => logAction({
       user: req.user,
       req,
       action: 'mxm_restore',
@@ -1977,7 +1925,7 @@ async function restoreDayVersion(req, classId, dateStr, { env, versionNumber, ve
       severity: normE === 'production' ? 'warn' : 'info',
       details: `${cls.name} (${dateStr}, ${normE}): ${summary}`
     })
-  ]);
+  });
 
   return getOrCreateDayPayload(req, classId, dateStr, { env: normE });
 }
@@ -1985,18 +1933,12 @@ async function restoreDayVersion(req, classId, dateStr, { env, versionNumber, ve
 async function prepareMonthForDepartment(req, deptId, { month, env } = {}) {
   const scope = await resolveMxmScope(req);
   if (!scope.canEditDept(deptId)) {
-    const err = new Error('Only the department Timetable Coordinator can prepare a month');
-    err.status = 403;
-    throw err;
+    throw Object.assign(new Error('Only the department Timetable Coordinator can prepare a month'), { status: 403 });
   }
   const normE = normEnv(env);
   assertEnvAccess(scope, normE);
   const bounds = getMonthBounds(month);
-  if (!(await isMonthSavedInManage(bounds.monthKey))) {
-    const err = new Error(`Month ${bounds.monthKey} is not weaved yet. Save this month in Manage → College Days first.`);
-    err.status = 400;
-    throw err;
-  }
+  await requireSavedMonth(bounds.monthKey);
   const deptClasses = scope.classes.filter(c => String(c.deptId) === String(deptId));
   const ctx = await loadDeptTemplateContext([deptId], deptClasses, normE);
 
@@ -2007,7 +1949,7 @@ async function prepareMonthForDepartment(req, deptId, { month, env } = {}) {
     for (const dateStr of bounds.dates) {
       const existing = await M.MxmDay.findOne({ classId: cls._id, date: dateStr, env: normE }).lean();
       if (existing) {
-        const hasEdits = (existing.slots || []).some(s => ['edited', 'sub', 'cancelled', 'added'].includes(s.state));
+        const hasEdits = (existing.slots || []).some(isEditedSlot);
         if (hasEdits) {
           skippedEditedCount++;
           continue;
@@ -2050,18 +1992,14 @@ async function resetClassScope(req, classId, { scope: resetScope, date, month, e
   const userScope = await resolveMxmScope(req);
   const cls = await resolveTargetClass(userScope, classId);
   if (!userScope.canEditDept(cls.deptId)) {
-    const err = new Error('Only the department Timetable Coordinator can reset Manage × Matrix');
-    err.status = 403;
-    throw err;
+    throw Object.assign(new Error('Only the department Timetable Coordinator can reset Manage × Matrix'), { status: 403 });
   }
 
   const normE = normEnv(env);
   assertEnvAccess(userScope, normE);
   if (resetScope === 'month') {
     if (String(confirmName || '').trim().toLowerCase() !== String(cls.name || '').trim().toLowerCase()) {
-      const err = new Error(`Please type "${cls.name}" to confirm resetting the whole month`);
-      err.status = 400;
-      throw err;
+      throw Object.assign(new Error(`Please type "${cls.name}" to confirm resetting the whole month`), { status: 400 });
     }
   }
 
@@ -2082,24 +2020,12 @@ async function resetClassScope(req, classId, { scope: resetScope, date, month, e
   for (const dateStr of targetDates) {
     const dayDoc = await M.MxmDay.findOne({ classId: cls._id, date: dateStr, env: normE });
     if (!dayDoc) continue;
-    const hasEdits = (dayDoc.slots || []).some(s => ['edited', 'sub', 'cancelled', 'added'].includes(s.state));
+    const hasEdits = (dayDoc.slots || []).some(isEditedSlot);
     if (!hasEdits) continue;
 
     resetDaysCount++;
     const beforeSlots = JSON.parse(JSON.stringify(dayDoc.slots || []));
-    const startDt = new Date(`${dateStr}T00:00:00.000Z`);
-    const endDt = new Date(`${dateStr}T23:59:59.999Z`);
-    const calDay = await M.CalendarDay.findOne({ date: { $gte: startDt, $lte: endDt } }).lean();
-    const fresh = await computeComputedDay({
-      classDoc: cls,
-      dateStr,
-      env: normE,
-      ctx,
-      calDay,
-      examsOnDate: [],
-      leavesOnDate: [],
-      existingMxm: null
-    });
+    const fresh = await freshDayOf(cls, dateStr, normE, ctx, null);
 
     for (const s of dayDoc.slots || []) {
       if (s.state === 'sub' && s.sub?.toName) {
@@ -2116,60 +2042,17 @@ async function resetClassScope(req, classId, { scope: resetScope, date, month, e
       }
     }
 
-    dayDoc.slots = (dayDoc.slots || []).map(s => {
-      if (s.state === 'exam') return s;
-      const freshMatch = fresh.slots.find(f => Number(f.period) === Number(s.period));
-      const base = freshMatch ? freshMatch.base : s.base;
-      return {
-        ...(s.toObject ? s.toObject() : s),
-        base,
-        now: { ...base },
-        state: 'same',
-        sub: {},
-        templateChangedUnderneath: false,
-        updatedAt: new Date(),
-        updatedBy: actorName
-      };
-    });
+    dayDoc.slots = slotsResetTo(fresh, dayDoc.slots || [], actorName, s => s.base);
     dayDoc.rev = Number(dayDoc.rev || 1) + 1;
     dayDoc.updatedBy = actorName;
     dayDoc.updatedAt = new Date();
-    await dayDoc.save();
-
-    const lastVer = await M.MxmVersion.findOne({ classId: cls._id, date: dateStr, env: normE }).sort({ versionNumber: -1 }).lean();
-    await Promise.all([
-      M.MxmOp.create({
-        trackId: makeTrackId('TR-MXMO'),
-        dayId: dayDoc._id,
-        classId: cls._id,
-        className: cls.name,
-        date: dateStr,
-        env: normE,
-        period: null,
-        action: resetScope === 'week' ? 'reset_week' : (resetScope === 'month' ? 'reset_month' : 'reset_day'),
-        summary: `Reset ${resetScope} to ${dayDoc.source?.label || normE}`,
-        before: beforeSlots,
-        after: dayDoc.slots,
-        who: actorName,
-        whoRole: userScope.roleLabel,
-        whoId: userScope.user._id || null,
-        when: new Date()
-      }),
-      M.MxmVersion.create({
-        trackId: makeTrackId('TR-MXMV'),
-        dayId: dayDoc._id,
-        classId: cls._id,
-        date: dateStr,
-        env: normE,
-        versionNumber: (lastVer?.versionNumber || 0) + 1,
-        trigger: 'reset',
-        summary: `Reset ${resetScope} to ${dayDoc.source?.label || normE}`,
-        diffText: `Reset ${resetScope} cleared day edits`,
-        authorName: actorName,
-        authorRole: userScope.roleLabel,
-        snapshot: { dayType: dayDoc.dayType, source: dayDoc.source, slots: dayDoc.slots, rev: dayDoc.rev }
-      })
-    ]);
+    await saveDayWithHistory({
+      dayDoc, cls, dateStr, env: normE, scope: userScope, actorName, before: beforeSlots,
+      action: resetScope === 'week' ? 'reset_week' : (resetScope === 'month' ? 'reset_month' : 'reset_day'),
+      summary: `Reset ${resetScope} to ${dayDoc.source?.label || normE}`,
+      trigger: 'reset',
+      diffText: `Reset ${resetScope} cleared day edits`
+    });
   }
 
   await logAction({
@@ -2193,18 +2076,12 @@ async function performMonthAction(req, classId, { env, month, action } = {}) {
   const scope = await resolveMxmScope(req);
   const cls = await resolveTargetClass(scope, classId);
   if (!scope.canEditDept(cls.deptId)) {
-    const err = new Error('Only the department Timetable Coordinator can manage this month (Rule M8)');
-    err.status = 403;
-    throw err;
+    throw Object.assign(new Error('Only the department Timetable Coordinator can manage this month (Rule M8)'), { status: 403 });
   }
   const normE = normEnv(env);
   assertEnvAccess(scope, normE);
   const bounds = getMonthBounds(month);
-  if (!(await isMonthSavedInManage(bounds.monthKey))) {
-    const err = new Error(`Month ${bounds.monthKey} is not weaved yet. Save this month in Manage → College Days first.`);
-    err.status = 400;
-    throw err;
-  }
+  await requireSavedMonth(bounds.monthKey);
 
   const ctx = await loadDeptTemplateContext([cls.deptId], [cls], normE);
   for (const dateStr of bounds.dates) {
@@ -2255,9 +2132,7 @@ async function performMonthAction(req, classId, { env, month, action } = {}) {
 async function resolvePublishedClassesForUser(req) {
   const user = req.user;
   if (!user) {
-    const err = new Error('Authentication required');
-    err.status = 401;
-    throw err;
+    throw Object.assign(new Error('Authentication required'), { status: 401 });
   }
 
   const isStudent = user.role === 'student' || user.kind === 'student';
@@ -2309,16 +2184,12 @@ async function resolvePublishedClassesForUser(req) {
 
 function pickPublishedTargetClass(classes, classIdParam) {
   if (!classes.length) {
-    const err = new Error('No class timetable assigned to your account');
-    err.status = 403;
-    throw err;
+    throw Object.assign(new Error('No class timetable assigned to your account'), { status: 403 });
   }
   if (!classIdParam) return classes[0];
   const found = classes.find(c => String(c._id) === String(classIdParam) || (c.trackId && String(c.trackId) === String(classIdParam)));
   if (!found) {
-    const err = new Error('Access denied for this class timetable');
-    err.status = 403;
-    throw err;
+    throw Object.assign(new Error('Access denied for this class timetable'), { status: 403 });
   }
   return found;
 }
@@ -2326,13 +2197,7 @@ function pickPublishedTargetClass(classes, classIdParam) {
 async function getPublishedClassesPayload(req) {
   const classes = await resolvePublishedClassesForUser(req);
   return {
-    classes: classes.map(c => ({
-      _id: c._id,
-      name: c.name,
-      year: normalizeYearRoman(c.year),
-      sem: c.sem,
-      deptName: c.deptName || ''
-    }))
+    classes: classes.map(c => ({ ...classBrief(c), deptName: c.deptName || '' }))
   };
 }
 
@@ -2344,20 +2209,10 @@ async function getPublishedMonthPayload(req, { classId, month } = {}) {
   const timingSets = await M.TimingSet.find({}).lean();
   const timingSet = resolveTimingSetForClass(cls, timingSets);
 
-  const pubState = await M.MxmMonthState.findOne({ classId: cls._id, month: bounds.monthKey, status: 'published' })
-    .sort({ publishedAt: -1 })
-    .lean();
+  const pubState = await M.MxmMonthState.findOne({ classId: cls._id, month: bounds.monthKey, status: 'published' }).sort({ publishedAt: -1 }).lean();
 
-  const classList = classes.map(c => ({ _id: c._id, name: c.name, year: normalizeYearRoman(c.year), sem: c.sem }));
-  const classInfo = {
-    _id: cls._id,
-    name: cls.name,
-    year: normalizeYearRoman(cls.year),
-    sem: cls.sem,
-    deptName: cls.deptName || '',
-    hallNo: cls.hallNo || '',
-    timingSetLabel: (timingSet?.code === 'SET_2' || cls.timingSetCode === 'SET_2') ? 'Timing set 2' : 'Timing set 1'
-  };
+  const classList = classes.map(classBrief);
+  const classInfo = classInfoOf(cls, timingSet, { dept: true, hall: true });
 
   if (!pubState) {
     return {
@@ -2367,7 +2222,7 @@ async function getPublishedMonthPayload(req, { classId, month } = {}) {
       today,
       classInfo,
       classes: classList,
-      kpis: { workingCount: 0, halfDayCount: 0, examCount: 0, leaveCount: 0, editedDaysCount: 0 },
+      kpis: monthKpis([]),
       days: []
     };
   }
@@ -2378,33 +2233,7 @@ async function getPublishedMonthPayload(req, { classId, month } = {}) {
     fetchMonthSupportData(bounds, [cls._id], pubEnv)
   ]);
 
-  let workingCount = 0;
-  let halfDayCount = 0;
-  let examCount = 0;
-  let leaveCount = 0;
-  const days = [];
-  for (const dateStr of bounds.dates) {
-    const calDay = support.calByDate.get(dateStr) || null;
-    const mxmDoc = support.mxmByClassDate.get(`${String(cls._id)}_${dateStr}`) || null;
-    const examsOnDate = support.exams.filter(ex =>
-      (ex.Dates || []).includes(dateStr) || (ex.sessions || []).some(s => String(s.date).slice(0, 10) === dateStr)
-    );
-    const dayObj = await computeComputedDay({
-      classDoc: cls,
-      dateStr,
-      env: pubEnv,
-      ctx,
-      calDay,
-      examsOnDate,
-      leavesOnDate: support.leaves,
-      existingMxm: mxmDoc
-    });
-    if (dayObj.dayType === 'working') workingCount++;
-    else if (dayObj.dayType === 'half') halfDayCount++;
-    else if (dayObj.dayType === 'exam') examCount++;
-    else if (dayObj.dayType === 'leave') leaveCount++;
-    days.push(dayObj);
-  }
+  const days = await computeMonthDays(cls, bounds, pubEnv, ctx, support);
 
   return {
     published: true,
@@ -2414,7 +2243,7 @@ async function getPublishedMonthPayload(req, { classId, month } = {}) {
     today,
     classInfo,
     classes: classList,
-    kpis: { workingCount, halfDayCount, examCount, leaveCount, editedDaysCount: 0 },
+    kpis: monthKpis(days, { countEdits: false }),
     days
   };
 }
@@ -2440,15 +2269,8 @@ async function getPublishedWeekPayload(req, { classId, date } = {}) {
     if (!pubByMonth.has(ps.month)) pubByMonth.set(ps.month, ps);
   }
 
-  const classList = classes.map(c => ({ _id: c._id, name: c.name, year: normalizeYearRoman(c.year), sem: c.sem }));
-  const classInfo = {
-    _id: cls._id,
-    name: cls.name,
-    year: normalizeYearRoman(cls.year),
-    sem: cls.sem,
-    deptName: cls.deptName || '',
-    timingSetLabel: (timingSet?.code === 'SET_2' || cls.timingSetCode === 'SET_2') ? 'Timing set 2' : 'Timing set 1'
-  };
+  const classList = classes.map(classBrief);
+  const classInfo = classInfoOf(cls, timingSet, { dept: true });
 
   if (pubByMonth.size === 0) {
     return {
@@ -2463,23 +2285,15 @@ async function getPublishedWeekPayload(req, { classId, date } = {}) {
     };
   }
 
-  const startDt = new Date(`${weekDates[0]}T00:00:00.000Z`);
-  const endDt = new Date(`${weekDates[5]}T23:59:59.999Z`);
   const envsNeeded = [...new Set([...pubByMonth.values()].map(x => x.env || 'production'))];
   const [calDocs, exams, leaves, mxmDocs] = await Promise.all([
-    M.CalendarDay.find({ date: { $gte: startDt, $lte: endDt } }).lean(),
-    M.Exam.find({
-      status: { $in: ['upcoming', 'ongoing'] },
-      $or: [{ Dates: { $in: weekDates } }, { 'sessions.date': { $in: weekDates } }]
-    }).lean(),
-    M.TeacherLeaveRequest.find({
-      status: 'Approved',
-      $or: [{ dates: { $in: weekDates } }, { fromDate: { $lte: weekDates[5] }, toDate: { $gte: weekDates[0] } }]
-    }).lean(),
+    M.CalendarDay.find(inDays(weekDates[0], weekDates[5])).lean(),
+    examsBetween(weekDates),
+    leavesBetween(weekDates, 'Approved'),
     M.MxmDay.find({ classId: cls._id, date: { $in: weekDates }, env: { $in: envsNeeded } }).lean()
   ]);
 
-  const calByDate = new Map(calDocs.map(cd => [cd.date instanceof Date ? todayIST(cd.date) : String(cd.date).slice(0, 10), cd]));
+  const calByDate = calendarByDate(calDocs);
   const ctxByEnv = new Map();
   for (const e of envsNeeded) {
     ctxByEnv.set(e, await loadDeptTemplateContext([cls.deptId], [cls], e));
@@ -2494,9 +2308,7 @@ async function getPublishedWeekPayload(req, { classId, date } = {}) {
     }
     const pubEnv = ps.env || 'production';
     const mxmDoc = mxmDocs.find(m => m.date === dateStr && m.env === pubEnv) || null;
-    const examsOnDate = exams.filter(ex =>
-      (ex.Dates || []).includes(dateStr) || (ex.sessions || []).some(s => String(s.date).slice(0, 10) === dateStr)
-    );
+    const examsOnDate = examsOn(exams, dateStr);
     const dayObj = await computeComputedDay({
       classDoc: cls,
       dateStr,
@@ -2530,19 +2342,10 @@ async function getPublishedDayPayload(req, { classId, date } = {}) {
   const timingSets = await M.TimingSet.find({}).lean();
   const timingSet = resolveTimingSetForClass(cls, timingSets);
 
-  const pubState = await M.MxmMonthState.findOne({ classId: cls._id, month: monthKey, status: 'published' })
-    .sort({ publishedAt: -1 })
-    .lean();
+  const pubState = await M.MxmMonthState.findOne({ classId: cls._id, month: monthKey, status: 'published' }).sort({ publishedAt: -1 }).lean();
 
-  const classList = classes.map(c => ({ _id: c._id, name: c.name, year: normalizeYearRoman(c.year), sem: c.sem }));
-  const classInfo = {
-    _id: cls._id,
-    name: cls.name,
-    year: normalizeYearRoman(cls.year),
-    sem: cls.sem,
-    deptName: cls.deptName || '',
-    timingSetLabel: (timingSet?.code === 'SET_2' || cls.timingSetCode === 'SET_2') ? 'Timing set 2' : 'Timing set 1'
-  };
+  const classList = classes.map(classBrief);
+  const classInfo = classInfoOf(cls, timingSet, { dept: true });
 
   if (!pubState) {
     return {
@@ -2556,19 +2359,9 @@ async function getPublishedDayPayload(req, { classId, date } = {}) {
   }
 
   const pubEnv = pubState.env || 'production';
-  const startDt = new Date(`${date}T00:00:00.000Z`);
-  const endDt = new Date(`${date}T23:59:59.999Z`);
   const [ctx, calDay, examsOnDate, leavesOnDate, mxmDoc] = await Promise.all([
     loadDeptTemplateContext([cls.deptId], [cls], pubEnv),
-    M.CalendarDay.findOne({ date: { $gte: startDt, $lte: endDt } }).lean(),
-    M.Exam.find({
-      status: { $in: ['upcoming', 'ongoing'] },
-      $or: [{ Dates: date }, { 'sessions.date': date }]
-    }).lean(),
-    M.TeacherLeaveRequest.find({
-      status: 'Approved',
-      $or: [{ dates: date }, { fromDate: { $lte: date }, toDate: { $gte: date } }]
-    }).lean(),
+    ...dayQueries(date),
     M.MxmDay.findOne({ classId: cls._id, date, env: pubEnv }).lean()
   ]);
 
@@ -2673,16 +2466,8 @@ function buildFacultyOverviewSummaries({ teachers, allClasses, visibleDeptIds, c
   const calDefaultByDate = new Map();
   if (support.monthSavedInManage) {
     for (const dateStr of bounds.dates) {
-      const calDay = support.calByDate.get(dateStr) || null;
-      const dt = new Date(`${dateStr}T00:00:00Z`);
-      const dow = dt.getUTCDay();
-      let type = dow === 0 ? 'leave' : 'working';
-      if (calDay && Array.isArray(calDay.details) && calDay.details.length) {
-        const l = String(calDay.details[0]?.dayType || '').toLowerCase();
-        if (['leave', 'holiday', 'vacation'].includes(l)) type = 'leave';
-        else if (l === 'half-day' || l === 'half') type = 'half';
-      }
-      calDefaultByDate.set(dateStr, { dow, type });
+      const { dow, dayType } = calendarDayOf(support.calByDate.get(dateStr), dateStr);
+      calDefaultByDate.set(dateStr, { dow, type: dayType });
     }
   }
 
@@ -2723,7 +2508,7 @@ function buildFacultyOverviewSummaries({ teachers, allClasses, visibleDeptIds, c
   for (const doc of (mxmMonthDocs || [])) {
     for (const sl of (doc.slots || [])) {
       if (!sl || sl.isSpanContinuation) continue;
-      const isEdit = ['edited', 'sub', 'cancelled', 'added'].includes(sl.state);
+      const isEdit = isEditedSlot(sl);
       const isSub = sl.state === 'sub';
       const cname = classNameById.get(String(doc.classId)) || '';
       const keysForSlot = new Set();
@@ -2772,8 +2557,8 @@ function buildFacultyOverviewSummaries({ teachers, allClasses, visibleDeptIds, c
     const heatmap = [];
     for (const dateStr of bounds.dates) {
       const def = calDefaultByDate.get(dateStr) || {
-        dow: new Date(`${dateStr}T00:00:00Z`).getUTCDay(),
-        type: new Date(`${dateStr}T00:00:00Z`).getUTCDay() === 0 ? 'leave' : 'working'
+        dow: weekdayOf(dateStr),
+        type: weekdayOf(dateStr) === 0 ? 'leave' : 'working'
       };
       heatmap.push({
         date: dateStr,
@@ -2815,15 +2600,11 @@ async function resolveTargetTeacher(scope, teacherId) {
     tDoc = await M.Teacher.findOne({ trackId: String(teacherId || '').trim() }).lean();
   }
   if (!tDoc) {
-    const err = new Error('Faculty member not found');
-    err.status = 404;
-    throw err;
+    throw Object.assign(new Error('Faculty member not found'), { status: 404 });
   }
   const canViewAll = scope.isSudo || scope.isPrincipal || scope.isAdmin || scope.isTtc || scope.isHod;
   if (!canViewAll && String(tDoc._id) !== String(scope.user?._id)) {
-    const err = new Error('Access denied for this faculty schedule');
-    err.status = 403;
-    throw err;
+    throw Object.assign(new Error('Access denied for this faculty schedule'), { status: 403 });
   }
   return tDoc;
 }
@@ -2831,14 +2612,10 @@ async function resolveTargetTeacher(scope, teacherId) {
 async function resolveSignedInTeacherDoc(req) {
   const user = req.user;
   if (!user) {
-    const err = new Error('Authentication required');
-    err.status = 401;
-    throw err;
+    throw Object.assign(new Error('Authentication required'), { status: 401 });
   }
   if (user.role === 'student' || user.kind === 'student') {
-    const err = new Error('Faculty schedule is not available for students');
-    err.status = 403;
-    throw err;
+    throw Object.assign(new Error('Faculty schedule is not available for students'), { status: 403 });
   }
   let tDoc = null;
   if (user._id && mongoose.isValidObjectId(user._id)) {
@@ -2848,9 +2625,7 @@ async function resolveSignedInTeacherDoc(req) {
     tDoc = await M.Teacher.findOne({ trackId: String(user.trackId).trim() }).lean();
   }
   if (!tDoc) {
-    const err = new Error('Teacher profile not found for signed-in user');
-    err.status = 404;
-    throw err;
+    throw Object.assign(new Error('Teacher profile not found for signed-in user'), { status: 404 });
   }
   return tDoc;
 }
@@ -2867,56 +2642,40 @@ function getPeriodTimingForClassDay(timingSet, periodNum) {
   return fallback[p - 1] || ['', ''];
 }
 
-async function buildFacultyCalendarDays({ teacherDoc, dates, env = 'production', includeAttendance = false }) {
-  const normE = normEnv(env);
-  const m = buildTeacherMatcher(teacherDoc);
+// Everything the faculty and room calendars need for a set of dates. `touches` says whether a saved slot concerns them.
+async function loadCalendarRange(dates, env, touches) {
   const dateList = Array.isArray(dates) ? dates : [];
-  const firstDate = dateList[0];
-  const lastDate = dateList[dateList.length - 1] || firstDate;
-  const startDt = new Date(`${firstDate}T00:00:00.000Z`);
-  const endDt = new Date(`${lastDate}T23:59:59.999Z`);
+  const { date } = inDays(dateList[0], dateList[dateList.length - 1]);
   const monthsNeeded = [...new Set(dateList.map(d => d.slice(0, 7)))];
-
   const [allClasses, calDocs, exams, leaves, mxmDocs] = await Promise.all([
     M.Class.find({ status: { $ne: 'archived' } }).sort({ year: 1, name: 1 }).lean(),
-    M.CalendarDay.find({
-      $or: [
-        { date: { $gte: startDt, $lte: endDt } },
-        ...monthsNeeded.map(ym => ({ month: ym.slice(5, 7), year: ym.slice(0, 4) }))
-      ]
-    }).lean(),
-    M.Exam.find({
-      status: { $in: ['upcoming', 'ongoing'] },
-      $or: [{ Dates: { $in: dateList } }, { 'sessions.date': { $in: dateList } }]
-    }).lean(),
-    M.TeacherLeaveRequest.find({
-      status: { $in: ['Approved', 'approved'] },
-      $or: [
-        { dates: { $in: dateList } },
-        { fromDate: { $lte: lastDate }, toDate: { $gte: firstDate } }
-      ]
-    }).lean(),
-    M.MxmDay.find({ date: { $in: dateList }, env: normE }).lean()
+    M.CalendarDay.find({ $or: [{ date }, ...monthsNeeded.map(ym => ({ month: ym.slice(5, 7), year: ym.slice(0, 4) }))] }).lean(),
+    examsBetween(dateList),
+    leavesBetween(dateList),
+    M.MxmDay.find({ date: { $in: dateList }, env }).lean()
   ]);
 
   const deptIds = [...new Set(allClasses.map(c => c.deptId).filter(Boolean).map(String))];
-  const ctx = await loadDeptTemplateContext(deptIds, allClasses, normE);
+  const ctx = await loadDeptTemplateContext(deptIds, allClasses, env);
 
-  const calByDate = new Map();
-  for (const cd of calDocs) {
-    const key = cd.date instanceof Date ? todayIST(cd.date) : String(cd.date || '').slice(0, 10);
-    if (key) calByDate.set(key, cd);
-  }
   const mxmByClassDate = new Map();
   const mxmHitClasses = new Set();
   for (const doc of mxmDocs) {
     mxmByClassDate.set(`${String(doc.classId)}_${doc.date}`, doc);
-    for (const sl of (doc.slots || [])) {
-      if (slotSideMatches(sl?.now, m) || slotSideMatches(sl?.base, m) || slotMatchesSubRecord(sl, m)) {
-        mxmHitClasses.add(String(doc.classId));
-      }
-    }
+    if ((doc.slots || []).some(touches)) mxmHitClasses.add(String(doc.classId));
   }
+
+  return {
+    dateList, startDt: date.$gte, endDt: date.$lte, allClasses, exams, leaves, ctx,
+    calByDate: calendarByDate(calDocs), mxmByClassDate, mxmHitClasses, monthSavedInManage: calDocs.length > 0
+  };
+}
+
+async function buildFacultyCalendarDays({ teacherDoc, dates, env = 'production', includeAttendance = false }) {
+  const normE = normEnv(env);
+  const m = buildTeacherMatcher(teacherDoc);
+  const { dateList, startDt, endDt, allClasses, exams, leaves, ctx, calByDate, mxmByClassDate, mxmHitClasses, monthSavedInManage } =
+    await loadCalendarRange(dates, normE, sl => slotSideMatches(sl?.now, m) || slotSideMatches(sl?.base, m) || slotMatchesSubRecord(sl, m));
 
   const candidateClasses = allClasses.filter(cls => {
     if (mxmHitClasses.has(String(cls._id))) return true;
@@ -2950,28 +2709,15 @@ async function buildFacultyCalendarDays({ teacherDoc, dates, env = 'production',
 
   for (const dateStr of dateList) {
     const calDay = calByDate.get(dateStr) || null;
-    const dt = new Date(`${dateStr}T00:00:00Z`);
-    const dow = dt.getUTCDay();
-    const examsOnDate = exams.filter(ex =>
-      (ex.Dates || []).includes(dateStr) || (ex.sessions || []).some(s => String(s.date).slice(0, 10) === dateStr)
-    );
+    const examsOnDate = examsOn(exams, dateStr);
     const leaveInfo = leaveMap.get(dateStr) || null;
     const teacherOnLeave = Boolean(leaveInfo);
 
-    let dayType = dow === 0 ? 'leave' : 'working';
-    let holidayReason = dow === 0 ? 'Sunday' : '';
+    const { dow, holidayReason, hasDetails, ...college } = calendarDayOf(calDay, dateStr);
+    let { dayType } = college;
     let calendarComment = calDay?.comment || '';
-    let saturdayFollows = '';
-    if (calDay && Array.isArray(calDay.details) && calDay.details.length) {
-      const l = String(calDay.details[0]?.dayType || '').toLowerCase();
-      if (['leave', 'holiday', 'vacation'].includes(l)) {
-        dayType = 'leave';
-        holidayReason = calDay.details[0]?.holidayReason || calDay.comment || 'College Holiday';
-      } else if (l === 'half-day' || l === 'half') {
-        dayType = 'half';
-      }
-      saturdayFollows = calDay.details[0]?.dayOrder || '';
-    } else if (dow === 6 && dayType !== 'leave') {
+    let saturdayFollows = hasDetails ? calDay.details[0]?.dayOrder || '' : '';
+    if (!hasDetails && dow === 6) {
       const resolved = await resolveSaturdayWeekday(dateStr).catch(() => null);
       if (resolved && typeof resolved === 'string') saturdayFollows = resolved;
     }
@@ -3014,6 +2760,8 @@ async function buildFacultyCalendarDays({ teacherDoc, dates, env = 'production',
         const [start, end] = getPeriodTimingForClassDay(clsDay.timingSet, sl.period);
         const span = Math.max(1, Number(sl.now?.span || sl.base?.span || 1));
         const pNums = Array.from({ length: span }, (_, idx) => Number(sl.period) + idx);
+        // `end` is the first period's end; a double or a lab runs until its last period ends
+        const blockEnd = span > 1 ? (getPeriodTimingForClassDay(clsDay.timingSet, pNums[span - 1])[1] || end) : end;
         const subjStr = isSubOut
           ? (sl.base?.subject || sl.now?.subject || 'Class')
           : (sl.now?.subject || sl.base?.subject || 'Class');
@@ -3058,6 +2806,8 @@ async function buildFacultyCalendarDays({ teacherDoc, dates, env = 'production',
 
         if (status === 'scheduled') activePeriods++;
 
+        const combMeta = resolveCombinedSlotMeta(sl, allClasses, isSubOut);
+
         const slotPayload = {
           period: Number(sl.period),
           periodNumber: Number(sl.period),
@@ -3070,6 +2820,7 @@ async function buildFacultyCalendarDays({ teacherDoc, dates, env = 'production',
           classTrackId: cls.trackId || '',
           className: cls.name,
           timingSetCode: clsDay.timingSet?.code || cls.timingSetCode || 'SET_1',
+          blockEnd,
           subject: subjStr,
           subjectName: subjStr,
           subjectCode: sl.now?.subjectCode || sl.base?.subjectCode || '',
@@ -3077,7 +2828,15 @@ async function buildFacultyCalendarDays({ teacherDoc, dates, env = 'production',
           hall: hallStr,
           hallNo: hallStr,
           room: hallStr,
+          type: combMeta.type,
           isLab: Boolean(sl.now?.isLab || sl.base?.isLab),
+          isCombined: combMeta.isCombined,
+          combinedWith: combMeta.combinedWith,
+          combinedClassIds: combMeta.combinedClassIds,
+          combinedGroupId: combMeta.combinedGroupId,
+          combinedSessionId: combMeta.combinedSessionId,
+          primaryClassId: combMeta.primaryClassId,
+          primaryClassName: combMeta.primaryClassName,
           state: slotState,
           status,
           role,
@@ -3177,11 +2936,7 @@ async function buildFacultyCalendarDays({ teacherDoc, dates, env = 'production',
     });
   }
 
-  return {
-    days,
-    timingSets: ctx.timingSets,
-    monthSavedInManage: calDocs.length > 0
-  };
+  return { days, timingSets: ctx.timingSets, monthSavedInManage };
 }
 
 function summarizeFacultyDays(days) {
@@ -3216,6 +2971,12 @@ function summarizeFacultyDays(days) {
   };
 }
 
+// Sudo and the principal may look at another teacher; everyone else sees their own.
+async function publishedTeacherOf(req, teacherId) {
+  const mayChoose = teacherId && (ttAccess.isRealSudoUser(req.user) || ttAccess.isPrincipalUser(req.user));
+  return (mayChoose && await M.Teacher.findById(teacherId).lean()) || resolveSignedInTeacherDoc(req);
+}
+
 async function getFacultyMonthPayload(req, teacherId, { month, env } = {}) {
   const scope = await resolveMxmScope(req);
   const tDoc = await resolveTargetTeacher(scope, teacherId);
@@ -3225,16 +2986,8 @@ async function getFacultyMonthPayload(req, teacherId, { month, env } = {}) {
   const dept = scope.allDepts.find(d => String(d._id) === String(tDoc.deptId));
   const built = await buildFacultyCalendarDays({ teacherDoc: tDoc, dates: bounds.dates, env: normE, includeAttendance: false });
   return {
-    department: dept ? { _id: dept._id, name: dept.name, code: dept.code } : null,
-    facultyInfo: {
-      _id: tDoc._id,
-      name: tDoc.name || tDoc.fullName || '',
-      fullName: tDoc.fullName || tDoc.name || '',
-      displayName: (tDoc.displayName && String(tDoc.displayName).trim()) || tDoc.fullName || tDoc.name || '',
-      trackId: tDoc.trackId || '',
-      designation: tDoc.designation || 'Faculty',
-      deptCode: tDoc.deptCode || dept?.code || ''
-    },
+    department: deptBrief(dept),
+    facultyInfo: { ...facultyInfoOf(tDoc), designation: tDoc.designation || 'Faculty', deptCode: tDoc.deptCode || dept?.code || '' },
     month: bounds.monthKey,
     monthSavedInManage: built.monthSavedInManage,
     env: normE,
@@ -3255,16 +3008,8 @@ async function getFacultyWeekPayload(req, teacherId, { date, env } = {}) {
   const dept = scope.allDepts.find(d => String(d._id) === String(tDoc.deptId));
   const built = await buildFacultyCalendarDays({ teacherDoc: tDoc, dates: weekDates, env: normE, includeAttendance: false });
   return {
-    department: dept ? { _id: dept._id, name: dept.name, code: dept.code } : null,
-    facultyInfo: {
-      _id: tDoc._id,
-      name: tDoc.name || tDoc.fullName || '',
-      fullName: tDoc.fullName || tDoc.name || '',
-      displayName: (tDoc.displayName && String(tDoc.displayName).trim()) || tDoc.fullName || tDoc.name || '',
-      trackId: tDoc.trackId || '',
-      designation: tDoc.designation || 'Faculty',
-      deptCode: tDoc.deptCode || dept?.code || ''
-    },
+    department: deptBrief(dept),
+    facultyInfo: { ...facultyInfoOf(tDoc), designation: tDoc.designation || 'Faculty', deptCode: tDoc.deptCode || dept?.code || '' },
     env: normE,
     today,
     weekDates,
@@ -3284,16 +3029,8 @@ async function getFacultyDayPayload(req, teacherId, { date, env } = {}) {
   const dept = scope.allDepts.find(d => String(d._id) === String(tDoc.deptId));
   const built = await buildFacultyCalendarDays({ teacherDoc: tDoc, dates: [targetDate], env: normE, includeAttendance: false });
   return {
-    department: dept ? { _id: dept._id, name: dept.name, code: dept.code } : null,
-    facultyInfo: {
-      _id: tDoc._id,
-      name: tDoc.name || tDoc.fullName || '',
-      fullName: tDoc.fullName || tDoc.name || '',
-      displayName: (tDoc.displayName && String(tDoc.displayName).trim()) || tDoc.fullName || tDoc.name || '',
-      trackId: tDoc.trackId || '',
-      designation: tDoc.designation || 'Faculty',
-      deptCode: tDoc.deptCode || dept?.code || ''
-    },
+    department: deptBrief(dept),
+    facultyInfo: { ...facultyInfoOf(tDoc), designation: tDoc.designation || 'Faculty', deptCode: tDoc.deptCode || dept?.code || '' },
     env: normE,
     today,
     monthSavedInManage: built.monthSavedInManage,
@@ -3303,21 +3040,13 @@ async function getFacultyDayPayload(req, teacherId, { date, env } = {}) {
 }
 
 async function getPublishedFacultyMonthPayload(req, { month, teacherId } = {}) {
-  const tDoc = teacherId && (ttAccess.isRealSudoUser(req.user) || ttAccess.isPrincipalUser(req.user))
-    ? (await M.Teacher.findById(teacherId).lean() || await resolveSignedInTeacherDoc(req))
-    : await resolveSignedInTeacherDoc(req);
+  const tDoc = await publishedTeacherOf(req, teacherId);
   const bounds = getMonthBounds(month);
   const built = await buildFacultyCalendarDays({ teacherDoc: tDoc, dates: bounds.dates, env: 'production', includeAttendance: false });
   return {
     published: true,
     readOnly: true,
-    facultyInfo: {
-      _id: tDoc._id,
-      name: tDoc.name || tDoc.fullName || '',
-      fullName: tDoc.fullName || tDoc.name || '',
-      displayName: (tDoc.displayName && String(tDoc.displayName).trim()) || tDoc.fullName || tDoc.name || '',
-      trackId: tDoc.trackId || ''
-    },
+    facultyInfo: facultyInfoOf(tDoc),
     month: bounds.monthKey,
     today: await todayInInstitutionTz(),
     kpis: summarizeFacultyDays(built.days),
@@ -3327,22 +3056,14 @@ async function getPublishedFacultyMonthPayload(req, { month, teacherId } = {}) {
 }
 
 async function getPublishedFacultyWeekPayload(req, { date, teacherId } = {}) {
-  const tDoc = teacherId && (ttAccess.isRealSudoUser(req.user) || ttAccess.isPrincipalUser(req.user))
-    ? (await M.Teacher.findById(teacherId).lean() || await resolveSignedInTeacherDoc(req))
-    : await resolveSignedInTeacherDoc(req);
+  const tDoc = await publishedTeacherOf(req, teacherId);
   const today = await todayInInstitutionTz();
   const weekDates = getWeekDates(date || today);
   const built = await buildFacultyCalendarDays({ teacherDoc: tDoc, dates: weekDates, env: 'production', includeAttendance: true });
   return {
     published: true,
     readOnly: true,
-    facultyInfo: {
-      _id: tDoc._id,
-      name: tDoc.name || tDoc.fullName || '',
-      fullName: tDoc.fullName || tDoc.name || '',
-      displayName: (tDoc.displayName && String(tDoc.displayName).trim()) || tDoc.fullName || tDoc.name || '',
-      trackId: tDoc.trackId || ''
-    },
+    facultyInfo: facultyInfoOf(tDoc),
     today,
     weekDates,
     timingSets: built.timingSets,
@@ -3351,22 +3072,14 @@ async function getPublishedFacultyWeekPayload(req, { date, teacherId } = {}) {
 }
 
 async function getPublishedFacultyDayPayload(req, { date, teacherId } = {}) {
-  const tDoc = teacherId && (ttAccess.isRealSudoUser(req.user) || ttAccess.isPrincipalUser(req.user))
-    ? (await M.Teacher.findById(teacherId).lean() || await resolveSignedInTeacherDoc(req))
-    : await resolveSignedInTeacherDoc(req);
+  const tDoc = await publishedTeacherOf(req, teacherId);
   const today = await todayInInstitutionTz();
   const targetDate = date || today;
   const built = await buildFacultyCalendarDays({ teacherDoc: tDoc, dates: [targetDate], env: 'production', includeAttendance: true });
   return {
     published: true,
     readOnly: true,
-    facultyInfo: {
-      _id: tDoc._id,
-      name: tDoc.name || tDoc.fullName || '',
-      fullName: tDoc.fullName || tDoc.name || '',
-      displayName: (tDoc.displayName && String(tDoc.displayName).trim()) || tDoc.fullName || tDoc.name || '',
-      trackId: tDoc.trackId || ''
-    },
+    facultyInfo: facultyInfoOf(tDoc),
     today,
     timingSets: built.timingSets,
     day: built.days[0] || null
@@ -3381,16 +3094,8 @@ function buildRoomOverviewSummaries({ rooms, allClasses, ctx, support, mxmMonthD
   const calDefaultByDate = new Map();
   if (support.monthSavedInManage) {
     for (const dateStr of bounds.dates) {
-      const calDay = support.calByDate.get(dateStr) || null;
-      const dt = new Date(`${dateStr}T00:00:00Z`);
-      const dow = dt.getUTCDay();
-      let type = dow === 0 ? 'leave' : 'working';
-      if (calDay && Array.isArray(calDay.details) && calDay.details.length) {
-        const l = String(calDay.details[0]?.dayType || '').toLowerCase();
-        if (['leave', 'holiday', 'vacation'].includes(l)) type = 'leave';
-        else if (l === 'half-day' || l === 'half') type = 'half';
-      }
-      calDefaultByDate.set(dateStr, { dow, type });
+      const { dow, dayType } = calendarDayOf(support.calByDate.get(dateStr), dateStr);
+      calDefaultByDate.set(dateStr, { dow, type: dayType });
     }
   }
 
@@ -3447,8 +3152,8 @@ function buildRoomOverviewSummaries({ rooms, allClasses, ctx, support, mxmMonthD
     const edDates = editedDatesByRoom.get(rk) || new Set();
     const heatmap = bounds.dates.map(dateStr => {
       const def = calDefaultByDate.get(dateStr) || {
-        dow: new Date(`${dateStr}T00:00:00Z`).getUTCDay(),
-        type: new Date(`${dateStr}T00:00:00Z`).getUTCDay() === 0 ? 'leave' : 'working'
+        dow: weekdayOf(dateStr),
+        type: weekdayOf(dateStr) === 0 ? 'leave' : 'working'
       };
       const hasExam = exDates.has(dateStr);
       return {
@@ -3484,9 +3189,7 @@ async function resolveTargetRoom(roomId) {
     rDoc = await M.Room.findOne({ hallNo: String(roomId || '').trim() }).lean();
   }
   if (!rDoc) {
-    const err = new Error('Room not found');
-    err.status = 404;
-    throw err;
+    throw Object.assign(new Error('Room not found'), { status: 404 });
   }
   return rDoc;
 }
@@ -3494,50 +3197,8 @@ async function resolveTargetRoom(roomId) {
 async function buildRoomCalendarDays({ roomDoc, dates, env = 'production' }) {
   const normE = normEnv(env);
   const targetRoomKey = normRoomKey(roomDoc.hallNo || roomDoc.name);
-  const dateList = Array.isArray(dates) ? dates : [];
-  const firstDate = dateList[0];
-  const lastDate = dateList[dateList.length - 1] || firstDate;
-  const startDt = new Date(`${firstDate}T00:00:00.000Z`);
-  const endDt = new Date(`${lastDate}T23:59:59.999Z`);
-  const monthsNeeded = [...new Set(dateList.map(d => d.slice(0, 7)))];
-
-  const [allClasses, calDocs, exams, leaves, mxmDocs] = await Promise.all([
-    M.Class.find({ status: { $ne: 'archived' } }).sort({ year: 1, name: 1 }).lean(),
-    M.CalendarDay.find({
-      $or: [
-        { date: { $gte: startDt, $lte: endDt } },
-        ...monthsNeeded.map(ym => ({ month: ym.slice(5, 7), year: ym.slice(0, 4) }))
-      ]
-    }).lean(),
-    M.Exam.find({
-      status: { $in: ['upcoming', 'ongoing'] },
-      $or: [{ Dates: { $in: dateList } }, { 'sessions.date': { $in: dateList } }]
-    }).lean(),
-    M.TeacherLeaveRequest.find({
-      status: { $in: ['Approved', 'approved'] },
-      $or: [{ dates: { $in: dateList } }, { fromDate: { $lte: lastDate }, toDate: { $gte: firstDate } }]
-    }).lean(),
-    M.MxmDay.find({ date: { $in: dateList }, env: normE }).lean()
-  ]);
-
-  const deptIds = [...new Set(allClasses.map(c => c.deptId).filter(Boolean).map(String))];
-  const ctx = await loadDeptTemplateContext(deptIds, allClasses, normE);
-
-  const calByDate = new Map();
-  for (const cd of calDocs) {
-    const key = cd.date instanceof Date ? todayIST(cd.date) : String(cd.date || '').slice(0, 10);
-    if (key) calByDate.set(key, cd);
-  }
-  const mxmByClassDate = new Map();
-  const mxmHitClasses = new Set();
-  for (const doc of mxmDocs) {
-    mxmByClassDate.set(`${String(doc.classId)}_${doc.date}`, doc);
-    for (const sl of (doc.slots || [])) {
-      if (normRoomKey(sl?.now?.hall) === targetRoomKey || normRoomKey(sl?.base?.hall) === targetRoomKey) {
-        mxmHitClasses.add(String(doc.classId));
-      }
-    }
-  }
+  const { dateList, allClasses, exams, leaves, ctx, calByDate, mxmByClassDate, mxmHitClasses, monthSavedInManage } =
+    await loadCalendarRange(dates, normE, sl => normRoomKey(sl?.now?.hall) === targetRoomKey || normRoomKey(sl?.base?.hall) === targetRoomKey);
 
   const candidateClasses = allClasses.filter(cls => {
     if (normRoomKey(cls.hallNo) === targetRoomKey) return true;
@@ -3549,23 +3210,9 @@ async function buildRoomCalendarDays({ roomDoc, dates, env = 'production' }) {
   const days = [];
   for (const dateStr of dateList) {
     const calDay = calByDate.get(dateStr) || null;
-    const dt = new Date(`${dateStr}T00:00:00Z`);
-    const dow = dt.getUTCDay();
-    const examsOnDate = exams.filter(ex =>
-      (ex.Dates || []).includes(dateStr) || (ex.sessions || []).some(s => String(s.date).slice(0, 10) === dateStr)
-    );
-
-    let dayType = dow === 0 ? 'leave' : 'working';
-    let holidayReason = dow === 0 ? 'Sunday' : '';
-    if (calDay && Array.isArray(calDay.details) && calDay.details.length) {
-      const l = String(calDay.details[0]?.dayType || '').toLowerCase();
-      if (['leave', 'holiday', 'vacation'].includes(l)) {
-        dayType = 'leave';
-        holidayReason = calDay.details[0]?.holidayReason || calDay.comment || 'College Holiday';
-      } else if (l === 'half-day' || l === 'half') {
-        dayType = 'half';
-      }
-    }
+    const examsOnDate = examsOn(exams, dateStr);
+    const { holidayReason, ...college } = calendarDayOf(calDay, dateStr);
+    let { dayType } = college;
 
     const slots = [];
     const seenExamKeys = new Set();
@@ -3677,7 +3324,7 @@ async function buildRoomCalendarDays({ roomDoc, dates, env = 'production' }) {
     });
   }
 
-  return { days, timingSets: ctx.timingSets, monthSavedInManage: calDocs.length > 0 };
+  return { days, timingSets: ctx.timingSets, monthSavedInManage };
 }
 
 async function getRoomMonthPayload(req, roomId, { month, env } = {}) {
@@ -3699,13 +3346,7 @@ async function getRoomMonthPayload(req, roomId, { month, env } = {}) {
     hallChanges += Number(d.hallChangeCount || 0);
   }
   return {
-    roomInfo: {
-      _id: rDoc._id,
-      hallNo: rDoc.hallNo || rDoc.name,
-      name: rDoc.name || rDoc.hallNo,
-      type: rDoc.type || rDoc.category || 'Lecture Hall',
-      capacity: rDoc.capacity || 60
-    },
+    roomInfo: roomInfoOf(rDoc),
     month: bounds.monthKey,
     monthSavedInManage: built.monthSavedInManage,
     env: normE,
@@ -3723,13 +3364,7 @@ async function getRoomWeekPayload(req, roomId, { date, env } = {}) {
   const weekDates = getWeekDates(date || today);
   const built = await buildRoomCalendarDays({ roomDoc: rDoc, dates: weekDates, env: normE });
   return {
-    roomInfo: {
-      _id: rDoc._id,
-      hallNo: rDoc.hallNo || rDoc.name,
-      name: rDoc.name || rDoc.hallNo,
-      type: rDoc.type || rDoc.category || 'Lecture Hall',
-      capacity: rDoc.capacity || 60
-    },
+    roomInfo: roomInfoOf(rDoc),
     env: normE,
     today,
     weekDates,
@@ -3745,13 +3380,7 @@ async function getRoomDayPayload(req, roomId, { date, env } = {}) {
   const targetDate = date || today;
   const built = await buildRoomCalendarDays({ roomDoc: rDoc, dates: [targetDate], env: normE });
   return {
-    roomInfo: {
-      _id: rDoc._id,
-      hallNo: rDoc.hallNo || rDoc.name,
-      name: rDoc.name || rDoc.hallNo,
-      type: rDoc.type || rDoc.category || 'Lecture Hall',
-      capacity: rDoc.capacity || 60
-    },
+    roomInfo: roomInfoOf(rDoc),
     env: normE,
     today,
     day: built.days[0] || null
@@ -3759,6 +3388,8 @@ async function getRoomDayPayload(req, roomId, { date, env } = {}) {
 }
 
 module.exports = {
+  makeTrackId,
+  ensurePersistedDay,
   resolveMxmScope,
   getOverviewPayload,
   getDepartmentBoardPayload,

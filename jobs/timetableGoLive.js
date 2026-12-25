@@ -61,12 +61,9 @@ async function dispatchGoLiveErrors(window, errorMsg) {
       }, { reason: 'chosen' }).catch(err => console.warn('[notify] failed', 'timetable-deploy', err.name));
 
       if (adm.email) {
-        const escH = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         sendGenericMail({
           to: adm.email,
-          subject: `[URGENT] Timetable Go-Live Failed (${String(commitTrackId || '').replace(/[\r\n]+/g, ' ')})`,
-          text: `Go-live checks failed for commit ${commitTrackId} in maintenance window ${window.trackId}.\n\nError: ${errorText}\n\nMaintenance remains active. A direct force-edit is available to the coordinator until ${window.forceEditAllowedUntil}.`,
-          html: `<h3>Timetable Go-Live Failed (${escH(commitTrackId)})</h3><p><b>Error:</b> ${escH(errorText)}</p><p>Maintenance remains active. A direct force-edit is open until ${escH(window.forceEditAllowedUntil)}.</p>`
+          ...require('../services/mail/formats').goLiveFailed({ commitId: commitTrackId, windowId: window.trackId, error: errorText, until: String(window.forceEditAllowedUntil || '') })
         }).catch(() => {});
       }
     }

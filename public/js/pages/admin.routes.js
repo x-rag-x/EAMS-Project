@@ -4,9 +4,9 @@
  * Loaded after admin.page.js, admin.roles.js and admin.trust.js.
  *
  *   /admin/department                         Departments tab
- *   /admin/class/<dept code>                  Classes & Subjects for one department
+ *   /admin/class/<dept code>                  Classes & Subjects for one department (e.g. /admin/class/cse)
  *   /admin/access/wardens                     Roles & Access, Wardens sub-tab
- *   /admin/student/<code>?pop=524mf6&pt=trust a student's detail popup on its Trust tab
+ *   /admin/student/<code>?pop=student-detail&pt=trust a student's detail popup on its Trust tab
  *
  * Two directions:
  *  - page -> router: the page's own openers are wrapped so a record popup reports its record (the router
@@ -100,6 +100,9 @@
   wrapClose('closeApproveChangesModal', 'modal-approve-with-changes');
   wrapOpen('openGrantModal', 'modal-delegate-grant');
   wrapClose('closeGrantModal', 'modal-delegate-grant');
+  // admin.accounts.js
+  wrapOpen('openTeacherAccount', 'm-account-tch');
+  wrapOpen('openStudentAccount', 'm-account-stu');
   // admin.trust.js
   wrapOpen('openTrustStudentDrawer', 'm-trust-drawer');
   wrapOpen('openRevokeDeviceModal', 'm-revoke-device');
@@ -160,6 +163,8 @@
     'm-add-teacher': plain(function () { window.om('m-add-teacher'); }),
     'm-create-window': plain(function () { window.openCreateWindowModal(); }),
     'modal-portal-admin': plain(function () { window.openPortalAdminModal(null); }),
+    'm-account-tch': plain(function (ref) { window.openTeacherAccount(ref); }),
+    'm-account-stu': plain(function (ref) { window.openStudentAccount(ref); }),
     'm-edit-dept': opener(['depts'], 'depts', function (d, pt) { window.openDeptModal(d._id, pt || 'overview'); }),
     'drawer-backdrop-privileges': opener(['depts'], 'depts', function (d) { window.openManagePrivilegesDrawer(d._id); }),
     'drawer-backdrop-advisors': opener(['depts'], 'depts', function (d) { window.openManageAdvisorsDrawer(d._id); }),
@@ -185,7 +190,9 @@
     'drawer-backdrop-advisors': 'closeManageAdvisorsDrawer',
     'modal-approve-with-changes': 'closeApproveChangesModal',
     'modal-delegate-grant': 'closeGrantModal',
-    'modal-portal-admin': 'closePortalAdminModal'
+    'modal-portal-admin': 'closePortalAdminModal',
+    'm-account-tch': 'closeAccount',
+    'm-account-stu': 'closeAccount'
   };
   Object.keys(popups).forEach(function (id) {
     popups[id].close = function () {
@@ -228,6 +235,13 @@
         if (link && link.kind === 'department') {
           window.structureContext = window.structureContext || {};
           window.structureContext.deptId = link.ref;
+          if (link.code) {
+            codeCache['department:' + link.ref] = link.code;
+            if (link.code !== parsed.record && window.history && window.history.replaceState) {
+              var nextUrl = window.MusterRoute.build(Object.assign({}, parsed, { record: link.code }));
+              if (nextUrl) window.history.replaceState(window.history.state, '', nextUrl);
+            }
+          }
         } else {
           notice('That department is not available.');
         }

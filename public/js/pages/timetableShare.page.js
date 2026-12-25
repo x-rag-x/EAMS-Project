@@ -96,6 +96,7 @@
 
   function setView(mode) {
     STATE.mode = mode;
+    if (mode !== 'loading' && window.MusterLoader) window.MusterLoader.done();
     el('ts-loading-view').hidden = mode !== 'loading';
     el('ts-error-view').hidden = mode !== 'error';
     el('ts-index-view').hidden = mode !== 'index';

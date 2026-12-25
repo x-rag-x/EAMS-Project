@@ -7,6 +7,7 @@
 
 const mongoose = require('mongoose');
 const M = require('../models');
+const { isModelQueryable, safeExec } = require('../utils/dbQuery');
 const { resolveAccess } = require('../utils/resolveAccess');
 const { isRealSudoUser } = require('./ttAccess');
 const ttRulebook = require('./ttRulebook');
@@ -32,13 +33,6 @@ class ScratchpadHttpError extends Error {
     this.code = code;
     this.details = details;
   }
-}
-
-function isModelQueryable(model, method = 'findOne') {
-  if (!model || typeof model[method] !== 'function') return false;
-  if (mongoose.connection && mongoose.connection.readyState === 1) return true;
-  return Object.prototype.hasOwnProperty.call(model, method) ||
-    (mongoose.Model && model[method] !== mongoose.Model[method]);
 }
 
 async function waitForMongooseConnection(timeoutMs = 6000) {
@@ -80,14 +74,6 @@ async function waitForMongooseConnection(timeoutMs = 6000) {
     });
   }
   return false;
-}
-
-async function safeExec(q) {
-  if (!q) return null;
-  let res = q;
-  if (typeof res.lean === 'function') res = res.lean();
-  if (res && typeof res.exec === 'function') return res.exec();
-  return res;
 }
 
 async function assertDbReady(model, method = 'findOne') {

@@ -25,7 +25,6 @@ async function bulkRole(req, canBulk) {
   return { role: null, scope: null };
 }
 const { requireBulk } = require('../../services/bulk/access');
-const { normalizeYearRange } = require('../../utils/yearFormat');
 
 /**
  * GET /api/bulk/capabilities

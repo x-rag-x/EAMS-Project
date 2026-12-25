@@ -2654,6 +2654,32 @@ body {
 .authz-dl-btn {
   animation: authzPop 0.38s var(--mu-ease) both;
 }
+.authz-return-note {
+  align-self: center;
+  font-size: 12.5px;
+  color: var(--tmu);
+}
+
+/* /export/authorize stands alone: no sidebar, no top bar (class set in <head> by js/pages/export.boot.js) */
+html.export-authorize-only #sidebar,
+html.export-authorize-only .sb-overlay,
+html.export-authorize-only .topbar,
+html.export-authorize-only .main-content .pg:not(#pg-authorize) {
+  display: none !important;
+}
+html.export-authorize-only .mc {
+  margin-left: 0 !important;
+  max-width: 100vw !important;
+}
+html.export-authorize-only .main-content {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+html.export-authorize-only #pg-authorize {
+  width: 100%;
+  max-width: 700px;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .authz-card, .authz-blob, .authz-orb, .authz-orb-ring, .authz-orb-ring-inner,

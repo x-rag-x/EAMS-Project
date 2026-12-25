@@ -12,7 +12,7 @@ const crypto = require('crypto');
 const JSZip = require('jszip');
 const mongoose = require('mongoose');
 const M = require('../models');
-const { encryptBackupPayload, decryptBackupPayload } = require('../utils/backupCrypto');
+const { encryptBackupPayload, openBackup, lockPassword, unlockPassword } = require('../utils/backupCrypto');
 const { uploadBufferToDrive, BACKUP_FOLDER_ID } = require('../utils/googleDrive');
 const { sendBackupNotificationMail } = require('../utils/googleMailer');
 const { logAction } = require('../utils/logAction');
@@ -122,13 +122,37 @@ function cancelBackupJob(jobId) {
   return false;
 }
 
+// A record that stands for a real file. Records from before 2026-12-24 can say "completed" without one.
+const STORED = { status: { $ne: 'failed' }, driveFileId: { $nin: ['', null] } };
+const honestRecord = r => (r.status !== 'failed' && !r.driveFileId ? { ...r, status: 'failed', error: 'No file was kept for this backup' } : r);
+
+const saveRecord = (backupId, fields) => M.BackupRecord.updateOne({ backupId }, { $set: { ...fields, backupId } }, { upsert: true, runValidators: true });
+
 /**
  * Creates a complete encrypted database snapshot, uploads to Drive, and mails Sudo Admin.
+ * The result's `status` is 'completed' only when the file is in Drive and can be opened again; otherwise it is
+ * 'failed' with the reason in `failureReason`. A backup that throws is recorded as failed too.
  */
-async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, kind = 'Manual', type = 'manual', jobId = null }) {
-  const startedAtMs = Date.now();
+async function createFullBackup(opts) {
   const timestamp = new Date();
   const backupId = `EAMS_BK_${timestamp.toISOString().replace(/[:.]/g, '-')}`;
+  const base = { createdAt: timestamp, by: opts.user?.name || 'Administrator', kind: opts.kind || 'Manual', type: opts.type || 'manual', status: 'failed' };
+  // Written before the work, so a night backup that takes the server down with it still counts as a try
+  if (base.type === 'scheduled') {
+    await M.BackupRecord.create({ ...base, backupId, error: 'The server stopped before this backup finished' });
+  }
+  try {
+    return await buildBackup({ ...opts, timestamp, backupId });
+  } catch (err) {
+    if (!err || !err.cancelled) {
+      await saveRecord(backupId, { ...base, error: String(err?.message || 'Backup failed').slice(0, 480) }).catch(() => {});
+    }
+    throw err;
+  }
+}
+
+async function buildBackup({ user, ip, userAgent, clientDeviceInfo = {}, kind = 'Manual', type = 'manual', jobId = null, timestamp, backupId }) {
+  const startedAtMs = Date.now();
   const normalizedType = ['scheduled', 'manual', 'safety'].includes(String(type).toLowerCase())
     ? String(type).toLowerCase()
     : (kind === 'Scheduled' ? 'scheduled' : kind === 'Safety' ? 'safety' : 'manual');
@@ -136,9 +160,7 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, ki
 
   const checkCancelled = () => {
     if (jobId && _backupJobs.get(jobId)?.cancelled) {
-      const err = new Error('Backup cancelled');
-      err.cancelled = true;
-      throw err;
+      throw Object.assign(new Error('Backup cancelled'), { cancelled: true });
     }
   };
 
@@ -241,7 +263,8 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, ki
     type: normalizedType,
     salt: encryptedPayload.salt,
     iv: encryptedPayload.iv,
-    authTag: encryptedPayload.authTag
+    authTag: encryptedPayload.authTag,
+    recovery: lockPassword(backupPassword, backupId)
   };
 
   zip.file('manifest.muster', JSON.stringify(manifest, null, 2));
@@ -331,11 +354,13 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, ki
 
   // Self-verify archive integrity (ZIP + AES-256-GCM decrypt + manifest collection SHA-256 hashes)
   let verifiedAt = null;
+  let locked = false;
   try {
     const checkZip = await JSZip.loadAsync(zipBuffer);
     const mf = JSON.parse(await checkZip.file('manifest.muster').async('string'));
     const ct = await checkZip.file('data.muster').async('nodebuffer');
-    const dec = decryptBackupPayload({ salt: mf.salt, iv: mf.iv, authTag: mf.authTag, ciphertext: ct }, backupPassword);
+    const dec = openBackup(mf, ct, backupPassword);
+    locked = unlockPassword(mf) === backupPassword;
     let allMatch = Boolean(dec && dec.data);
     if (allMatch && mf.collectionMeta) {
       for (const k of Object.keys(mf.collectionMeta)) {
@@ -354,41 +379,6 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, ki
   const finalDriveUrl = driveUploaded
     ? (driveResult.driveUrl || `https://drive.google.com/file/d/${driveResult.fileId}/view`)
     : '';
-
-  const durationMs = Date.now() - startedAtMs;
-
-  // List it for the restore screen (no key stored)
-  try {
-    await M.BackupRecord.create({
-      backupId,
-      createdAt: timestamp,
-      by: user?.name || 'Administrator',
-      kind: normalizedKind,
-      type: normalizedType,
-      status: 'completed',
-      sizeMB: zipSizeMBNum,
-      totalDocs,
-      collectionsCount: Object.keys(collections).length,
-      schemaVersion: registry.SCHEMA_VERSION,
-      durationMs,
-      verifiedAt,
-      driveFileId: driveResult.fileId || '',
-      driveUrl: driveResult.fileId ? finalDriveUrl : ''
-    });
-
-    // Apply keepLast retention pruning on BackupRecord metadata (never prune Safety backups <24h)
-    const keepLast = Math.max(1, Math.min(90, Number(backupCfg.keepLast) || 14));
-    const oldRecs = await M.BackupRecord.find({ status: 'completed', type: { $ne: 'safety' } })
-      .sort({ createdAt: -1 })
-      .skip(keepLast)
-      .select('_id')
-      .lean();
-    if (oldRecs && oldRecs.length > 0) {
-      await M.BackupRecord.deleteMany({ _id: { $in: oldRecs.map(r => r._id) } }).catch(() => {});
-    }
-  } catch (recErr) {
-    console.warn('[BackupService] Backup record notice:', recErr.message);
-  }
 
   _emitJob(jobId, {
     step: 5,
@@ -421,7 +411,7 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, ki
   // Dispatch rich email via Google Mail
   let mailResult = { sent: false };
   const emailDisabled = !(backupCfg.emailReport !== false && mailCfg.enabled !== false && mailCfg.provider !== 'none' && mailCfg.notifySudoOnBackup !== false);
-  const shouldEmail = !emailDisabled;
+  const shouldEmail = !emailDisabled && driveUploaded && Boolean(verifiedAt); // the email says the file is in Drive
   if (shouldEmail) {
     try {
       mailResult = await sendBackupNotificationMail({
@@ -444,15 +434,62 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, ki
   const finalDriveDisabled = Boolean(driveDisabled || driveResult.disabled);
   const finalEmailDisabled = Boolean(emailDisabled || mailResult.disabled);
 
+  const recoverable = locked || mailDispatched;
+  let failureReason = '';
+  if (!driveUploaded) {
+    failureReason = finalDriveDisabled
+      ? 'No file was kept: backups to Google Drive are off in Settings › Google Drive Sync'
+      : 'No file was kept: Google Drive did not accept it';
+  } else if (!verifiedAt) failureReason = 'The file could not be opened again after it was made';
+  else if (!recoverable) failureReason = 'Nobody has the password: the email was not sent and BACKUP_RECOVERY_KEY is not set';
+  const status = failureReason ? 'failed' : 'completed';
+  const durationMs = Date.now() - startedAtMs;
+
+  // List it for the restore screen (no key stored)
+  await saveRecord(backupId, {
+    createdAt: timestamp,
+    by: user?.name || 'Administrator',
+    kind: normalizedKind,
+    type: normalizedType,
+    status,
+    error: failureReason,
+    recoverable,
+    sizeMB: zipSizeMBNum,
+    totalDocs,
+    collectionsCount: Object.keys(collections).length,
+    schemaVersion: registry.SCHEMA_VERSION,
+    durationMs,
+    verifiedAt,
+    driveFileId: driveResult.fileId || '',
+    driveUrl: finalDriveUrl
+  });
+
+  // Apply keepLast retention pruning on BackupRecord metadata (never prune Safety backups <24h)
+  if (status === 'completed') {
+    try {
+      const keepLast = Math.max(1, Math.min(90, Number(backupCfg.keepLast) || 14));
+      const oldRecs = await M.BackupRecord.find({ status: 'completed', type: { $ne: 'safety' } })
+        .sort({ createdAt: -1 })
+        .skip(keepLast)
+        .select('_id')
+        .lean();
+      if (oldRecs.length) await M.BackupRecord.deleteMany({ _id: { $in: oldRecs.map(r => r._id) } });
+    } catch (recErr) {
+      console.warn('[BackupService] Backup record notice:', recErr.message);
+    }
+  }
+
   // Add audit log
   await logAction(
     user?.trackId || user?._id || 'SYS-BACKUP',
     user?.name || 'Administrator',
     user?.role || 'sudo',
-    'System Backup Created',
-    `Full encrypted backup (${totalDocs} docs, ${zipSizeMBNum.toFixed(2)} MB) ${driveUploaded ? 'created & uploaded to Google Drive' : (finalDriveDisabled ? 'created locally (Google Drive Sync is off in Settings)' : 'created locally (Google Drive upload skipped or failed)')}.${mailDispatched ? ` Notification mailed to Sudo Admin (${sudoAdmin.email}).` : (finalEmailDisabled ? ' Email report skipped (off in Settings).' : '')}`,
+    status === 'completed' ? 'System Backup Created' : 'System Backup Failed',
+    status === 'completed'
+      ? `Full encrypted backup (${totalDocs} docs, ${zipSizeMBNum.toFixed(2)} MB) created & uploaded to Google Drive.${mailDispatched ? ` Notification mailed to Sudo Admin (${sudoAdmin.email}).` : ' Email report not sent.'}`
+      : `Backup failed (${totalDocs} docs). ${failureReason}.`,
     'system',
-    'info',
+    status === 'completed' ? 'info' : 'warning',
     ip,
     user?.sessionId || '',
     {
@@ -477,7 +514,11 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, ki
   );
 
   const result = {
-    ok: true,
+    ok: status === 'completed',
+    status,
+    failureReason,
+    // Trying again helps when Drive or the mail server had a bad moment, not when a switch is off
+    retry: status === 'failed' && !finalDriveDisabled,
     backupId,
     type: normalizedType,
     kind: normalizedKind,
@@ -498,6 +539,10 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, ki
     downloadUrl: finalDriveUrl || `/api/system/backup/download/${backupId}`
   };
 
+  if (status === 'failed') {
+    _emitJob(jobId, { status: 'failed', error: failureReason, stepLabel: 'Backup failed' });
+    return result;
+  }
   _emitJob(jobId, {
     status: 'completed',
     step: 5,
@@ -509,6 +554,33 @@ async function createFullBackup({ user, ip, userAgent, clientDeviceInfo = {}, ki
   });
 
   return result;
+}
+
+/** The last backup that may stand in for a safety backup: kept in Drive, checked, and it can be opened again. */
+function getRecentVerifiedBackup(maxAgeMs = 60 * 60 * 1000) {
+  return M.BackupRecord.findOne({ ...STORED, recoverable: true, verifiedAt: { $gte: new Date(Date.now() - maxAgeMs) } })
+    .sort({ createdAt: -1 }).lean().catch(() => null);
+}
+
+/**
+ * Call before a permanent delete. Uses a backup from the last hour or makes one; `ok: false` means delete nothing.
+ * Switched off only by Settings (backup.backupBeforeDelete).
+ */
+async function ensureSafetyBackup({ user, ip, userAgent }) {
+  const cfg = (await getSettings(['backup']).catch(() => ({}))).backup || {};
+  if (cfg.backupBeforeDelete === false) return { ok: true, backup: null };
+  const recent = await getRecentVerifiedBackup();
+  if (recent) return { ok: true, backup: recent };
+  let reason;
+  try {
+    const made = await createFullBackup({ user, ip, userAgent, kind: 'Safety', type: 'safety' });
+    if (made.status === 'completed') return { ok: true, backup: made };
+    reason = made.failureReason;
+  } catch (err) {
+    console.error('[BackupService] Safety backup error:', err.message);
+    reason = 'The backup stopped with an error';
+  }
+  return { ok: false, error: `Nothing was deleted, because the safety backup failed. ${reason}.` };
 }
 
 function startBackupJob(opts = {}) {
@@ -524,24 +596,13 @@ function startBackupJob(opts = {}) {
     etaText: 'starting…'
   });
   setImmediate(() => {
-    createFullBackup({ ...opts, jobId }).catch(async (err) => {
+    createFullBackup({ ...opts, jobId }).catch((err) => {
       if (err && err.cancelled) return;
       _emitJob(jobId, {
         status: 'failed',
         error: err?.message || 'Backup failed',
         stepLabel: 'Backup failed'
       });
-      try {
-        await M.BackupRecord.create({
-          backupId: 'EAMS_BK_ERR_' + Date.now(),
-          createdAt: new Date(),
-          by: opts.user?.name || 'Administrator',
-          kind: opts.kind || 'Manual',
-          type: opts.type || 'manual',
-          status: 'failed',
-          error: String(err?.message || 'Backup failed').slice(0, 480)
-        });
-      } catch (_) {}
     });
   });
   return jobId;
@@ -555,20 +616,15 @@ async function runRestoreTest({ backupId = 'latest', backupPassword = '', user, 
   const startedAt = Date.now();
   let rec;
   if (!backupId || backupId === 'latest') {
-    rec = await M.BackupRecord.findOne({ status: { $ne: 'failed' }, driveFileId: { $ne: '' } }).sort({ createdAt: -1 }).lean();
-    if (!rec) rec = await M.BackupRecord.findOne({ status: { $ne: 'failed' } }).sort({ createdAt: -1 }).lean();
+    rec = await M.BackupRecord.findOne(STORED).sort({ createdAt: -1 }).lean();
   } else {
     rec = await M.BackupRecord.findOne({ backupId: String(backupId) }).lean();
   }
   if (!rec) {
-    const err = new Error('No backup available to test yet. Create a backup first.');
-    err.status = 404;
-    throw err;
+    throw Object.assign(new Error('No backup available to test yet. Create a backup first.'), { status: 404 });
   }
   if (!rec.driveFileId) {
-    const err = new Error('This backup is not stored in Google Drive, so it cannot be fetched automatically for a restore test.');
-    err.status = 409;
-    throw err;
+    throw Object.assign(new Error('This backup is not stored in Google Drive, so it cannot be fetched automatically for a restore test.'), { status: 409 });
   }
 
   const { downloadDriveFile, isDriveSyncEnabled, makeDriveDisabledError } = require('../utils/googleDrive');
@@ -577,41 +633,29 @@ async function runRestoreTest({ backupId = 'latest', backupPassword = '', user, 
   }
   const buf = await downloadDriveFile(rec.driveFileId);
   if (!buf) {
-    const err = new Error('Could not download the backup archive from Google Drive.');
-    err.status = 502;
-    throw err;
+    throw Object.assign(new Error('Could not download the backup archive from Google Drive.'), { status: 502 });
   }
 
   let zip;
   try {
     zip = await JSZip.loadAsync(buf);
   } catch (_) {
-    const err = new Error('Downloaded archive is not a valid ZIP file.');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('Downloaded archive is not a valid ZIP file.'), { status: 400 });
   }
 
   const manifestFile = zip.file('manifest.muster') || zip.file('manifest.eams');
   const dataFile = zip.file('data.muster') || zip.file('data.eams');
   if (!manifestFile || !dataFile) {
-    const err = new Error('Backup archive is missing manifest or encrypted data.');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('Backup archive is missing manifest or encrypted data.'), { status: 400 });
   }
 
   const manifest = JSON.parse(await manifestFile.async('string'));
   const ciphertext = await dataFile.async('nodebuffer');
   let payload;
   try {
-    payload = decryptBackupPayload(
-      { salt: manifest.salt, iv: manifest.iv, authTag: manifest.authTag, ciphertext },
-      backupPassword || ''
-    );
+    payload = openBackup(manifest, ciphertext, backupPassword);
   } catch (_) {
-    const err = new Error('Enter the one-time backup key from the backup email to run this restore test.');
-    err.status = 400;
-    err.needsKey = true;
-    throw err;
+    throw Object.assign(new Error('Enter the one-time backup key from the backup email to run this restore test.'), { status: 400, needsKey: true });
   }
 
   const data = payload.data || {};
@@ -630,9 +674,7 @@ async function runRestoreTest({ backupId = 'latest', backupPassword = '', user, 
   }
   if (mismatched.length) {
     await M.BackupRecord.updateOne({ _id: rec._id }, { $set: { restoreTestedAt: new Date(), restoreTestStatus: 'failed', restoreTestDetail: 'Hash mismatch: ' + mismatched.join(', ') } }).catch(() => {});
-    const err = new Error('Restore test failed checksum verification on: ' + mismatched.join(', '));
-    err.status = 422;
-    throw err;
+    throw Object.assign(new Error('Restore test failed checksum verification on: ' + mismatched.join(', ')), { status: 422 });
   }
 
   const tmpDbName = 'muster_restore_test_' + crypto.randomBytes(4).toString('hex');
@@ -704,22 +746,20 @@ async function runRestoreTest({ backupId = 'latest', backupPassword = '', user, 
 }
 
 /**
- * Inspects an uploaded .zip archive and produces a conflict resolution matrix.
+ * Opens a backup archive and decrypts it. Throws when it is not a Muster backup, or names a collection
+ * that is not a registered model.
  */
-async function inspectBackupArchive(zipBuffer, backupPassword = '') {
+async function readArchive(zipBuffer, backupPassword, errors) {
   let zip;
   try {
     zip = await JSZip.loadAsync(zipBuffer);
   } catch (err) {
-    throw new Error('Invalid archive: Provided file is not a valid ZIP file.');
+    throw new Error(errors.notZip);
   }
 
   const manifestFile = zip.file('manifest.muster') || zip.file('manifest.eams');
   const dataFile = zip.file('data.muster') || zip.file('data.eams');
-
-  if (!manifestFile || !dataFile) {
-    throw new Error('Unrecognized archive: Missing manifest or data file. Ensure you upload a genuine Muster backup.');
-  }
+  if (!manifestFile || !dataFile) throw new Error(errors.missing);
 
   let manifest;
   try {
@@ -727,44 +767,37 @@ async function inspectBackupArchive(zipBuffer, backupPassword = '') {
   } catch (err) {
     throw new Error('Invalid archive: manifest.eams is not valid JSON.');
   }
-  const ciphertextBuf = await dataFile.async('nodebuffer');
+  const payload = openBackup(manifest, await dataFile.async('nodebuffer'), backupPassword);
+  const data = payload.data || {};
 
-  // Decrypt payload
-  const decryptedObj = decryptBackupPayload(
-    {
-      salt: manifest.salt,
-      iv: manifest.iv,
-      authTag: manifest.authTag,
-      ciphertext: ciphertextBuf
-    },
-    backupPassword
-  );
-
-  const backupMeta = decryptedObj.meta || manifest;
-  const backupData = decryptedObj.data || {};
-
-  // Fail loudly when any collection name in the manifest is not a registered model
-  const manifestCollections = Object.keys(manifest.collections || {});
-  if (manifestCollections.length === 0) {
-    throw new Error('Invalid backup archive: Manifest contains no collections.');
-  }
-  for (const colName of manifestCollections) {
-    const model = getModelForCollection(colName);
-    if (!model) {
-      throw new Error(`Backup validation error: Collection "${colName}" in manifest is not a registered model in Muster.`);
+  const assertRegistered = (colName, where) => {
+    if (!getModelForCollection(colName)) {
+      throw new Error(`Backup validation error: Collection "${colName}" in ${where} is not a registered model in Muster.`);
     }
-  }
-
-  // Also fail loudly when any collection in payload data is not a registered model
-  for (const colName of Object.keys(backupData)) {
-    const model = getModelForCollection(colName);
-    if (!model) {
-      throw new Error(`Backup validation error: Collection "${colName}" in payload data is not a registered model in Muster.`);
-    }
-    if (!Array.isArray(backupData[colName])) {
+  };
+  const named = Object.keys(manifest.collections || {});
+  if (named.length === 0) throw new Error(errors.empty);
+  for (const colName of named) assertRegistered(colName, 'manifest');
+  for (const colName of Object.keys(data)) {
+    assertRegistered(colName, 'payload data');
+    if (!Array.isArray(data[colName])) {
       throw new Error(`Backup validation error: Data for collection "${colName}" is corrupted or not an array.`);
     }
   }
+  return { manifest, payload };
+}
+
+/**
+ * Inspects an uploaded .zip archive and produces a conflict resolution matrix.
+ */
+async function inspectBackupArchive(zipBuffer, backupPassword = '') {
+  const { manifest, payload } = await readArchive(zipBuffer, backupPassword, {
+    notZip: 'Invalid archive: Provided file is not a valid ZIP file.',
+    missing: 'Unrecognized archive: Missing manifest or data file. Ensure you upload a genuine Muster backup.',
+    empty: 'Invalid backup archive: Manifest contains no collections.'
+  });
+  const backupMeta = payload.meta || manifest;
+  const backupData = payload.data || {};
 
   // Inspect collections against current database state
   const analysis = {};
@@ -1016,62 +1049,13 @@ async function executeBackupRestore({
   const validStrategies = ['overwrite', 'skip', 'clean'];
   const activeStrategy = validStrategies.includes(strategy) ? strategy : 'overwrite';
 
-  let zip;
-  try {
-    zip = await JSZip.loadAsync(zipBuffer);
-  } catch (err) {
-    throw new Error('Invalid archive: Uploaded file is not a valid ZIP file.');
-  }
-
-  const manifestFile = zip.file('manifest.muster') || zip.file('manifest.eams');
-  const dataFile = zip.file('data.muster') || zip.file('data.eams');
-  if (!manifestFile || !dataFile) {
-    throw new Error('Unrecognized archive: Missing Muster envelope files (manifest.muster or data.muster).');
-  }
-
-  let manifest;
-  try {
-    manifest = JSON.parse(await manifestFile.async('string'));
-  } catch (err) {
-    throw new Error('Invalid archive: manifest.eams is not valid JSON.');
-  }
-  const ciphertextBuf = await dataFile.async('nodebuffer');
-
   // Decrypt and validate the entire archive first
-  const decrypted = decryptBackupPayload(
-    {
-      salt: manifest.salt,
-      iv: manifest.iv,
-      authTag: manifest.authTag,
-      ciphertext: ciphertextBuf
-    },
-    backupPassword
-  );
-
-  const backupData = decrypted.data || {};
-
-  // Fail loudly when any collection name in the manifest is not a registered model
-  const manifestCollections = Object.keys(manifest.collections || {});
-  if (manifestCollections.length === 0) {
-    throw new Error('Backup validation error: Manifest contains no collections.');
-  }
-  for (const colName of manifestCollections) {
-    const model = getModelForCollection(colName);
-    if (!model) {
-      throw new Error(`Backup validation error: Collection "${colName}" in manifest is not a registered model in Muster.`);
-    }
-  }
-
-  // Fail loudly when any collection in payload data is not a registered model
-  for (const colName of Object.keys(backupData)) {
-    const model = getModelForCollection(colName);
-    if (!model) {
-      throw new Error(`Backup validation error: Collection "${colName}" in payload data is not a registered model in Muster.`);
-    }
-    if (!Array.isArray(backupData[colName])) {
-      throw new Error(`Backup validation error: Data for collection "${colName}" is corrupted or not an array.`);
-    }
-  }
+  const { payload } = await readArchive(zipBuffer, backupPassword, {
+    notZip: 'Invalid archive: Uploaded file is not a valid ZIP file.',
+    missing: 'Unrecognized archive: Missing Muster envelope files (manifest.muster or data.muster).',
+    empty: 'Backup validation error: Manifest contains no collections.'
+  });
+  const backupData = payload.data || {};
 
   // Validate target collections
   const availableCollections = Object.keys(backupData);
@@ -1285,6 +1269,10 @@ async function executeBackupRestore({
 }
 
 module.exports = {
+  STORED,
+  honestRecord,
+  getRecentVerifiedBackup,
+  ensureSafetyBackup,
   compareCollectionData,
   getDocumentUniqueKey,
   findDifferences,

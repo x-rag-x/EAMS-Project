@@ -13,9 +13,7 @@ const M = require('../models');
 async function createWorkspaceCheckpoint({ workspaceId, name, note = '', kind = 'checkpoint', author = {} }) {
   const ws = await M.TimetableWorkspace.findById(workspaceId);
   if (!ws) {
-    const err = new Error('Workspace not found');
-    err.status = 404;
-    throw err;
+    throw Object.assign(new Error('Workspace not found'), { status: 404 });
   }
 
   const lastCp = await M.WorkspaceCheckpoint.findOne({ workspaceId: ws._id })

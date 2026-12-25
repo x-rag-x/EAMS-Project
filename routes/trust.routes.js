@@ -8,12 +8,7 @@ const { sendNotice } = require('../services/notify/legacy');
 const { authMiddleware } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/trust.schema');
-const {
-  applyTrustEvent,
-  computeTrustBand,
-  getStudentTrustLedger,
-  isSelfAttendanceAllowed
-} = require('../utils/trustEngine');
+const { applyTrustEvent, computeTrustBand, getStudentTrustLedger } = require('../utils/trustEngine');
 const { getSettings } = require('../utils/settingsCache');
 const { todayIST } = require('../utils/institutionTime');
 const { logAction } = require('../utils/logAction');
@@ -573,6 +568,40 @@ router.post('/students/:id/consent', denyStudents, validate(S['POST /students/:i
   }
 });
 
+// Unlock, adjust and reset share these checks. Each one sends its own refusal and returns nothing usable when it does.
+const isSudoCaller = req => req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
+const actedBy = req => ({ actor: { trackId: req.user.trackId || req.user._id, name: req.user.fullName || req.user.name, role: req.user.role }, ip: req.ip });
+
+function isTrustAdmin(req, res) {
+  if (req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole) || isSudoCaller(req)) return true;
+  res.status(403).json({ error: 'Super Admin or Sudo Admin privileges required', code: 'ROLE_FORBIDDEN' });
+  return false;
+}
+
+/** The student in the address. A Super Admin only reaches students of their own department. */
+async function trustedStudent(req, res, action) {
+  const student = await M.Student.findById(req.params.id);
+  if (!student) {
+    res.status(404).json({ error: 'Student not found', code: 'STUDENT_NOT_FOUND' });
+    return null;
+  }
+  if (!isSudoCaller(req) && (!req.user.deptId || !student.deptId || String(student.deptId) !== String(req.user.deptId))) {
+    res.status(403).json({ error: `Cannot ${action} student belonging to another department`, code: 'DEPT_FORBIDDEN' });
+    return null;
+  }
+  return student;
+}
+
+/** Two-person rule: a Super Admin needs the consent of a different staff member; Sudo can override. */
+function hasAdvisorConsent(req, res, student, action) {
+  const consent = student.trust?.advisorConsent;
+  const consentById = String(consent?.by?.trackId || '');
+  const ownConsent = consentById && consentById === String(req.user.trackId || req.user._id || '');
+  if (isSudoCaller(req) || (consent?.consented && !ownConsent)) return true;
+  res.status(403).json({ error: `Advisor consent from a different staff member is required before ${action}.`, code: 'ADVISOR_CONSENT_REQUIRED' });
+  return false;
+}
+
 /**
  * POST /api/trust/students/:id/unlock
  * Admin action: Unlock self-attendance (requires advisor consent)
@@ -580,32 +609,12 @@ router.post('/students/:id/consent', denyStudents, validate(S['POST /students/:i
  */
 router.post('/students/:id/unlock', denyStudents, validate(S['POST /students/:id/unlock']), trustActionLimiter, async (req, res) => {
   try {
-    const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
-    const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
+    if (!isTrustAdmin(req, res)) return;
 
-    if (!isSuper && !isSudoUser) {
-      return res.status(403).json({ error: 'Super Admin or Sudo Admin privileges required', code: 'ROLE_FORBIDDEN' });
-    }
+    const student = await trustedStudent(req, res, 'unlock');
+    if (!student) return;
 
-    const student = await M.Student.findById(req.params.id);
-    if (!student) {
-      return res.status(404).json({ error: 'Student not found', code: 'STUDENT_NOT_FOUND' });
-    }
-
-    // Super Admin fail-closed department scope check
-    if (!isSudoUser && (!req.user.deptId || !student.deptId || String(student.deptId) !== String(req.user.deptId))) {
-      return res.status(403).json({ error: 'Cannot unlock student belonging to another department', code: 'DEPT_FORBIDDEN' });
-    }
-
-    // Two-person rule: Super Admin requires distinct advisor consent; Sudo can override
-    const actorId = String(req.user.trackId || req.user._id || '');
-    const consentById = String(student.trust?.advisorConsent?.by?.trackId || '');
-    if (!isSudoUser && (!student.trust?.advisorConsent?.consented || (consentById && consentById === actorId))) {
-      return res.status(403).json({
-        error: "Advisor consent from a different staff member is required before unlocking this student's self-attendance.",
-        code: 'ADVISOR_CONSENT_REQUIRED'
-      });
-    }
+    if (!hasAdvisorConsent(req, res, student, "unlocking this student's self-attendance")) return;
 
     const reason = (req.body.reason || 'Admin unlocked self-attendance').trim();
     const refKey = `UNLOCK:${Date.now()}`;
@@ -618,8 +627,7 @@ router.post('/students/:id/unlock', denyStudents, validate(S['POST /students/:id
       refKey,
       refs: {},
       reason,
-      actor: { trackId: req.user.trackId || req.user._id, name: req.user.fullName || req.user.name, role: req.user.role },
-      ip: req.ip
+      ...actedBy(req)
     });
 
     // Clear consent after use
@@ -645,12 +653,7 @@ router.post('/students/:id/unlock', denyStudents, validate(S['POST /students/:id
  */
 router.post('/students/:id/adjust', denyStudents, validate(S['POST /students/:id/adjust']), trustActionLimiter, async (req, res) => {
   try {
-    const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
-    const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
-
-    if (!isSuper && !isSudoUser) {
-      return res.status(403).json({ error: 'Super Admin or Sudo Admin privileges required', code: 'ROLE_FORBIDDEN' });
-    }
+    if (!isTrustAdmin(req, res)) return;
 
     const delta = Number(req.body.delta);
     const reason = (req.body.reason || '').trim();
@@ -662,15 +665,8 @@ router.post('/students/:id/adjust', denyStudents, validate(S['POST /students/:id
       return res.status(400).json({ error: 'Reason is required for trust adjustment', code: 'REASON_REQUIRED' });
     }
 
-    const student = await M.Student.findById(req.params.id);
-    if (!student) {
-      return res.status(404).json({ error: 'Student not found', code: 'STUDENT_NOT_FOUND' });
-    }
-
-    // Super Admin fail-closed department scope check
-    if (!isSudoUser && (!req.user.deptId || !student.deptId || String(student.deptId) !== String(req.user.deptId))) {
-      return res.status(403).json({ error: 'Cannot adjust trust score for student belonging to another department', code: 'DEPT_FORBIDDEN' });
-    }
+    const student = await trustedStudent(req, res, 'adjust trust score for');
+    if (!student) return;
 
     const currentScore = typeof student.trust?.score === 'number' ? student.trust.score : 100;
     let effectiveDelta = delta;
@@ -698,8 +694,7 @@ router.post('/students/:id/adjust', denyStudents, validate(S['POST /students/:id
       refKey,
       refs: {},
       reason,
-      actor: { trackId: req.user.trackId || req.user._id, name: req.user.fullName || req.user.name, role: req.user.role },
-      ip: req.ip
+      ...actedBy(req)
     });
 
     return res.json({
@@ -720,32 +715,12 @@ router.post('/students/:id/adjust', denyStudents, validate(S['POST /students/:id
  */
 router.post('/students/:id/reset', denyStudents, validate(S['POST /students/:id/reset']), trustActionLimiter, async (req, res) => {
   try {
-    const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
-    const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
+    if (!isTrustAdmin(req, res)) return;
 
-    if (!isSuper && !isSudoUser) {
-      return res.status(403).json({ error: 'Super Admin or Sudo Admin privileges required', code: 'ROLE_FORBIDDEN' });
-    }
+    const student = await trustedStudent(req, res, 'reset trust score for');
+    if (!student) return;
 
-    const student = await M.Student.findById(req.params.id);
-    if (!student) {
-      return res.status(404).json({ error: 'Student not found', code: 'STUDENT_NOT_FOUND' });
-    }
-
-    // Super Admin fail-closed department scope check
-    if (!isSudoUser && (!req.user.deptId || !student.deptId || String(student.deptId) !== String(req.user.deptId))) {
-      return res.status(403).json({ error: 'Cannot reset trust score for student belonging to another department', code: 'DEPT_FORBIDDEN' });
-    }
-
-    // Two-person rule: Super Admin requires distinct advisor consent; Sudo can override
-    const actorId = String(req.user.trackId || req.user._id || '');
-    const consentById = String(student.trust?.advisorConsent?.by?.trackId || '');
-    if (!isSudoUser && (!student.trust?.advisorConsent?.consented || (consentById && consentById === actorId))) {
-      return res.status(403).json({
-        error: "Advisor consent from a different staff member is required before resetting this student's trust score.",
-        code: 'ADVISOR_CONSENT_REQUIRED'
-      });
-    }
+    if (!hasAdvisorConsent(req, res, student, "resetting this student's trust score")) return;
 
     const currentScore = typeof student.trust?.score === 'number' ? student.trust.score : 100;
     const delta = 100 - currentScore;
@@ -760,8 +735,7 @@ router.post('/students/:id/reset', denyStudents, validate(S['POST /students/:id/
       refKey,
       refs: {},
       reason,
-      actor: { trackId: req.user.trackId || req.user._id, name: req.user.fullName || req.user.name, role: req.user.role },
-      ip: req.ip
+      ...actedBy(req)
     });
 
     if (student.trust) {
@@ -1360,12 +1334,8 @@ router.post('/disputes/:id/advisor', denyStudents, validate(S['POST /disputes/:i
  */
 router.post('/disputes/:id/decide', denyStudents, validate(S['POST /disputes/:id/decide']), trustActionLimiter, async (req, res) => {
   try {
-    const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
-    const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
-
-    if (!isSuper && !isSudoUser) {
-      return res.status(403).json({ error: 'Super Admin or Sudo Admin privileges required', code: 'ROLE_FORBIDDEN' });
-    }
+    if (!isTrustAdmin(req, res)) return;
+    const isSudoUser = isSudoCaller(req);
 
     const { decision, note, newTrustScore } = req.body;
     if (!['ACCEPT', 'REJECT'].includes(decision)) {
@@ -1540,8 +1510,7 @@ router.post('/disputes/:id/decide', denyStudents, validate(S['POST /disputes/:id
           reversesEventId: dispute.eventTrackId || String(dispute.eventId || '')
         },
         reason: `Dispute #${dispute.disputeTrackId} accepted: ${note.trim()}`,
-        actor: { trackId: req.user.trackId || req.user._id, name: req.user.fullName || req.user.name, role: req.user.role },
-        ip: req.ip
+        ...actedBy(req)
       });
     } catch (evtErr) {
       console.warn('[Dispute Trust Event Warning]:', evtErr.message);
@@ -1568,8 +1537,7 @@ router.post('/disputes/:id/decide', denyStudents, validate(S['POST /disputes/:id
           refKey: `DISPUTE_UNLOCK:${dispute._id}`,
           refs: { disputeId: String(dispute._id) },
           reason: `Lock removed via accepted dispute #${dispute.disputeTrackId}`,
-          actor: { trackId: req.user.trackId || req.user._id, name: req.user.fullName || req.user.name, role: req.user.role },
-          ip: req.ip
+          ...actedBy(req)
         });
       } catch (unlockErr) {
         console.warn('[Dispute Unlock Warning]:', unlockErr.message);
@@ -1753,12 +1721,8 @@ router.post('/disputes/:id/withdraw', denyStudents, validate(S['POST /disputes/:
  */
 router.get('/cases', denyStudents, validate(S['GET /cases']), async (req, res) => {
   try {
-    const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
-    const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
-
-    if (!isSuper && !isSudoUser) {
-      return res.status(403).json({ error: 'Super Admin or Sudo Admin privileges required', code: 'ROLE_FORBIDDEN' });
-    }
+    if (!isTrustAdmin(req, res)) return;
+    const isSudoUser = isSudoCaller(req);
 
     const filter = {};
     if (!isSudoUser) {
@@ -1790,12 +1754,8 @@ router.get('/cases', denyStudents, validate(S['GET /cases']), async (req, res) =
  */
 router.get('/cases/:id', denyStudents, validate(S['GET /cases/:id']), async (req, res) => {
   try {
-    const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
-    const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
-
-    if (!isSuper && !isSudoUser) {
-      return res.status(403).json({ error: 'Super Admin or Sudo Admin privileges required', code: 'ROLE_FORBIDDEN' });
-    }
+    if (!isTrustAdmin(req, res)) return;
+    const isSudoUser = isSudoCaller(req);
 
     const caseDoc = await M.DeviceShareCase.findOne({
       $or: [
@@ -1830,12 +1790,8 @@ router.get('/cases/:id', denyStudents, validate(S['GET /cases/:id']), async (req
  */
 router.post('/cases/:id/confirm', denyStudents, validate(S['POST /cases/:id/confirm']), trustActionLimiter, async (req, res) => {
   try {
-    const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
-    const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
-
-    if (!isSuper && !isSudoUser) {
-      return res.status(403).json({ error: 'Super Admin or Sudo Admin privileges required', code: 'ROLE_FORBIDDEN' });
-    }
+    if (!isTrustAdmin(req, res)) return;
+    const isSudoUser = isSudoCaller(req);
 
     const { note, absentDays, lockDays, penaltyPct } = req.body;
     if (!note || typeof note !== 'string' || note.trim().length === 0) {
@@ -1919,8 +1875,7 @@ router.post('/cases/:id/confirm', denyStudents, validate(S['POST /cases/:id/conf
           refKey: `DEVICE_SHARED_LOCK:${caseDoc._id}:${student._id}`,
           refs: { caseId: String(caseDoc._id) },
           reason: `Self-attendance locked ${numLockDays} days: ${note.trim()}`,
-          actor: { trackId: req.user.trackId || req.user._id, name: req.user.fullName || req.user.name, role: req.user.role },
-          ip: req.ip
+          ...actedBy(req)
         });
       } catch (lockEvtErr) {
         console.warn('[DeviceShareCase Lock Event Warning]:', lockEvtErr.message);
@@ -1935,8 +1890,7 @@ router.post('/cases/:id/confirm', denyStudents, validate(S['POST /cases/:id/conf
           refKey: `DEVICE_SHARED:${caseDoc._id}:${student._id}`,
           refs: { caseId: String(caseDoc._id) },
           reason: `Confirmed device sharing: ${note.trim()}`,
-          actor: { trackId: req.user.trackId || req.user._id, name: req.user.fullName || req.user.name, role: req.user.role },
-          ip: req.ip
+          ...actedBy(req)
         });
       } catch (shareEvtErr) {
         console.warn('[DeviceShareCase Event Warning]:', shareEvtErr.message);
@@ -2023,12 +1977,8 @@ router.post('/cases/:id/confirm', denyStudents, validate(S['POST /cases/:id/conf
  */
 router.post('/cases/:id/dismiss', denyStudents, validate(S['POST /cases/:id/dismiss']), trustActionLimiter, async (req, res) => {
   try {
-    const isSuper = req.user.isSuperAdmin || ['superAdmin', 'sudoAdmin'].includes(req.user.accessRole);
-    const isSudoUser = req.user.isSudoAdmin || req.user.accessRole === 'sudoAdmin' || req.user.role === 'sudo' || isSudo(req);
-
-    if (!isSuper && !isSudoUser) {
-      return res.status(403).json({ error: 'Super Admin or Sudo Admin privileges required', code: 'ROLE_FORBIDDEN' });
-    }
+    if (!isTrustAdmin(req, res)) return;
+    const isSudoUser = isSudoCaller(req);
 
     const { note } = req.body;
     if (!note || typeof note !== 'string' || note.trim().length === 0) {

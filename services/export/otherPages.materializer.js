@@ -107,9 +107,7 @@ async function materializeRegistryExport(draft) {
 
 async function materializeArchivePdf(draft, req, kind) {
   if (!req || !isSudo(req)) {
-    const err = new Error('Archive vault exports require Sudo Admin access.');
-    err.status = 403;
-    throw err;
+    throw Object.assign(new Error('Archive vault exports require Sudo Admin access.'), { status: 403 });
   }
   const opts = draft.config?.options || {};
   const archiveId = String(opts.archiveId || '').trim();
@@ -136,9 +134,7 @@ async function materializeArchivePdf(draft, req, kind) {
 
 async function materializeControlSystemExport(draft, req) {
   if (!req || !req.user || !isSudo(req)) {
-    const err = new Error('Forbidden: Control system export requires Sudo Admin');
-    err.status = 403;
-    throw err;
+    throw Object.assign(new Error('Forbidden: Control system export requires Sudo Admin'), { status: 403 });
   }
   const opts = draft.config?.options || {};
   const strOrEmpty = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -212,11 +208,9 @@ async function materializeControlSystemExport(draft, req) {
     const sudoAdmins = await M.User.find({ isSudoAdmin: true, status: { $ne: 'deleted' } }).select('email').lean();
     const recipients = [...new Set(sudoAdmins.map(u => u.email).filter(Boolean))];
     if (recipients.length) {
-      const escH = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
       await sendGenericMail({
         to: recipients.join(','),
-        subject: `Muster Protected System Export Password (${String(draft.exportTrackId || '').replace(/[\r\n]+/g, ' ')})`,
-        html: `<p>A protected system export (<strong>${escH(type)}</strong>, ${Number(rowCount) || 0} rows) was authorized by <strong>${escH(draft.userName)}</strong>.</p><p><strong>Track ID:</strong> ${escH(draft.exportTrackId)}<br><strong>Decryption Password:</strong> <code>${escH(exportPassword)}</code></p>`
+        ...require('../mail/formats').exportPassword({ type, rows: rowCount, by: draft.userName, trackId: draft.exportTrackId, password: exportPassword })
       }).catch(() => {});
     }
   } catch (_) {}

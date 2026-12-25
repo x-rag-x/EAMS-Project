@@ -20,6 +20,13 @@ const { evaluateDeviceTrust } = require('../utils/deviceTrust');
 const { verifyAttendanceGeofence } = require('../utils/geofence');
 const { resolveSessionRoom, maskRegNo } = require('../utils/sessionRoomResolver');
 const { pushContextToRoomBoards, pushAttendanceMarkToRoomBoards } = require('../services/board.socket');
+const { releaseForAttendance } = require('../services/boardMaterials.service');
+const {
+  resolveCombinedClassDocs,
+  resolveSubjectDoc,
+  buildSessionClassFilter,
+  countSessionStudents
+} = require('../utils/combinedClasses');
 
 function generate12CharCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -50,34 +57,61 @@ router.post('/start', authMiddleware, checkQuickPassGuard, validate(S['POST /sta
 
     const teacherTrackId = req.user.trackId || String(req.user._id);
 
-    // Resolve Class ObjectId safely
-    let targetClassId = classId;
-    const classQueries = [{ trackId: classId }, { name: classId }];
-    if (isValidObjId(classId)) classQueries.unshift({ _id: classId });
-    const cls = await M.Class.findOne({ $or: classQueries }).lean();
-    if (cls) targetClassId = cls._id;
+    // Resolve primary Class (+ optional combined classes) safely
+    const extraClassRefs = [];
+    if (Array.isArray(req.body.classIds)) extraClassRefs.push(...req.body.classIds);
+    if (Array.isArray(req.body.classSubjects)) extraClassRefs.push(...req.body.classSubjects.map(x => x && x.classId).filter(Boolean));
+    const classDocs = await resolveCombinedClassDocs(M, classId, extraClassRefs);
+    const cls = classDocs[0] || null;
+    const targetClassId = cls ? cls._id : classId;
+    const allClassIds = classDocs.length ? classDocs.map(c => c._id) : [targetClassId];
 
     // Resolve Subject ObjectId safely
-    let targetSubjectId = subjectId;
-    const subQueries = [{ trackId: subjectId }, { subjectCode: subjectId }, { name: subjectId }, { code: subjectId }];
-    if (isValidObjId(subjectId)) subQueries.unshift({ _id: subjectId });
-    const sub = await M.Subject.findOne({ $or: subQueries }).lean();
-    if (sub) targetSubjectId = sub._id;
+    const sub = await resolveSubjectDoc(M, subjectId);
+    const targetSubjectId = sub ? sub._id : subjectId;
 
-    // Verify teacher assignment (A3, permit valid substitute)
-    const assignCheck = await verifyTeacherAssignment(req.user, targetClassId, targetSubjectId, {
-      date,
-      periodNumber: targetPeriodNumber,
-      periodNumbers: targetPeriodNumbers
-    });
-    if (!assignCheck.allowed) {
-      return res.status(403).json({ error: assignCheck.reason });
+    // Map per-class subjects if provided (when combined classes have distinct Subject documents)
+    const subjectByClassId = new Map();
+    if (Array.isArray(req.body.classSubjects)) {
+      for (const entry of req.body.classSubjects) {
+        if (!entry || !entry.classId || !entry.subjectId) continue;
+        const matchedCls = classDocs.find(c =>
+          String(c._id) === String(entry.classId) ||
+          (c.trackId && c.trackId === String(entry.classId)) ||
+          (c.classTrackId && c.classTrackId === String(entry.classId)) ||
+          (c.name && c.name === String(entry.classId))
+        );
+        const resolvedSub = await resolveSubjectDoc(M, entry.subjectId);
+        if (matchedCls && resolvedSub) {
+          subjectByClassId.set(String(matchedCls._id), resolvedSub._id);
+        }
+      }
+    }
+
+    // Verify teacher assignment for EVERY class in the session (A3, permit valid substitute)
+    let assignCheck = { allowed: true };
+    for (const cId of allClassIds) {
+      const subForClass = subjectByClassId.get(String(cId)) || targetSubjectId;
+      const check = await verifyTeacherAssignment(req.user, cId, subForClass, {
+        date,
+        periodNumber: targetPeriodNumber,
+        periodNumbers: targetPeriodNumbers
+      });
+      if (!check.allowed) {
+        return res.status(403).json({ error: check.reason });
+      }
+      if (check.via === 'substitution') assignCheck = check;
     }
 
 
-    // Close any prior active QuickPassSession for this teacher or class
+    // Close any prior active QuickPassSession for this teacher or any covered class
     await M.QuickPassSession.updateMany({
-      $or: [{ teacherId: req.user._id }, { teacherTrackId }, { classId: targetClassId }],
+      $or: [
+        { teacherId: req.user._id },
+        { teacherTrackId },
+        { classId: { $in: allClassIds } },
+        { combinedClassIds: { $in: allClassIds } }
+      ],
       active: true
     }, { active: false, endedAt: new Date() });
 
@@ -104,6 +138,8 @@ router.post('/start', authMiddleware, checkQuickPassGuard, validate(S['POST /sta
       teacherId: req.user._id,
       teacherTrackId,
       classId: targetClassId,
+      combinedClassIds: allClassIds.length > 1 ? allClassIds : [],
+      savedClassIds: [],
       subjectId: targetSubjectId,
       roomId: resolvedRoom.roomId || null,
       date,
@@ -157,10 +193,14 @@ router.post('/start', authMiddleware, checkQuickPassGuard, validate(S['POST /sta
       }
     }
 
+    await releaseForAttendance({ user: req.user, classId: targetClassId, classIds: allClassIds, date, periodNumbers: targetPeriodNumbers });
+
     res.json({
       ok: true,
       sessionId: session._id,
       sessionTrackId: session.sessionTrackId,
+      combinedClassIds: allClassIds.length > 1 ? allClassIds.map(String) : [],
+      combinedClasses: classDocs.map(c => ({ classId: String(c._id), name: c.name || '' })),
       roomId: resolvedRoom.roomId || null,
       roomHallNo: resolvedRoom.room?.hallNo || '',
       roomName: resolvedRoom.room?.name || '',
@@ -226,13 +266,8 @@ router.get('/status/:sessionId', authMiddleware, validate(S['GET /status/:sessio
       }
     }
 
-    // Get total class student count
-    const totalStudents = await M.Student.countDocuments({
-      $or: [
-        { classId: session.classId },
-        { class: session.classId }
-      ]
-    });
+    // Get total student count across all covered classes (primary + combined)
+    const totalStudents = await countSessionStudents(M, session);
 
     const remainingSec = session.active && currentCodeObj
       ? Math.max(0, Math.round((new Date(currentCodeObj.expiresAt).getTime() - now.getTime()) / 1000))
@@ -253,6 +288,8 @@ router.get('/status/:sessionId', authMiddleware, validate(S['GET /status/:sessio
       completedCount: session.records.length,
       remainingCount: Math.max(0, totalStudents - session.records.length),
       records: session.records,
+      combinedClassIds: (session.combinedClassIds || []).map(String),
+      savedClassIds: (session.savedClassIds || []).map(String),
       isFinalSaved: session.isFinalSaved,
       extraPass: { used: !!session.extraPassUsed, seconds: session.extraPassSeconds || 0 },
       canOfferExtra: checkExtraPass({
@@ -367,12 +404,7 @@ router.post('/mark', authMiddleware, checkQuickPassGuard, validate(S['POST /mark
     }
     const sessionQueries = [
       { active: true },
-      {
-        $or: [
-          { classId: studentClassId },
-          ...(isValidObjId(studentClassId) ? [{ classId: new mongoose.Types.ObjectId(studentClassId) }] : [])
-        ]
-      }
+      buildSessionClassFilter(studentClassId)
     ];
 
     const session = await M.QuickPassSession.findOne({ $and: mongoose.trusted(sessionQueries) }, null, { sanitizeFilter: true });
@@ -428,7 +460,7 @@ router.post('/mark', authMiddleware, checkQuickPassGuard, validate(S['POST /mark
     const trustEval = await evaluateDeviceTrust({
       student,
       deviceProof,
-      payload: { sessionTrackId: session.sessionTrackId, code: cleanCode },
+      payload: { sessionTrackId: '', code: cleanCode }, // the phone knows the code, not the session, when it signs
       location: {
         latitude: latitude !== undefined ? Number(latitude) : undefined,
         longitude: longitude !== undefined ? Number(longitude) : undefined,
@@ -467,10 +499,18 @@ router.post('/mark', authMiddleware, checkQuickPassGuard, validate(S['POST /mark
 
     const recordStatus = trustEval.requiresTeacherVerification ? 'pending' : 'completed';
 
+    let studentClassName = student.className || '';
+    if (!studentClassName && student.classId && isValidObjId(String(student.classId))) {
+      const sCls = await M.Class.findById(student.classId).select('name').lean().catch(() => null);
+      if (sCls?.name) studentClassName = sCls.name;
+    }
+
     // Record attendance
     session.records.push({
       studentId: student._id,
       studentTrackId: student.trackId || String(student._id),
+      classId: isValidObjId(String(student.classId || '')) ? student.classId : null,
+      className: studentClassName,
       regNo: student.registerNo || student.regNo || '',
       studentName: student.fullName || student.name || '',
       codeUsed: cleanCode,
@@ -532,8 +572,8 @@ router.get('/active', authMiddleware, validate(S['GET /active']), asyncHandler(a
     if (!studentClassId) return res.json({ active: false });
 
     const session = await M.QuickPassSession.findOne({
-      classId: studentClassId,
-      active: true
+      active: true,
+      ...buildSessionClassFilter(studentClassId)
     }, null, { sanitizeFilter: true }).populate('subjectId', 'name subjectCode').lean();
 
     if (!session) return res.json({ active: false });

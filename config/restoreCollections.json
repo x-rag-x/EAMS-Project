@@ -345,6 +345,11 @@
           "model": "CalendarDay"
         },
         {
+          "key": "deptHolidays",
+          "label": "Department holidays",
+          "model": "DeptHoliday"
+        },
+        {
           "key": "academicEvents",
           "label": "Academic events",
           "model": "AcademicEvent"

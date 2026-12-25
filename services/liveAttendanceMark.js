@@ -6,6 +6,7 @@ const M = require('../models');
 const { isCampusIpAllowed } = require('../utils/ipCheck');
 const { evaluateDeviceTrust } = require('../utils/deviceTrust');
 const { maskRegNo } = require('../utils/sessionRoomResolver');
+const { sessionCoversStudentClass, isValidObjId } = require('../utils/combinedClasses');
 const { pushAttendanceMarkToRoomBoards } = require('./board.socket');
 
 /**
@@ -50,25 +51,8 @@ async function markLiveAttendanceByPasscode(req, res, next) {
       return res.status(400).json({ error: 'This session does not accept passcode submissions. Please scan the live QR code.' });
     }
 
-    // Verify student enrollment against session classId
-    const studentClassId = student.classId || student.class;
-    const sessionClassId = String(session.classId);
-    let isEnrolled = studentClassId && (
-      String(studentClassId) === sessionClassId ||
-      (student.class && String(student.class) === sessionClassId)
-    );
-    if (!isEnrolled && studentClassId) {
-      const cls = await M.Class.findOne({
-        $or: [
-          ...(mongoose.isValidObjectId(studentClassId) ? [{ _id: studentClassId }] : []),
-          { classTrackId: studentClassId },
-          { name: studentClassId }
-        ]
-      }).lean();
-      if (cls && (String(cls._id) === sessionClassId || cls.classTrackId === sessionClassId)) {
-        isEnrolled = true;
-      }
-    }
+    // Verify student enrollment against session classId (and any combinedClassIds)
+    const isEnrolled = await sessionCoversStudentClass(M, session, student);
     if (!isEnrolled) {
       return res.status(403).json({ error: 'You are not enrolled in the class for this attendance session.' });
     }
@@ -173,6 +157,7 @@ async function markLiveAttendanceByPasscode(req, res, next) {
     const markStatus = trustEval.requiresTeacherVerification ? 'pending' : 'completed';
     const markRecord = {
       studentId: student._id,
+      classId: student.classId && isValidObjId(String(student.classId)) ? student.classId : null,
       regNo: student.registerNo || student.regNo || '',
       time: new Date(),
       ip: req.ip,

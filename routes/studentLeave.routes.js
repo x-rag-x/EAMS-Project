@@ -14,6 +14,7 @@ const { getSettings } = require('../utils/settingsCache');
 const { getNextAcademicRequestId } = require('../utils/requestIds');
 const { resolveStageApprover, recordApprovalHistory } = require('../utils/approvalWorkflow');
 const { reconcileOnLeaveApproved, reconcileOnLeaveCancelled, reconcilePeriodOverride } = require('../utils/reconcileAttendance');
+const { classOf, advisorContact } = require('../utils/studentAdvisor');
 const { handleLeaveApprovalReversal } = require('../services/trustDailyService');
 const { getTodayIST } = require('../middleware/scope');
 const { buildLeaveTracker } = require('../utils/requestTracker');
@@ -23,6 +24,7 @@ const { isValidDriveUrl, isValidDriveFileId } = require('../utils/urlValidation'
 const { isSudo } = require('../utils/access');
 const { logAction } = require('../utils/logAction');
 const { getDatesInRange } = require('../utils/dateRange');
+const requestNotices = require('../services/notify/requests');
 
 router.use(authMiddleware);
 router.use(checkModuleGuard('modelStudentLeave', 'Student Leave'));
@@ -186,6 +188,7 @@ async function executePermitLeave(request, req, remarks) {
     previousState: previousStatus,
     newState: 'Approved'
   });
+  await requestNotices.leaveDecided(request, { outcome: 'approved', by: req.user.fullName || req.user.name, note: remarks });
 
   return request;
 }
@@ -210,6 +213,7 @@ async function executeRejectLeave(request, req, reason) {
     previousState: previousStatus,
     newState: 'Rejected'
   });
+  await requestNotices.leaveDecided(request, { outcome: 'rejected', by: req.user.fullName || req.user.name, note: reason });
 
   return request;
 }
@@ -234,8 +238,27 @@ async function executeReturnLeave(request, req, remarks) {
     previousState: previousStatus,
     newState: 'Returned'
   });
+  await requestNotices.leaveDecided(request, { outcome: 'returned', by: req.user.fullName || req.user.name, note: remarks });
 
   return request;
+}
+
+/** The classes this person advises, as class advisor or as acting advisor today. */
+async function advisedClassIds(req) {
+  const today = getTodayIST();
+  const trackId = req.user.trackId;
+  const classes = await M.Class.find({ $or: [{ advisorTeacherTrackId: trackId }, { advisorTeacherId: req.user._id }] }).lean();
+  const actingRoles = await M.ActingRole.find({
+    holderTrackId: trackId,
+    role: 'advisor',
+    status: { $in: ['active', 'pending'] },
+    from: { $lte: today },
+    to: { $gte: today }
+  }).lean();
+  return [
+    ...classes.map(c => c._id),
+    ...actingRoles.filter(ar => mongoose.isValidObjectId(ar.key)).map(ar => new mongoose.Types.ObjectId(ar.key))
+  ];
 }
 
 // ── GET /api/student-leave/history — Approval queue and history for Staff/Advisors ──
@@ -243,7 +266,6 @@ router.get('/history', validate(S['GET /history']), async (req, res) => {
   try {
     const userRole = req.user.role;
     const userTrackId = req.user.trackId;
-    const todayIST = getTodayIST();
 
     // If student, return their own history
     if (userRole === 'student') {
@@ -259,30 +281,7 @@ router.get('/history', validate(S['GET /history']), async (req, res) => {
     let scopeQuery = {};
 
     if (!isInstitutionStaff) {
-      // Find classes where user is nominal Advisor
-      const classes = await M.Class.find({
-        $or: [
-          { advisorTeacherTrackId: userTrackId },
-          { advisorTeacherId: req.user._id }
-        ]
-      }).lean();
-
-      const classIds = classes.map(c => c._id);
-
-      // Check active ActingRole appointments
-      const actingRoles = await M.ActingRole.find({
-        holderTrackId: userTrackId,
-        role: 'advisor',
-        status: { $in: ['active', 'pending'] },
-        from: { $lte: todayIST },
-        to: { $gte: todayIST }
-      }).lean();
-
-      for (const ar of actingRoles) {
-        if (mongoose.isValidObjectId(ar.key)) {
-          classIds.push(new mongoose.Types.ObjectId(ar.key));
-        }
-      }
+      const classIds = await advisedClassIds(req);
 
       const orConditions = [
         { advisorTrackId: userTrackId },
@@ -372,32 +371,7 @@ router.get('/history', validate(S['GET /history']), async (req, res) => {
 router.get('/advisor/pending', validate(S['GET /advisor/pending']), async (req, res) => {
   try {
     const userTrackId = req.user.trackId;
-    const todayIST = getTodayIST();
-
-    // Find classes where user is nominal Advisor or active Acting Advisor
-    const classes = await M.Class.find({
-      $or: [
-        { advisorTeacherTrackId: userTrackId },
-        { advisorTeacherId: req.user._id }
-      ]
-    }).lean();
-
-    const classIds = classes.map(c => c._id);
-
-    // Also check ActingRole appointments
-    const actingRoles = await M.ActingRole.find({
-      holderTrackId: userTrackId,
-      role: 'advisor',
-      status: { $in: ['active', 'pending'] },
-      from: { $lte: todayIST },
-      to: { $gte: todayIST }
-    }).lean();
-
-    for (const ar of actingRoles) {
-      if (mongoose.isValidObjectId(ar.key)) {
-        classIds.push(new mongoose.Types.ObjectId(ar.key));
-      }
-    }
+    const classIds = await advisedClassIds(req);
 
     const query = {
       status: 'Pending',
@@ -603,51 +577,9 @@ router.post('/', checkModuleGuard('modelStudentLeave', 'Student Leave'), validat
     }
 
     // Resolve class and Class Advisor
-    let cls = null;
-    if (student.classId) {
-      if (mongoose.isValidObjectId(student.classId)) cls = await M.Class.findById(student.classId).lean();
-      if (!cls) cls = await M.Class.findOne({ trackId: student.classId }).lean();
-    }
-    if (!cls && student.class) {
-      cls = await M.Class.findOne({ $or: [{ name: student.class }, { trackId: student.class }] }).lean();
-    }
+    const cls = await classOf(student);
 
-    let advisorTrackId = cls?.advisorTeacherTrackId || '';
-    let advisorName = '';
-    let advisorId = cls?.advisorTeacherId || null;
-    if (cls?.advisorTeacherId) {
-      const adv = await M.Teacher.findById(cls.advisorTeacherId, 'trackId fullName name').lean();
-      if (adv) {
-        advisorTrackId = adv.trackId;
-        advisorName = adv.fullName || adv.name;
-        advisorId = adv._id;
-      }
-    }
-    if (!advisorTrackId && cls?.advisorTeacherTrackId) {
-      const adv = await M.Teacher.findOne({ trackId: cls.advisorTeacherTrackId }, 'trackId fullName name').lean();
-      if (adv) {
-        advisorTrackId = adv.trackId;
-        advisorName = adv.fullName || adv.name;
-        advisorId = adv._id;
-      }
-    }
-    if (!advisorTrackId && cls) {
-      const adv = await M.Teacher.findOne({
-        'specials.option': 'isClassAdvisor',
-        $or: [
-          { 'specials.key': cls.name },
-          { 'specials.key': cls.trackId },
-          { 'specials.value': cls.name },
-          { 'specials.value': cls.trackId },
-          { 'specials.value': true, 'specials.key': cls.name }
-        ]
-      }, 'trackId fullName name').lean();
-      if (adv) {
-        advisorTrackId = adv.trackId;
-        advisorName = adv.fullName || adv.name;
-        advisorId = adv._id;
-      }
-    }
+    const { advisorTrackId, advisorName, advisorId } = await advisorContact(cls);
 
     // Resolve acting advisor if normal advisor is on leave
     const resolvedAdvisor = await resolveStageApprover({
@@ -730,6 +662,7 @@ router.post('/', checkModuleGuard('modelStudentLeave', 'Student Leave'), validat
       comment: reason,
       newState: 'Pending'
     });
+    await requestNotices.leaveFiled(newRequest);
 
     return res.json({
       ok: true,
@@ -789,6 +722,7 @@ router.post('/:id/cancel', validate(S['POST /:id/cancel']), asyncHandler(async (
       newState: 'Cancelled',
       comment: sanitizeToString(req.body.reason) || 'Cancelled by student'
     });
+    await requestNotices.leaveWithdrawn(request);
 
     return res.json({ ok: true, message: `Leave request ${request.requestId} cancelled` });
   } catch (err) {
@@ -1109,6 +1043,7 @@ router.post('/advisor/file-for-student', checkModuleGuard('modelStudentLeave', '
       comment: reason,
       newState: 'Approved'
     });
+    await requestNotices.leaveDecided(newRequest, { outcome: 'approved', by: req.user.fullName || req.user.name, note: reason });
 
     await logAction(
       req.user.trackId || req.user._id,

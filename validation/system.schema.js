@@ -13,6 +13,7 @@ const isoOrDate = z.string().trim().min(4).max(64).refine(v => !/[\u0000-\u001F\
 const restoreSession = z.string().regex(/^[0-9a-f]{24}$/, 'Invalid restore session');
 
 module.exports = {
+  'GET /data-health': { query: z.object({ _t: optCacheBuster }).strict() },
   'GET /data-safety/overview': { query: z.object({ _t: optCacheBuster }).strict() },
   'POST /backup': {
     body: z.object({

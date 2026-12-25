@@ -13,9 +13,9 @@
 
 const { WebSocketServer, WebSocket } = require('ws');
 const jwt = require('jsonwebtoken');
-const mongoose = require('mongoose');
 const cfg = require('../config');
 const M = require('../models');
+const { isModelQueryable, safeExec } = require('../utils/dbQuery');
 const ttAccess = require('./ttAccess');
 const { isSudoAdmin, isSuperAdmin } = require('../utils/access');
 const { getSettings } = require('../utils/settingsCache');
@@ -30,21 +30,6 @@ const activeSlotHolds = new Map();
 const userSockets = new Map();
 
 let wssTimetable = null;
-
-function isModelQueryable(model, method = 'findOne') {
-  if (!model || typeof model[method] !== 'function') return false;
-  if (mongoose.connection && mongoose.connection.readyState === 1) return true;
-  return Object.prototype.hasOwnProperty.call(model, method) ||
-    (mongoose.Model && model[method] !== mongoose.Model[method]);
-}
-
-async function safeExec(q) {
-  if (!q) return null;
-  let res = q;
-  if (typeof res.lean === 'function') res = res.lean();
-  if (res && typeof res.exec === 'function') return res.exec();
-  return res;
-}
 
 function getUserKeys(user) {
   if (!user) return [];

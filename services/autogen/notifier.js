@@ -1,6 +1,6 @@
 /**
  * services/autogen/notifier.js
- * Dispatches idempotent in-app notifications (M.Notification) and sanitized HTML emails (sendGenericMail)
+ * Dispatches one in-app notice and sanitized HTML emails (sendGenericMail)
  * when an AutoGen run reaches a terminal state (completed, partial, stopped, failed).
  * Failures or hangs in notification/mail delivery never alter the terminal run status.
  */
@@ -10,19 +10,11 @@ const crypto = require('node:crypto');
 const M = require('../../models');
 const ttAccess = require('../ttAccess');
 const { sendGenericMail } = require('../../utils/mailer');
+const { sendNotice } = require('../notify/legacy');
 const optionWorkspacesSvc = require('./optionWorkspaces');
+const mailFormats = require('../mail/formats');
 
 const DEFAULT_MAIL_TIMEOUT_MS = 8000;
-
-function escapeHtml(str) {
-  return String(str ?? '').replace(/[&<>"']/g, ch => ({
-    '&': '&amp;',
-    '<': '&lt;',
-    '>': '&gt;',
-    '"': '&quot;',
-    "'": '&#39;'
-  }[ch]));
-}
 
 function withTimeout(promise, ms, label) {
   let timer = null;
@@ -59,45 +51,15 @@ function summarizeRunForNotify(run) {
 
 function buildRunEmailContent(run) {
   const { status, classNames, link, headline } = summarizeRunForNotify(run);
-  const safeStatus = escapeHtml(status.toUpperCase());
-  const safeHeadline = escapeHtml(headline);
-  const safeTrack = escapeHtml(String(run.trackId || run._id || ''));
-  const safeUser = escapeHtml(String(run.startedBy || 'Coordinator'));
-
-  const classListHtml = classNames.length
-    ? classNames.map(name => `<li>${escapeHtml(name)} — 2 options generated</li>`).join('')
-    : '<li>Review run details inside AutoGen Studio</li>';
-
-  const html = [
-    '<div style="font-family:Inter,Segoe UI,Arial,sans-serif;max-width:600px;margin:0 auto;color:#111827;">',
-    '  <div style="background:#1b5e20;color:#ffffff;padding:16px 20px;border-radius:8px 8px 0 0;">',
-    '    <h2 style="margin:0;font-size:18px;">Muster AutoGen Update</h2>',
-    `    <div style="font-size:12px;opacity:0.9;margin-top:4px;">Run ${safeTrack} &middot; Status: ${safeStatus}</div>`,
-    '  </div>',
-    '  <div style="border:1px solid #e5e7eb;border-top:none;padding:20px;border-radius:0 0 8px 8px;">',
-    `    <p style="margin:0 0 12px 0;">Hello ${safeUser},</p>`,
-    `    <p style="margin:0 0 14px 0;">${safeHeadline}</p>`,
-    `    <ul style="margin:0 0 16px 20px;padding:0;line-height:1.6;">${classListHtml}</ul>`,
-    `    <p style="margin:0;font-size:13px;color:#374151;">Open AutoGen Studio at <code>${escapeHtml(link)}</code> to review and apply Option 1 or Option 2 per class.</p>`,
-    '  </div>',
-    '</div>'
-  ].join('\n');
-
-  const text = [
-    `Muster AutoGen Update (${run.trackId || run._id})`,
-    `Status: ${status.toUpperCase()}`,
-    headline,
-    classNames.length ? `Classes: ${classNames.join(', ')}` : '',
-    `Open: ${link}`
-  ].filter(Boolean).join('\n');
-
-  const subject = `[Muster AutoGen] Run ${String(run.trackId || run._id || '').slice(0, 32)} ${status}`;
-  return { subject, text, html, link, headline };
+  const mail = mailFormats.autogenFinished({
+    name: run.startedBy || 'Coordinator', trackId: String(run.trackId || run._id || ''), status, headline, classes: classNames, url: link
+  });
+  return { ...mail, link, headline };
 }
 
 function createNotifier(deps = {}) {
   const RunModel = deps.RunModel || M.AutoGenRun;
-  const NotificationModel = deps.NotificationModel || M.Notification;
+  const raiseNotice = deps.sendNotice || sendNotice;
   const TeacherModel = deps.TeacherModel === undefined ? M.Teacher : deps.TeacherModel;
   const mailer = typeof deps.mailer === 'function' ? deps.mailer : sendGenericMail;
   const mailTimeoutMs = Math.max(20, Number(deps.mailTimeoutMs || DEFAULT_MAIL_TIMEOUT_MS));
@@ -124,7 +86,7 @@ function createNotifier(deps = {}) {
     }
 
     const run = typeof claimed.toObject === 'function' ? claimed.toObject() : claimed;
-    const { subject, text, html, link, headline } = buildRunEmailContent(run);
+    const { subject, text, html, headline } = buildRunEmailContent(run);
 
     let recipientTeacher = null;
     if (TeacherModel && run.startedByUserId && ttAccess.isModelQueryable(TeacherModel, 'findById')) {
@@ -139,26 +101,21 @@ function createNotifier(deps = {}) {
     const statusUpdates = {};
 
     // 1. In-App Notification
-    if (NotificationModel && (NotificationModel !== M.Notification || ttAccess.isModelQueryable(NotificationModel, 'create'))) {
+    if (run.startedByUserId) {
       try {
-        const notifDoc = await NotificationModel.create({
+        const notice = await raiseNotice('tt.autogen', {
           type: 'timetable-autogen',
           from: 'AutoGen',
           fromRole: 'System',
-          toUserId: run.startedByUserId || null,
-          toTeacherId: recipientTeacher?._id || (run.startedByUserId || null),
-          toTeacherTrackId: recipientTeacher?.trackId || '',
-          toTeacherName: run.startedBy || recipientTeacher?.fullName || '',
+          ...(recipientTeacher ? { toTeacherId: recipientTeacher._id } : { toUserId: run.startedByUserId }),
           message: headline,
-          link,
           priority: run.status === 'failed' ? 'High' : 'Normal',
-          status: 'Delivered',
-          dedupeKey: `autogen:${String(run._id)}`,
-          time: new Date()
-        });
-        statusUpdates['notifications.inApp.status'] = 'sent';
-        statusUpdates['notifications.inApp.sentAt'] = new Date();
-        statusUpdates['notifications.inApp.notificationId'] = notifDoc?._id || null;
+          dedupeKey: `autogen:${String(run._id)}`
+        }, { reason: 'own_request', once: true, email: false, params: { status: run.status }, subject: { kind: 'autogen', id: run._id } }); // the email below is this module's own
+        statusUpdates['notifications.inApp.status'] = notice.recipients ? 'sent' : 'failed';
+        statusUpdates['notifications.inApp.sentAt'] = notice.recipients ? new Date() : null;
+        statusUpdates['notifications.inApp.notificationId'] = notice._id;
+        if (!notice.recipients) statusUpdates['notifications.inApp.error'] = 'Nobody was reached';
       } catch (err) {
         statusUpdates['notifications.inApp.status'] = 'failed';
         statusUpdates['notifications.inApp.error'] = String(err?.message || 'Notification create failed').slice(0, 290);
@@ -222,5 +179,4 @@ module.exports = {
   createNotifier,
   notifyRunFinished: defaultNotifier.notifyRunFinished,
   buildRunEmailContent,
-  escapeHtml
 };

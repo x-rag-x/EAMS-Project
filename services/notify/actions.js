@@ -36,6 +36,10 @@ const TARGETS = {
   substitution: { router: 'substitution',
     accept: (id) => post(`/${id}/accept`, {}),
     decline: (id, note) => post(`/${id}/reject`, withNote(note, 'reason')) },
+  swap: { router: 'classSwap',
+    accept: (id) => post(`/${id}/accept`, {}),
+    decline: (id, note) => post(`/${id}/decline`, withNote(note, 'reason')),
+    cancel: (id, note) => post(`/${id}/cancel`, withNote(note, 'reason')) },
   accessRequestHod: { router: 'accessRequest',
     approve: (id, note) => post(`/${id}/hod-approve`, withNote(note, 'note')),
     decline: (id, note) => post(`/${id}/hod-deny`, withNote(note, 'reason')) },
@@ -46,6 +50,8 @@ const TARGETS = {
     confirm: (id) => post(`/${id}/confirm`, {}),
     reopen: (id, note) => post(`/${id}/reopen`, { message: note || '' }) }
 };
+
+const NEEDS_NOTE = ['decline', 'reopen', 'cancel'];
 
 class ActionError extends Error {
   constructor(status, code, message) {
@@ -72,6 +78,11 @@ async function act(mine, id, action, { from, note } = {}) {
   const target = TARGETS[subject.kind];
   if (!target || !target[action] || !/^[a-f0-9]{24}$|^[A-Za-z0-9_-]{1,64}$/.test(subject.id || '')) {
     throw new ActionError(400, 'NOT_ACTIONABLE', 'This notice cannot be acted on here');
+  }
+
+  // The modules refuse these without a reason, and that refusal must not look like "already handled".
+  if (NEEDS_NOTE.includes(action) && !String(note || '').trim()) {
+    throw new ActionError(400, 'NOTE_REQUIRED', 'Write a short reason first');
   }
 
   // Claim the row first so two quick presses can't both reach the module.
@@ -106,25 +117,72 @@ async function act(mine, id, action, { from, note } = {}) {
     throw new ActionError(409, 'STALE', 'This was already handled or has changed. Open it to see where it stands.');
   }
   await release();
+  if (out.status === 403 && out.body && out.body.code === 'CONFIRM_PASSWORD') throw new ActionError(403, 'CONFIRM_PASSWORD', out.body.error);
   if (out.status === 403) throw new ActionError(403, 'FORBIDDEN', 'You can no longer act on this');
   if (out.status === 404) throw new ActionError(404, 'NOT_FOUND', 'The record is no longer there');
   throw new ActionError(500, 'INTERNAL', 'The action could not be completed');
 }
 
-// Where "Open" goes: an in-app path per portal. Notices never store URLs (N-S5).
-const PATHS = {
-  leave:         { Teacher: r => (r === 'own_request' ? '/teacher/leaves' : '/teacher/approvals'), Student: () => '/student/requests' },
-  od:            { Teacher: r => (r === 'own_request' ? '/teacher/od' : '/teacher/approvals/od'), Student: () => '/student/requests' },
-  attendance:    { Teacher: () => '/teacher/attendance', Student: () => '/student/attendance' },
-  timetable:     { Teacher: () => '/teacher/schedule', Student: () => '/student/timetable' },
-  substitution:  { Teacher: () => '/teacher/approvals' },
-  repShare:      { Teacher: () => '/teacher/attendance', Student: () => '/student/attendance' },
-  grievance:     { Teacher: r => (r === 'grievance_filer' ? '/teacher/grievance' : '/admin/grievance') },
-  access:        { Teacher: () => '/teacher/profile' },
-  accessRequest: { Teacher: () => '/admin/access' },
-  archive:       { Teacher: () => '/control' },
-  bulk:          { Teacher: () => '/bulk' }
+// Where "Open" goes. A notice about one record goes by the kind of record, any other by its type.
+// Each entry gives the page for that reader, or null when they have no page to open (N-S5: no stored URLs).
+const own = 'own_request';
+const timetable = tab => c => (c.can('timetable') ? `/timetable/${tab}` : '/teacher/schedule');
+const adminOnly = path => c => (c.can('admin') ? path : null);
+const staffLeave = c => (c.can('controller') ? '/hod/inbox' : '/teacher/leaves/hod-pending');
+
+const BY_KIND = {
+  studentLeave:          { Teacher: () => '/teacher/approvals/leaves', Student: () => '/student/requests/leave' },
+  leaveReview:           { Teacher: () => '/teacher/approvals/leaves', Student: () => '/student/requests/leave' },
+  facultyLeaveHod:       { Teacher: staffLeave },
+  facultyLeavePrincipal: { Teacher: staffLeave },
+  teacherLeave:          { Teacher: staffLeave },
+  od:                    { Teacher: () => '/teacher/approvals/od', Student: () => '/student/requests/od' },
+  substitution:          { Teacher: () => '/teacher/leaves/substitutes' },
+  opsErrors:             { Teacher: c => (c.can('control') ? '/control/data-health' : null) },
+  accessRequestHod:      { Teacher: adminOnly('/admin/access/requests') },
+  accessRequest:         { Teacher: adminOnly('/admin/access/requests') }
 };
+
+const PATHS = {
+  leave:         { Teacher: c => (c.reason === own ? '/teacher/leaves/applications' : '/teacher/approvals/leaves'), Student: () => '/student/requests/leave' },
+  od:            { Teacher: c => (c.reason === own ? '/teacher/od' : '/teacher/approvals/od'), Student: () => '/student/requests/od' },
+  attendance:    { Teacher: c => (c.reason === 'class_advisor' ? '/teacher/reports/defaulters' : '/teacher/attendance'), Student: () => '/student/attendance' },
+  dispute:       { Teacher: c => (c.can('admin') ? '/admin/trust' : '/teacher/device-verify'), Student: () => '/student/attendance' },
+  timetable:     { Teacher: () => '/teacher/schedule', Student: () => '/student/timetable' },
+  liveDay:       { Teacher: c => (c.can('controller') ? '/hod/live' : timetable('classes')(c)) },
+  boards:        { Teacher: c => (c.can('rooms') ? '/rooms/boards' : null) },
+  workspace:     { Teacher: timetable('workspaces') },
+  ttApproval:    { Teacher: timetable('approvals') },
+  autogen:       { Teacher: timetable('autogen') },
+  slotRequest:   { Teacher: () => '/hod/inbox' },
+  substitution:  { Teacher: c => (c.reason === own ? '/teacher/leaves/applications' : '/teacher/leaves/duties') },
+  repShare:      { Teacher: () => '/teacher/attendance', Student: () => '/student/attendance' },
+  grievance:     { Teacher: c => (c.reason === 'grievance_filer' ? '/teacher/grievance' : '/admin/grievance') },
+  access:        { Teacher: () => '/teacher/profile' },
+  accessRequest: { Teacher: adminOnly('/admin/access/requests') },
+  account:       { Teacher: () => '/teacher/profile', Student: () => '/student/profile' },
+  archive:       { Teacher: c => (c.can('control') ? '/control/archive' : null) },
+  bulk:          { Teacher: c => (c.can('bulk') ? '/bulk' : null) },
+  byRecord:      {} // opens a page only when BY_KIND knows the record
+};
+
+/** The Notifications page of this person's own portal: where every bell leads. */
+function homeFor(access) {
+  const { kind, flags = {}, pages = {} } = access || {};
+  if (kind === 'student') return '/student/notifications';
+  if (flags.isHod || flags.isPrincipal) return '/hod/notifications';
+  return pages.admin || pages['*'] ? '/admin/notifications' : '/teacher/notifications';
+}
+
+/** The page a notice opens for this reader, or null. `access` is the reader's resolved page access. */
+function pathFor({ type, kind, model, reason, access }) {
+  const { TYPES } = require('./types');
+  const link = TYPES[type] && TYPES[type].link;
+  const target = (link !== null && BY_KIND[kind] && BY_KIND[kind][model]) || (link && PATHS[link] && PATHS[link][model]);
+  if (!target) return null;
+  const pages = (access && access.pages) || {};
+  return target({ reason: reason || '', can: page => Boolean(pages[page] || pages['*']) });
+}
 
 // Records whose module has a detail route: its own 200/403/404 is the access check.
 const DETAIL = {
@@ -150,16 +208,17 @@ async function stillReachable(subject, from) {
 
 async function open(mine, id, { from }) {
   const { row, event } = await loadMine(mine, id);
-  const { TYPES } = require('./types');
-  const link = TYPES[event.type] && TYPES[event.type].link;
-  const byPortal = link && PATHS[link] && PATHS[link][mine.recipientModel];
-  if (!byPortal || !(await stillReachable(event.subject, from))) {
+  const path = pathFor({
+    type: event.type, kind: event.subject && event.subject.kind, model: mine.recipientModel,
+    reason: row.reason && row.reason.code, access: from.access
+  });
+  if (!path || !(await stillReachable(event.subject, from))) {
     throw new ActionError(404, 'NOT_FOUND', 'The record is no longer there or is out of your reach');
   }
   if (row.state === 'unread') {
     await M.Inbox.updateOne(Object.assign({ _id: id }, mine), { $set: { state: 'read', readAt: new Date() } });
   }
-  return { path: byPortal(row.reason && row.reason.code) };
+  return { path };
 }
 
-module.exports = { act, open, ActionError, TARGETS, PATHS };
+module.exports = { act, open, pathFor, homeFor, ActionError, TARGETS, PATHS, BY_KIND };

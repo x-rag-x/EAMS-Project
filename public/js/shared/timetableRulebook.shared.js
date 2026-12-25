@@ -1,6 +1,6 @@
 /**
  * public/js/shared/timetableRulebook.shared.js
- * Canonical UMD catalog of all 149 Muster Timetable Rule Book rules across 15 sections,
+ * Canonical UMD catalog of every Muster Timetable Rule Book rule across 15 sections,
  * including lock invariants, symmetric inter-rule dependencies, ON/OFF behavioral descriptions,
  * glossary terms, and rule normalization helpers shared between browser & Node.js.
  */
@@ -518,10 +518,10 @@
     },
     {
       id: 'PER-2', section: 'per', level: 'Hard', tag: '(D4, Q1, Q3)',
-      title: 'Every theory subject gets exactly one double block per week',
-      ruleText: 'Every theory subject has one double a week, never more, including the theory part of a blend subject. A subject with only 2 periods a week is taught as that one double.',
+      title: 'Theory subjects get one double a week (up to two for hard, important, or combined)',
+      ruleText: 'Every theory subject has one double a week (up to 2 doubles per week for hard/important Subject.category or combined theory subjects when weekly slots >= 4, falling back to 1 if tight). A subject with only 2 periods a week is taught as that one double.',
       whereEnforced: ['TTRules', 'AutoGen Solver', 'AutoGen Certify'],
-      onEffect: 'Places 1 weekly 2-period double block per theory subject (forbids 0 or >=2 doubles unless fallback PER-13 applies).',
+      onEffect: 'Places 1 weekly 2-period double block per easy theory subject, and prefers 2 doubles for hard/important/combined theory subjects with >= 4 periods (falling back to 1 + singles if tight under PER-13).',
       offEffect: 'Allows theory subjects (including 2p/week courses) to run purely as single periods or multiple doubles without failing checks.'
     },
     {
@@ -636,6 +636,14 @@
       whereEnforced: ['TTRules', 'AutoGen Solver'],
       onEffect: 'Caps any class section at <= 2 double-period blocks on the same weekday.',
       offEffect: 'Allows 3 or more 2-period theory doubles within a single class day.'
+    },
+    {
+      id: 'PER-17', section: 'per', level: 'Preference',
+      title: 'Balanced morning and afternoon lab placement',
+      ruleText: 'Spread each class\'s weekly 3-period labs evenly between before-lunch (morning) and after-lunch (afternoon) windows (e.g. 4 labs = 2 morning / 2 afternoon; 3 labs = 2/1 or 1/2). If clashes or room limits prevent balancing, fall back to any valid non-lunch-crossing lab window (PER-4).',
+      whereEnforced: ['TTRules', 'AutoGen Solver'],
+      onEffect: 'Strongly prefers balancing labs ~50/50 before and after lunch (|morning - afternoon| <= 1) while falling back automatically when clashes block one side.',
+      offEffect: 'Places labs across any valid non-lunch-crossing window without preferring morning/afternoon balance.'
     },
 
     // ── 7. STAFFING & WORKLOAD ───────────────────────────────────────────────
@@ -771,6 +779,22 @@
       onEffect: 'Computes `prepLoad = max(0, distinctSubjects - 1)` and checks `totalLoad = workload + prepLoad` against STF-5 weekly limits.',
       offEffect: 'Sets `prepLoad = 0`; checks raw teaching contact periods directly without adding distinct-subject prep weight.'
     },
+    {
+      id: 'STF-17', section: 'stf', level: 'Preference', tag: '(v3.11)',
+      title: 'AutoGen offers a subject first to teachers who listed it as a strong subject',
+      ruleText: 'A teacher can list up to 5 strong subjects in My Profile. When AutoGen staffs a subject, teachers who listed it are chosen first, within the load limits. If that choice clashes or leaves periods unplaced, the subject is staffed the normal way.',
+      whereEnforced: ['AutoGen Solver', 'Staff Allocator', 'My Profile'],
+      onEffect: 'Picks a teacher with the strong subject first, then falls back to the normal order when that teacher clashes or cannot fit all periods.',
+      offEffect: 'Strong subjects are ignored; AutoGen staffs every subject in the normal order.'
+    },
+    {
+      id: 'STF-18', section: 'stf', level: 'Hard', tag: '(v3.11)',
+      title: 'No class in teacher slots the HOD approved as unavailable',
+      ruleText: 'A teacher marks the slots they cannot teach in My Profile and the HOD approves them. AutoGen never places that teacher in an approved slot. The matrix refuses to save that teacher there and asks for a replacement.',
+      whereEnforced: ['AutoGen Solver', 'Timetable Matrix', 'Controller Inbox'],
+      onEffect: 'AutoGen leaves approved unavailable slots free, and the matrix refuses them until another teacher is chosen.',
+      offEffect: 'Approved unavailable slots are treated like any other slot; only the STF-12 warning remains.'
+    },
 
     // ── 8. HALLS & PHYSICAL SPACE ────────────────────────────────────────────
     {
@@ -802,9 +826,9 @@
     {
       id: 'HALL-4', section: 'hall', level: 'Hard',
       title: 'Combined hall capacity must fit all member sections together',
-      ruleText: 'A combined class is placed in a hall that seats all member sections together.',
-      whereEnforced: ['TTRules', 'AutoGen Solver'],
-      onEffect: 'Validates hall seating capacity (`>= sum of member class strengths`) for combined multi-section sessions.',
+      ruleText: 'A combined class is placed only in a hall that seats all member sections together (real enrolled strength, fallback 60 per class, +15 seating tolerance). Combined classes mostly use a separate block or Hall/Seminar room when available.',
+      whereEnforced: ['TTRules', 'AutoGen Solver', 'AutoGen Apply'],
+      onEffect: 'Validates hall seating capacity (`combinedStrength <= capacity + 15`), prefers separate-block/Hall/Seminar rooms, and prevents combining when no eligible hall fits.',
       offEffect: 'Skips strict aggregate seating-capacity comparison when assigning halls to combined classes.'
     },
     {
@@ -825,10 +849,10 @@
     },
     {
       id: 'HALL-7', section: 'hall', level: 'Preference', tag: '(N7)',
-      title: 'Prefer keeping a teacher\'s back-to-back sessions in the same building',
-      ruleText: 'A teacher\'s back-to-back sessions are in the same building where possible.',
+      title: 'Prefer keeping teachers\' and students\' back-to-back sessions in the same building',
+      ruleText: 'A teacher\'s and a class\'s (students\') back-to-back sessions are in the same building where possible.',
       whereEnforced: ['AutoGen Solver', 'TTRules'],
-      onEffect: 'Softly rewards keeping consecutive teaching sessions inside the same campus block/building.',
+      onEffect: 'Softly rewards keeping consecutive sessions for both teachers and student classes inside the same campus block/building.',
       offEffect: 'Treats cross-building consecutive transitions neutrally without scoring penalty.'
     },
 

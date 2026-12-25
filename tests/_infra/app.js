@@ -38,7 +38,7 @@ async function startTestServer({ attachWebSockets = true } = {}) {
 
     server.on('upgrade', (req, socket, head) => {
       const pathname = (req.url || '').split('?')[0];
-      if (pathname === '/ws/board' || pathname === '/ws/monitor') {
+      if (pathname === '/ws/board' || pathname === '/ws/board-view' || pathname === '/ws/monitor') {
         handleBoardUpgrade(req, socket, head);
       } else if (pathname === '/ws/timetable') {
         handleTimetableUpgrade(req, socket, head);

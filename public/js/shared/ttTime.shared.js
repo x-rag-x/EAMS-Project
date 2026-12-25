@@ -442,6 +442,44 @@
     };
   }
 
+  const DAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+
+  /** 'Mon', 'monday' and 'MONDAY' all give 'mon'. */
+  function dayKey(day) {
+    const key = String(day || '').trim().toLowerCase().slice(0, 3);
+    return DAY_KEYS.includes(key) ? key : '';
+  }
+
+  /**
+   * First unavailable slot a block runs into, or null (STF-12, STF-18).
+   * A slot saved with its own clock time is compared by clock, so a period marked on one timing set also
+   * covers the overlapping period of another set. Older slots have no time and match by period number.
+   * @param {Array} slots teacher.unavailableSlots
+   * @param {{ day: string, period: number, span?: number, setCode?: string }} block
+   * @param {{ approvedOnly?: boolean }} [opts]
+   */
+  function unavailableHit(slots, block, opts) {
+    if (!Array.isArray(slots) || !slots.length || !block) return null;
+    const key = dayKey(block.day);
+    if (!key) return null;
+    const approvedOnly = Boolean(opts && opts.approvedOnly);
+    const first = parseInt(String(block.period).replace(/\D/g, ''), 10) || 0;
+    const last = first + Math.max(1, Number(block.span) || 1) - 1;
+    let clock = null;
+    for (const u of slots) {
+      if (!u || dayKey(u.day) !== key) continue;
+      if (u.status === 'declined' || (approvedOnly && !u.hodApproved)) continue;
+      const hasClock = Number.isFinite(u.startMin) && Number.isFinite(u.endMin) && u.endMin > u.startMin;
+      if (hasClock && block.setCode) {
+        clock = clock || getSlotInterval({ day: block.day, period: first, span: last - first + 1 }, block.setCode);
+        if (overlaps(clock, u)) return u;
+      } else if (Number(u.period) >= first && Number(u.period) <= last) {
+        return u;
+      }
+    }
+    return null;
+  }
+
   /**
    * Validates if a multi-period block is permissible under the active configured timing set.
    */
@@ -619,6 +657,8 @@
     selectTimingSet,
     getTimingSet,
     getSlotInterval,
+    dayKey,
+    unavailableHit,
     isAllowedBlock,
     blockCrossesLunch,
     isAllowedLab,

@@ -67,20 +67,27 @@ function safeWsOriginForReq(proto) {
   };
 }
 
+// Local tools talk to localhost while developing. A production page has no reason to.
+const isProdEnv = cfg.NODE_ENV === 'production';
+const LOCAL_HTTP = isProdEnv ? [] : ['http://localhost:*', 'http://127.0.0.1:*'];
+const LOCAL_WS = isProdEnv ? [] : ['ws://localhost:*', 'wss://localhost:*', 'ws://127.0.0.1:*', 'wss://127.0.0.1:*'];
+
 // Configure global application middleware (M22: pinned CDN paths & restricted connect-src without ws:/wss: wildcards)
 app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc:    ["'self'"],
-      scriptSrc:     ["'self'", (req, res) => `'nonce-${res.locals.cspNonce}'`, "'unsafe-inline'", "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/", "https://unpkg.com/qrcode-generator@1.4.4/", "https://unpkg.com/leaflet@1.9.4/"],
-      scriptSrcElem: ["'self'", (req, res) => `'nonce-${res.locals.cspNonce}'`, "'unsafe-inline'", "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/", "https://unpkg.com/qrcode-generator@1.4.4/", "https://unpkg.com/leaflet@1.9.4/"],
+      scriptSrc:     ["'self'", (req, res) => `'nonce-${res.locals.cspNonce}'`, "'unsafe-inline'", "https://unpkg.com/qrcode-generator@1.4.4/", "https://unpkg.com/leaflet@1.9.4/"],
+      scriptSrcElem: ["'self'", (req, res) => `'nonce-${res.locals.cspNonce}'`, "'unsafe-inline'", "https://unpkg.com/qrcode-generator@1.4.4/", "https://unpkg.com/leaflet@1.9.4/"],
       scriptSrcAttr: ["'unsafe-inline'"],
       styleSrc:      ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com", "https://unpkg.com/leaflet@1.9.4/"],
       styleSrcElem:  ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com", "https://unpkg.com/leaflet@1.9.4/"],
       styleSrcAttr:  ["'unsafe-inline'"],
       fontSrc:       ["'self'", "https://fonts.gstatic.com", "data:"],
-      imgSrc:        ["'self'", "data:", "blob:", "http://localhost:*", "http://127.0.0.1:*", "https://*.tile.openstreetmap.org", "https://*.basemaps.cartocdn.com", "https://server.arcgisonline.com", "https://unpkg.com/leaflet@1.9.4/"],
-      connectSrc:    ["'self'", "http://localhost:*", "http://127.0.0.1:*", "ws://localhost:*", "wss://localhost:*", "ws://127.0.0.1:*", "wss://127.0.0.1:*", safeWsOriginForReq('wss'), safeWsOriginForReq('ws'), "https://*.tile.openstreetmap.org", "https://*.basemaps.cartocdn.com", "https://server.arcgisonline.com"],
+      imgSrc:        ["'self'", "data:", "blob:", ...LOCAL_HTTP, "https://*.tile.openstreetmap.org", "https://*.basemaps.cartocdn.com", "https://server.arcgisonline.com", "https://unpkg.com/leaflet@1.9.4/"],
+      mediaSrc:      ["'self'", "blob:"],
+      frameSrc:      ["'self'", "https://www.youtube-nocookie.com", "https://www.youtube.com", "https://player.vimeo.com", "https://drive.google.com", "https://docs.google.com"],
+      connectSrc:    ["'self'", ...LOCAL_HTTP, ...LOCAL_WS, safeWsOriginForReq('wss'), safeWsOriginForReq('ws'), "https://*.tile.openstreetmap.org", "https://*.basemaps.cartocdn.com", "https://server.arcgisonline.com"],
       upgradeInsecureRequests: null,
     },
   },
@@ -104,9 +111,21 @@ app.use((req, res, next) => {
       "style-src-elem 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "style-src-attr 'unsafe-inline'",
       "font-src 'self' https://fonts.gstatic.com data:",
-      "img-src 'self' data: blob: http://localhost:* http://127.0.0.1:* https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com https://server.arcgisonline.com",
-      `connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* wss://localhost:* ws://127.0.0.1:* wss://127.0.0.1:* ${sameHostWs} https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com https://server.arcgisonline.com`.replace(/\s+/g, ' ')
+      `img-src 'self' data: blob: ${LOCAL_HTTP.join(' ')} https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com https://server.arcgisonline.com`.replace(/\s+/g, ' '),
+      `connect-src 'self' ${[...LOCAL_HTTP, ...LOCAL_WS].join(' ')} ${sameHostWs} https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com https://server.arcgisonline.com`.replace(/\s+/g, ' ')
     ].join('; '));
+  }
+  next();
+});
+
+// A JSON answer or a script file is never shown as a page, so it gets a one-line rule that allows nothing. The full
+// page rule is 1.3 KB and was sent with every one of the ~100 requests a page makes.
+const NOTHING_CSP = "default-src 'none'; frame-ancestors 'none'";
+app.use((req, res, next) => {
+  if (/^\/(?:js|css)\/.+\.(?:js|css)$/.test(req.path)) res.setHeader('Content-Security-Policy', NOTHING_CSP);
+  else if (req.path.startsWith('/api/')) {
+    const json = res.json;
+    res.json = function (body) { if (!res.headersSent) res.setHeader('Content-Security-Policy', NOTHING_CSP); return json.call(this, body); };
   }
   next();
 });
@@ -169,6 +188,15 @@ app.get('/healthz', (req, res) => {
   res.status(200).json({ ok: true, status: 'ok', uptime: process.uptime(), timestamp: new Date().toISOString() });
 });
 
+// For the host's health check, which keeps running after a deployment and restarts a server that fails it.
+// It waits for the first database connection, then stays well through a short database fault: a restart would not help.
+let databaseSeen = mongoose.connection.readyState === 1;
+mongoose.connection.once('connected', () => { databaseSeen = true; });
+app.get('/livez', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(databaseSeen ? 200 : 503).json({ ok: databaseSeen, status: databaseSeen ? 'live' : 'starting' });
+});
+
 app.get('/readyz', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const isConnected = mongoose.connection && mongoose.connection.readyState === 1;
@@ -191,6 +219,11 @@ function stampUrl(url) {
     return url;
   }
   const relPath = cleanUrl.replace(/^\/+/, '');
+  const iconPage = /^js\/icons\/([a-z]+)\.js$/.exec(relPath);
+  if (iconPage) {
+    const file = pageIcons.build(iconPage[1]);
+    return file ? `${cleanUrl}?v=${file.version}` : url;
+  }
   const absPath = path.join(__dirname, 'public', relPath);
   let v = globalBuildVersion;
   try {
@@ -210,6 +243,7 @@ function stampHtmlAssets(html) {
     });
 }
 
+const pageIcons = require('./services/pageIcons');
 const { systemLockGuard } = require('./middleware/systemLockGuard');
 const { checkSystemBlockSync } = require('./utils/securityBlockService');
 
@@ -223,6 +257,16 @@ function injectProductionGuardTags(html) {
   }
   return `${block}\n${html}`;
 }
+
+// Old attendance links (/index.html?method=att&sid=..&qid=..) go straight to the light attendance page, which has
+// its own sign-in form, so a phone on a poor network never downloads the full sign-in page.
+app.get(['/', '/index.html', '/signin'], (req, res, next) => {
+  if (req.query.method !== 'att' || typeof req.query.sid !== 'string' || typeof req.query.qid !== 'string') return next();
+  const q = new URLSearchParams({ sid: req.query.sid, qid: req.query.qid });
+  if (typeof req.query.t === 'string') q.set('t', req.query.t);
+  res.setHeader('Cache-Control', 'no-store');
+  return res.redirect(302, '/attendance?' + q.toString());
+});
 
 function serveStampedHtml(filePath, res, req) {
   try {
@@ -276,14 +320,35 @@ app.use((req, res, next) => {
   next();
 });
 
-// In-Memory Gzip Cache for High-Traffic Static Assets in Low-Bandwidth Networks
+// Icon files with only the icons one page draws (services/pageIcons.js)
+app.get('/js/icons/:page.js', (req, res, next) => {
+  const file = pageIcons.build(req.params.page);
+  if (!file) return next();
+  const br = /\bbr\b/.test(req.headers['accept-encoding'] || '');
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('Vary', 'Accept-Encoding');
+  res.setHeader('Cache-Control', req.query.v === file.version ? 'public, max-age=31536000, immutable' : 'no-cache');
+  if (br || /gzip/.test(req.headers['accept-encoding'] || '')) res.setHeader('Content-Encoding', br ? 'br' : 'gzip');
+  res.send(br ? file.br : (/gzip/.test(req.headers['accept-encoding'] || '') ? file.gz : file.text));
+});
+
+// In-memory compressed copies of js, css and svg. The gzip copy is made on the first request; the Brotli copy
+// (about a sixth smaller) is made in the background and used from then on.
 const staticGzipCache = new Map();
+function addBrotliCopy(fullPath, mtimeMs, raw) {
+  zlib.brotliCompress(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 10, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length } }, (err, out) => {
+    const entry = staticGzipCache.get(fullPath);
+    if (!err && entry && entry.mtimeMs === mtimeMs) entry.br = out;
+  });
+}
 app.use((req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
   const p = req.path;
   if (!/\.(?:js|css|svg)$/i.test(p)) return next();
   const enc = req.headers['accept-encoding'] || '';
   if (!enc.includes('gzip')) return next();
+  // An address with ?v= changes when the file changes, so the browser may keep it for a year
+  const cacheControl = req.query && req.query.v ? 'public, max-age=31536000, immutable' : 'public, max-age=86400';
 
   const publicRoot = path.resolve(__dirname, 'public');
   const normalizedRel = path.posix.normalize('/' + String(p).replace(/\\/g, '/'));
@@ -297,11 +362,12 @@ app.use((req, res, next) => {
     const ct = p.endsWith('.js') ? 'application/javascript; charset=utf-8' : (p.endsWith('.css') ? 'text/css; charset=utf-8' : 'image/svg+xml');
     const cached = staticGzipCache.get(fullPath);
     if (cached && cached.mtimeMs === stat.mtimeMs) {
+      const useBr = cached.br && /\bbr\b/.test(enc);
       res.setHeader('Content-Type', ct);
-      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Content-Encoding', useBr ? 'br' : 'gzip');
       res.setHeader('Vary', 'Accept-Encoding');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      return res.send(cached.buffer);
+      res.setHeader('Cache-Control', cacheControl);
+      return res.send(useBr ? cached.br : cached.buffer);
     }
 
     const raw = fs.readFileSync(fullPath);
@@ -312,10 +378,11 @@ app.use((req, res, next) => {
         if (oldestKey) staticGzipCache.delete(oldestKey);
       }
       staticGzipCache.set(fullPath, { mtimeMs: stat.mtimeMs, buffer: gzipped });
+      addBrotliCopy(fullPath, stat.mtimeMs, raw);
       res.setHeader('Content-Type', ct);
       res.setHeader('Content-Encoding', 'gzip');
       res.setHeader('Vary', 'Accept-Encoding');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Cache-Control', cacheControl);
       res.send(gzipped);
     });
   } catch (_) {
@@ -338,6 +405,13 @@ app.get('/tt-sw.js', (req, res) => {
   res.setHeader('Service-Worker-Allowed', '/');
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   res.sendFile(path.resolve(__dirname, 'public/js/tt-sw.js'));
+});
+
+// Keeps the page files on the phone so pages open without network (public/js/muster-sw.js). Never touches /api.
+app.get('/muster-sw.js', (req, res) => {
+  res.setHeader('Service-Worker-Allowed', '/');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.sendFile(path.resolve(__dirname, 'public/js/muster-sw.js'));
 });
 
 // Local vendor libraries for client-side Excel (.xlsx) & PDF generation (offline-safe & 'self' CSP)
@@ -423,13 +497,21 @@ function isTransientMongoError(err) {
     err.code === 'ETIMEDOUT';
 }
 
+// Written down first (3 seconds at most), so the Sudo Admins are told after the restart
+let stopping = false;
+function stopAfterCrash(err) {
+  if (stopping) return;
+  stopping = true;
+  require('./services/errorReports').crash(err).finally(() => process.exit(1));
+}
+
 // Process-level handling: log and exit on unhandled rejections / uncaught exceptions (except transient Mongo drops)
 process.on('unhandledRejection', (reason) => {
   console.error('[Muster Unhandled Rejection]:', reason);
   if (isTransientMongoError(reason)) {
     return;
   }
-  process.exit(1);
+  stopAfterCrash(reason);
 });
 
 process.on('uncaughtException', (err) => {
@@ -437,7 +519,7 @@ process.on('uncaughtException', (err) => {
   if (isTransientMongoError(err)) {
     return;
   }
-  process.exit(1);
+  stopAfterCrash(err);
 });
 
 // QR Attendance entry point (attendance page only; its address never changes)

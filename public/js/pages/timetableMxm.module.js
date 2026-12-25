@@ -105,6 +105,13 @@
     return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   }
 
+  // Date and time of a saved change; '' when nothing was saved, so the live page never claims a save
+  function formatStamp(dtVal) {
+    const d = dtVal ? new Date(dtVal) : null;
+    if (!d || isNaN(d.getTime())) return '';
+    return `${d.getDate()} ${MONTH_NAMES[d.getMonth()].slice(0, 3)}, ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  }
+
   function toast(msg, type) {
     if (typeof global.dbToast === 'function') {
       global.dbToast(msg, type || 'info');
@@ -1233,15 +1240,16 @@
         const bk = mxmBaseSubjectKey(sl.subject);
         const pal = MXM_WM_PALETTE[(colorMap.get(bk) || 0) % MXM_WM_PALETTE.length];
         if (sl.status === 'cancelled') {
-          cells += `<div class="cl c" style="grid-column:${sCol}/${eCol};grid-row:${gridRow};"><b>${esc(sl.subject)}</b><span>${esc(sl.className)} &middot; Cancelled</span></div>`;
+          cells += `<div class="cl c" style="grid-column:${sCol}/${eCol};grid-row:${gridRow};" ${slotTipAttr(sl.subject, d.date, p, span, defaultPeriodTime, sl.className, 'Cancelled for this date')}><b>${esc(sl.subject)}</b><span>${esc(sl.className)} &middot; Cancelled</span></div>`;
         } else {
           const extraTag = sl.state === 'sub_in'
             ? '<span class="sb">SUB IN</span>'
             : (sl.state === 'sub_out'
               ? '<span class="sb" style="background:#b45309">SUB OUT</span>'
               : (sl.status === 'leave' ? '<span class="sb" style="background:#d97706">LEAVE</span>' : ''));
+          const tipState = { sub_in: 'Covering as a substitute', sub_out: 'Given to a substitute' }[sl.state] || (sl.status === 'leave' ? 'On leave' : '');
           cells += `
-            <button type="button" class="cl t ${sl.isLab ? 'lab' : ''}" data-mxm-fopen-day-date="${esc(d.date)}" style="grid-column:${sCol}/${eCol};grid-row:${gridRow};--t:${sl.status === 'leave' ? '#fffbeb' : pal.t};--b:${sl.status === 'leave' ? '#d97706' : pal.b};text-align:left">
+            <button type="button" class="cl t ${sl.isLab ? 'lab' : ''}" data-mxm-fopen-day-date="${esc(d.date)}" ${slotTipAttr(sl.subject, d.date, p, span, defaultPeriodTime, [sl.className, sl.hall || 'No hall'].filter(Boolean).join(' · '), tipState)} style="grid-column:${sCol}/${eCol};grid-row:${gridRow};--t:${sl.status === 'leave' ? '#fffbeb' : pal.t};--b:${sl.status === 'leave' ? '#d97706' : pal.b};text-align:left">
               <div class="cd">${esc(sl.subject)}${extraTag}</div>
               <div class="tc">${esc(sl.className || '')}</div>
               <div class="hl">${esc(sl.hall || 'TBA')}</div>
@@ -1672,10 +1680,10 @@
         for (let k = p; k < p + span; k++) covered.add(k);
         const pal = MXM_WM_PALETTE[(colorMap.get(mxmBaseSubjectKey(sl.subject)) || 0) % MXM_WM_PALETTE.length];
         if (sl.state === 'exam') {
-          cells += `<div class="cl x" style="grid-column:${p + 1}/${p + 1 + span};grid-row:${gridRow}"><b>${esc(sl.subject)}</b><span>${esc(sl.className)}</span></div>`;
+          cells += `<div class="cl x" style="grid-column:${p + 1}/${p + 1 + span};grid-row:${gridRow}" ${slotTipAttr(sl.subject, d.date, p, span, defaultPeriodTime, sl.className, 'Exam')}><b>${esc(sl.subject)}</b><span>${esc(sl.className)}</span></div>`;
         } else {
           cells += `
-            <button type="button" class="cl t ${sl.isLab ? 'lab' : ''}" data-mxm-ropen-day-date="${esc(d.date)}" style="grid-column:${p + 1}/${p + 1 + span};grid-row:${gridRow};--t:${pal.t};--b:${pal.b};text-align:left">
+            <button type="button" class="cl t ${sl.isLab ? 'lab' : ''}" data-mxm-ropen-day-date="${esc(d.date)}" ${slotTipAttr(sl.subject, d.date, p, span, defaultPeriodTime, [sl.className, sl.teacher || 'No teacher'].filter(Boolean).join(' · '))} style="grid-column:${p + 1}/${p + 1 + span};grid-row:${gridRow};--t:${pal.t};--b:${pal.b};text-align:left">
               <div class="cd">${esc(sl.subject)}</div>
               <div class="tc">${esc(sl.className || '')}</div>
               <div class="hl">${esc(sl.teacher || 'TBA')}</div>
@@ -1829,7 +1837,7 @@
             <h1 class="mt-hero-title">${esc(dept.name || 'Department')}</h1>
             <p class="mt-hero-sub">All ${Number(k.classesCount || 0)} classes for ${esc(monthLabel)}, with every day on one board</p>
             <div class="mt-hero-controls">
-              <span class="mt-hero-pill">${svgIcon('reset', 14)} Reset uses ${esc(b.draftLabel)}</span>
+              <span class="mt-hero-pill">${dept.canEdit ? `${svgIcon('reset', 14)} Reset uses ${esc(b.draftLabel)}` : `${svgIcon('eye', 14)} ${esc(b.draftLabel)} &middot; View only`}</span>
               ${dept.canEdit && b.monthSavedInManage !== false ? `<button type="button" class="mt-hero-pill" data-mxm-open-prepare="1">${svgIcon('sparkles', 14)} Prepare ${esc(monthLabel.split(' ')[0])}</button>` : ''}
             </div>
           </div>
@@ -1986,7 +1994,7 @@
             <h1 class="mt-hero-title">${esc(m.classInfo.name)}</h1>
             <p class="mt-hero-sub">${esc(monthLabel)} &middot; Year ${esc(m.classInfo.year)} &middot; Sem ${esc(m.classInfo.sem)} &middot; ${esc(m.classInfo.timingSetLabel)}</p>
             <div class="mt-hero-controls">
-              <span class="mt-hero-pill">${svgIcon('reset', 14)} Reset uses ${esc(m.draftLabel)}</span>
+              <span class="mt-hero-pill">${m.canEdit ? `${svgIcon('reset', 14)} Reset uses ${esc(m.draftLabel)}` : `${svgIcon('eye', 14)} ${esc(m.draftLabel)} &middot; View only`}</span>
             </div>
           </div>
           <div class="mt-hero-kpis">
@@ -2009,7 +2017,7 @@
                   : m.mxmMonthStatus === 'published'
                     ? '<span class="tag" style="background:#dcfce7;color:#166534;font-size:11px;">Published</span>'
                     : m.mxmMonthStatus === 'draft'
-                      ? '<span class="tag" style="background:#fef3c7;color:#b45309;font-size:11px;">Draft</span>'
+                      ? '<span class="tag" style="background:#fef3c7;color:#b45309;font-size:11px;">Not published</span>'
                       : '<span class="tag" style="background:#f3f4f6;color:#4b5563;font-size:11px;">Not Saved</span>'
                 }
               </div>
@@ -2083,7 +2091,7 @@
               ${m.canEdit ? `
                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--line);">
                   <button type="button" class="btn sm lt" data-mxm-month-action="autofill">${svgIcon('sparkles', 14)} Auto-Fill</button>
-                  <button type="button" class="btn sm lt" data-mxm-month-action="save_draft">${svgIcon('edit', 14)} Save Draft</button>
+                  <button type="button" class="btn sm lt" data-mxm-month-action="save_draft">${svgIcon('edit', 14)} Save without publishing</button>
                   <button type="button" class="btn sm pri" data-mxm-month-action="publish">${svgIcon('check', 14)} Save &amp; Publish</button>
                   <span style="margin-left:auto;font-size:11.5px;color:var(--mut);">
                     ${m.mxmMonthStatus === 'published'
@@ -2110,7 +2118,9 @@
                 <h3 style="margin:2px 0 0;font-size:20px;font-weight:700">${esc(monthLabel)}</h3>
               </div>
               <div style="font-size:12.5px;color:var(--mut);line-height:1.5;">
-                Manage College Days is ready for <b>${esc(monthLabel)}</b>. Click <b>Auto-Fill</b> to fill default timetable details, then <b>Save Draft</b> or <b>Save &amp; Publish</b>.
+                ${m.canEdit
+                  ? `Manage College Days is ready for <b>${esc(monthLabel)}</b>. Click <b>Auto-Fill</b> to fill default timetable details, then <b>Save without publishing</b> or <b>Save &amp; Publish</b>.`
+                  : `The department timetable coordinator has not filled <b>${esc(monthLabel)}</b> yet.`}
               </div>
               ${m.canEdit ? `<button type="button" class="btn pri" data-mxm-month-action="autofill">${svgIcon('sparkles', 15)} Auto-Fill Month</button>` : ''}
             ` : `
@@ -2184,7 +2194,7 @@
 
             <div class="tkd" style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--mut)">
               ${svgIcon('check', 14)}
-              <span>Saved ${esc(formatTimeShort(selDay?.updatedAt))} &middot; rev ${Number(selDay?.rev || 1)}</span>
+              <span>${selDay?.updatedAt ? `Updated ${esc(formatStamp(selDay.updatedAt))}` : 'Follows the weekly timetable'}</span>
             </div>
             `}
           </aside>
@@ -2229,6 +2239,41 @@
     return `${h12}:${m[2]} ${ap}`;
   }
 
+  // Hover text of a week slot (js/shared/slotTip.shared.js shows it): title, day, time, then the details
+  function slotTipAttr(title, date, period, span, timeOf, ...details) {
+    const last = period + span - 1;
+    const from = mxmFormat12h(timeOf(period)[0]);
+    const to = mxmFormat12h(timeOf(last)[1]);
+    const lines = [
+      title,
+      `${formatPrettyDate(date)} · ${span > 1 ? `Periods ${period}–${last}` : `Period ${period}`}`,
+      from && to ? `${from} – ${to}` : '',
+      ...details
+    ].filter(Boolean).join('\n');
+    return `data-slot-tip="${esc(lines)}"`;
+  }
+
+  const defaultPeriodTime = (p) => DEFAULT_PERIOD_TIMES[p - 1] || ['', ''];
+
+  // What the hover text says about a class slot, by its state
+  function weekSlotDetails(sl) {
+    const now = sl.now || {};
+    const base = sl.base || {};
+    const place = (s) => [s.teacher || 'No teacher', s.hall || 'No hall'].join(' · ');
+    if (sl.state === 'exam') return [sl.exam?.title || now.subject || 'Exam', sl.exam?.hall || now.hall, 'Exam, no class in this period'];
+    if (sl.state === 'cancelled') return [now.subject || base.subject || 'Class', place(base.subject ? base : now), 'Cancelled for this date'];
+    if (!now.subject) return ['Free period'];
+    if (sl.state === 'sub') {
+      return [now.subject, `${sl.sub?.toName || now.teacher} for ${sl.sub?.fromName || base.teacher}`, now.hall, 'Substitute for this date'];
+    }
+    if (sl.state === 'added') return [now.subject, place(now), 'Added for this date'];
+    if (sl.state === 'edited') {
+      const was = ['subject', 'teacher', 'hall'].filter(k => base[k] && base[k] !== now[k]).map(k => base[k]).join(' · ');
+      return [now.subject, place(now), was ? `Changed for this date, was ${was}` : 'Changed for this date'];
+    }
+    return [now.subject, place(now)];
+  }
+
   function renderWeek() {
     const w = S.weekData;
     if (!w) return renderSkeleton();
@@ -2238,6 +2283,8 @@
     const rangeLabel = `${Number(first.slice(8, 10))} – ${Number(last.slice(8, 10))} ${formatMonthLabel(first.slice(0, 7)).split(' ')[0]}`;
     const changes = w.changes || [];
     const maxP = 9;
+    // "+" invites an edit, so people who only view see the word instead
+    const freeMark = w.canEdit ? '+' : '<span style="font-size:11.5px;color:var(--mut)">Free</span>';
 
     const periodStartEnd = (pNum) => {
       const tp = (w.timingSet?.periods || []).find(x => !x.isBreak && Number(x.periodNumber) === pNum);
@@ -2338,7 +2385,7 @@
         const sl = (d.slots || []).find(s => Number(s.period) === p);
         if (!sl || sl.isSpanContinuation) {
           if (!sl) {
-            cells.push(`<button type="button" class="cl f" style="grid-column:${p + 1};grid-row:${gridRow};justify-content:center;" data-mxm-slot-ctx="1" data-mxm-date="${esc(d.date)}" data-mxm-period="${p}">+</button>`);
+            cells.push(`<button type="button" class="cl f" style="grid-column:${p + 1};grid-row:${gridRow};justify-content:center;" data-mxm-slot-ctx="1" data-mxm-date="${esc(d.date)}" data-mxm-period="${p}" ${slotTipAttr('Free period', d.date, p, 1, periodStartEnd)}>${freeMark}</button>`);
           }
           continue;
         }
@@ -2364,7 +2411,7 @@
           bodyHtml = `<div class="cd">${esc(sl.now?.subject || 'Slot')}</div><div class="tc">${esc(sl.now?.teacher || '—')}</div><div class="hl">${esc(sl.now?.hall || '—')}</div>`;
         } else if (!sl.now?.subject) {
           cellCls += 'f';
-          bodyHtml = '+';
+          bodyHtml = freeMark;
         } else {
           const isLab = Boolean(sl.now?.isLab || sl.kind === 'lab');
           const baseK = mxmBaseSubjectKey(sl.now.subject);
@@ -2380,8 +2427,9 @@
         }
 
         const justify = (!sl.now?.subject && sl.state !== 'exam' && sl.state !== 'cancelled') ? 'justify-content:center;' : '';
+        const [tipTitle, ...tipDetails] = weekSlotDetails(sl);
         cells.push(`
-          <button type="button" class="${cellCls}" style="grid-column:${startCol}/${endCol};grid-row:${gridRow};${palStyle}${justify}" data-mxm-slot-ctx="1" data-mxm-date="${esc(d.date)}" data-mxm-period="${p}">
+          <button type="button" class="${cellCls}" style="grid-column:${startCol}/${endCol};grid-row:${gridRow};${palStyle}${justify}" data-mxm-slot-ctx="1" data-mxm-date="${esc(d.date)}" data-mxm-period="${p}" ${slotTipAttr(tipTitle, d.date, p, safeSpan, periodStartEnd, ...tipDetails)}>
             ${bodyHtml}
           </button>
         `);
@@ -2403,7 +2451,7 @@
               <button type="button" data-mxm-screen="month">${esc(w.classInfo.name)}</button>
             </div>
             <h1 style="margin:2px 0 0;font-size:24px;font-weight:700">${esc(w.classInfo.name)} &middot; ${esc(rangeLabel)}</h1>
-            <div style="font-size:12px;color:var(--mut);margin-top:2px">${svgIcon('check', 13)} Saved ${esc(latestUpdated ? formatTimeShort(latestUpdated) : 'now')} &middot; autosave on &middot; ${esc(w.draftLabel)}</div>
+            <div style="font-size:12px;color:var(--mut);margin-top:2px">${svgIcon(w.canEdit ? 'check' : 'eye', 13)} ${[esc(w.draftLabel), latestUpdated ? `Updated ${esc(formatStamp(latestUpdated))}` : '', w.canEdit ? '' : 'View only'].filter(Boolean).join(' &middot; ')}</div>
           </div>
           <div class="sg tt-hub-pills has-glider" style="width:200px">
             <span class="tt-hub-pill-glider" aria-hidden="true"></span>
@@ -2434,7 +2482,7 @@
               <h2 style="margin:0;font-size:18px;font-weight:700">This week</h2>
               <span class="tag peach">${changes.length} change${changes.length === 1 ? '' : 's'}</span>
             </div>
-            <p style="margin:0;font-size:12.5px;color:var(--mut);line-height:1.45">Everything here is saved for these dates only. The weekly template stays as it is.</p>
+            <p style="margin:0;font-size:12.5px;color:var(--mut);line-height:1.45">Changes here apply to these dates only. The weekly timetable stays as it is.</p>
 
             <div style="display:flex;flex-direction:column;gap:8px;max-height:380px;overflow-y:auto">
               ${changes.length ? changes.map(ch => `
@@ -2448,15 +2496,17 @@
                     : (w.canEdit ? `<button type="button" class="btn xs lt" data-mxm-reset-slot="${esc(ch.date)}" data-mxm-period="${Number(ch.period)}">Reset</button>` : '')
                   }
                 </div>
-              `).join('') : '<div style="font-size:12.5px;color:var(--mut);padding:8px 0">No changes this week — every day matches the template.</div>'}
+              `).join('') : '<div style="font-size:12.5px;color:var(--mut);padding:8px 0">No changes this week. Every day follows the weekly timetable.</div>'}
             </div>
 
             <div class="nt">
               ${svgIcon('info', 16)}
-              <div>Right-click (or click) any slot in the grid to substitute, change hall, swap, cancel, or reset just that period.</div>
+              <div>${w.canEdit
+                ? 'Right-click (or click) any slot in the grid to substitute, change hall, swap, cancel, or reset just that period.'
+                : 'Click any slot to open its day and history. Only the department timetable coordinator can make changes.'}</div>
             </div>
 
-            ${w.canEdit ? `<button type="button" class="btn lt" style="width:100%" data-mxm-open-reset="week">${svgIcon('reset', 15)} Reset week to draft</button>` : ''}
+            ${w.canEdit ? `<button type="button" class="btn lt" style="width:100%" data-mxm-open-reset="week">${svgIcon('reset', 15)} Reset this week</button>` : ''}
           </aside>
         </div>
       </div>
@@ -2531,7 +2581,7 @@
           </div>
           <button type="button" class="ib" data-mxm-shift-day="-1" aria-label="Previous day">${svgIcon('chevL', 16)}</button>
           <button type="button" class="ib" data-mxm-shift-day="1" aria-label="Next day">${svgIcon('chevR', 16)}</button>
-          ${dResp.canEdit && dResp.monthSavedInManage !== false ? `<button type="button" class="btn sm lt" id="mxm-day-reset-btn" data-mxm-reset-day-pop="${esc(day.date)}">${svgIcon('reset', 14)} Reset day to draft</button>` : ''}
+          ${dResp.canEdit && dResp.monthSavedInManage !== false ? `<button type="button" class="btn sm lt" id="mxm-day-reset-btn" data-mxm-reset-day-pop="${esc(day.date)}">${svgIcon('reset', 14)} Reset day</button>` : ''}
           <button type="button" class="btn sm ${S.showVersionDrawer ? 'pri' : 'lt'}" data-mxm-toggle-versions="1">${svgIcon('clock', 14)} Version history</button>
         </div>
 
@@ -2592,7 +2642,7 @@
                             ${sl.state === 'edited' && sl.now?.hall !== sl.base?.hall ? '<span class="tag peach">Hall changed</span>' : ''}
                             ${sl.state === 'cancelled' ? '<span class="tag peach">Cancelled</span>' : ''}
                             ${sl.state === 'exam' ? '<span class="tag lav">Exam overlay</span>' : ''}
-                            ${sl.templateChangedUnderneath ? '<span class="tag peach">Template changed underneath</span>' : ''}
+                            ${sl.templateChangedUnderneath ? '<span class="tag peach">Weekly timetable changed</span>' : ''}
                           </div>
                           <div style="font-size:12.5px;margin-top:3px;opacity:0.85">
                             ${sl.state === 'cancelled'
@@ -2601,12 +2651,12 @@
                                 ? `${esc(sl.sub?.toName)} for ${esc(sl.sub?.fromName)} &middot; ${esc(sl.now?.hall || 'TBA')}`
                                 : sl.now?.subject
                                   ? `${esc(sl.now?.teacher || 'TBA')} &middot; ${esc(sl.now?.hall || 'TBA')}`
-                                  : 'Available period — add an activity or extra class'
+                                  : (dResp.canEdit ? 'Available period — add an activity or extra class' : 'No class in this period')
                             }
                           </div>
                           ${isChanged ? `
                             <div style="font-size:11.5px;color:var(--mut);margin-top:6px">
-                              Template: ${esc(sl.base?.subject || 'Free')} &middot; ${esc(sl.base?.teacher || '—')} &middot; ${esc(sl.base?.hall || '—')}
+                              Weekly timetable: ${esc(sl.base?.subject || 'Free')} &middot; ${esc(sl.base?.teacher || '—')} &middot; ${esc(sl.base?.hall || '—')}
                               &nbsp;&nbsp;Now: <b style="color:var(--ink)">${esc(sl.now?.subject || 'Free')} &middot; ${esc(sl.now?.teacher || '—')} &middot; ${esc(sl.now?.hall || '—')}</b>
                             </div>
                           ` : ''}
@@ -2651,7 +2701,7 @@
               ` : ''}
               <div style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--mut);margin-top:auto">
                 ${svgIcon('check', 14)}
-                <span>All changes saved. Every action is a step you can go back to.</span>
+                <span>${dResp.canEdit ? 'Every change is kept here, and you can go back to any version.' : 'Every change to this day is listed here.'}</span>
               </div>
             </aside>
           ` : ''}
@@ -2690,8 +2740,8 @@
       } else if (p.type === 'reset-day') {
         parts.push(`
           <div class="mt-popover" style="left:${left}px;top:${top}px">
-            <b style="font-size:14px;display:flex;align-items:center;gap:8px">${svgIcon('reset', 15)} Reset ${esc(formatPrettyDate(p.payload.date))} to the draft?</b>
-            <div style="font-size:12.5px;color:var(--mut);line-height:1.45">Day edits will be removed and this date will follow the template again. A new version snapshot is saved so you can restore later.</div>
+            <b style="font-size:14px;display:flex;align-items:center;gap:8px">${svgIcon('reset', 15)} Reset ${esc(formatPrettyDate(p.payload.date))}?</b>
+            <div style="font-size:12.5px;color:var(--mut);line-height:1.45">Day edits will be removed and this date will follow the weekly timetable again. A new version snapshot is saved so you can restore later.</div>
             <div style="display:flex;gap:8px;justify-content:flex-end">
               <button type="button" class="btn lt sm" data-mxm-close-pop="1">Cancel</button>
               <button type="button" class="btn pri sm" data-mxm-confirm-reset-day="${esc(p.payload.date)}">Reset day</button>
@@ -2721,8 +2771,8 @@
             <button type="button" class="mi" data-mxm-ctx-act="copy">${svgIcon('copy', 15)} Copy <em>Ctrl C</em></button>
             ${S.clipboard ? `<button type="button" class="mi" data-mxm-ctx-act="paste">${svgIcon('paste', 15)} Paste (${esc(S.clipboard.subject || 'Slot')})</button>` : ''}
             <div style="height:1px;background:var(--line);margin:4px 6px"></div>
-            <button type="button" class="mi" data-mxm-ctx-act="reset_slot">${svgIcon('reset', 15)} Reset to Production</button>
-          ` : '<div style="padding:8px 12px;font-size:12px;color:var(--mut)">Read-only slot</div>'}
+            <button type="button" class="mi" data-mxm-ctx-act="reset_slot">${svgIcon('reset', 15)} Reset to weekly timetable</button>
+          ` : '<div style="padding:8px 12px;font-size:12px;color:var(--mut)">' + (m.canEdit ? 'Exam period, set in the Exam tab' : 'View only') + '</div>'}
           <button type="button" class="mi" data-mxm-ctx-act="open_day">${svgIcon('clock', 15)} Slot &amp; day history</button>
         </div>
       `);
@@ -2752,7 +2802,7 @@
               </div>
               <div class="mb">
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                  <span class="tag lav">From ${esc(S.boardData?.draftLabel || S.env)}</span>
+                  <span class="tag lav">From ${esc(S.boardData?.draftLabel || 'Production')}</span>
                   <span style="font-size:12.5px;color:var(--mut)">${rows.length} classes</span>
                 </div>
                 <div class="pg"><i style="width:${pct}%;background:#ff6b4a"></i></div>
@@ -2792,8 +2842,8 @@
             <div class="mod" role="dialog" aria-modal="true">
               <div class="mh">
                 <div style="flex:1">
-                  <h2>Reset ${esc(monthLabel)} to the draft?</h2>
-                  <p>${esc(clsName)} &middot; ${esc(S.env)}</p>
+                  <h2>Reset to the weekly timetable?</h2>
+                  <p>${esc(clsName)} &middot; ${esc(monthLabel)} &middot; Live timetable</p>
                 </div>
                 <button type="button" class="ib" data-mxm-close-modal="1">${svgIcon('close', 16)}</button>
               </div>
@@ -2808,7 +2858,7 @@
                 </div>
                 <div class="nt warn">
                   ${svgIcon('warn', 16)}
-                  <div>Edited days in this ${esc(mod.scope)} go back to the template timetable. Any active substitutions in scope are cancelled and affected teachers are notified.</div>
+                  <div>Edited days in this ${esc(mod.scope)} go back to the weekly timetable. Any active substitutions in scope are cancelled and affected teachers are notified.</div>
                 </div>
                 <div style="font-size:12.5px;color:var(--mut)">Exams and leave days are not touched. A reset snapshot is saved in Version history.</div>
                 ${mod.scope === 'month' ? `
@@ -2838,7 +2888,7 @@
               <div class="mh">
                 <div style="flex:1">
                   <h2>${esc(titleMap[mod.type])}</h2>
-                  <p>Changes apply to ${esc(formatPrettyDate(mod.date))} only. The weekly template stays untouched.</p>
+                  <p>Changes apply to ${esc(formatPrettyDate(mod.date))} only. The weekly timetable stays as it is.</p>
                 </div>
                 <button type="button" class="ib" data-mxm-close-modal="1">${svgIcon('close', 16)}</button>
               </div>
@@ -3610,7 +3660,7 @@
         if (!action || !S.activeClassId) return;
         const busyLabel = action === 'publish'
           ? 'Saving & Publishing...'
-          : (action === 'save_draft' ? 'Saving Draft...' : 'Auto Filling the Month...');
+          : (action === 'save_draft' ? 'Saving...' : 'Auto Filling the Month...');
         const doneLabel = action === 'publish'
           ? 'Published'
           : (action === 'save_draft' ? 'Saved' : 'Ready');

@@ -29,7 +29,7 @@
       var dept = (b.uploadedBy && b.uploadedBy.scope && (b.uploadedBy.scope.deptCode || b.uploadedBy.scope.deptName)) || (b.uploadedBy && b.uploadedBy.deptName) || 'department';
       h += '<div class="addp">' + B.ic('userplus', 's') + '<input id="share-q" type="text" placeholder="' + esc('Add ' + dept + ' staff by name or ID') + '" aria-label="Add people" data-in="share-q" value="' + esc(S.share.q) + '" autocomplete="off"></div>';
       h += '<div class="sugp" role="list">';
-      if (S.share.loading) h += '<p class="emptyp"><span class="spin" aria-hidden="true"></span> Searching…</p>';
+      if (S.share.loading) h += (window.MusterSkeleton ? window.MusterSkeleton.list(2) : '<p class="emptyp"><span class="spin" aria-hidden="true"></span> Searching…</p>');
       (S.share.candidates || []).forEach(function (p) {
         h += '<button type="button" role="listitem" data-act="share-add" data-id="' + esc(p.userId) + '" data-name="' + esc(p.name) + '"><span class="av s ' + cfg.tone(p.name) + '">' + esc(util.ini(p.name)) + '</span>' +
           '<span><b>' + esc(p.name) + '</b> <small>· ' + esc(p.designation || 'Staff') + '</small></span>' + B.ic('plus', 's') + '</button>';

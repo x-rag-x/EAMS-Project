@@ -195,7 +195,7 @@ function isSelfAttendanceAllowed(student) {
   const isLocked = Boolean(lockedUntil && lockedUntil > new Date());
 
   if (isLocked) {
-    const untilStr = lockedUntil.toLocaleDateString();
+    const untilStr = lockedUntil.toLocaleDateString(undefined, { timeZone: 'Asia/Kolkata' });
     return {
       allowed: false,
       isLocked: true,

@@ -324,8 +324,36 @@ function closeSidebar() {
 
 // ── Settings & Policy Loader ─
 var _portalSettings = null;
+function isPersonalIcsEnabled(pubOverride) {
+  return Boolean(
+    (pubOverride && pubOverride.models && pubOverride.models.modelPersonalIcsExport === true) ||
+    (window._portalSettings && window._portalSettings.models && window._portalSettings.models.modelPersonalIcsExport === true) ||
+    (window._pubSettings && window._pubSettings.models && window._pubSettings.models.modelPersonalIcsExport === true) ||
+    (window._portalPolicy && window._portalPolicy.models && window._portalPolicy.models.modelPersonalIcsExport === true)
+  );
+}
+
+function syncStudentPersonalIcsButton(pubOverride) {
+  var enabled = isPersonalIcsEnabled(pubOverride);
+  var existing = document.querySelector('#timetable-main-content [data-action="export-timetable-ics"]');
+  if (enabled) {
+    if (existing) return;
+    var refreshBtn = document.querySelector('#timetable-main-content [data-action="refresh-student-timetable"]');
+    if (!refreshBtn || !refreshBtn.parentNode) return;
+    var btn = document.createElement('button');
+    btn.className = 'btn-out';
+    btn.setAttribute('data-action', 'export-timetable-ics');
+    btn.style.cssText = 'background:rgba(255,255,255,0.14);border-color:rgba(255,255,255,0.5);color:#fff;font-size:12px;padding:8px 14px;';
+    btn.innerHTML = '<re-icon icon="calendar" size="13"></re-icon> Export Calendar (.ics)';
+    refreshBtn.parentNode.insertBefore(btn, refreshBtn);
+  } else if (existing) {
+    existing.remove();
+  }
+}
+
 function applyPublicModelLocks(pub) {
   if (!pub) return;
+  syncStudentPersonalIcsButton(pub);
   var mods = pub.models || {};
   var disabledLeave = window.MusterFeatureLock
     ? window.MusterFeatureLock.resolveDisabledLeaveSettings(pub, 'student')
@@ -426,16 +454,9 @@ function showView(name, skipHash) {
   _currentView = name;
   var SX = window.StudentSx;
   var redesigned = !!(SX && SX.handles(name)); // dashboard, attendance, leave, od
-  if (!skipHash) {
-    if (window.MusterRouter && window.MusterRouter.now()) {
-      // URL plan 7d: /student/attendance, /student/requests/od (a new view is a new history entry)
-      window.MusterRouter.go({ legacyTab: name });
-    } else {
-      var want = (name === 'leave' || name === 'od') ? '#requests/' + name : '#' + name;
-      if (window.location.hash !== want) {
-        window.location.hash = want;
-      }
-    }
+  if (!skipHash && window.MusterRouter && window.MusterRouter.now()) {
+    // URL plan 7d: /student/attendance, /student/requests/od (no #hash written to the address bar)
+    window.MusterRouter.go({ legacyTab: name });
   }
   document.querySelectorAll('.pg').forEach(function(v) { v.classList.remove('act'); });
   document.querySelectorAll('.sb-item').forEach(function(b) { b.classList.remove('active'); });
@@ -516,6 +537,21 @@ function routeHash(view) {
   }
 }
 window.addEventListener('hashchange', handleHashRoute);
+
+// Intercept clean in-portal links (e.g. href="/student/attendance") so navigation stays instant and hash-free.
+document.addEventListener('click', function (e) {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  var a = e.target && e.target.closest ? e.target.closest('a[href^="/student/"]') : null;
+  if (!a || (a.target && a.target !== '_self')) return;
+  var path = (a.getAttribute('href') || '').split('?')[0].split('#')[0];
+  var segs = path.replace(/^\/student\/?/, '').split('/').filter(Boolean);
+  if (!segs.length) return;
+  var view = segs[0] === 'requests' ? (segs[1] === 'od' ? 'od' : 'leave') : segs[0];
+  var validViews = ['dashboard', 'profile', 'attendance', 'leave', 'od', 'rep-att', 'timetable', 'notifications'];
+  if (!validViews.includes(view)) return;
+  e.preventDefault();
+  showView(view);
+});
 
 // ══ UTILS ════════════════════════════════════════════════════════════
 
@@ -1605,8 +1641,7 @@ function renderProfilePage(d) {
     + '<div class="act-stat-sub">'+escapeHtml(currentSub)+'</div></div>'
     + '</div>'
     + '<div class="act-btns">'
-    + '<button class="btn-out"' + studentCall('openLoginActivity') + ' style="font-size:12px;padding:8px 14px;"><re-icon icon="clipboard-list"></re-icon> View Activity</button>'
-    + '<button class="btn-warn"' + studentCall('openModal', ['m-unknown']) + ' style="font-size:12px;padding:8px 14px;"><re-icon icon="alert-triangle"></re-icon> Unknown Login?</button>'
+    + '<button class="btn-out"' + studentCall('openLoginActivity') + ' style="font-size:12px;padding:8px 14px;"><re-icon icon="clipboard-list"></re-icon> Recent sign-ins</button>'
     + '<button class="btn-danger"' + studentCall('logoutAllDevices') + ' style="font-size:12px;padding:8px 14px;"><re-icon icon="log-out" size="13"></re-icon> Logout All Devices</button>'
     + '</div>'
     + '</div></div>'
@@ -1651,6 +1686,7 @@ function renderProfilePage(d) {
     + '</div>'
     + '<div style="margin-top:16px;">'
     + '<button class="btn-pri"' + studentCall('doChangePwInline') + ' style="padding:10px 28px;">Update Password</button>'
+    + '<button type="button" class="fp-link"' + studentCall('openForgotPw') + ' style="margin-left:16px;">Forgot your current password?</button>'
     + '</div>'
     + '</div></div>';
 
@@ -1843,100 +1879,15 @@ function profFieldBadge(label, val, cls, icon) {
 }
 // ── Login activity helpers ─
 
-var _loginActivities = null;
-
 function openLoginActivity() {
-
-  api('/api/auth/login-history').then(function(data) {
-
-    if (!data || data.error) throw new Error((data && data.error) || 'Failed');
-
-    _loginActivities = data.history || [];
-
-    var tbody = document.getElementById('activity-tbody');
-
-    var opts  = document.getElementById('unknown-session-select');
-
-    var rows  = '';
-
-    var selectOpts = '<option value="">Select a session…</option>';
-
-    _loginActivities.slice().reverse().forEach(function(a, idx) {
-
-      var typeCls = a.type==='web'?'lt-web':a.type==='mobile'?'lt-mobile':'lt-unknown';
-
-      var typeLabel = a.type==='web'?'<re-icon icon="globe"></re-icon> Web':a.type==='mobile'?'<re-icon icon="monitor"></re-icon> Mobile':'<re-icon icon="help-circle"></re-icon> Unknown';
-
-      var deviceIcon = a.type==='mobile'?'<re-icon icon="monitor"></re-icon>':'<re-icon icon="laptop"></re-icon>';
-
-      rows += '<tr>'
-
-        + '<td style="white-space:nowrap;font-size:11.5px;color:var(--td);font-weight:500;">'+fmtDateTime(a.time)+'</td>'
-
-        + '<td><span class="device-tag"><span class="device-icon">'+deviceIcon+'</span>'+escapeHtml(a.device)+'</span></td>'
-
-        + '<td><span class="ip-code">'+escapeHtml(a.ip)+'</span></td>'
-
-        + '<td><span class="login-type-badge '+typeCls+'">'+typeLabel+'</span></td>'
-
-        + '<td>'+(a.current?'<span class="act-current"><span class="act-dot"></span>Current</span>':'<span style="font-size:11px;color:var(--tdi);">Ended</span>')+'</td>'
-
-        + '</tr>';
-
-      if (!a.current) {
-
-        selectOpts += '<option value="'+escapeHtml(idx)+'">'+fmtDateTime(a.time)+' — '+escapeHtml(a.ip)+'</option>';
-
-      }
-
-    });
-
-    tbody.innerHTML = rows;
-
-    if (opts) opts.innerHTML = selectOpts;
-
-    openModal('m-activity');
-
-  }).catch(function(_dbErr) { if (typeof dbToast === 'function') dbToast('Couldn’t load your login activity', 'error', _dbErr); });
-
+  openModal('m-activity');
+  window.MusterRecentLogins.show(document.getElementById('recent-logins'), { onReported: function () { closeModal('m-activity'); } });
 }
 
-function reportUnknownLogin() {
-
-  closeModal('m-activity');
-
-  setTimeout(function() { openModal('m-unknown'); }, 250);
-
-}
-
-function submitUnknownReport(btn) {
-
-  var sel = document.getElementById('unknown-session-select');
-
-  var sessionId = sel ? sel.value : '';
-
-  var targetBtn = btn || document.querySelector('[data-action="submit-unknown-report"]');
-
-  withBtn(targetBtn, {
-    busy: 'Reporting…',
-    done: 'Account Secured',
-    doneMs: 700,
-    onDone: function() {
-      closeModal('m-unknown');
-      setTimeout(doLogout, 2000);
-    }
-  }, function() {
-    return api('/api/auth/report-unknown', {
-      method: 'POST',
-      body: JSON.stringify({ sessionId: sessionId || undefined })
-    }).then(function(d) {
-      if (!d || d.error) throw new Error((d && d.error) || 'Failed');
-      return d;
-    });
-  }).catch(function(_dbErr) {
-    if (typeof dbToast === 'function') dbToast('Reporting the sign-in didn’t work', 'error', _dbErr);
-  });
-
+function openForgotPw() {
+  closeModal('m-chpw');
+  var stu = (_data && _data.student) || {}, usr = (_data && _data.user) || {};
+  window.MusterForgotPw.openDialog({ username: usr.username || stu.username, email: stu.email || usr.email });
 }
 
 async function logoutAllDevices(btn) {
@@ -2825,7 +2776,6 @@ async function handleLeaveSubmit(e) {
       document.querySelectorAll('input[name="leave-period"]:checked').forEach(function(cb) { cb.checked = false; });
       setLeaveCoverage('full_day');
       loadLeaveData();
-      fetchStudentNotifs();
       return res;
     });
   } catch (err) {
@@ -3482,7 +3432,6 @@ async function handleODSubmit(e) {
       document.querySelectorAll('input[name="od-period"]:checked').forEach(function(cb) { cb.checked = false; });
       setODCoverage('full_day');
       loadODData();
-      fetchStudentNotifs();
       return res;
     });
   } catch (err) {
@@ -4447,171 +4396,9 @@ try {
 
 // ══ STUDENT NOTIFICATIONS ═════════════════════════════════════════════
 
-var _studentNotifs = [];
-
-function fetchStudentNotifs() {
-
-  api('/api/notifications', {}, true).then(function(data) {
-
-    _studentNotifs = Array.isArray(data) ? data : [];
-
-    var unread = _studentNotifs.filter(function(n) { return !n.read; }).length;
-
-    var badgeEl = null; // the shared Notifications module owns the bell count
-
-    if (badgeEl) {
-
-      badgeEl.textContent = unread;
-
-      badgeEl.style.display = unread > 0 ? 'inline-block' : 'none';
-
-    }
-
-    renderStudentNotifsList();
-
-  }).catch(function() {});
-
-}
-
-function renderStudentNotifsList() {
-
-  var listEl = document.getElementById('st-ndlist');
-
-  if (!listEl) return;
-
-  if (!_studentNotifs.length) {
-
-    listEl.innerHTML = '<div style="padding:22px;text-align:center;color:var(--tdi);font-size:12px;">No notifications.</div>';
-
-    return;
-
-  }
-
-  listEl.innerHTML = _studentNotifs.slice(0, 15).map(function(n) {
-
-    var isApproval = n.type === 'leave-approval';
-
-    var isRejection = n.type === 'leave-rejection';
-
-    var icon = isApproval ? '<re-icon icon="check-circle"></re-icon>' : isRejection ? '<re-icon icon="x-circle"></re-icon>' : '<re-icon icon="bell"></re-icon>';
-
-    var bg = isApproval ? 'rgba(34,197,94,0.08)' : isRejection ? 'rgba(239,68,68,0.08)' : 'var(--gP)';
-
-    var border = isApproval ? '#86efac' : isRejection ? '#fca5a5' : 'var(--brl)';
-
-    var isRead = Boolean(n.read || n.status === 'Read');
-
-    var statusBadge = isRead
-
-      ? '<span style="background:#f0fdf4;color:#15803d;font-size:9px;font-weight:700;padding:1px 6px;border-radius:6px;margin-left:auto;display:inline-flex;align-items:center;gap:3px;"><re-icon icon="check-check"></re-icon> Read</span>'
-
-      : '<span style="background:rgba(59,130,246,.1);color:#1d4ed8;font-size:9px;font-weight:700;padding:1px 6px;border-radius:6px;margin-left:auto;display:inline-flex;align-items:center;gap:3px;"><re-icon icon="check"></re-icon> Delivered</span>';
-
-    return '<div' + studentCall('markStudentNotifRead', [n._id]) + ' style="padding:10px 14px;border-bottom:1px solid var(--brl);display:flex;gap:10px;align-items:flex-start;background:' + (isRead ? '#fff' : bg) + ';border-left:3px solid ' + border + ';cursor:pointer;" title="' + (!isRead ? 'Click to mark as read' : '') + '">'
-
-      + '<div style="font-size:16px;">' + icon + '</div>'
-
-      + '<div style="flex:1;">'
-
-      + '<div style="font-size:11.5px;font-weight:700;color:var(--td);display:flex;align-items:center;gap:5px;flex-wrap:wrap;">' + escapeHtml(n.from)
-      + (n.broadcastCategory ? '<span class="muster-bc-chip" data-bc-type="' + escapeHtml(n.broadcastCategory) + '" data-bc-emergency="' + (n.broadcastEmergency ? 'true' : 'false') + '">' + escapeHtml(n.broadcastEmergency ? 'EMERGENCY' : String(n.broadcastCategory).toUpperCase()) + '</span>' : '')
-      + statusBadge + '</div>'
-
-      + '<div style="font-size:11px;color:var(--tmu);margin-top:2px;line-height:1.4;">' + escapeHtml(n.message) + '</div>'
-
-      + '<div style="font-size:10px;color:var(--tdi);margin-top:3px;">' + daysSince(n.time || n.createdAt) + '</div>'
-
-      + '</div>'
-
-      + '</div>';
-
-  }).join('');
-
-}
-
-function markStudentNotifRead(id) {
-
-  var notif = _studentNotifs.find(function(n) { return n._id === id; });
-
-  if (notif && !notif.read) {
-
-    notif.read = true;
-
-    notif.status = 'Read';
-
-    renderStudentNotifsList();
-
-    withBtn(null, {
-      busy: 'Updating…',
-      done: 'Updated'
-    }, function() {
-      return api('/api/notifications/' + id, { method: 'PUT', body: JSON.stringify({ read: true, status: 'Read' }) }, true)
-        .then(function(res) {
-          if (res && res.error) throw new Error(res.error);
-          return res;
-        });
-    }).catch(function(_dbErr) {
-      notif.read = false;
-      notif.status = 'Delivered';
-      renderStudentNotifsList();
-      if (typeof dbToast === 'function') dbToast('Couldn’t update the notification', 'error', _dbErr);
-    });
-
-  }
-
-}
-
 function toggleStudentNotifs() {
   showView('notifications');
 }
-
-function clearStudentNotifs() {
-
-  _studentNotifs.forEach(function(n) {
-
-    n.read = true;
-
-    n.status = 'Read';
-
-  });
-
-  var badgeEl = null; // the shared Notifications module owns the bell count
-
-  if (badgeEl) {
-
-    badgeEl.textContent = '0';
-
-    badgeEl.style.display = 'none';
-
-  }
-
-  renderStudentNotifsList();
-
-  api('/api/notifications/read-all', { method: 'PUT' }, true).then(function() {
-
-    fetchStudentNotifs();
-
-  }).catch(function() {});
-
-}
-
-// Close notification dropdown when clicked outside
-
-document.addEventListener('click', function(e) {
-
-  var btn = document.getElementById('st-notif-btn');
-
-  var drop = document.getElementById('st-ndrop');
-
-  if (drop && btn && !btn.contains(e.target) && !drop.contains(e.target)) {
-
-    drop.style.display = 'none';
-
-  }
-
-});
-
-// : Notif count polled via /api/student/pulse
 
 loadStudentData();
 
@@ -5547,6 +5334,12 @@ function loadStudentTrustProfile() {
 
         markAttNav.style.cursor = 'not-allowed';
 
+        markAttNav.setAttribute('aria-disabled', 'true');
+
+        markAttNav.setAttribute('data-disabled-title', 'Self-attendance locked');
+
+        markAttNav.setAttribute('data-disabled-reason', 'Self-attendance is currently disabled due to a low trust score or administrative lock.');
+
         markAttNav.onclick = function (e) {
 
           e.preventDefault();
@@ -5583,8 +5376,10 @@ loadStudentTrustProfile();
 
 // ══ CONSOLIDATED STUDENT PULSE POLLER ═════════════════════════
 var _pulseTimer = null;
-var _pulseInterval = 15000; // seconds
-var _pulseBackoff = 15000;
+// Every open student page asks at this pace, so it sets most of the server's load. A Quick Pass runs for two minutes,
+// and the page also asks at once when it is opened or brought back to the front.
+var _pulseInterval = 30000; // ms
+var _pulseBackoff = _pulseInterval;
 var _isPulsing = false;
 
 function applyPulseData(d) {
@@ -5647,13 +5442,6 @@ function applyPulseData(d) {
     if (repBadge) repBadge.style.display = 'none';
   }
 
-  // Notifications Unread Count
-  var unread = typeof d.unreadNotifsCount === 'number' ? d.unreadNotifsCount : 0;
-  var notifBadge = null; // the shared Notifications module owns the bell count
-  if (notifBadge) {
-    notifBadge.textContent = unread;
-    notifBadge.style.display = unread > 0 ? 'inline-block' : 'none';
-  }
 }
 
 function runStudentPulse() {
@@ -5716,7 +5504,7 @@ var _activeTimetableMode = 'week'; // 'week' | 'day'
 async function loadStudentTimetable(silent, triggerBtn) {
   var container = document.getElementById('timetable-main-content');
   if (!silent && container) {
-    container.innerHTML = '<div class="loading-screen"><div class="spinner"></div><div style="font-size:13px;color:var(--tmu);">Loading your class timetable…</div></div>';
+    container.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.timetable() : '<div class="loading-screen"><div class="spinner"></div><div style="font-size:13px;color:var(--tmu);">Loading your class timetable…</div></div>';
   }
   var errMsg = triggerBtn && triggerBtn.classList && triggerBtn.classList.contains('btn-pri')
     ? 'Unable to load your timetable right now. Please try again in a moment.'
@@ -5743,7 +5531,7 @@ async function loadStudentTimetable(silent, triggerBtn) {
       if (window.MxmReadOnly && typeof window.MxmReadOnly.mount === 'function') {
         container.innerHTML = '<div id="st-mxm-readonly-root"></div>';
         var roEl = document.getElementById('st-mxm-readonly-root');
-        if (roEl) window.MxmReadOnly.mount(roEl, { portal: 'student', defaultScreen: 'month' });
+        if (roEl) window.MxmReadOnly.mount(roEl, { portal: 'student', defaultScreen: window.matchMedia('(max-width: 768px)').matches ? 'day' : 'month' }); // a month does not fit a phone
         return;
       }
       container.innerHTML = '<div style="text-align:center;padding:48px 20px;color:#dc2626;"><re-icon icon="alert-triangle" size="32"></re-icon><h3 style="margin-top:12px;">Unable to fetch timetable</h3><p style="color:var(--tmu);font-size:12px;">Check your connection or try again later.</p><button class="btn-pri" data-action="refresh-student-timetable" style="margin-top:12px;">Retry</button></div>';
@@ -5937,8 +5725,8 @@ function renderTimetablePage(data) {
     + '    <button class="btn-pri" data-action="open-self-absent" style="background:#dc2626;border-color:#dc2626;font-size:12.5px;padding:8px 16px;">'
     + '      <re-icon icon="user-x" size="14"></re-icon> Mark Self Period Absent'
     + '    </button>'
-    + (((window._pubSettings && window._pubSettings.models && window._pubSettings.models.modelPersonalIcsExport === true) || (window._portalPolicy && window._portalPolicy.models && window._portalPolicy.models.modelPersonalIcsExport === true))
-        ? '    <button class="btn-out" onclick="downloadPersonalTimetableIcs()" style="background:rgba(255,255,255,0.14);border-color:rgba(255,255,255,0.5);color:#fff;font-size:12px;padding:8px 14px;"><re-icon icon="calendar" size="13"></re-icon> Export Calendar (.ics)</button>'
+    + (isPersonalIcsEnabled()
+        ? '    <button class="btn-out" data-action="export-timetable-ics" style="background:rgba(255,255,255,0.14);border-color:rgba(255,255,255,0.5);color:#fff;font-size:12px;padding:8px 14px;"><re-icon icon="calendar" size="13"></re-icon> Export Calendar (.ics)</button>'
         : '')
     + '    <button class="btn-out" data-action="refresh-student-timetable" style="background:transparent;border-color:rgba(255,255,255,0.4);color:#fff;font-size:12px;padding:8px 14px;">'
     + '      <re-icon icon="refresh" size="13"></re-icon> Refresh'
@@ -5954,7 +5742,7 @@ function renderTimetablePage(data) {
       window.TimetableNotice.render(container, data.notice || null, { id: 'st-pub19-notice-banner' });
     }
     var roEl = document.getElementById('st-mxm-readonly-root');
-    if (roEl) window.MxmReadOnly.mount(roEl, { portal: 'student', defaultScreen: 'month' });
+    if (roEl) window.MxmReadOnly.mount(roEl, { portal: 'student', defaultScreen: window.matchMedia('(max-width: 768px)').matches ? 'day' : 'month' }); // a month does not fit a phone
     return;
   }
 
@@ -6315,7 +6103,9 @@ async function populateAbsentPeriodsForDate(targetDate, prefPeriod) {
   var container = document.getElementById('sa-periods-container');
   if (!container) return;
 
-  container.innerHTML = '<div style="font-size:12px;color:var(--tmu);grid-column:1/-1;">Loading periods…</div>';
+  container.innerHTML = '<div style="grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;" aria-busy="true" aria-label="Loading periods">' +
+    (window.MusterSkeleton ? [0,1,2,3].map(function () { return window.MusterSkeleton.inline('64px'); }).join('') : 'Loading periods…') +
+    '</div>';
 
   var slotsForDay = [];
   var periodsInfo = (_stTimetableData?.timingSet?.periods || []).filter(function(p){ return !p.isBreak; });
@@ -6501,6 +6291,7 @@ var STUDENT_CALLS = {
   toggleNamedDetail: function (el, id) { toggleNamedDetail(id); },
   switchSubjectCal: function (el, calId, index) { switchSubjectCalInTarget(calId, index, el); },
   openLoginActivity: function () { openLoginActivity(); },
+  openForgotPw: function () { openForgotPw(); },
   openModal: function (el, id) { openModal(id); },
   logoutAllDevices: function (el) { logoutAllDevices(el); },
   togglePw: function (el, inputId) { togglePw(inputId, el); },
@@ -6512,7 +6303,6 @@ var STUDENT_CALLS = {
   cancelODRequest: function (el, id) { cancelODRequest(id, el); },
   openODOutcomeModal: function (el, id, name) { openODOutcomeModal(id, name); },
   removeStudentGroupMember: function (el, trackId) { removeStudentGroupMember(trackId); },
-  markStudentNotifRead: function (el, id) { markStudentNotifRead(id); },
   submitLiveSession: function (el) { window.submitLiveSession(el); },
   setRepStatus: function (el, trackId, status) { window.setRepStatus(trackId, status); },
   updateRepRemark: function (el, trackId) { window.updateRepRemark(trackId, el.value); }
@@ -6558,9 +6348,6 @@ function initStudentActionListeners() {
       case 'toggle-notifs':
         toggleStudentNotifs();
         break;
-      case 'clear-notifs':
-        clearStudentNotifs();
-        break;
       case 'set-leave-coverage':
         if (ds.coverage) setLeaveCoverage(ds.coverage);
         break;
@@ -6594,14 +6381,11 @@ function initStudentActionListeners() {
       case 'close-modal-backdrop':
         if (e.target === btn && ds.modal) closeModal(ds.modal);
         break;
-      case 'report-unknown-login':
-        reportUnknownLogin();
+      case 'forgot-password':
+        openForgotPw();
         break;
       case 'logout-all-devices':
         logoutAllDevices(btn);
-        break;
-      case 'submit-unknown-report':
-        submitUnknownReport(btn);
         break;
       case 'submit-rep-attendance':
         submitRepConfirmedAttendance();
@@ -6634,6 +6418,15 @@ function initStudentActionListeners() {
           var label = cb.closest('.sa-period-item');
           if (label) label.classList.remove('checked');
         });
+        break;
+      case 'export-timetable-ics':
+        downloadPersonalTimetableIcs();
+        break;
+      case 'refresh-retro-claims':
+        loadStudentRetroClaims();
+        break;
+      case 'submit-retro-claim':
+        submitStudentRetroClaim(btn);
         break;
       case 'refresh-student-timetable':
         loadStudentTimetable(false, btn);
@@ -6820,7 +6613,7 @@ function mountStudentRetroClaimCard() {
         '<div style="font-family:\'Playfair Display\',Georgia,serif;font-size:17px;font-weight:700;color:var(--gD,#14532d);">Retroactive OD / Medical Attendance Credit Claim</div>' +
         '<div style="font-size:12px;color:var(--tmu,#526656);margin-top:2px;">Submit a date-range symposium, sports, or certified medical claim to credit missed periods once HOD-approved.</div>' +
       '</div>' +
-      '<button type="button" class="btn btn-sm btn-sec" onclick="loadStudentRetroClaims()">Refresh Status</button>' +
+      '<button type="button" class="btn btn-sm btn-sec" data-action="refresh-retro-claims">Refresh Status</button>' +
     '</div>' +
     '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-bottom:10px;">' +
       '<select id="stu-retro-type" class="fc2"><option value="OD">On-Duty (Event / Sports)</option><option value="MEDICAL">Medical Leave</option></select>' +
@@ -6828,7 +6621,7 @@ function mountStudentRetroClaimCard() {
       '<input type="date" id="stu-retro-start" class="fc2" title="Start Date">' +
       '<input type="date" id="stu-retro-end" class="fc2" title="End Date">' +
       '<input type="url" id="stu-retro-evidence" class="fc2" placeholder="Proof URL (optional)">' +
-      '<button type="button" class="btn btn-pri" onclick="submitStudentRetroClaim(this)" style="height:38px;">Submit Credit Claim</button>' +
+      '<button type="button" class="btn btn-pri" data-action="submit-retro-claim" style="height:38px;">Submit Credit Claim</button>' +
     '</div>' +
     '<div id="stu-retro-claims-list" style="margin-top:10px;font-size:12.5px;color:var(--tmu);"></div>';
   host.appendChild(card);

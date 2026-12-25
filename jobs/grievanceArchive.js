@@ -4,8 +4,8 @@
 const { createGrievanceArchive } = require('../services/archive/grievances');
 const { createDrive } = require('../services/archive/drive');
 const { getSettings } = require('../utils/settingsCache');
+const jobTimer = require('../utils/jobTimer');
 
-let timer = null;
 let inFlight = false;
 
 async function run() {
@@ -24,17 +24,8 @@ async function run() {
   }
 }
 
-function startJob(intervalMs = 24 * 60 * 60 * 1000) {
-  if (timer) return;
-  timer = setInterval(() => {
-    run().catch(err => console.warn('[archive] grievance job error', err && err.message ? err.message : err));
-  }, intervalMs);
-  timer.unref();
-}
+const timer = jobTimer(() => {
+  run().catch(err => console.warn('[archive] grievance job error', err && err.message ? err.message : err));
+}, 24 * 60 * 60 * 1000);
 
-function stopJob() {
-  if (timer) clearInterval(timer);
-  timer = null;
-}
-
-module.exports = { run, startJob, stopJob };
+module.exports = { run, ...timer };

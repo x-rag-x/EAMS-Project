@@ -454,11 +454,37 @@
       }
     }
 
+    function renderSkeleton() {
+      var header = '<div class="mt-ro-skel-hd">'
+        + '<div class="mt-ro-skel-title"><span class="sk" style="width:170px;height:24px;"></span><span class="sk" style="width:74px;height:22px;border-radius:999px;"></span></div>'
+        + '<div class="mt-ro-skel-tools"><span class="sk" style="width:34px;height:34px;border-radius:9px;"></span><span class="sk" style="width:34px;height:34px;border-radius:9px;"></span><span class="sk" style="width:62px;height:34px;border-radius:9px;"></span><span class="sk" style="width:196px;height:36px;border-radius:11px;"></span></div>'
+        + '</div>';
+      var body = '';
+      if (state.screen === 'day') {
+        var rows = '';
+        for (var d = 0; d < 6; d++) {
+          rows += '<div class="mt-ro-skel-day"><span class="sk" style="width:72px;height:40px;"></span><span class="sk" style="flex:1;height:56px;border-radius:12px;"></span></div>';
+        }
+        body = '<div class="mt-ro-skel-days">' + rows + '</div>';
+      } else if (state.screen === 'week') {
+        var wCells = '';
+        for (var w = 0; w < 36; w++) wCells += '<span class="sk" style="height:58px;border-radius:10px;"></span>';
+        body = '<div class="mt-ro-skel-week">' + wCells + '</div>';
+      } else {
+        var wkds = '';
+        for (var k = 0; k < 7; k++) wkds += '<span class="sk" style="height:14px;width:44%;margin:0 auto;border-radius:6px;"></span>';
+        var cells = '';
+        for (var i = 0; i < 35; i++) cells += '<span class="sk mt-ro-skel-cell"></span>';
+        body = '<div class="mt-ro-skel-wd">' + wkds + '</div><div class="mt-ro-skel-grid">' + cells + '</div>';
+      }
+      return '<div class="mt" aria-busy="true"><span class="sr-only">Loading published timetable…</span><section class="card mt-ro-skel-card">' + header + body + '</section></div>';
+    }
+
     function render() {
       var el = state.container;
       if (!el) return;
       if (state.loading && !state.data) {
-        el.innerHTML = '<div style="padding:32px;text-align:center;color:var(--tmu,#6b698a);font-size:13px;">Loading published timetable…</div>';
+        el.innerHTML = renderSkeleton();
         return;
       }
       if (state.error && !state.data) {

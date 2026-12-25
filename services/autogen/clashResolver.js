@@ -11,7 +11,6 @@
 
 const TTBlocks = require('../../utils/spanBlocks');
 const { applyGridToDraft } = require('../draftApply');
-
 const M = require('../../models');
 const TTTime = require('../../public/js/shared/ttTime.shared');
 const ttAccess = require('../ttAccess');
@@ -19,147 +18,83 @@ const { buildWorkspaceSnapshot } = require('./snapshot');
 const { buildConditionPolicy } = require('./conditions');
 const optionWorkspacesSvc = require('./optionWorkspaces');
 const { recordHistoryEvents } = require('../draftOps');
+const {
+  idOf, spanOf, endOf, roomIdOf, isLabSlot, isActivity, isPinned, partOf, partKeyOf, isLabHall, isHallAvailable,
+  homeHallIdOf, workingDaysOf, isTeacherOff, makeError
+} = require('./slotKit');
+const {
+  slotInt, getSlotLabel, slotTeachersMatch, slotRoomsMatch, isSameCombinedSession, lookupsOf, eachOverlap,
+  teacherNameOf, hallNameOf, pairClashes
+} = require('./slotMatch');
 
-function slotInt(slot, tsCode) {
-  return TTTime.getSlotInterval({
-    day: slot.day,
-    period: Number(slot.period),
-    span: Math.max(1, Number(slot.span || 1) || 1)
-  }, tsCode || 'SET_1');
-}
+const MAX_STEPS = 40;
+const isPlaced = (slot) => Boolean(slot && slot.day && slot.period && !slot.isSpanContinuation);
+const isLocked = (slot) => !slot || isPinned(slot) || Boolean(slot.combinedGroupId);
+const copyOf = (grid) => JSON.parse(JSON.stringify(grid));
+const numericPeriod = (slot) => Number(slot.period);
 
-function getSlotPart(s) {
-  return (s.isLab || s.kind === 'lab' || s.part === 'lab') ? 'lab' : 'theory';
-}
-
-function getSlotLabel(s) {
-  return String(s.shortName || s.subjectShortName || s.subjectCode || s.subject || 'Subject');
-}
-
-function normMatchKey(val) {
-  return String(val || '').trim().toLowerCase();
-}
-
-function slotTeachersMatch(a, b, teacherNameMap = null) {
-  if (!a || !b) return false;
-  if (a.teacherId && b.teacherId && String(a.teacherId) === String(b.teacherId)) return true;
-  const nA = normMatchKey(a.teacherName || a.teacher || (teacherNameMap && a.teacherId ? teacherNameMap.get(String(a.teacherId)) : ''));
-  const nB = normMatchKey(b.teacherName || b.teacher || (teacherNameMap && b.teacherId ? teacherNameMap.get(String(b.teacherId)) : ''));
-  return Boolean(nA && nB && nA === nB);
-}
-
-function slotRoomsMatch(a, b, hallNameMap = null) {
-  if (!a || !b) return false;
-  const hA = String(a.hallId || a.roomId || '');
-  const hB = String(b.hallId || b.roomId || '');
-  if (hA && hB && hA === hB) return true;
-  const rA = normMatchKey(a.room || a.hallNo || (hallNameMap && hA ? hallNameMap.get(hA) : ''));
-  const rB = normMatchKey(b.room || b.hallNo || (hallNameMap && hB ? hallNameMap.get(hB) : ''));
-  return Boolean(rA && rB && rA === rB);
-}
-
-function isSameCombinedSession(a, b, teacherNameMap = null, hallNameMap = null) {
-  if (a.combinedGroupId && b.combinedGroupId && String(a.combinedGroupId) === String(b.combinedGroupId)) {
-    return true;
-  }
-  const aComb = (Array.isArray(a.combinedWith) && a.combinedWith.length > 0) || a.kind === 'combined';
-  const bComb = (Array.isArray(b.combinedWith) && b.combinedWith.length > 0) || b.kind === 'combined';
-  if (!aComb || !bComb) return false;
-  if (!slotTeachersMatch(a, b, teacherNameMap) || !slotRoomsMatch(a, b, hallNameMap)) return false;
-  if (Number(a.period) !== Number(b.period)) return false;
-  const sA = normMatchKey(a.subjectId || a.shortName || a.subjectShortName || a.subjectCode || a.subject);
-  const sB = normMatchKey(b.subjectId || b.shortName || b.subjectShortName || b.subjectCode || b.subject);
-  return Boolean(sA && sA === sB);
-}
-
-function detectCrossClassClashes(gridsByClass, classTimingMap, classNameMap, teacherNameMap, hallNameMap, optionByClass) {
-  const all = [];
+function detectCrossClassClashes(gridsByClass, classTimingMap, classNameMap, teacherNames, hallNames, optionByClass) {
+  const sides = [];
   for (const [cid, grid] of Object.entries(gridsByClass)) {
+    const base = { classId: cid, className: classNameMap.get(cid) || cid, option: Number(optionByClass[cid] || 1) };
     (grid || []).forEach((slot, idx) => {
-      if (!slot || !slot.day || !slot.period || slot.isSpanContinuation) return;
-      all.push({
-        slot,
-        idx,
-        cid,
-        className: classNameMap.get(cid) || cid,
-        option: Number(optionByClass[cid] || 1),
-        tsCode: classTimingMap.get(cid) || 'SET_1'
-      });
+      if (isPlaced(slot)) sides.push({ ...base, slot, idx, interval: slotInt(slot, classTimingMap.get(cid)) });
     });
   }
-
   const clashes = [];
-  for (let i = 0; i < all.length; i++) {
-    for (let j = i + 1; j < all.length; j++) {
-      const a = all[i];
-      const b = all[j];
-      if (a.cid === b.cid || a.slot.day !== b.slot.day) continue;
-      if (isSameCombinedSession(a.slot, b.slot, teacherNameMap, hallNameMap)) {
-        continue;
-      }
-      const intA = slotInt(a.slot, a.tsCode);
-      const intB = slotInt(b.slot, b.tsCode);
-      if (!TTTime.overlaps(intA, intB)) continue;
+  eachOverlap(sides, (a, b) => {
+    if (isSameCombinedSession(a.slot, b.slot, teacherNames, hallNames)) return;
+    clashes.push(...pairClashes(a, b, { teacherNames, hallNames }, numericPeriod, (ruleId, resourceKey) => ({
+      head: { key: `${ruleId}|${a.slot.day}|${resourceKey}|${a.classId}:${a.idx}|${b.classId}:${b.idx}` },
+      tail: { slotIndexA: a.idx, slotIndexB: b.idx }
+    })));
+  });
+  return clashes;
+}
 
-      const subjA = getSlotLabel(a.slot);
-      const subjB = getSlotLabel(b.slot);
-
-      if (slotTeachersMatch(a.slot, b.slot, teacherNameMap)) {
-        const tid = String(a.slot.teacherId || b.slot.teacherId || '');
-        const tName = a.slot.teacherName || a.slot.teacher || teacherNameMap.get(String(a.slot.teacherId || '')) || b.slot.teacherName || b.slot.teacher || teacherNameMap.get(String(b.slot.teacherId || '')) || 'Faculty';
-        const resKey = tid || normMatchKey(tName);
-        clashes.push({
-          key: `STF-4|${a.slot.day}|${resKey}|${a.cid}:${a.idx}|${b.cid}:${b.idx}`,
-          ruleId: 'STF-4',
-          type: 'teacher',
-          day: a.slot.day,
-          teacherId: tid,
-          teacherName: tName,
-          classIdA: a.cid,
-          classIdB: b.cid,
-          classA: a.className,
-          classB: b.className,
-          optionA: a.option,
-          optionB: b.option,
-          subjectA: subjA,
-          subjectB: subjB,
-          periodA: Number(a.slot.period),
-          periodB: Number(b.slot.period),
-          slotIndexA: a.idx,
-          slotIndexB: b.idx,
-          reason: `${tName} is scheduled in ${a.className} (${subjA}, Option ${a.option}, P${a.slot.period}) and ${b.className} (${subjB}, Option ${b.option}, P${b.slot.period}) on ${a.slot.day}.`
+/** Clashes of the draft grids with slots already live in Production. */
+function detectProductionClashes({ gridsByClass, snapshot, classTimingMap, teacherNames, hallNames }, classNameMap, scopeSet) {
+  const live = (snapshot.productionSlots || [])
+    .filter(ps => ps && !ps.isSpanContinuation)
+    .map(ps => ({ ps, interval: slotInt(ps, classTimingMap.get(String(ps.classId || ''))) }));
+  const clashes = [];
+  for (const [cid, grid] of Object.entries(gridsByClass)) {
+    if (scopeSet && !scopeSet.has(cid)) continue;
+    const classA = classNameMap.get(cid) || cid;
+    (grid || []).forEach((slot, idx) => {
+      if (!isPlaced(slot)) return;
+      const interval = slotInt(slot, classTimingMap.get(cid));
+      const label = getSlotLabel(slot);
+      for (const { ps, interval: liveInterval } of live) {
+        if (ps.day !== slot.day || !TTTime.overlaps(interval, liveInterval)) continue;
+        if (isSameCombinedSession(slot, ps, teacherNames, hallNames)) continue;
+        const classB = ps.className || 'Production';
+        const add = (ruleId, type, resource, lead) => clashes.push({
+          key: `PROD|${ruleId}|${slot.day}|${cid}:${idx}|${ps.classId || ''}`,
+          ruleId,
+          type,
+          source: 'Production',
+          day: slot.day,
+          ...resource,
+          classIdA: cid,
+          classIdB: '',
+          classA,
+          classB,
+          subjectA: label,
+          periodA: Number(slot.period),
+          slotIndexA: idx,
+          reason: `${lead} in ${classA} (${label}, P${slot.period}) clashes with ${classB} (P${ps.period}) on ${slot.day}.`
         });
+        if (slotTeachersMatch(slot, ps, teacherNames)) {
+          const teacherName = teacherNameOf(slot, ps, teacherNames);
+          add('STF-4', 'teacher', { teacherId: String(slot.teacherId || ''), teacherName }, teacherName);
+        }
+        if (slotRoomsMatch(slot, ps, hallNames)) {
+          const hallName = hallNameOf(slot, ps, hallNames);
+          add('HALL-2', 'hall', { hallId: roomIdOf(slot), hallName }, `Room ${hallName}`);
+        }
       }
-
-      if (slotRoomsMatch(a.slot, b.slot, hallNameMap)) {
-        const hA = String(a.slot.hallId || a.slot.roomId || '');
-        const hB = String(b.slot.hallId || b.slot.roomId || '');
-        const hid = hA || hB;
-        const hName = a.slot.room || a.slot.hallNo || b.slot.room || b.slot.hallNo || hallNameMap.get(hid) || 'Room';
-        const resKey = hid || normMatchKey(hName);
-        clashes.push({
-          key: `HALL-2|${a.slot.day}|${resKey}|${a.cid}:${a.idx}|${b.cid}:${b.idx}`,
-          ruleId: 'HALL-2',
-          type: 'hall',
-          day: a.slot.day,
-          hallId: hid,
-          hallName: hName,
-          classIdA: a.cid,
-          classIdB: b.cid,
-          classA: a.className,
-          classB: b.className,
-          optionA: a.option,
-          optionB: b.option,
-          subjectA: subjA,
-          subjectB: subjB,
-          periodA: Number(a.slot.period),
-          periodB: Number(b.slot.period),
-          slotIndexA: a.idx,
-          slotIndexB: b.idx,
-          reason: `Classroom ${hName} is assigned to both ${a.className} (${subjA}, Option ${a.option}, P${a.slot.period}) and ${b.className} (${subjB}, Option ${b.option}, P${b.slot.period}) on ${a.slot.day}.`
-        });
-      }
-    }
+    });
   }
   return clashes;
 }
@@ -169,28 +104,17 @@ function getLunchPeriodForTs(tsCode) {
   return ts && Number(ts.lunchAfterPeriod) ? Number(ts.lunchAfterPeriod) : 5;
 }
 
-function isPlacementValid({
-  slot,
-  cid,
-  day,
-  period,
-  hallId,
-  gridsByClass,
-  classTimingMap,
-  snapshot,
-  policy,
-  teacherById,
-  ignorePred = null
-}) {
-  const span = Math.max(1, Number(slot.span || 1) || 1);
+const configOf = (snapshot, cid) => (snapshot.classConfigs && snapshot.classConfigs[cid]) || {};
+const maxPeriodOf = (cfg) => Math.max(1, Number(cfg.maxPeriod || 9) || 9);
+
+/** Every rule that does not depend on the room: class hours, lunch, the class's own day, and the teacher. */
+function isTimeValid({ slot, cid, day, period, gridsByClass, classTimingMap, snapshot, policy, teacherById, ignorePred = null }) {
+  const span = spanOf(slot);
   const tsCode = classTimingMap.get(cid) || 'SET_1';
-  const cfg = (snapshot.classConfigs && snapshot.classConfigs[cid]) || {};
-  const maxPeriod = Math.max(1, Number(cfg.maxPeriod || 9) || 9);
+  const maxPeriod = maxPeriodOf(configOf(snapshot, cid));
   const endP = period + span - 1;
   if (period < 1 || endP > maxPeriod) return false;
-
-  const isSatMode1 = snapshot.saturdayMode === 'Mode 1' && day === 'Saturday';
-  if (isSatMode1) return false;
+  if (snapshot.saturdayMode === 'Mode 1' && day === 'Saturday') return false;
 
   // PER-4 / PER-7: multi-period blocks must not cross lunch
   if (span >= 2 && (policy.isEnabled('PER-4') || policy.isEnabled('PER-7'))) {
@@ -198,400 +122,360 @@ function isPlacementValid({
     if (period <= lunchAfter && endP > lunchAfter) return false;
   }
 
+  const isLab = isLabSlot(slot);
   const classGrid = gridsByClass[cid] || [];
   for (let i = 0; i < classGrid.length; i++) {
     const s = classGrid[i];
-    if (!s || s.day !== day) continue;
-    if (ignorePred && ignorePred(cid, i, s)) continue;
-    const sp = Math.max(1, Number(s.span || 1) || 1);
-    const sEnd = Number(s.period) + sp - 1;
-    if (period <= sEnd && endP >= Number(s.period)) return false;
-
+    if (!s || s.day !== day || (ignorePred && ignorePred(cid, i, s))) continue;
+    const start = Number(s.period);
+    const end = endOf(s);
+    if (period <= end && endP >= start) return false;
+    const sIsLab = isLabSlot(s);
     // PER-9: theory subject appears at most once per day (forbids single + double AND single + single on same day)
-    const isLab = Boolean(slot.isLab || slot.kind === 'lab');
-    const sIsLab = Boolean(s.isLab || s.kind === 'lab');
     if (!isLab && !sIsLab && String(s.subjectId || '') === String(slot.subjectId || '')) {
       if (policy.isEnabled('PER-9')) return false;
-      const isAdjacent = (endP + 1 === Number(s.period)) || (sEnd + 1 === period);
-      if (isAdjacent && (span >= 2 || sp >= 2 || s.kind === 'double' || slot.kind === 'double')) {
-        return false;
-      }
+      const isAdjacent = endP + 1 === start || end + 1 === period;
+      if (isAdjacent && (span >= 2 || spanOf(s) >= 2 || s.kind === 'double' || slot.kind === 'double')) return false;
     }
-    if (isLab && policy.isEnabled('PER-5') && (s.isLab || s.kind === 'lab')) {
-      return false;
-    }
+    if (isLab && sIsLab && policy.isEnabled('PER-5')) return false;
   }
 
-  const candInt = TTTime.getSlotInterval({ day, period, span }, tsCode);
   const tid = String(slot.teacherId || '');
-  const hid = String(hallId || '');
+  if (tid && isTeacherOff(teacherById.get(tid), day, period, span, tsCode, policy)) return false;
 
-  const candWithHall = { ...slot, hallId: hid || slot.hallId, roomId: hid || slot.roomId };
-  for (const [oCid, oGrid] of Object.entries(gridsByClass)) {
-    const oTs = classTimingMap.get(oCid) || 'SET_1';
-    for (let oi = 0; oi < (oGrid || []).length; oi++) {
-      const s = oGrid[oi];
-      if (!s || s.day !== day) continue;
-      if (ignorePred && ignorePred(oCid, oi, s)) continue;
-      const oInt = slotInt(s, oTs);
-      if (!TTTime.overlaps(candInt, oInt)) continue;
-      if (slotTeachersMatch(candWithHall, s)) return false;
-      if (slotRoomsMatch(candWithHall, s)) return false;
-    }
-  }
-
-  for (const ext of [...(snapshot.productionSlots || []), ...(snapshot.draftSlots || [])]) {
-    if (!ext || ext.day !== day) continue;
-    const extTs = classTimingMap.get(String(ext.classId || '')) || 'SET_1';
-    if (!TTTime.overlaps(candInt, slotInt(ext, extTs))) continue;
-    if (slotTeachersMatch(candWithHall, ext)) return false;
-    if (slotRoomsMatch(candWithHall, ext)) return false;
-  }
-
-  // STF-8 & STF-14 checks for teacher
-  if (tid && (policy.isEnabled('STF-8') || policy.isEnabled('STF-14'))) {
-    const tDoc = teacherById.get(tid);
-    const maxInRow = Number(tDoc?.maxConsecutive || tDoc?.inARow || 3) || 3;
-    const busyPeriods = new Set();
-    for (let p = period; p <= endP; p++) busyPeriods.add(p);
+  // STF-8: periods in a row
+  if (tid && policy.isEnabled('STF-8')) {
+    const teacher = teacherById.get(tid);
+    const maxInRow = Number(teacher?.maxConsecutive || teacher?.inARow || 3) || 3;
+    const busy = new Set();
+    for (let p = period; p <= endP; p++) busy.add(p);
     for (const [oCid, oGrid] of Object.entries(gridsByClass)) {
-      for (let oi = 0; oi < (oGrid || []).length; oi++) {
-        const s = oGrid[oi];
-        if (!s || s.day !== day || String(s.teacherId || '') !== tid) continue;
-        if (ignorePred && ignorePred(oCid, oi, s)) continue;
-        const sp = Math.max(1, Number(s.span || 1) || 1);
-        for (let p = Number(s.period); p <= Number(s.period) + sp - 1; p++) busyPeriods.add(p);
-      }
+      (oGrid || []).forEach((s, oi) => {
+        if (!s || s.day !== day || String(s.teacherId || '') !== tid || (ignorePred && ignorePred(oCid, oi, s))) return;
+        for (let p = Number(s.period); p <= endOf(s); p++) busy.add(p);
+      });
     }
-    if (policy.isEnabled('STF-8')) {
-      let runLen = 0;
-      for (let p = 1; p <= maxPeriod; p++) {
-        if (busyPeriods.has(p)) {
-          runLen++;
-          if (runLen > maxInRow) return false;
-        } else {
-          runLen = 0;
-        }
-      }
-    }
-    if (policy.isEnabled('STF-14')) {
-      const lunchAfter = getLunchPeriodForTs(tsCode);
-      if (busyPeriods.has(lunchAfter) && busyPeriods.has(lunchAfter + 1)) {
-        // Teacher has both periods straddling lunch busy -> still allow unless lunch period itself is blocked; keep conservative parity
-      }
+    for (let p = 1, inRow = 0; p <= maxPeriod; p++) {
+      inRow = busy.has(p) ? inRow + 1 : 0;
+      if (inRow > maxInRow) return false;
     }
   }
-
   return true;
 }
 
-function candidateHallsForSlot(slot, cid, snapshot, policy) {
-  const isLab = Boolean(slot.isLab || slot.kind === 'lab');
-  const clsDoc = (snapshot.classes || []).find(c => String(c.id || c._id) === cid);
-  const homeHallId = clsDoc?.roomId ? String(clsDoc.roomId) : (clsDoc?.hallId ? String(clsDoc.hallId) : '');
-  const availAll = (snapshot.halls || []).filter(h => !policy.isEnabled('HALL-5') || h.status === 'Available' || !h.status);
-
-  if (isLab) {
-    return policy.isEnabled('HALL-3')
-      ? availAll.filter(h => h.type === 'Lab' || h.rawType === 'Lab')
-      : availAll;
+/** Slots of other classes, Production and other drafts that overlap this placement. */
+function slotsAtSameTime({ slot, cid, day, period, gridsByClass, classTimingMap, snapshot, ignorePred = null }) {
+  const interval = TTTime.getSlotInterval({ day, period, span: spanOf(slot) }, classTimingMap.get(cid) || 'SET_1');
+  const overlaps = (s, ownerId) => TTTime.overlaps(interval, slotInt(s, classTimingMap.get(ownerId)));
+  const found = [];
+  for (const [oCid, oGrid] of Object.entries(gridsByClass)) {
+    (oGrid || []).forEach((s, oi) => {
+      if (s && s.day === day && !(ignorePred && ignorePred(oCid, oi, s)) && overlaps(s, oCid)) found.push(s);
+    });
   }
-
-  const clsRooms = availAll.filter(h => h.type !== 'Lab' && h.rawType !== 'Lab');
-  const primaryOwner = new Map();
-  for (const c of snapshot.classes || []) {
-    const rid = c?.roomId ? String(c.roomId) : (c?.hallId ? String(c.hallId) : '');
-    if (rid && !primaryOwner.has(rid)) primaryOwner.set(rid, String(c.id || c._id));
+  for (const list of [snapshot.productionSlots, snapshot.draftSlots]) {
+    for (const s of list || []) if (s && s.day === day && overlaps(s, String(s.classId || ''))) found.push(s);
   }
-
-  if (homeHallId) {
-    const homeRaw = clsRooms.find(h => String(h.id || h._id) === homeHallId);
-    if (homeRaw) return [homeRaw];
-  }
-  const unreserved = clsRooms.filter(r => {
-    const owner = primaryOwner.get(String(r.id || r._id));
-    return !owner || owner === cid;
-  });
-  return unreserved.length ? unreserved : clsRooms;
+  return found;
 }
 
-function tryMoveSlotToEmpty(clash, side, gridsByClass, classTimingMap, snapshot, policy, teacherById) {
-  const cid = side === 'A' ? clash.classIdA : clash.classIdB;
-  const idx = side === 'A' ? clash.slotIndexA : clash.slotIndexB;
-  const className = side === 'A' ? clash.classA : clash.classB;
-  const grid = gridsByClass[cid] || [];
-  const slot = grid[idx];
-  if (!slot || slot.pinned || slot.isPinned || slot.combinedGroupId) return null;
+/** The first of `hallIds` this placement can use, or undefined when the time itself does not work. */
+function firstValidHall(place, hallIds) {
+  if (!hallIds.length || !isTimeValid(place)) return undefined;
+  const others = slotsAtSameTime(place);
+  if (others.some(s => slotTeachersMatch(place.slot, s))) return undefined;
+  return hallIds.find(hid => {
+    const there = { ...place.slot, hallId: hid || place.slot.hallId, roomId: hid || place.slot.roomId };
+    return !others.some(s => slotRoomsMatch(there, s));
+  });
+}
 
-  const cfg = (snapshot.classConfigs && snapshot.classConfigs[cid]) || {};
-  const workingDays = (Array.isArray(cfg.workingDays) && cfg.workingDays.length ? cfg.workingDays : ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'])
-    .filter(d => !(snapshot.saturdayMode === 'Mode 1' && d === 'Saturday'));
-  const maxPeriod = Math.max(1, Number(cfg.maxPeriod || 9) || 9);
+function isPlacementValid({ hallId, ...place }) {
+  return firstValidHall(place, [String(hallId || '')]) !== undefined;
+}
+
+/** Hall id -> the class that has it as its own classroom. */
+function primaryOwners(snapshot) {
+  const owners = new Map();
+  for (const c of snapshot.classes || []) {
+    const rid = homeHallIdOf(c);
+    if (rid && !owners.has(rid)) owners.set(rid, idOf(c));
+  }
+  return owners;
+}
+
+const usableHalls = (snapshot, policy) => (snapshot.halls || []).filter(h => !policy.isEnabled('HALL-5') || isHallAvailable(h));
+
+/** Usable halls of the slot's own kind: labs for a lab, classrooms for theory. */
+function hallsOfSameKind(slot, snapshot, policy) {
+  const isLab = isLabSlot(slot);
+  return usableHalls(snapshot, policy).filter(h => Boolean(h.isLab || isLabHall(h)) === isLab);
+}
+
+function candidateHallsForSlot(slot, cid, snapshot, policy) {
+  const halls = usableHalls(snapshot, policy);
+  if (isLabSlot(slot)) return policy.isEnabled('HALL-3') ? halls.filter(isLabHall) : halls;
+
+  const rooms = halls.filter(h => !isLabHall(h));
+  const homeId = homeHallIdOf((snapshot.classes || []).find(c => idOf(c) === cid));
+  const home = homeId && rooms.find(h => idOf(h) === homeId);
+  if (home) return [home];
+  const owners = primaryOwners(snapshot);
+  const unreserved = rooms.filter(r => (owners.get(idOf(r)) || cid) === cid);
+  return unreserved.length ? unreserved : rooms;
+}
+
+/** Candidate halls with the slot's current hall first. */
+function hallsCurrentFirst(slot, cid, snapshot, policy) {
   const halls = candidateHallsForSlot(slot, cid, snapshot, policy);
-  const curHallId = String(slot.hallId || slot.roomId || '');
-  const orderedHalls = [
-    ...halls.filter(h => String(h.id || h._id) === curHallId),
-    ...halls.filter(h => String(h.id || h._id) !== curHallId)
-  ];
+  const isCurrent = (h) => idOf(h) === roomIdOf(slot);
+  return [...halls.filter(isCurrent), ...halls.filter(h => !isCurrent(h))];
+}
 
-  const ignoreSelf = (cId, sIdx) => cId === cid && sIdx === idx;
-  for (const day of workingDays) {
-    for (let p = 1; p <= maxPeriod; p++) {
-      if (day === slot.day && p === Number(slot.period)) continue;
-      for (const h of orderedHalls) {
-        const hid = String(h.id || h._id);
-        if (isPlacementValid({ slot, cid, day, period: p, hallId: hid, gridsByClass, classTimingMap, snapshot, policy, teacherById, ignorePred: ignoreSelf })) {
-          const oldDay = slot.day;
-          const oldP = Number(slot.period);
-          const oldRoom = slot.room || '';
-          const newRoom = h.hallNo || h.name || oldRoom;
-          slot.day = day;
-          slot.period = p;
-          slot.spanRootPeriod = p;
-          slot.spanIndex = 0;
-          slot.isSpanContinuation = false;
-          slot.hallId = hid;
-          slot.roomId = hid;
-          slot.room = newRoom;
-          return {
-            resolved: true,
-            strategy: 'move',
-            label: 'Altered slots, now clash is solved',
-            classId: cid,
-            className,
-            summary: `Moved ${getSlotLabel(slot)} in ${className} from ${oldDay} P${oldP} to ${day} P${p}${newRoom && newRoom !== oldRoom ? ` (Room ${newRoom})` : ''}; clash solved.`
-          };
-        }
-      }
+/** The class's working days; Saturday is left out in Saturday Mode 1. */
+const openDaysOf = (cfg, snapshot) => workingDaysOf(cfg).filter(d => !(snapshot.saturdayMode === 'Mode 1' && d === 'Saturday'));
+
+function clashSide(clash, side, gridsByClass) {
+  const cid = clash[`classId${side}`];
+  const idx = clash[`slotIndex${side}`];
+  const grid = gridsByClass[cid] || [];
+  return { cid, idx, grid, slot: grid[idx], className: clash[`class${side}`] };
+}
+
+function placeAt(slot, day, period, hallId, room) {
+  Object.assign(slot, { day, period, spanRootPeriod: period, spanIndex: 0, isSpanContinuation: false, hallId, roomId: hallId, room });
+}
+
+const solved = (strategy, label, { cid, className }, summary) => ({ resolved: true, strategy, label, classId: cid, className, summary });
+
+function tryMoveSlotToEmpty(ctx, side) {
+  const { snapshot, policy } = ctx;
+  const { cid, idx, slot, className } = side;
+  if (isLocked(slot)) return null;
+  const cfg = configOf(snapshot, cid);
+  const halls = hallsCurrentFirst(slot, cid, snapshot, policy);
+  const hallIds = halls.map(idOf);
+  const ignorePred = (cId, sIdx) => cId === cid && sIdx === idx;
+  for (const day of openDaysOf(cfg, snapshot)) {
+    for (let period = 1; period <= maxPeriodOf(cfg); period++) {
+      if (day === slot.day && period === Number(slot.period)) continue;
+      const hid = firstValidHall({ ...ctx, slot, cid, day, period, ignorePred }, hallIds);
+      if (hid === undefined) continue;
+      const hall = halls[hallIds.indexOf(hid)];
+      const from = `${slot.day} P${Number(slot.period)}`;
+      const oldRoom = slot.room || '';
+      const newRoom = hall.hallNo || hall.name || oldRoom;
+      placeAt(slot, day, period, hid, newRoom);
+      return solved('move', 'Altered slots, now clash is solved', side,
+        `Moved ${getSlotLabel(slot)} in ${className} from ${from} to ${day} P${period}${newRoom && newRoom !== oldRoom ? ` (Room ${newRoom})` : ''}; clash solved.`);
     }
   }
   return null;
 }
 
-function trySwapTwoPeriods(clash, side, gridsByClass, classTimingMap, snapshot, policy, teacherById) {
-  const cid = side === 'A' ? clash.classIdA : clash.classIdB;
-  const idx1 = side === 'A' ? clash.slotIndexA : clash.slotIndexB;
-  const className = side === 'A' ? clash.classA : clash.classB;
-  const grid = gridsByClass[cid] || [];
-  const s1 = grid[idx1];
-  if (!s1 || s1.pinned || s1.isPinned || s1.combinedGroupId) return null;
-
-  const span1 = Math.max(1, Number(s1.span || 1) || 1);
+function trySwapTwoPeriods(ctx, side) {
+  const { snapshot, policy } = ctx;
+  const { cid, idx, grid, slot: s1, className } = side;
+  if (isLocked(s1)) return null;
+  const { day: d1 } = s1;
+  const p1 = Number(s1.period);
   const halls1 = candidateHallsForSlot(s1, cid, snapshot, policy);
 
   for (let idx2 = 0; idx2 < grid.length; idx2++) {
-    if (idx2 === idx1) continue;
     const s2 = grid[idx2];
-    if (!s2 || s2.pinned || s2.isPinned || s2.combinedGroupId) continue;
-    if (Math.max(1, Number(s2.span || 1) || 1) !== span1) continue;
-    if (s1.day === s2.day && Number(s1.period) === Number(s2.period)) continue;
-
-    const d1 = s1.day;
-    const p1 = Number(s1.period);
-    const d2 = s2.day;
+    if (idx2 === idx || isLocked(s2) || spanOf(s2) !== spanOf(s1)) continue;
+    const { day: d2 } = s2;
     const p2 = Number(s2.period);
-    const halls2 = candidateHallsForSlot(s2, cid, snapshot, policy);
-    const ignoreBoth = (cId, sIdx) => cId === cid && (sIdx === idx1 || sIdx === idx2);
-
-    const h1Pick = halls1.find(h => isPlacementValid({
-      slot: s1, cid, day: d2, period: p2, hallId: String(h.id || h._id),
-      gridsByClass, classTimingMap, snapshot, policy, teacherById, ignorePred: ignoreBoth
-    }));
-    if (!h1Pick) continue;
-
-    const h2Pick = halls2.find(h => {
-      const hid2 = String(h.id || h._id);
-      if (d1 === d2 && p1 === p2 && hid2 === String(h1Pick.id || h1Pick._id)) return false;
-      return isPlacementValid({
-        slot: s2, cid, day: d1, period: p1, hallId: hid2,
-        gridsByClass, classTimingMap, snapshot, policy, teacherById, ignorePred: ignoreBoth
-      });
-    });
-    if (!h2Pick) continue;
-
-    s1.day = d2;
-    s1.period = p2;
-    s1.spanRootPeriod = p2;
-    s1.spanIndex = 0;
-    s1.isSpanContinuation = false;
-    s1.hallId = String(h1Pick.id || h1Pick._id);
-    s1.roomId = s1.hallId;
-    s1.room = h1Pick.hallNo || h1Pick.name || s1.room;
-
-    s2.day = d1;
-    s2.period = p1;
-    s2.spanRootPeriod = p1;
-    s2.spanIndex = 0;
-    s2.isSpanContinuation = false;
-    s2.hallId = String(h2Pick.id || h2Pick._id);
-    s2.roomId = s2.hallId;
-    s2.room = h2Pick.hallNo || h2Pick.name || s2.room;
-
-    return {
-      resolved: true,
-      strategy: 'swap',
-      label: 'Swapped two periods, solved clash',
-      classId: cid,
-      className,
-      summary: `Swapped ${getSlotLabel(s1)} (${d1} P${p1}) with ${getSlotLabel(s2)} (${d2} P${p2}) in ${className}; clash solved.`
+    if (d1 === d2 && p1 === p2) continue;
+    const ignorePred = (cId, sIdx) => cId === cid && (sIdx === idx || sIdx === idx2);
+    const pick = (slot, day, period, halls) => {
+      const hid = firstValidHall({ ...ctx, slot, cid, day, period, ignorePred }, halls.map(idOf));
+      return hid === undefined ? null : halls.find(h => idOf(h) === hid);
     };
+    const h1 = pick(s1, d2, p2, halls1);
+    const h2 = h1 && pick(s2, d1, p1, candidateHallsForSlot(s2, cid, snapshot, policy));
+    if (!h2) continue;
+    placeAt(s1, d2, p2, idOf(h1), h1.hallNo || h1.name || s1.room);
+    placeAt(s2, d1, p1, idOf(h2), h2.hallNo || h2.name || s2.room);
+    return solved('swap', 'Swapped two periods, solved clash', side,
+      `Swapped ${getSlotLabel(s1)} (${d1} P${p1}) with ${getSlotLabel(s2)} (${d2} P${p2}) in ${className}; clash solved.`);
   }
   return null;
 }
 
-function tryReassignHall(clash, side, gridsByClass, classTimingMap, snapshot, policy, teacherById) {
-  if (clash.type !== 'hall') return null;
-  const cid = side === 'A' ? clash.classIdA : clash.classIdB;
-  const idx = side === 'A' ? clash.slotIndexA : clash.slotIndexB;
-  const className = side === 'A' ? clash.classA : clash.classB;
-  const grid = gridsByClass[cid] || [];
-  const slot = grid[idx];
-  if (!slot || slot.pinned || slot.isPinned || slot.combinedGroupId) return null;
-
-  const isLab = Boolean(slot.isLab || slot.kind === 'lab');
-  const availAll = (snapshot.halls || []).filter(h =>
-    (Boolean(h.isLab || h.type === 'Lab' || h.rawType === 'Lab') === isLab)
-    && (!policy.isEnabled('HALL-5') || h.status === 'Available' || !h.status)
-  );
-  const primaryOwner = new Map();
-  for (const c of snapshot.classes || []) {
-    const rid = c?.roomId ? String(c.roomId) : (c?.hallId ? String(c.hallId) : '');
-    if (rid && !primaryOwner.has(rid)) primaryOwner.set(rid, String(c.id || c._id));
-  }
-
-  const curHid = String(slot.hallId || slot.roomId || '');
-  if (!isLab && primaryOwner.get(curHid) === cid) return null; // Never move a class out of its own primary classroom
-
-  const ignoreSelf = (cId, sIdx) => cId === cid && sIdx === idx;
-  for (const h of availAll) {
-    const hid = String(h.id || h._id);
-    if (hid === curHid) continue;
-    const owner = primaryOwner.get(hid);
-    if (!isLab && owner && owner !== cid) continue; // Never steal another class's primary classroom
-    if (isPlacementValid({ slot, cid, day: slot.day, period: Number(slot.period), hallId: hid, gridsByClass, classTimingMap, snapshot, policy, teacherById, ignorePred: ignoreSelf })) {
-      const oldRoom = slot.room || clash.hallName || 'Room';
-      const newRoom = h.hallNo || h.name || hid;
-      slot.hallId = hid;
-      slot.roomId = hid;
-      slot.room = newRoom;
-      return {
-        resolved: true,
-        strategy: 'room',
-        label: 'Changed classroom, solved clash',
-        classId: cid,
-        className,
-        summary: `Moved ${className} (${getSlotLabel(slot)}) on ${slot.day} P${slot.period} from Room ${oldRoom} to free Room ${newRoom}.`
-      };
-    }
-  }
-  return null;
+function tryReassignHall(ctx, side, clash) {
+  const { snapshot, policy } = ctx;
+  const { cid, idx, slot, className } = side;
+  if (clash.type !== 'hall' || isLocked(slot)) return null;
+  const owners = primaryOwners(snapshot);
+  const isLab = isLabSlot(slot);
+  const curHid = roomIdOf(slot);
+  if (!isLab && owners.get(curHid) === cid) return null; // Never move a class out of its own primary classroom
+  const halls = hallsOfSameKind(slot, snapshot, policy)
+    // Never steal another class's primary classroom
+    .filter(h => idOf(h) !== curHid && (isLab || (owners.get(idOf(h)) || cid) === cid));
+  const hid = firstValidHall({
+    ...ctx, slot, cid, day: slot.day, period: Number(slot.period), ignorePred: (cId, sIdx) => cId === cid && sIdx === idx
+  }, halls.map(idOf));
+  if (hid === undefined) return null;
+  const hall = halls.find(h => idOf(h) === hid);
+  const oldRoom = slot.room || clash.hallName || 'Room';
+  const room = hall.hallNo || hall.name || hid;
+  Object.assign(slot, { hallId: hid, roomId: hid, room });
+  return solved('room', 'Changed classroom, solved clash', side,
+    `Moved ${className} (${getSlotLabel(slot)}) on ${slot.day} P${slot.period} from Room ${oldRoom} to free Room ${room}.`);
 }
 
-function tryRestaffSubjectAsLastResort(clash, side, gridsByClass, classTimingMap, snapshot, policy, teacherById) {
-  if (clash.type !== 'teacher') return null;
-  const cid = side === 'A' ? clash.classIdA : clash.classIdB;
-  const idx = side === 'A' ? clash.slotIndexA : clash.slotIndexB;
-  const className = side === 'A' ? clash.classA : clash.classB;
-  const grid = gridsByClass[cid] || [];
-  const targetSlot = grid[idx];
-  if (!targetSlot || targetSlot.pinned || targetSlot.isPinned || targetSlot.combinedGroupId) return null;
+function tryRestaffSubjectAsLastResort(ctx, side, clash) {
+  const { gridsByClass, snapshot, policy } = ctx;
+  const { cid, grid, slot: target, className } = side;
+  if (clash.type !== 'teacher' || isLocked(target)) return null;
 
-  const part = getSlotPart(targetSlot);
-  const subjId = String(targetSlot.subjectId || '');
-  const oldTid = String(targetSlot.teacherId || '');
-  const oldTeacherName = clash.teacherName || targetSlot.teacherName || targetSlot.teacher || 'Current teacher';
+  const partKey = partKeyOf({ ...target, subjectId: String(target.subjectId || '') });
+  const subjId = String(target.subjectId || '');
+  const oldTid = String(target.teacherId || '');
+  const oldName = clash.teacherName || target.teacherName || target.teacher || 'Current teacher';
 
-  const cfg = (snapshot.classConfigs && snapshot.classConfigs[cid]) || {};
-  const subjDoc = (cfg.subjects || []).find(s => String(s.id || s._id) === subjId)
-    || (snapshot.subjects || []).find(s => String(s.id || s._id) === subjId)
-    || {};
-  const subjDeptId = String(subjDoc.departmentId || subjDoc.deptId || '').trim();
-
-  // Gather all non-pinned slots of this (classId, subjectId, part) to preserve STF-1
-  const partIndices = [];
+  // Every slot of this class, subject and part moves together, to preserve STF-1
+  const indices = [];
   for (let i = 0; i < grid.length; i++) {
     const s = grid[i];
-    if (!s || String(s.subjectId || '') !== subjId || getSlotPart(s) !== part) continue;
-    if (s.pinned || s.isPinned || s.combinedGroupId) return null;
-    partIndices.push(i);
+    if (!s || String(s.subjectId || '') !== subjId || partOf(s) !== partOf(target)) continue;
+    if (isLocked(s)) return null;
+    indices.push(i);
   }
-  if (!partIndices.length) return null;
-  const partPeriods = partIndices.reduce((acc, i) => acc + Math.max(1, Number(grid[i].span || 1) || 1), 0);
+  const partPeriods = indices.reduce((sum, i) => sum + spanOf(grid[i]), 0);
+  const ignorePred = (cId, sIdx) => cId === cid && indices.includes(sIdx);
 
-  // Filter teachers strictly from X dept when subjDeptId is present
-  const candidates = (snapshot.teachers || []).filter(t => {
-    const tid = String(t.id || t._id);
-    if (!tid || tid === oldTid) return false;
-    if (subjDeptId) {
-      return String(t.departmentId || t.deptId || '').trim() === subjDeptId;
-    }
-    return true;
-  });
+  // Only teachers of the subject's own department, when it has one
+  const isSubject = (s) => idOf(s) === subjId;
+  const subject = (configOf(snapshot, cid).subjects || []).find(isSubject) || (snapshot.subjects || []).find(isSubject) || {};
+  const deptOf = (doc) => String(doc.departmentId || doc.deptId || '').trim();
+  const subjDeptId = deptOf(subject);
 
-  const ignorePart = (cId, sIdx) => cId === cid && partIndices.includes(sIdx);
-  for (const candT of candidates) {
-    const newTid = String(candT.id || candT._id);
-    const newTName = candT.fullName || candT.name || newTid;
+  for (const teacher of snapshot.teachers || []) {
+    const tid = idOf(teacher);
+    if (!tid || tid === oldTid || (subjDeptId && deptOf(teacher) !== subjDeptId)) continue;
+    const name = teacher.fullName || teacher.name || tid;
 
-    // STF-2: distinct subject-parts for candT in cid
+    // STF-2: at most two subject-parts for one teacher in one class
     if (policy.isEnabled('STF-2')) {
-      const distinct = new Set();
-      for (const s of grid) {
-        if (!s || String(s.teacherId || '') !== newTid || s.kind === 'activity' || s.activityId) continue;
-        distinct.add(`${s.subjectId}:${getSlotPart(s)}`);
-      }
-      distinct.add(`${subjId}:${part}`);
-      if (distinct.size > 2) continue;
+      const parts = new Set([partKey]);
+      for (const s of grid) if (s && String(s.teacherId || '') === tid && !isActivity(s)) parts.add(partKeyOf(s));
+      if (parts.size > 2) continue;
     }
 
-    // STF-5: weekly load check
+    // STF-5: weekly load
     if (policy.isEnabled('STF-5')) {
-      const ovMax = candT.workloadOverride && Number(candT.workloadOverride.maxPerWeek) > 0 ? Number(candT.workloadOverride.maxPerWeek) : null;
-      const maxWk = ovMax || Number(candT.weeklyMax || candT.maxPerWeek || 24) || 24;
-      let used = 0;
-      for (const oGrid of Object.values(gridsByClass)) {
-        for (const s of oGrid || []) {
-          if (s && String(s.teacherId || '') === newTid) used += Math.max(1, Number(s.span || 1) || 1);
-        }
+      const override = Number(teacher.workloadOverride && teacher.workloadOverride.maxPerWeek);
+      const maxWeek = override > 0 ? override : Number(teacher.weeklyMax || teacher.maxPerWeek || 24) || 24;
+      let used = partPeriods;
+      for (const g of Object.values(gridsByClass)) {
+        for (const s of g || []) if (s && String(s.teacherId || '') === tid) used += spanOf(s);
       }
-      if (used + partPeriods > maxWk) continue;
+      if (used > maxWeek) continue;
     }
 
-    // Check candT is free and valid at EVERY slot of this subject-part
-    const allSlotsOk = partIndices.every(i => {
-      const s = grid[i];
-      const probe = { ...s, teacherId: newTid, teacherName: newTName };
-      return isPlacementValid({
-        slot: probe,
-        cid,
-        day: s.day,
-        period: Number(s.period),
-        hallId: String(s.hallId || s.roomId || ''),
-        gridsByClass,
-        classTimingMap,
-        snapshot,
-        policy,
-        teacherById,
-        ignorePred: ignorePart
-      });
-    });
-    if (!allSlotsOk) continue;
+    const isFreeEverywhere = indices.every(i => isPlacementValid({
+      ...ctx, slot: { ...grid[i], teacherId: tid, teacherName: name }, cid,
+      day: grid[i].day, period: Number(grid[i].period), hallId: roomIdOf(grid[i]), ignorePred
+    }));
+    if (!isFreeEverywhere) continue;
 
-    for (const i of partIndices) {
-      grid[i].teacherId = newTid;
-      grid[i].teacherName = newTName;
-      grid[i].teacher = newTName;
-    }
-    return {
-      resolved: true,
-      strategy: 'restaff',
-      label: 'Reassigned teacher (last option)',
-      classId: cid,
-      className,
-      summary: `No period swap or free slot available; changed ${oldTeacherName} to ${newTName} for ${getSlotLabel(targetSlot)} in ${className}.`
-    };
+    for (const i of indices) Object.assign(grid[i], { teacherId: tid, teacherName: name, teacher: name });
+    return solved('restaff', 'Reassigned teacher (last option)', side,
+      `No period swap or free slot available; changed ${oldName} to ${name} for ${getSlotLabel(target)} in ${className}.`);
   }
   return null;
+}
+
+const FIXES = [tryMoveSlotToEmpty, trySwapTwoPeriods, tryReassignHall, tryRestaffSubjectAsLastResort];
+
+function fixClash(ctx, clash) {
+  // A clash with Production can only be fixed on the draft's own side
+  const sides = clash.source === 'Production' ? ['A'] : ['B', 'A'];
+  for (const attempt of FIXES) {
+    for (const side of sides) {
+      const fix = attempt(ctx, clashSide(clash, side, ctx.gridsByClass), clash);
+      if (fix) return fix;
+    }
+  }
+  return null;
+}
+
+/** Fixes the first open clash until none is left; `blame` is the side ('A' or 'B') an unsolved clash is filed under. */
+function solveClashes(ctx, findClashes, { blame, once = false }) {
+  const resolutions = [];
+  const unsolvable = new Set();
+  for (let step = 0; step < MAX_STEPS; step++) {
+    const clash = findClashes().find(c => !unsolvable.has(c.key));
+    if (!clash) break;
+    const fix = fixClash(ctx, clash);
+    if (!fix) unsolvable.add(clash.key);
+    resolutions.push({
+      clash,
+      ...(fix || {
+        resolved: false,
+        strategy: 'unresolved',
+        label: 'No automatic fix available',
+        classId: clash[`classId${blame}`],
+        className: clash[`class${blame}`],
+        summary: 'No free slot, 2-period swap, free classroom, or same-department replacement teacher satisfies all hard constraints.'
+      })
+    });
+    if (once) break;
+  }
+  return resolutions;
+}
+
+function contextOf(gridsByClass, snapshot, policy) {
+  const { timing, ...lookups } = lookupsOf(snapshot);
+  return { gridsByClass, snapshot, policy, classTimingMap: timing, ...lookups };
+}
+
+const editorOf = (actor) => ({ _id: actor?._id, name: actor?.name || 'Coordinator' });
+
+/** Writes the repaired option grids to the run, its option workspaces, the live drafts and the history. */
+async function saveMixedFixes({ run, classResults, ctx, optionByClass, liveGrids, resolutions, actor }) {
+  const { gridsByClass } = ctx;
+  await M.AutoGenRun.updateOne({ _id: run._id }, {
+    $set: {
+      classResults: classResults.map(cr => {
+        const cid = String(cr.classId);
+        return {
+          ...cr,
+          options: (cr.options || []).map(o => (Number(o.option) === optionByClass[cid] ? { ...o, grid: gridsByClass[cid] || o.grid } : o))
+        };
+      }),
+      'optionWorkspaces.syncedAt': null
+    }
+  });
+  await optionWorkspacesSvc.syncOptionWorkspacesFromRun(String(run._id), { force: true }).catch(() => {});
+  if (!run.workspaceId) return;
+
+  for (const cr of classResults) {
+    const cid = String(cr.classId);
+    if (!liveGrids.has(cid)) continue;
+    await applyGridToDraft({
+      workspaceId: run.workspaceId,
+      classId: cid,
+      grid: gridsByClass[cid] || [],
+      actor: editorOf(actor),
+      label: 'autogen-clash-fix',
+      actionLabel: `Clash Fix resolved overlap in ${cr.className || 'Class'}`
+    }).catch(() => {});
+  }
+  const events = resolutions.filter(r => r.resolved).map(r => ({
+    type: 'autogen.clash_resolve',
+    classId: r.classId || null,
+    slotKey: r.clash?.day && r.clash?.periodB ? `${r.clash.day}_${r.clash.periodB}` : '',
+    actionLabel: `AutoGen clash resolved (${r.strategy || 'fix'}): ${r.summary || r.label || ''}`.slice(0, 200),
+    meta: { runId: String(run._id), runTrackId: run.trackId || '', strategy: r.strategy || '', className: r.className || '' }
+  }));
+  const author = (actor && (actor._id || actor.teacherId))
+    ? { _id: actor._id || actor.teacherId, name: actor.name || 'Coordinator' }
+    : { _id: run.startedByUserId || run.deptId, name: run.startedBy || 'AutoGen' };
+  await recordHistoryEvents({ workspaceId: run.workspaceId, draftId: run.workspaceId }, events, author).catch(() => {});
 }
 
 /**
@@ -608,347 +492,93 @@ async function resolveMixedClashes({
   actor = null
 }) {
   const rawRun = runDoc || (ttAccess.isModelQueryable(M.AutoGenRun, 'findById') ? await M.AutoGenRun.findById(runId).lean() : null);
-  if (!rawRun) {
-    const err = new Error('AutoGen run not found.');
-    err.status = 404;
-    err.code = 'RUN_NOT_FOUND';
-    throw err;
-  }
+  if (!rawRun) throw makeError(404, 'RUN_NOT_FOUND', 'AutoGen run not found.');
   const run = await optionWorkspacesSvc.hydrateRunOptionsFromWorkspaces(rawRun);
 
   const classResults = Array.isArray(run.classResults) ? run.classResults : [];
-  const selMap = new Map();
-  for (const s of selections) {
-    selMap.set(String(s.classId), Number(s.option));
-  }
-
-  const isAppliedRun = Boolean(run.applyState && (run.applyState.appliedAt || run.applyState.status === 'applied'));
-  const selectionsMatchChosen = classResults.every(cr => Number(cr.chosenOption || 0) > 0 && Number(cr.chosenOption) === Number(selMap.get(String(cr.classId)) || cr.chosenOption));
-  const liveDraftByClass = new Map();
-  if (isAppliedRun && selectionsMatchChosen && !snapshot && run.workspaceId && ttAccess.isModelQueryable(M.WorkspaceClassDraft, 'find')) {
-    try {
-      const qLive = M.WorkspaceClassDraft.find({ workspaceId: run.workspaceId });
-      const liveDrafts = (typeof qLive?.lean === 'function' ? await qLive.lean() : await qLive) || [];
-      for (const d of liveDrafts) {
-        if (d && d.classId && Array.isArray(d.grid) && d.grid.length > 0) {
-          liveDraftByClass.set(String(d.classId), TTBlocks.blocksOf(d.grid));
-        }
-      }
-    } catch (_) {}
-  }
+  const chosen = new Map(selections.map(s => [String(s.classId), Number(s.option)]));
+  const liveGrids = snapshot
+    ? new Map()
+    : await optionWorkspacesSvc.loadAppliedGrids(run, cr => chosen.get(String(cr.classId)) || cr.chosenOption);
 
   const gridsByClass = {};
   const optionByClass = {};
   const classNameMap = new Map();
   for (const cr of classResults) {
     const cid = String(cr.classId);
-    const optNum = selMap.get(cid) || Number(cr.chosenOption || 1);
-    const optObj = (cr.options || []).find(o => Number(o.option) === optNum) || (cr.options || [])[0];
+    const optNum = chosen.get(cid) || Number(cr.chosenOption || 1);
+    const opt = (cr.options || []).find(o => Number(o.option) === optNum) || (cr.options || [])[0];
     optionByClass[cid] = optNum;
     classNameMap.set(cid, cr.className || cid);
-    const liveGrid = liveDraftByClass.get(cid);
-    gridsByClass[cid] = JSON.parse(JSON.stringify(liveGrid || ((optObj && Array.isArray(optObj.grid)) ? optObj.grid : [])));
+    gridsByClass[cid] = copyOf(liveGrids.get(cid) || (opt && Array.isArray(opt.grid) ? opt.grid : []));
   }
 
-  const freshSnapshot = snapshot || await buildWorkspaceSnapshot({
+  const fresh = snapshot || await buildWorkspaceSnapshot({
     workspaceId: String(run.workspaceId),
     scope: run.scope || 'batch',
     targetClassId: run.targetClassId ? String(run.targetClassId) : null,
     saturdayMode: run.saturdayMode || 'Mode 1'
   });
+  if (Array.isArray(fresh.timingSets) && fresh.timingSets.length) TTTime.applyTimingSets(fresh.timingSets);
 
-  if (freshSnapshot && Array.isArray(freshSnapshot.timingSets) && freshSnapshot.timingSets.length) {
-    TTTime.applyTimingSets(freshSnapshot.timingSets);
-  }
-  const policy = buildConditionPolicy(run.conditions || [], freshSnapshot.enabledRules || null);
-  const classTimingMap = new Map();
-  for (const c of freshSnapshot.classes || []) {
-    classTimingMap.set(String(c.id || c._id), c.timingSetCode || 'SET_1');
-  }
-  for (const cid of Object.keys(freshSnapshot.classConfigs || {})) {
-    classTimingMap.set(cid, freshSnapshot.classConfigs[cid].timingSetCode || classTimingMap.get(cid) || 'SET_1');
-  }
-  const teacherById = new Map((freshSnapshot.teachers || []).map(t => [String(t.id || t._id), t]));
-  const teacherNameMap = new Map((freshSnapshot.teachers || []).map(t => [String(t.id || t._id), t.fullName || t.name || '']));
-  const hallNameMap = new Map((freshSnapshot.halls || []).map(h => [String(h.id || h._id), h.hallNo || h.name || '']));
-
-  const initialClashes = detectCrossClassClashes(gridsByClass, classTimingMap, classNameMap, teacherNameMap, hallNameMap, optionByClass);
-  const resolutions = [];
-  const unsolvableKeys = new Set();
-
+  const ctx = contextOf(gridsByClass, fresh, buildConditionPolicy(run.conditions || [], fresh.enabledRules || null));
+  const findAll = () => detectCrossClassClashes(gridsByClass, ctx.classTimingMap, classNameMap, ctx.teacherNames, ctx.hallNames, optionByClass);
   const targetKey = String(targetClashKey || '').trim();
-  for (let step = 0; step < 40; step++) {
-    const current = detectCrossClassClashes(gridsByClass, classTimingMap, classNameMap, teacherNameMap, hallNameMap, optionByClass)
-      .filter(c => !unsolvableKeys.has(c.key) && (!targetKey || c.key === targetKey));
-    if (!current.length) break;
 
-    const clash = current[0];
-    let fix = tryMoveSlotToEmpty(clash, 'B', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById)
-      || tryMoveSlotToEmpty(clash, 'A', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById);
-
-    if (!fix) {
-      fix = trySwapTwoPeriods(clash, 'B', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById)
-        || trySwapTwoPeriods(clash, 'A', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById);
-    }
-
-    if (!fix && clash.type === 'hall') {
-      fix = tryReassignHall(clash, 'B', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById)
-        || tryReassignHall(clash, 'A', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById);
-    }
-
-    if (!fix && clash.type === 'teacher') {
-      fix = tryRestaffSubjectAsLastResort(clash, 'B', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById)
-        || tryRestaffSubjectAsLastResort(clash, 'A', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById);
-    }
-
-    if (fix) {
-      resolutions.push({ clash, ...fix });
-      if (targetKey) break;
-    } else {
-      unsolvableKeys.add(clash.key);
-      resolutions.push({
-        clash,
-        resolved: false,
-        strategy: 'unresolved',
-        label: 'No automatic fix available',
-        classId: clash.classIdB,
-        className: clash.classB,
-        summary: 'No free slot, 2-period swap, free classroom, or same-department replacement teacher satisfies all hard constraints.'
-      });
-      if (targetKey) break;
-    }
-  }
-
-  const remainingClashes = detectCrossClassClashes(gridsByClass, classTimingMap, classNameMap, teacherNameMap, hallNameMap, optionByClass);
+  const totalInitialClashes = findAll().length;
+  const resolutions = solveClashes(ctx, () => findAll().filter(c => !targetKey || c.key === targetKey), { blame: 'B', once: Boolean(targetKey) });
+  const remainingClashes = findAll();
   const resolvedCount = resolutions.filter(r => r.resolved).length;
 
   if (!previewOnly && resolvedCount > 0 && ttAccess.isModelQueryable(M.AutoGenRun, 'updateOne')) {
-    const updatedResults = classResults.map(cr => {
-      const cid = String(cr.classId);
-      const pickedOpt = optionByClass[cid];
-      return {
-        ...cr,
-        options: (cr.options || []).map(o => {
-          if (Number(o.option) !== pickedOpt) return o;
-          return { ...o, grid: gridsByClass[cid] || o.grid };
-        })
-      };
-    });
-    await M.AutoGenRun.updateOne(
-      { _id: run._id },
-      { $set: { classResults: updatedResults, 'optionWorkspaces.syncedAt': null } }
-    );
-    await optionWorkspacesSvc.syncOptionWorkspacesFromRun(String(run._id), { force: true }).catch(() => {});
-    if (isAppliedRun && selectionsMatchChosen && liveDraftByClass.size > 0 && run.workspaceId) {
-      for (const cr of classResults) {
-        const cid = String(cr.classId);
-        if (!liveDraftByClass.has(cid)) continue;
-        await applyGridToDraft({
-          workspaceId: run.workspaceId,
-          classId: cid,
-          grid: gridsByClass[cid] || [],
-          actor: { _id: actor?._id, name: actor?.name || 'Coordinator' },
-          label: 'autogen-clash-fix',
-          actionLabel: `Clash Fix resolved overlap in ${cr.className || 'Class'}`
-        }).catch(() => {});
-      }
-    }
-    if (run.workspaceId) {
-      const resolvedEvents = resolutions
-        .filter(r => r && r.resolved)
-        .map(r => ({
-          type: 'autogen.clash_resolve',
-          classId: r.classId || null,
-          slotKey: r.clash?.day && r.clash?.periodB ? `${r.clash.day}_${r.clash.periodB}` : '',
-          actionLabel: `AutoGen clash resolved (${r.strategy || 'fix'}): ${r.summary || r.label || ''}`.slice(0, 200),
-          meta: {
-            runId: String(run._id),
-            runTrackId: run.trackId || '',
-            strategy: r.strategy || '',
-            className: r.className || ''
-          }
-        }));
-      const resolverActor = (actor && (actor._id || actor.teacherId))
-        ? { _id: actor._id || actor.teacherId, name: actor.name || 'Coordinator' }
-        : { _id: run.startedByUserId || run.deptId, name: run.startedBy || 'AutoGen' };
-      await recordHistoryEvents({ workspaceId: run.workspaceId, draftId: run.workspaceId }, resolvedEvents, resolverActor).catch(() => {});
-    }
+    await saveMixedFixes({ run, classResults, ctx, optionByClass, liveGrids, resolutions, actor });
   }
 
   return {
     ok: remainingClashes.length === 0,
     previewOnly: Boolean(previewOnly),
-    totalInitialClashes: initialClashes.length,
+    totalInitialClashes,
     resolvedCount,
     remainingClashes,
     resolutions
   };
 }
 
-function detectWorkspaceExternalClashes(gridsByClass, snapshot, classTimingMap, classNameMap, teacherNameMap, hallNameMap, scopeSet) {
-  const clashes = [];
-  for (const [cid, grid] of Object.entries(gridsByClass)) {
-    if (scopeSet && !scopeSet.has(cid)) continue;
-    const tsA = classTimingMap.get(cid) || 'SET_1';
-    const cName = classNameMap.get(cid) || cid;
-    (grid || []).forEach((slot, idx) => {
-      if (!slot || !slot.day || !slot.period || slot.isSpanContinuation) return;
-      const intA = slotInt(slot, tsA);
-      for (const ps of snapshot.productionSlots || []) {
-        if (!ps || ps.day !== slot.day || ps.isSpanContinuation) continue;
-        if (isSameCombinedSession(slot, ps, teacherNameMap, hallNameMap)) continue;
-        const intB = slotInt(ps, classTimingMap.get(String(ps.classId || '')) || 'SET_1');
-        if (!TTTime.overlaps(intA, intB)) continue;
-        if (slotTeachersMatch(slot, ps, teacherNameMap)) {
-          const tName = slot.teacherName || slot.teacher || teacherNameMap.get(String(slot.teacherId || '')) || ps.teacherName || ps.teacher || 'Faculty';
-          clashes.push({
-            key: `PROD|STF-4|${slot.day}|${cid}:${idx}|${ps.classId || ''}`,
-            ruleId: 'STF-4',
-            type: 'teacher',
-            source: 'Production',
-            day: slot.day,
-            teacherId: String(slot.teacherId || ''),
-            teacherName: tName,
-            classIdA: cid,
-            classIdB: '',
-            classA: cName,
-            classB: ps.className || 'Production',
-            subjectA: getSlotLabel(slot),
-            periodA: Number(slot.period),
-            slotIndexA: idx,
-            reason: `${tName} in ${cName} (${getSlotLabel(slot)}, P${slot.period}) clashes with ${ps.className || 'Production'} (P${ps.period}) on ${slot.day}.`
-          });
-        }
-        if (slotRoomsMatch(slot, ps, hallNameMap)) {
-          const hid = String(slot.hallId || slot.roomId || '');
-          const hName = slot.room || slot.hallNo || ps.room || ps.hallNo || hallNameMap.get(hid) || 'Room';
-          clashes.push({
-            key: `PROD|HALL-2|${slot.day}|${cid}:${idx}|${ps.classId || ''}`,
-            ruleId: 'HALL-2',
-            type: 'hall',
-            source: 'Production',
-            day: slot.day,
-            hallId: hid,
-            hallName: hName,
-            classIdA: cid,
-            classIdB: '',
-            classA: cName,
-            classB: ps.className || 'Production',
-            subjectA: getSlotLabel(slot),
-            periodA: Number(slot.period),
-            slotIndexA: idx,
-            reason: `Room ${hName} in ${cName} (${getSlotLabel(slot)}, P${slot.period}) clashes with ${ps.className || 'Production'} (P${ps.period}) on ${slot.day}.`
-          });
-        }
-      }
-    });
-  }
-  return clashes;
-}
-
-async function resolveWorkspaceClashes({
-  workspaceId,
-  classIds = [],
-  previewOnly = true,
-  actor = null
-}) {
-  const freshSnapshot = await buildWorkspaceSnapshot({ workspaceId: String(workspaceId), scope: 'batch' });
+async function resolveWorkspaceClashes({ workspaceId, classIds = [], previewOnly = true, actor = null }) {
+  const snapshot = await buildWorkspaceSnapshot({ workspaceId: String(workspaceId), scope: 'batch' });
   const drafts = ttAccess.isModelQueryable(M.WorkspaceClassDraft, 'find')
     ? await M.WorkspaceClassDraft.find({ workspaceId }).lean()
     : [];
   const scopeSet = (Array.isArray(classIds) && classIds.length) ? new Set(classIds.map(String)) : null;
 
   const gridsByClass = {};
-  const optionByClass = {};
-  const classNameMap = new Map();
+  const classNameMap = new Map((snapshot.classes || []).map(c => [idOf(c), c.name || idOf(c)]));
   for (const d of drafts || []) {
     if (!d || !d.classId || !Array.isArray(d.grid) || !d.grid.length) continue;
     const cid = String(d.classId);
-    gridsByClass[cid] = JSON.parse(JSON.stringify(TTBlocks.blocksOf(d.grid)));
-    optionByClass[cid] = 1;
+    gridsByClass[cid] = copyOf(TTBlocks.blocksOf(d.grid));
     classNameMap.set(cid, d.className || cid);
   }
 
-  const classTimingMap = new Map();
-  for (const c of freshSnapshot.classes || []) {
-    const cid = String(c.id || c._id);
-    classTimingMap.set(cid, c.timingSetCode || 'SET_1');
-    if (!classNameMap.has(cid)) classNameMap.set(cid, c.name || cid);
-  }
-  for (const cid of Object.keys(freshSnapshot.classConfigs || {})) {
-    classTimingMap.set(cid, freshSnapshot.classConfigs[cid].timingSetCode || classTimingMap.get(cid) || 'SET_1');
-  }
-  const teacherById = new Map((freshSnapshot.teachers || []).map(t => [String(t.id || t._id), t]));
-  const teacherNameMap = new Map((freshSnapshot.teachers || []).map(t => [String(t.id || t._id), t.fullName || t.name || '']));
-  const hallNameMap = new Map((freshSnapshot.halls || []).map(h => [String(h.id || h._id), h.hallNo || h.name || '']));
-  const policy = buildConditionPolicy([]);
+  const ctx = contextOf(gridsByClass, snapshot, buildConditionPolicy([]));
+  const findAll = () => [
+    ...detectCrossClassClashes(gridsByClass, ctx.classTimingMap, classNameMap, ctx.teacherNames, ctx.hallNames, {})
+      .filter(c => !scopeSet || scopeSet.has(c.classIdA) || scopeSet.has(c.classIdB)),
+    ...detectProductionClashes(ctx, classNameMap, scopeSet)
+  ];
 
-  const findAll = () => {
-    const l0 = detectCrossClassClashes(gridsByClass, classTimingMap, classNameMap, teacherNameMap, hallNameMap, optionByClass)
-      .filter(c => !scopeSet || scopeSet.has(c.classIdA) || scopeSet.has(c.classIdB));
-    const l1 = detectWorkspaceExternalClashes(gridsByClass, freshSnapshot, classTimingMap, classNameMap, teacherNameMap, hallNameMap, scopeSet);
-    return [...l0, ...l1];
-  };
-
-  const initialClashes = findAll();
-  const resolutions = [];
-  const unsolvableKeys = new Set();
-  const touchedClassIds = new Set();
-
-  for (let step = 0; step < 40; step++) {
-    const current = findAll().filter(c => !unsolvableKeys.has(c.key));
-    if (!current.length) break;
-    const clash = current[0];
-    const isProd = clash.source === 'Production';
-    let fix = isProd
-      ? tryMoveSlotToEmpty(clash, 'A', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById)
-      : (tryMoveSlotToEmpty(clash, 'B', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById)
-        || tryMoveSlotToEmpty(clash, 'A', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById));
-    if (!fix) {
-      fix = isProd
-        ? trySwapTwoPeriods(clash, 'A', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById)
-        : (trySwapTwoPeriods(clash, 'B', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById)
-          || trySwapTwoPeriods(clash, 'A', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById));
-    }
-    if (!fix && clash.type === 'hall') {
-      fix = isProd
-        ? tryReassignHall(clash, 'A', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById)
-        : (tryReassignHall(clash, 'B', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById)
-          || tryReassignHall(clash, 'A', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById));
-    }
-    if (!fix && clash.type === 'teacher') {
-      fix = isProd
-        ? tryRestaffSubjectAsLastResort(clash, 'A', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById)
-        : (tryRestaffSubjectAsLastResort(clash, 'B', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById)
-          || tryRestaffSubjectAsLastResort(clash, 'A', gridsByClass, classTimingMap, freshSnapshot, policy, teacherById));
-    }
-    if (fix) {
-      resolutions.push({ clash, ...fix });
-      if (fix.classId) touchedClassIds.add(String(fix.classId));
-    } else {
-      unsolvableKeys.add(clash.key);
-      resolutions.push({
-        clash,
-        resolved: false,
-        strategy: 'unresolved',
-        label: 'No automatic fix available',
-        classId: clash.classIdA,
-        className: clash.classA,
-        summary: 'No free slot, 2-period swap, free classroom, or same-department replacement teacher satisfies all hard constraints.'
-      });
-    }
-  }
-
+  const totalInitialClashes = findAll().length;
+  const resolutions = solveClashes(ctx, findAll, { blame: 'A' });
   const remainingClashes = findAll();
-  const resolvedCount = resolutions.filter(r => r.resolved).length;
+  const fixed = resolutions.filter(r => r.resolved);
 
-  if (!previewOnly && resolvedCount > 0) {
-    for (const cid of touchedClassIds) {
+  if (!previewOnly) {
+    for (const cid of new Set(fixed.map(r => String(r.classId)))) {
       await applyGridToDraft({
         workspaceId,
         classId: cid,
         grid: gridsByClass[cid] || [],
-        actor: { _id: actor?._id, name: actor?.name || 'Coordinator' },
+        actor: editorOf(actor),
         label: 'publish-clash-fix',
         actionLabel: `Push Clash Fix resolved overlap in ${classNameMap.get(cid) || 'Class'}`
       }).catch(() => {});
@@ -958,9 +588,9 @@ async function resolveWorkspaceClashes({
   return {
     ok: true,
     previewOnly: Boolean(previewOnly),
-    totalInitialClashes: initialClashes.length,
-    resolvedCount,
-    unresolvedCount: resolutions.filter(r => !r.resolved).length,
+    totalInitialClashes,
+    resolvedCount: fixed.length,
+    unresolvedCount: resolutions.length - fixed.length,
     remainingClashes,
     resolutions
   };
@@ -972,8 +602,11 @@ module.exports = {
   resolveWorkspaceClashes,
   isPlacementValid,
   candidateHallsForSlot,
+  hallsOfSameKind,
+  hallsCurrentFirst,
+  openDaysOf,
   getSlotLabel,
-  getSlotPart,
+  getSlotPart: partOf,
   slotTeachersMatch,
   slotRoomsMatch,
   slotInt

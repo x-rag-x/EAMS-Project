@@ -208,9 +208,26 @@ const HallShiftSchema = new mongoose.Schema({
 HallShiftSchema.index({ examId: 1, date: 1 });
 HallShiftSchema.index({ status: 1 });
 
+// AutoGenSession — tracks wizard progress per trackId (normal DB JSON + integrity SHA-256 hash)
+const AutoGenSessionSchema = new mongoose.Schema({
+  trackId:    { type: String, required: true, unique: true, maxlength: 64, trim: true },
+  userId:     { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  deptId:     { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null },
+  runTrackId: { type: String, default: '', maxlength: 64, trim: true },
+  runId:      { type: mongoose.Schema.Types.ObjectId, ref: 'AutoGenRun', default: null },
+  stateHash:  { type: String, default: '', maxlength: 128, trim: true },
+  step:       { type: Number, default: 1, min: 1, max: 5 },
+  state:      { type: mongoose.Schema.Types.Mixed, default: {} },
+  status:     { type: String, enum: ['active', 'saved', 'archived'], default: 'active', maxlength: 32, trim: true },
+}, { timestamps: true });
+
+AutoGenSessionSchema.index({ userId: 1, updatedAt: -1 });
+AutoGenSessionSchema.index({ runTrackId: 1 });
+
 module.exports = {
-  AutoGenDraft: mongoose.model('AutoGenDraft', AutoGenDraftSchema),
-  AutoGenRun:   mongoose.model('AutoGenRun', AutoGenRunSchema),
-  HallShift:    mongoose.model('HallShift', HallShiftSchema),
+  AutoGenDraft:   mongoose.model('AutoGenDraft', AutoGenDraftSchema),
+  AutoGenRun:     mongoose.model('AutoGenRun', AutoGenRunSchema),
+  AutoGenSession: mongoose.model('AutoGenSession', AutoGenSessionSchema),
+  HallShift:      mongoose.model('HallShift', HallShiftSchema),
   ...AutoGenShared,
 };

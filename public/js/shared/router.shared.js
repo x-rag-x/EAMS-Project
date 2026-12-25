@@ -70,6 +70,7 @@
     let openPop = null;          // { id, code, pushed }
     let fromAddress = null;      // element id being opened from the address (ignore the page's own report)
     let closingByUs = false;     // our history.back() after the page closed its popup
+    let afterClosing = [];       // address changes asked for before that step back has landed
     let applying = false;        // showTab called by the router: page reports are not new history entries
 
     const E = () => env || (env = browserEnv());
@@ -132,6 +133,9 @@
       const link = entry.kind
         ? Promise.resolve().then(() => E().resolveCode(p.record)).then(l => {
           if (!l || l.kind !== entry.kind || !l.ref) throw new Error('kind mismatch');
+          if (l.code && l.code !== p.record && current && current.record === p.record) {
+            replace(MusterRoute.build(Object.assign({}, current, { record: l.code })), E().history.state);
+          }
           return l.ref;
         })
         : Promise.resolve(null);
@@ -155,7 +159,14 @@
     function onPopState() {
       const p = MusterRoute.parse(E().location.pathname, E().location.search);
       if (!p || !opts || p.portal !== opts.portal) return;
-      if (closingByUs) { closingByUs = false; current = p; return; }
+      if (closingByUs) {
+        closingByUs = false;
+        current = p;
+        const waiting = afterClosing;
+        afterClosing = [];
+        waiting.forEach(run => run());
+        return;
+      }
 
       if (openPop && p.pop !== openPop.code) {
         const entry = entryFor(openPop.id);
@@ -224,6 +235,8 @@
     /** The page changed tab (or sub-tab). Adds a history entry unless the router itself is showing it. */
     function go(next, o) {
       if (!opts || !current) return;
+      // A search result closes the search and opens a page at once: written now, the step back would undo it
+      if (closingByUs && !applying) { afterClosing.push(() => go(next, o)); return; }
       const n = next || {};
       const url = MusterRoute.build(Object.assign({ portal: opts.portal, query: n.query || {} }, n));
       const target = MusterRoute.parse(url.split('?')[0], url.indexOf('?') === -1 ? '' : url.slice(url.indexOf('?')));
@@ -277,6 +290,7 @@
       if (!already) openPop = { id: entry.id, code: entry.code, pushed: true };
       const write = (code) => {
         if (!openPop || openPop.id !== entry.id) return null; // closed before the code arrived
+        if (closingByUs) { afterClosing.push(() => write(code)); return null; }
         const url = MusterRoute.build(parts({ pop: entry.code, popTab: null, record: entry.kind ? code : (current.pop ? null : current.record) }));
         if (already) replace(url, E().history.state);
         else push(url, { musterPop: entry.code });

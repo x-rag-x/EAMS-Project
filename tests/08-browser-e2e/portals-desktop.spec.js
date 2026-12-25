@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { test, expect } = require('@playwright/test');
+const { stopServer } = require('./seededServer');
 
 const ROOT = path.resolve(__dirname, '../..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -20,7 +21,7 @@ test.beforeAll(async () => {
     serverProc = spawn(process.execPath, [runnerPath], {
       cwd: ROOT,
       env: { ...process.env, NODE_ENV: 'test', TZ: 'Asia/Kolkata' },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     });
 
     let errBuf = '';
@@ -43,10 +44,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  if (serverProc && !serverProc.killed) {
-    serverProc.kill('SIGTERM');
-    await new Promise((r) => setTimeout(r, 300));
-  }
+  if (serverProc) await stopServer(serverProc);
 });
 
 async function safeEvaluateMetrics(page) {

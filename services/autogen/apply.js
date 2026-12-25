@@ -22,44 +22,214 @@ const { broadcastToDraft } = require('../timetable.socket');
 const { assertDraftsEditable } = require('../submitLock');
 const { logAction } = require('../../utils/logAction');
 const optionWorkspacesSvc = require('./optionWorkspaces');
+const { byId, roomIdOf, isActivity, partOf, partKeyOf, makeError } = require('./slotKit');
+const {
+  normKey, slotInt, getSlotLabel, slotTeachersMatch, slotRoomsMatch, isSameCombinedSession,
+  lookupsOf, eachOverlap, teacherNameOf, hallNameOf, pairClashes
+} = require('./slotMatch');
 
-function normMatchKey(val) {
-  return String(val || '').trim().toLowerCase();
+const COMBINED_ROOM_TOLERANCE = 15;
+const hasLegacyOptions = (classResults) => classResults.some(cr => (cr.options || []).some(o => o && o.legacy));
+
+/**
+ * Compares the drafts and Production now with what the run started from.
+ * Once an option was saved into the drafts, the drafts are compared with what was saved then: an edit
+ * made since is not stale data, it is work that choosing the other option would replace.
+ */
+function compareBaseVersions(run, freshVersions) {
+  const staleClasses = [];
+  const editedClasses = [];
+  const applied = run.applyState?.appliedRevisions || null;
+  const freshByClass = new Map((freshVersions || []).map(b => [String(b.classId), b]));
+  for (const bv of run.baseVersions || []) {
+    const classId = String(bv.classId);
+    const cur = freshByClass.get(classId);
+    if (!cur) continue;
+    const className = bv.className || cur.className || classId;
+    const currentDraftRevision = Number(cur.draftRevision || 0);
+    const expectedDraftRevision = Number(bv.draftRevision || 0);
+    const currentProdHead = String(cur.prodHeadTrackId || '');
+    const expectedProdHead = String(bv.prodHeadTrackId || '');
+    if (applied && applied[classId] !== undefined && currentProdHead === expectedProdHead) {
+      if (currentDraftRevision !== Number(applied[classId])) editedClasses.push({ classId, className });
+    } else if (currentDraftRevision !== expectedDraftRevision || currentProdHead !== expectedProdHead) {
+      staleClasses.push({ classId, className, expectedDraftRevision, currentDraftRevision, expectedProdHead, currentProdHead });
+    }
+  }
+  return { staleClasses, editedClasses };
 }
 
-function slotTeachersMatch(a, b, teacherNameById) {
-  if (!a || !b) return false;
-  if (a.teacherId && b.teacherId && String(a.teacherId) === String(b.teacherId)) return true;
-  const nA = normMatchKey(a.teacherName || a.teacher || (a.teacherId ? teacherNameById.get(String(a.teacherId)) : ''));
-  const nB = normMatchKey(b.teacherName || b.teacher || (b.teacherId ? teacherNameById.get(String(b.teacherId)) : ''));
-  return Boolean(nA && nB && nA === nB);
+/**
+ * Staff and room clashes between the chosen grids (STF-4 / HALL-2).
+ * A combined session (one staff, one subject, one classroom for several classes) is not a clash.
+ * Only the room is checked: the classes' strengths together must fit the room, give or take a margin.
+ */
+function findMixedClashes(sides, snapshot, names) {
+  const clashes = [];
+  const sessions = new Map();
+  eachOverlap(sides, (a, b) => {
+    if (!isSameCombinedSession(a.slot, b.slot, names.teacherNames, names.hallNames)) {
+      clashes.push(...pairClashes(a, b, names));
+      return;
+    }
+    const { day, period, room, hallNo, combinedGroupId } = a.slot;
+    const hallId = roomIdOf(a.slot);
+    const subject = getSlotLabel(a.slot);
+    const key = [day, period, String(combinedGroupId), hallId || normKey(room || hallNo), subject].join('|');
+    if (!sessions.has(key)) sessions.set(key, { day, period, hallId, hallName: room || names.hallNames.get(hallId) || 'Room', subject, members: new Map() });
+    for (const side of [a, b]) sessions.get(key).members.set(side.classId, side);
+  });
+
+  const classById = byId(snapshot.classes);
+  const hallById = byId(snapshot.halls);
+  for (const { day, period, hallId, hallName, subject, members } of sessions.values()) {
+    const [a, b] = members.values();
+    const capacity = Number(hallById.get(hallId)?.capacity);
+    let total = 0;
+    for (const cid of members.keys()) {
+      const cls = classById.get(cid) || {};
+      total += Number(cls.strength || cls.studentCount || 0) || 60;
+    }
+    if (!capacity || total <= capacity + COMBINED_ROOM_TOLERANCE) continue;
+    clashes.push({
+      ruleId: 'HALL-2',
+      type: 'hall',
+      day,
+      hallId,
+      hallName,
+      classIdA: a.classId,
+      classIdB: b.classId,
+      classA: a.className,
+      classB: b.className,
+      optionA: a.option,
+      optionB: b.option,
+      subjectA: subject,
+      subjectB: subject,
+      periodA: period,
+      periodB: period,
+      reason: `Combined session ${subject} (${[...members.values()].map(m => m.className).join(', ')}) has ${total} students but room ${hallName} seats ${capacity} (allowed margin +${COMBINED_ROOM_TOLERANCE}) on ${day} P${period}.`
+    });
+  }
+  return clashes;
 }
 
-function slotRoomsMatch(a, b, hallNameById) {
-  if (!a || !b) return false;
-  const hA = String(a.hallId || a.roomId || '');
-  const hB = String(b.hallId || b.roomId || '');
-  if (hA && hB && hA === hB) return true;
-  const rA = normMatchKey(a.room || a.hallNo || (hA ? hallNameById.get(hA) : ''));
-  const rB = normMatchKey(b.room || b.hallNo || (hB ? hallNameById.get(hB) : ''));
-  return Boolean(rA && rB && rA === rB);
+/** Clashes of the chosen grids with slots already live in Production. */
+function findExternalClashes(sides, snapshot, { timing, teacherNames, hallNames }) {
+  const live = (snapshot.productionSlots || [])
+    .filter(ps => ps && !ps.isSpanContinuation)
+    .map(ps => ({ ps, interval: slotInt(ps, timing.get(String(ps.classId))) }));
+  const clashes = [];
+  for (const { slot, classId, className, interval } of sides) {
+    for (const { ps, interval: liveInterval } of live) {
+      if (ps.day !== slot.day || !TTTime.overlaps(interval, liveInterval)) continue;
+      const add = (ruleId, type, resource) => clashes.push({
+        ruleId,
+        type,
+        day: slot.day,
+        period: slot.period,
+        externalPeriod: ps.period,
+        ...resource,
+        classId,
+        className,
+        externalClass: ps.className || String(ps.classId || ''),
+        source: 'Production'
+      });
+      if (slotTeachersMatch(slot, ps, teacherNames)) {
+        add('STF-4', 'teacher', { teacherId: String(slot.teacherId || ps.teacherId || ''), teacherName: teacherNameOf(slot, ps, teacherNames) });
+      }
+      if (slotRoomsMatch(slot, ps, hallNames)) {
+        add('HALL-2', 'hall', { hallId: roomIdOf(slot) || roomIdOf(ps), hallName: hallNameOf(slot, ps, hallNames) });
+      }
+    }
+  }
+  return clashes;
 }
 
-function makeError(status, code, message, details = null) {
-  const err = new Error(message);
-  err.status = status;
-  err.code = code;
-  if (details !== null) err.details = details;
-  return err;
-}
+/**
+ * Files the Workspace Hub Conflict Engine v2 results: staff and room clashes not found yet join the
+ * mixed (L0) or external (L1) list, everything else is returned.
+ */
+function mergeWorkspaceConflicts(conflicts, mixedClashes, externalClashes, chosenByClass) {
+  const pairOf = (x, y) => [String(x || ''), String(y || '')].sort().join('|');
+  const resourceOf = (c) => normKey(c.type === 'teacher' ? (c.teacherName || c.teacherId) : (c.hallName || c.hallId));
+  const seenMixed = new Set(mixedClashes.map(m => [m.type, normKey(m.day), pairOf(m.classIdA, m.classIdB), resourceOf(m), Math.min(Number(m.periodA || 0), Number(m.periodB || 0))].join('|')));
+  const seenExternal = new Set(externalClashes.map(c => [c.type, normKey(c.day), normKey(c.className), normKey(c.externalClass), resourceOf(c), Number(c.period || 0)].join('|')));
+  const isNew = (seen, parts) => {
+    const key = parts.join('|');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  };
+  const idText = (id) => (id ? String(id) : '');
 
-function slotIntervalForClass(slot, classTimingMap) {
-  const tsCode = classTimingMap.get(String(slot.classId)) || 'SET_1';
-  return TTTime.getSlotInterval({
-    day: slot.day,
-    period: Number(slot.period),
-    span: Math.max(1, Number(slot.span || 1) || 1)
-  }, tsCode);
+  const others = [];
+  for (const c of conflicts || []) {
+    if (!c) continue;
+    const kind = String(c.kind || c.type || '');
+    const layer = c.layer || 'L0';
+    const isFac = kind === 'faculty' || kind === 'teacher';
+    const type = isFac ? 'teacher' : 'hall';
+    const ruleId = isFac ? 'STF-4' : 'HALL-2';
+    const name = isFac ? (c.teacherName || c.teacher) : (c.roomName || c.room);
+    const resource = isFac
+      ? { teacherId: idText(c.teacherId), teacherName: name || 'Faculty' }
+      : { hallId: idText(c.roomId), hallName: name || 'Room' };
+    const resourceKey = normKey(name || (isFac ? c.teacherId : c.roomId));
+    const isStaffOrRoom = isFac || kind === 'room';
+    const day = c.day || '';
+
+    if (isStaffOrRoom && layer === 'L0') {
+      const classIdA = String(c.classId || '');
+      const classIdB = String(c.otherClassId || c.classId || '');
+      if (!isNew(seenMixed, [type, normKey(c.day), pairOf(classIdA, classIdB), resourceKey, Number(c.period || 0)])) continue;
+      mixedClashes.push({
+        ruleId,
+        type,
+        day,
+        ...resource,
+        classIdA,
+        classIdB,
+        classA: c.className || classIdA,
+        classB: c.otherClassName || classIdB,
+        optionA: Number(chosenByClass[classIdA]?.option || 1),
+        optionB: Number(chosenByClass[classIdB]?.option || 1),
+        periodA: c.period || 1,
+        periodB: c.period || 1,
+        reason: c.message || 'Workspace clash detected'
+      });
+    } else if (isStaffOrRoom && layer === 'L1') {
+      if (!isNew(seenExternal, [type, normKey(c.day), normKey(c.className), normKey(c.otherClassName), resourceKey, Number(c.period || 0)])) continue;
+      externalClashes.push({
+        ruleId,
+        type,
+        day,
+        period: c.period || 1,
+        ...resource,
+        classId: idText(c.classId),
+        className: c.className || '',
+        externalClass: c.otherClassName || '',
+        source: 'Production'
+      });
+    } else {
+      others.push({
+        id: c.dedupeKey || `${kind}-${day}-${c.period || ''}`,
+        kind,
+        type: c.type || kind,
+        severity: c.severity || 'warning',
+        layer,
+        layerLabel: layer === 'L2' ? (c.otherWorkspaceName ? `Workspace: ${c.otherWorkspaceName}` : 'Other workspace') : 'Within workspace',
+        classId: idText(c.classId),
+        className: c.className || '',
+        otherClassName: c.otherClassName || '',
+        teacherName: c.teacherName || c.teacher || '',
+        roomName: c.roomName || c.room || '',
+        day,
+        period: c.period || null,
+        message: c.message || 'Timetable issue detected'
+      });
+    }
+  }
+  return others;
 }
 
 /**
@@ -71,53 +241,28 @@ async function validateSelection({ runId, selections = [], runDoc = null, snapsh
   const run = await optionWorkspacesSvc.hydrateRunOptionsFromWorkspaces(rawRun);
 
   const classResults = Array.isArray(run.classResults) ? run.classResults : [];
-  if (run.legacy || classResults.some(cr => (cr.options || []).some(o => o && o.legacy))) {
+  if (run.legacy || hasLegacyOptions(classResults)) {
     throw makeError(409, 'LEGACY_RUN_READONLY', 'Legacy archived AutoGen runs are read-only and cannot be applied.');
   }
-  if (!classResults.length) {
-    throw makeError(409, 'NO_RESULTS', 'This run does not contain any generated class options.');
-  }
+  if (!classResults.length) throw makeError(409, 'NO_RESULTS', 'This run does not contain any generated class options.');
 
-  const selMap = new Map();
-  for (const s of selections || []) {
-    selMap.set(String(s.classId), Number(s.option));
-  }
-
-  const isAppliedRun = Boolean(run.applyState && (run.applyState.appliedAt || run.applyState.status === 'applied'));
-  const selectionsMatchChosen = classResults.every(cr => Number(cr.chosenOption || 0) > 0 && Number(cr.chosenOption) === Number(selMap.get(String(cr.classId))));
-  const liveDraftByClass = new Map();
-  if (isAppliedRun && selectionsMatchChosen && !snapshot && run.workspaceId && ttAccess.isModelQueryable(M.WorkspaceClassDraft, 'find')) {
-    try {
-      const qLive = M.WorkspaceClassDraft.find({ workspaceId: run.workspaceId });
-      const liveDrafts = (typeof qLive?.lean === 'function' ? await qLive.lean() : await qLive) || [];
-      for (const d of liveDrafts) {
-        if (d && d.classId && Array.isArray(d.grid) && d.grid.length > 0) {
-          liveDraftByClass.set(String(d.classId), TTBlocks.blocksOf(d.grid));
-        }
-      }
-    } catch (_) {}
-  }
+  const selected = new Map((selections || []).map(s => [String(s.classId), Number(s.option)]));
+  const liveGrids = snapshot ? new Map() : await optionWorkspacesSvc.loadAppliedGrids(run, cr => selected.get(String(cr.classId)));
 
   const chosenByClass = {};
-  const effectiveGridsMap = new Map();
-  const chosenAllSlots = [];
+  const effectiveGrids = new Map();
   for (const cr of classResults) {
     const cid = String(cr.classId);
-    const optNum = selMap.get(cid);
-    if (optNum !== 1 && optNum !== 2) {
+    const option = selected.get(cid);
+    if (option !== 1 && option !== 2) {
       throw makeError(400, 'MISSING_CLASS_SELECTION', `Please choose Option 1 or Option 2 for ${cr.className || cid}.`);
     }
-    const optObj = (cr.options || []).find(o => Number(o.option) === optNum);
-    if (!optObj || optObj.state === 'failed' || !Array.isArray(optObj.grid)) {
-      throw makeError(409, 'OPTION_UNAVAILABLE', `Option ${optNum} is unavailable for ${cr.className || cid}.`);
+    const opt = (cr.options || []).find(o => Number(o.option) === option);
+    if (!opt || opt.state === 'failed' || !Array.isArray(opt.grid)) {
+      throw makeError(409, 'OPTION_UNAVAILABLE', `Option ${option} is unavailable for ${cr.className || cid}.`);
     }
-    chosenByClass[cid] = { option: optNum, grid: optObj.grid, cr };
-    const effectiveGrid = liveDraftByClass.get(cid) || TTBlocks.blocksOf(optObj.grid);
-    effectiveGridsMap.set(cid, effectiveGrid);
-    for (const slot of effectiveGrid) {
-      if (!slot || slot.isSpanContinuation) continue;
-      chosenAllSlots.push({ ...slot, classId: cid, className: cr.className || cid, option: optNum });
-    }
+    chosenByClass[cid] = { option, grid: opt.grid, cr };
+    effectiveGrids.set(cid, liveGrids.get(cid) || TTBlocks.blocksOf(opt.grid));
   }
 
   const freshSnapshot = snapshot || await buildWorkspaceSnapshot({
@@ -129,316 +274,33 @@ async function validateSelection({ runId, selections = [], runDoc = null, snapsh
     saturdayMode: run.saturdayMode || 'Mode 1'
   });
 
-  const classTimingMap = new Map();
-  for (const c of freshSnapshot.classes || []) {
-    classTimingMap.set(String(c.id || c._id), c.timingSetCode || 'SET_1');
-  }
-  for (const cid of Object.keys(freshSnapshot.classConfigs || {})) {
-    classTimingMap.set(cid, freshSnapshot.classConfigs[cid].timingSetCode || classTimingMap.get(cid) || 'SET_1');
-  }
-
-  // 1. Re-certify baseVersions against current workspace drafts & production commits
-  const staleClasses = [];
-  // Once an option was saved into the drafts, the drafts are compared with what was saved then: an edit
-  // made since is not stale data, it is work that choosing the other option would replace.
-  const editedClasses = [];
-  const appliedRevisions = run.applyState?.appliedRevisions || null;
-  const freshBaseByClass = new Map((freshSnapshot.baseVersions || []).map(b => [String(b.classId), b]));
-  for (const bv of run.baseVersions || []) {
-    const cid = String(bv.classId);
-    const cur = freshBaseByClass.get(cid);
-    if (!cur) continue;
-    if (appliedRevisions && appliedRevisions[cid] !== undefined
-      && String(cur.prodHeadTrackId || '') === String(bv.prodHeadTrackId || '')) {
-      if (Number(cur.draftRevision || 0) !== Number(appliedRevisions[cid])) {
-        editedClasses.push({ classId: cid, className: bv.className || cur.className || cid });
-      }
-      continue;
-    }
-    if (Number(cur.draftRevision || 0) !== Number(bv.draftRevision || 0)
-      || String(cur.prodHeadTrackId || '') !== String(bv.prodHeadTrackId || '')) {
-      staleClasses.push({
-        classId: cid,
-        className: bv.className || cur.className || cid,
-        expectedDraftRevision: Number(bv.draftRevision || 0),
-        currentDraftRevision: Number(cur.draftRevision || 0),
-        expectedProdHead: String(bv.prodHeadTrackId || ''),
-        currentProdHead: String(cur.prodHeadTrackId || '')
-      });
+  const lookups = lookupsOf(freshSnapshot);
+  const sides = [];
+  for (const [classId, { option, cr }] of Object.entries(chosenByClass)) {
+    for (const slot of effectiveGrids.get(classId)) {
+      if (!slot || slot.isSpanContinuation) continue;
+      sides.push({ slot, classId, className: cr.className || classId, option, interval: slotInt(slot, lookups.timing.get(classId)) });
     }
   }
 
-  // 2. Mixed selection cross-class clashes (STF-4 / HALL-2) with clear resource & option metadata
-  const teacherNameById = new Map((freshSnapshot.teachers || []).map(t => [String(t.id || t._id), t.fullName || t.name || '']));
-  const hallNameById = new Map((freshSnapshot.halls || []).map(h => [String(h.id || h._id), h.hallNo || h.name || '']));
-  const mixedClashes = [];
-  // A combined session (one staff, one subject, one classroom for several classes) is not a clash.
-  // Only the room is checked: the classes' strengths together must fit the room, give or take a margin.
-  const COMBINED_ROOM_TOLERANCE = 15;
-  const classById = new Map((freshSnapshot.classes || []).map(c => [String(c.id || c._id), c]));
-  const hallById = new Map((freshSnapshot.halls || []).map(h => [String(h.id || h._id), h]));
-  const combinedSessions = new Map();
-  const sameCombinedSession = (a, b) => {
-    if (a.combinedGroupId && b.combinedGroupId && String(a.combinedGroupId) === String(b.combinedGroupId)) {
-      return true;
-    }
-    const aComb = (Array.isArray(a.combinedWith) && a.combinedWith.length > 0) || a.kind === 'combined';
-    const bComb = (Array.isArray(b.combinedWith) && b.combinedWith.length > 0) || b.kind === 'combined';
-    if (!aComb || !bComb) return false;
-    if (!slotTeachersMatch(a, b, teacherNameById) || !slotRoomsMatch(a, b, hallNameById)) return false;
-    if (Number(a.period) !== Number(b.period)) return false;
-    const sA = normMatchKey(a.subjectId || a.shortName || a.subjectShortName || a.subjectCode || a.subject);
-    const sB = normMatchKey(b.subjectId || b.shortName || b.subjectShortName || b.subjectCode || b.subject);
-    return Boolean(sA && sA === sB);
-  };
-  for (let i = 0; i < chosenAllSlots.length; i++) {
-    for (let j = i + 1; j < chosenAllSlots.length; j++) {
-      const a = chosenAllSlots[i];
-      const b = chosenAllSlots[j];
-      if (String(a.classId) === String(b.classId) || a.day !== b.day) continue;
-      const intA = slotIntervalForClass(a, classTimingMap);
-      const intB = slotIntervalForClass(b, classTimingMap);
-      if (!TTTime.overlaps(intA, intB)) continue;
-      const subjA = String(a.shortName || a.subjectShortName || a.subjectCode || a.subject || 'Subject');
-      const subjB = String(b.shortName || b.subjectShortName || b.subjectCode || b.subject || 'Subject');
-      const optA = Number(a.option || 1);
-      const optB = Number(b.option || 1);
-      if (sameCombinedSession(a, b)) {
-        const hid = String(a.hallId || a.roomId || normMatchKey(a.room || a.hallNo) || '');
-        const gKey = [a.day, a.period, String(a.combinedGroupId), hid, subjA].join('|');
-        if (!combinedSessions.has(gKey)) {
-          combinedSessions.set(gKey, {
-            day: a.day,
-            period: a.period,
-            hallId: String(a.hallId || a.roomId || ''),
-            hallName: a.room || hallNameById.get(String(a.hallId || a.roomId || '')) || 'Room',
-            subject: subjA,
-            members: new Map()
-          });
-        }
-        const g = combinedSessions.get(gKey);
-        g.members.set(String(a.classId), { classId: String(a.classId), className: a.className, option: optA });
-        g.members.set(String(b.classId), { classId: String(b.classId), className: b.className, option: optB });
-        continue;
-      }
-      if (slotTeachersMatch(a, b, teacherNameById)) {
-        const tid = String(a.teacherId || b.teacherId || '');
-        const tName = a.teacherName || a.teacher || teacherNameById.get(String(a.teacherId || '')) || b.teacherName || b.teacher || teacherNameById.get(String(b.teacherId || '')) || 'Faculty';
-        mixedClashes.push({
-          ruleId: 'STF-4',
-          type: 'teacher',
-          day: a.day,
-          teacherId: tid,
-          teacherName: tName,
-          classIdA: String(a.classId),
-          classIdB: String(b.classId),
-          classA: a.className,
-          classB: b.className,
-          optionA: optA,
-          optionB: optB,
-          subjectA: subjA,
-          subjectB: subjB,
-          periodA: a.period,
-          periodB: b.period,
-          reason: `${tName} is scheduled in ${a.className} (${subjA}, Option ${optA}, P${a.period}) and ${b.className} (${subjB}, Option ${optB}, P${b.period}) on ${a.day}.`
-        });
-      }
-      if (slotRoomsMatch(a, b, hallNameById)) {
-        const hA = String(a.hallId || a.roomId || '');
-        const hB = String(b.hallId || b.roomId || '');
-        const hid = hA || hB;
-        const hName = a.room || a.hallNo || b.room || b.hallNo || hallNameById.get(hid) || 'Room';
-        mixedClashes.push({
-          ruleId: 'HALL-2',
-          type: 'hall',
-          day: a.day,
-          hallId: hid,
-          hallName: hName,
-          classIdA: String(a.classId),
-          classIdB: String(b.classId),
-          classA: a.className,
-          classB: b.className,
-          optionA: optA,
-          optionB: optB,
-          subjectA: subjA,
-          subjectB: subjB,
-          periodA: a.period,
-          periodB: b.period,
-          reason: `Classroom ${hName} is assigned to both ${a.className} (${subjA}, Option ${optA}, P${a.period}) and ${b.className} (${subjB}, Option ${optB}, P${b.period}) on ${a.day}.`
-        });
-      }
-    }
-  }
+  const { staleClasses, editedClasses } = compareBaseVersions(run, freshSnapshot.baseVersions);
+  const mixedClashes = findMixedClashes(sides, freshSnapshot, lookups);
+  const externalClashes = findExternalClashes(sides, freshSnapshot, lookups);
 
-  // Combined sessions: room count only (approximate, +/- COMBINED_ROOM_TOLERANCE is fine).
-  for (const g of combinedSessions.values()) {
-    const members = Array.from(g.members.values());
-    const hall = hallById.get(g.hallId);
-    const capacity = Number(hall && hall.capacity);
-    const total = members.reduce((s, m) => s + Number((classById.get(m.classId) || {}).strength || 0), 0);
-    if (!capacity || !total || total <= capacity + COMBINED_ROOM_TOLERANCE) continue;
-    mixedClashes.push({
-      ruleId: 'HALL-2',
-      type: 'hall',
-      day: g.day,
-      hallId: g.hallId,
-      hallName: g.hallName,
-      classIdA: members[0].classId,
-      classIdB: members[1].classId,
-      classA: members[0].className,
-      classB: members[1].className,
-      optionA: members[0].option,
-      optionB: members[1].option,
-      subjectA: g.subject,
-      subjectB: g.subject,
-      periodA: g.period,
-      periodB: g.period,
-      reason: `Combined session ${g.subject} (${members.map(m => m.className).join(', ')}) has ${total} students but room ${g.hallName} seats ${capacity} (allowed margin +${COMBINED_ROOM_TOLERANCE}) on ${g.day} P${g.period}.`
-    });
-  }
-
-  // 3. External Production & sibling draft clashes
-  const externalClashes = [];
-  for (const a of chosenAllSlots) {
-    const intA = slotIntervalForClass(a, classTimingMap);
-    for (const ps of freshSnapshot.productionSlots || []) {
-      if (!ps || ps.day !== a.day || ps.isSpanContinuation) continue;
-      const intB = slotIntervalForClass(ps, classTimingMap);
-      if (!TTTime.overlaps(intA, intB)) continue;
-      if (slotTeachersMatch(a, ps, teacherNameById)) {
-        const tid = String(a.teacherId || ps.teacherId || '');
-        externalClashes.push({
-          ruleId: 'STF-4',
-          type: 'teacher',
-          day: a.day,
-          period: a.period,
-          externalPeriod: ps.period,
-          teacherId: tid,
-          teacherName: a.teacherName || a.teacher || teacherNameById.get(String(a.teacherId || '')) || ps.teacherName || ps.teacher || 'Faculty',
-          classId: String(a.classId),
-          className: a.className,
-          externalClass: ps.className || String(ps.classId || ''),
-          source: 'Production'
-        });
-      }
-      if (slotRoomsMatch(a, ps, hallNameById)) {
-        const hA = String(a.hallId || a.roomId || '');
-        const hid = hA || String(ps.hallId || ps.roomId || '');
-        externalClashes.push({
-          ruleId: 'HALL-2',
-          type: 'hall',
-          day: a.day,
-          period: a.period,
-          externalPeriod: ps.period,
-          hallId: hid,
-          hallName: a.room || a.hallNo || ps.room || ps.hallNo || hallNameById.get(hid) || 'Room',
-          classId: String(a.classId),
-          className: a.className,
-          externalClass: ps.className || String(ps.classId || ''),
-          source: 'Production'
-        });
-      }
-    }
-  }
-
-  // 4. Unified Workspace Hub Conflict Engine v2 parity (catches L0 faculty/room/rule, L1, and L2 clashes)
-  const workspaceClashes = [];
+  // Workspace Hub Conflict Engine v2 parity (catches L0 faculty/room/rule, L1, and L2 clashes)
+  let workspaceClashes = [];
   if (!snapshot && run.workspaceId && ttAccess.isModelQueryable(M.TimetableWorkspace, 'findById')) {
     try {
-      const targetGridsForEngine = (isAppliedRun && selectionsMatchChosen && liveDraftByClass.size > 0)
-        ? null
-        : effectiveGridsMap;
-      const v2Conflicts = await detectConflictsV2({
+      const conflicts = await detectConflictsV2({
         workspaceId: run.workspaceId,
-        ...(targetGridsForEngine ? { targetGrids: targetGridsForEngine } : {})
+        ...(liveGrids.size > 0 ? {} : { targetGrids: effectiveGrids })
       });
-      const mixedSigSet = new Set(mixedClashes.map(m => {
-        const pair = [String(m.classIdA || ''), String(m.classIdB || '')].sort().join('|');
-        const res = m.type === 'teacher' ? normMatchKey(m.teacherName || m.teacherId) : normMatchKey(m.hallName || m.hallId);
-        return `${m.type}|${normMatchKey(m.day)}|${pair}|${res}|${Math.min(Number(m.periodA || 0), Number(m.periodB || 0))}`;
-      }));
-      const extSigSet = new Set(externalClashes.map(c => {
-        const res = c.type === 'teacher' ? normMatchKey(c.teacherName || c.teacherId) : normMatchKey(c.hallName || c.hallId);
-        return `${c.type}|${normMatchKey(c.day)}|${normMatchKey(c.className)}|${normMatchKey(c.externalClass)}|${res}|${Number(c.period || 0)}`;
-      }));
-
-      for (const c of v2Conflicts || []) {
-        if (!c) continue;
-        const kind = String(c.kind || c.type || '');
-        const layer = c.layer || 'L0';
-        const isFac = kind === 'faculty' || kind === 'teacher';
-        const isRoom = kind === 'room';
-        if (layer === 'L0' && (isFac || isRoom)) {
-          const cidA = String(c.classId || '');
-          const cidB = String(c.otherClassId || c.classId || '');
-          const pair = [cidA, cidB].sort().join('|');
-          const resName = isFac ? normMatchKey(c.teacherName || c.teacher || c.teacherId) : normMatchKey(c.roomName || c.room || c.roomId);
-          const typeKey = isFac ? 'teacher' : 'hall';
-          const sig = `${typeKey}|${normMatchKey(c.day)}|${pair}|${resName}|${Number(c.period || 0)}`;
-          if (mixedSigSet.has(sig)) continue;
-          mixedSigSet.add(sig);
-          mixedClashes.push({
-            ruleId: isFac ? 'STF-4' : 'HALL-2',
-            type: typeKey,
-            day: c.day || '',
-            ...(isFac
-              ? { teacherId: c.teacherId ? String(c.teacherId) : '', teacherName: c.teacherName || c.teacher || 'Faculty' }
-              : { hallId: c.roomId ? String(c.roomId) : '', hallName: c.roomName || c.room || 'Room' }),
-            classIdA: cidA,
-            classIdB: cidB,
-            classA: c.className || cidA,
-            classB: c.otherClassName || cidB,
-            optionA: Number(chosenByClass[cidA]?.option || 1),
-            optionB: Number(chosenByClass[cidB]?.option || 1),
-            periodA: c.period || 1,
-            periodB: c.period || 1,
-            reason: c.message || 'Workspace clash detected'
-          });
-        } else if (layer === 'L1' && (isFac || isRoom)) {
-          const typeKey = isFac ? 'teacher' : 'hall';
-          const resName = isFac ? normMatchKey(c.teacherName || c.teacher || c.teacherId) : normMatchKey(c.roomName || c.room || c.roomId);
-          const sig = `${typeKey}|${normMatchKey(c.day)}|${normMatchKey(c.className)}|${normMatchKey(c.otherClassName)}|${resName}|${Number(c.period || 0)}`;
-          if (extSigSet.has(sig)) continue;
-          extSigSet.add(sig);
-          externalClashes.push({
-            ruleId: isFac ? 'STF-4' : 'HALL-2',
-            type: typeKey,
-            day: c.day || '',
-            period: c.period || 1,
-            ...(isFac
-              ? { teacherId: c.teacherId ? String(c.teacherId) : '', teacherName: c.teacherName || c.teacher || 'Faculty' }
-              : { hallId: c.roomId ? String(c.roomId) : '', hallName: c.roomName || c.room || 'Room' }),
-            classId: c.classId ? String(c.classId) : '',
-            className: c.className || '',
-            externalClass: c.otherClassName || '',
-            source: 'Production'
-          });
-        } else {
-          workspaceClashes.push({
-            id: c.dedupeKey || `${kind}-${c.day || ''}-${c.period || ''}`,
-            kind,
-            type: c.type || kind,
-            severity: c.severity || 'warning',
-            layer,
-            layerLabel: layer === 'L2' ? (c.otherWorkspaceName ? `Workspace: ${c.otherWorkspaceName}` : 'Other workspace') : 'Within workspace',
-            classId: c.classId ? String(c.classId) : '',
-            className: c.className || '',
-            otherClassName: c.otherClassName || '',
-            teacherName: c.teacherName || c.teacher || '',
-            roomName: c.roomName || c.room || '',
-            day: c.day || '',
-            period: c.period || null,
-            message: c.message || 'Timetable issue detected'
-          });
-        }
-      }
+      workspaceClashes = mergeWorkspaceConflicts(conflicts, mixedClashes, externalClashes, chosenByClass);
     } catch (_) {}
   }
 
-  const hasHardWsClash = workspaceClashes.some(c => c.severity === 'hard');
-
   return {
-    ok: staleClasses.length === 0 && mixedClashes.length === 0 && externalClashes.length === 0 && !hasHardWsClash,
+    ok: !staleClasses.length && !mixedClashes.length && !externalClashes.length && !workspaceClashes.some(c => c.severity === 'hard'),
     staleClasses,
     editedClasses,
     mixedClashes,
@@ -459,6 +321,7 @@ async function applyRun({
   replace = false,
   confirmReplaceEdits = false,
   confirmStale = false,
+  targetWorkspaceId = null,
   actor = {},
   label = 'autogen',
   ip = '',
@@ -506,7 +369,7 @@ async function applyRun({
   if (!locked) {
     const existing = await M.AutoGenRun.findById(runId).lean();
     if (!existing) throw makeError(404, 'RUN_NOT_FOUND', 'AutoGen run not found');
-    if (existing.legacy || (existing.classResults || []).some(cr => (cr.options || []).some(o => o && o.legacy))) {
+    if (existing.legacy || hasLegacyOptions(existing.classResults || [])) {
       throw makeError(409, 'LEGACY_RUN_READONLY', 'Legacy archived AutoGen runs are read-only and cannot be applied.');
     }
     if (existing.applyState?.status === 'applying') {
@@ -519,7 +382,8 @@ async function applyRun({
   }
 
   try {
-    const ws = await M.TimetableWorkspace.findById(locked.workspaceId);
+    const effectiveWsId = targetWorkspaceId || locked.workspaceId;
+    const ws = await M.TimetableWorkspace.findById(effectiveWsId);
     if (!ws) throw makeError(404, 'WORKSPACE_NOT_FOUND', 'Target workspace not found');
 
     const targetClassIds = (locked.classResults || []).map(cr => cr.classId).filter(Boolean);
@@ -591,14 +455,13 @@ async function applyRun({
 
       // GEN-8: track draft staffing choices in workspace draftAllocations (never live M.Assignment)
       for (const s of sel.grid || []) {
-        if (!s || !s.subjectId || !s.teacherId || s.kind === 'activity' || s.activityId) continue;
-        const part = (s.isLab || s.kind === 'lab' || s.part === 'lab') ? 'lab' : 'theory';
-        draftStaffMap.set(`${cid}:${s.subjectId}:${part}`, {
+        if (!s || !s.subjectId || !s.teacherId || isActivity(s)) continue;
+        draftStaffMap.set(`${cid}:${partKeyOf(s)}`, {
           classId: cid,
           subjectId: String(s.subjectId),
-          part,
+          part: partOf(s),
           teacherId: String(s.teacherId),
-          roomId: String(s.hallId || s.roomId || '')
+          roomId: roomIdOf(s)
         });
       }
     }
@@ -641,6 +504,7 @@ async function applyRun({
       { _id: locked._id, 'applyState.lockToken': lockToken },
       {
         $set: {
+          workspaceId: ws._id,
           classResults: updatedClassResults,
           'applyState.status': 'applied',
           'applyState.lockToken': '',

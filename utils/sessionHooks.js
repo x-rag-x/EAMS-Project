@@ -18,9 +18,7 @@ const { getSettings } = require('./settingsCache');
 async function onStartClass({ sessionId, teacherTrackId, isAdmin = false, lat = null, lng = null, geoStatus = null }) {
   const session = await M.ClassSession.findById(sessionId);
   if (!session) {
-    const err = new Error('Class session not found');
-    err.status = 404;
-    throw err;
+    throw Object.assign(new Error('Class session not found'), { status: 404 });
   }
 
   if (!isAdmin) {
@@ -28,9 +26,7 @@ async function onStartClass({ sessionId, teacherTrackId, isAdmin = false, lat = 
     const scheduled = String(session.scheduledTeacher || '').trim();
     const actual = String(session.actualTeacher || '').trim();
     if (!callerId || (callerId !== scheduled && callerId !== actual)) {
-      const err = new Error('Forbidden: You are not assigned to start this class session');
-      err.status = 403;
-      throw err;
+      throw Object.assign(new Error('Forbidden: You are not assigned to start this class session'), { status: 403 });
     }
   }
 

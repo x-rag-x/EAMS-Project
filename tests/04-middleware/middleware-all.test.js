@@ -22,11 +22,11 @@ function mockRes() {
   };
 }
 
-describe('Ring 4 · All 17 Middleware Modules (Behavioral)', () => {
+describe('Ring 4 · All 18 Middleware Modules (Behavioral)', () => {
   const mwFiles = walkFiles(path.join(ROOT, 'middleware'), (_, n) => n.endsWith('.js'));
 
-  it('loads all 17 middleware/*.js files cleanly', () => {
-    assert.equal(mwFiles.length, 17, `Expected 17 middleware files, found ${mwFiles.length}`);
+  it('loads all 18 middleware/*.js files cleanly', () => {
+    assert.equal(mwFiles.length, 18, `Expected 18 middleware files, found ${mwFiles.length}`);
     for (const f of mwFiles) {
       const mod = require(f);
       assert.ok(mod && (typeof mod === 'function' || typeof mod === 'object'), `${path.basename(f)} must export middleware`);

@@ -34,6 +34,7 @@ module.exports = {
       periodNumber: f.period.optional(),
       periodNumbers: z.array(f.period).min(1).max(12).optional(),
       repStudentId: f.ref.optional(),
+      combinedGroupId: f.ref.optional(),
       topic: optText(200, 'topic').optional(),
       actualClassCount: z.coerce.number().int().min(0).max(500).optional()
     }).strict()

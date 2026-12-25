@@ -66,15 +66,15 @@
 
   function attendanceTile() {
     var a = data.tiles && data.tiles.attendance;
-    if (!a) return '<a class="tile" href="#attendance"><div class="ringw" style="--p:0"><span>—</span></div><div><small>Attendance</small><b style="font-size:16px">Not available</b><p>Open the attendance page for details</p><span class="go2">View year graph →</span></div></a>';
+    if (!a) return '<a class="tile" href="/student/attendance"><div class="ringw" style="--p:0"><span>—</span></div><div><small>Attendance</small><b style="font-size:16px">Not available</b><p>Open the attendance page for details</p><span class="go2">View year graph →</span></div></a>';
     var pct = a.pct == null ? null : a.pct;
     var status = a.total === 0 ? 'No classes counted yet' : (a.eligible ? 'Eligible for exams' : 'Below the minimum');
-    return '<a class="tile" href="#attendance"><div class="ringw" style="--p:' + (pct == null ? 0 : pct) + '"><span>' + (pct == null ? '—' : esc(pct) + '%') + '</span></div>' +
+    return '<a class="tile" href="/student/attendance"><div class="ringw" style="--p:' + (pct == null ? 0 : pct) + '"><span>' + (pct == null ? '—' : esc(pct) + '%') + '</span></div>' +
       '<div><small>Attendance</small><b style="font-size:16px">' + esc(status) + '</b><p>' + esc(a.present) + ' of ' + esc(a.total) + ' periods · min ' + esc(a.minAttendance) + '%</p><span class="go2">View year graph →</span></div></a>';
   }
   function requestsTile() {
     var r = (data.tiles && data.tiles.requests) || { inProgress: 0, text: 'Nothing in progress' };
-    return '<a class="tile" href="#requests/od"><i class="ti">' + ICON.hourglass + '</i><div><small>Requests in progress</small><b>' + esc(r.inProgress) + '</b><p>' + esc(r.text) + '</p><span class="go2">Open Leave &amp; OD →</span></div></a>';
+    return '<a class="tile" href="/student/requests/od"><i class="ti">' + ICON.hourglass + '</i><div><small>Requests in progress</small><b>' + esc(r.inProgress) + '</b><p>' + esc(r.text) + '</p><span class="go2">Open Leave &amp; OD →</span></div></a>';
   }
 
   function panelHtml() {
@@ -95,7 +95,7 @@
         return '<button class="pk rs' + (on ? ' on' : '') + '" type="button" data-sx="reason" data-reason="' + esc(r) + '" aria-pressed="' + on + '">' + esc(r) + '</button>';
       }).join('') + '</div>' +
       (ui.err ? '<p class="sx-err" role="alert">' + esc(ui.err) + '</p>' : '') +
-      '<div class="ft"><p>Your staff will see this before class. Missing the whole day? <a href="#requests/leave">Apply for leave</a> instead.</p>' +
+      '<div class="ft"><p>Your staff will see this before class. Missing the whole day? <a href="/student/requests/leave">Apply for leave</a> instead.</p>' +
       '<button class="bt" type="button" data-sx="toggle">Cancel</button>' +
       '<button class="bt dgf" type="button" data-sx="confirm"' + ((!picked.length || ui.busy) ? ' disabled' : '') + '>' + (ui.busy ? 'Saving…' : (n ? 'Mark absent for ' + n + ' periods' : 'Mark absent')) + '</button></div></div>';
   }
@@ -221,6 +221,14 @@
 
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden && timer) load();
+  });
+  document.addEventListener('muster:fresh-data', function (e) {
+    var urls = (e && e.detail && Array.isArray(e.detail.urls)) ? e.detail.urls : [];
+    var wantsDashboard = urls.some(function (u) { return /^\/api\/student\/dashboard(\?|$)/.test(u); });
+    if (wantsDashboard && timer && !ui.open && !ui.busy) {
+      if (typeof e.detail.claim === 'function') e.detail.claim();
+      load();
+    }
   });
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && ui.open && root && root.contains(document.activeElement)) { actions.toggle(); var b = root.querySelector('.sab'); if (b) b.focus(); }

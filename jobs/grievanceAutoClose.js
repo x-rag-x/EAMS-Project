@@ -4,8 +4,8 @@
 const M = require('../models');
 const { applyMove } = require('../services/grievances/transitions');
 const { config, addEvent } = require('../services/grievances/desk');
-
-let timer = null;
+const { settle } = require('../services/notify');
+const jobTimer = require('../utils/jobTimer');
 
 /** Returns how many tickets were closed. */
 async function run(now = new Date()) {
@@ -20,6 +20,7 @@ async function run(now = new Date()) {
         { $set: { status: 'closed', closedAt: changed.closedAt, confirm: changed.confirm } });
       if (!res.matchedCount) continue;
       await addEvent(null, ticket, 'status', 'resolved', 'closed');
+      await settle({ kind: 'grievance', id: ticket._id });
       closed++;
     }
     if (closed) console.log('[grievances] auto-closed', closed);
@@ -30,15 +31,4 @@ async function run(now = new Date()) {
   }
 }
 
-function startJob(intervalMs = 60 * 60 * 1000) {
-  if (timer) return;
-  timer = setInterval(run, intervalMs);
-  timer.unref();
-}
-
-function stopJob() {
-  if (timer) clearInterval(timer);
-  timer = null;
-}
-
-module.exports = { startJob, stopJob, run };
+module.exports = { ...jobTimer(() => run(), 60 * 60 * 1000), run };

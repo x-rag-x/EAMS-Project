@@ -119,7 +119,7 @@ const frontendGlobals = {
   controllerContext: 'readonly',
 
   // Third-party & UMD
-  XLSX: 'readonly',
+  MusterLibs: 'readonly',
   qrcode: 'readonly',
   morphdom: 'readonly',
   define: 'readonly',

@@ -98,7 +98,9 @@ const SETTINGS_SCHEMAS = {
     forceTimetableSlots: z.boolean(),
     enforceAttendanceGeofence: z.boolean(),
     attendanceMaxRadiusM: z.number().min(10).max(50000),
-    attendanceMaxAccuracyM: z.number().min(5).max(10000)
+    attendanceMaxAccuracyM: z.number().min(5).max(10000),
+    lateMarks: z.boolean(),
+    lateMarkMinutes: z.number().int().min(1).max(60)
   }).strict().partial(),
 
   teachers: z.object({
@@ -110,6 +112,7 @@ const SETTINGS_SCHEMAS = {
     medicalDocThresholdDays: z.number().int().min(1).max(30),
     requireSubstitution: z.boolean(),
     allowPeriodLeave: z.boolean(),
+    allowSwaps: z.boolean(),
     carryForward: z.boolean(),
     autoEscalatePrincipal: z.boolean()
   }).strict().partial(),
@@ -167,11 +170,15 @@ const SETTINGS_SCHEMAS = {
     requireStrongPassword: z.boolean(),
     sessionTimeout: z.boolean(),
     sessionTimeoutMins: z.number().int().min(5).max(1440),
+    maxActiveSessionsPerUser: z.enum(['off', '1', '2']),
     teacherInactivityMins: z.number().int().min(1).max(1440),
     maxSessionLifetimeHours: z.number().int().min(1).max(720),
     studentDeviceSessionLifetimeDays: z.number().int().min(1).max(365),
     maxLoginAttempts: z.number().int().min(3).max(20),
     lockoutDurationMins: z.number().int().min(1).max(1440),
+    quickLoginMax: z.number().int().min(3).max(50),
+    quickLoginWindowMins: z.number().int().min(1).max(60),
+    quickLoginBlockMins: z.number().int().min(1).max(1440),
     allowSubAdminLogs: z.boolean(),
     logRetentionDays: z.number().int().min(0).max(3650),
     loginLocationRequired: z.boolean(),
@@ -254,6 +261,10 @@ const SETTINGS_SCHEMAS = {
     digestEveryMin: z.number().int().min(1).max(1440),
     dailyReportAt: hmTime,
     letterheadImage: optUrl.nullable()
+  }).strict().partial(),
+
+  controllerRights: z.object({
+    principal: z.record(z.string().max(64), z.boolean()), hod: z.record(z.string().max(64), z.boolean()), actingHod: z.record(z.string().max(64), z.boolean())
   }).strict().partial(),
 
   studentLeave: z.object({

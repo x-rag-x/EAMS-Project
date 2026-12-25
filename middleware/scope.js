@@ -1,6 +1,7 @@
 const M = require('../models');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { isSudoAdmin } = require('../utils/access');
+const { findActingHodRole } = require('../utils/actingHod');
 
 /**
  * Returns current date in IST format (YYYY-MM-DD)
@@ -78,13 +79,7 @@ async function scopeMiddleware(req, res, next) {
     // Check Acting HOD privilege for today
     let actingRoleDoc = null;
     if (!isPrincipalUser && !userHodDeptCode) {
-      actingRoleDoc = await M.ActingRole.findOne({
-        holderTrackId: req.user.trackId,
-        role: 'hod',
-        status: { $in: ['active', 'pending'] },
-        from: { $lte: today },
-        to: { $gte: today }
-      }).lean();
+      actingRoleDoc = await findActingHodRole(req.user.trackId, today);
 
       if (actingRoleDoc) {
         userHodDeptCode = String(actingRoleDoc.key).toUpperCase();
@@ -110,11 +105,20 @@ async function scopeMiddleware(req, res, next) {
     let asRole = 'hod';
     let deptCodes = [];
     let actingInfo = false;
+    let deptFiltered = false;
 
     if (isPrincipalUser) {
       // D5: Principal view-as-HOD removed; department switcher handles drill-down
       asRole = 'principal';
       deptCodes = allDeptCodes;
+      // Department picker: narrows what the principal sees, never widens it. Every deptCodes filter downstream follows.
+      const pickedDeptId = sanitizeToString(req.query.deptId || '');
+      if (pickedDeptId && pickedDeptId !== 'all') {
+        const picked = allDepts.find(d => String(d._id) === pickedDeptId || d.trackId === pickedDeptId);
+        if (!picked) return res.status(400).json({ error: 'Unknown department.' });
+        deptCodes = [picked.code.toUpperCase()];
+        deptFiltered = true;
+      }
     } else {
       // HOD or Acting HOD
       if (requestedAs === 'principal') {
@@ -147,6 +151,7 @@ async function scopeMiddleware(req, res, next) {
       acting: actingInfo,
       deptCodes,
       allDeptCodes,
+      deptFiltered,
       primaryDeptCode: deptCodes[0] || null,
       isPrincipalUser,
       isHodUser: !!isHodUser,

@@ -13,7 +13,8 @@
 
 const mongoose = require('mongoose');
 const M = require('../models');
-const { sendNotice } = require('../services/notify/legacy');
+const { safeExec } = require('../utils/dbQuery');
+const { sendNotice, alreadySent } = require('../services/notify/legacy');
 const ttAccess = require('../services/ttAccess');
 const { todayIST } = require('../utils/institutionTime');
 const { resolveHodTeacher } = require('../utils/timetableResolver');
@@ -23,19 +24,6 @@ const { getSettings } = require('../utils/settingsCache');
 let timerHandle = null;
 let isRunning = false;
 let isStopped = true;
-
-async function safeExec(q) {
-  if (!q) return null;
-  if (typeof q.lean === 'function') q = q.lean();
-  if (q && typeof q.exec === 'function') return q.exec();
-  return q;
-}
-
-function isAtomicCommitQueryable() {
-  if (!M.TimetableCommit || typeof M.TimetableCommit.findOneAndUpdate !== 'function') return false;
-  if (mongoose.connection && mongoose.connection.readyState === 1) return true;
-  return M.TimetableCommit.findOneAndUpdate !== mongoose.Model.findOneAndUpdate;
-}
 
 /**
  * Adds whole days to an IST YYYY-MM-DD key safely using calendar UTC date arithmetic.
@@ -118,16 +106,13 @@ async function sendPendingApprovalReminders(now = new Date(), opts = {}) {
         const dedupeKey = buildDedupeKey(commit.trackId, row.deptId, dateKey);
 
         // Double check notification dedupe first so a manual restart/race never re-notifies
-        if (ttAccess.isModelQueryable(M.Notification, 'findOne')) {
-          const existingNotif = await safeExec(M.Notification.findOne({ dedupeKey }));
-          if (existingNotif) {
-            skippedCount++;
-            continue;
-          }
+        if (await alreadySent(dedupeKey)) {
+          skippedCount++;
+          continue;
         }
 
         let claimed = null;
-        if (isAtomicCommitQueryable()) {
+        if (ttAccess.isModelQueryable(M.TimetableCommit, 'findOneAndUpdate')) {
           claimed = await safeExec(M.TimetableCommit.findOneAndUpdate(
             {
               _id: commit._id,
@@ -196,7 +181,7 @@ async function sendPendingApprovalReminders(now = new Date(), opts = {}) {
               message: `Reminder: Commit ${commit.trackId} ("${commit.message || 'Timetable push'}") is still awaiting ${row.deptName || 'department'} HoD approval (Rule PUB-11).`,
               status: 'Delivered',
               read: false
-            }, { reason: 'hod_of' });
+            }, { reason: 'hod_of', once: true });
           } catch {}
         }
 
@@ -244,11 +229,9 @@ async function sendPendingApprovalReminders(now = new Date(), opts = {}) {
             const isEscalate = new Date(lv.createdAt) <= escalateBefore;
             const kind = isEscalate ? 'escalate' : 'remind';
             const dedupeKey = `appr_lv_${kind}_${String(lv.requestId || lv._id)}_${dateKey}`;
-            if (ttAccess.isModelQueryable(M.Notification, 'findOne') && await safeExec(M.Notification.findOne({ dedupeKey }))) {
-              continue;
-            }
+            if (await alreadySent(dedupeKey)) continue;
             if (ttAccess.isModelQueryable(M.Notification, 'create')) {
-              await sendNotice('leave.requested', {
+              const out = await sendNotice('leave.reminder', {
                 type: 'leave-reminder',
                 priority: isEscalate ? 'High' : 'Normal',
                 from: 'Muster Scheduler',
@@ -261,10 +244,11 @@ async function sendPendingApprovalReminders(now = new Date(), opts = {}) {
                   : `Reminder: Student leave [${lv.requestId || lv._id}] awaiting review (> ${remindHrs}h).`,
                 status: 'Delivered',
                 read: false
-              }, { reason: 'approver_sla' }).catch(err => {
-                console.warn('[ApprovalReminders] Leave SLA notice warning:', err?.message || err);
+              }, {
+                reason: 'approver_sla', once: true, params: { name: lv.studentName },
+                subject: { kind: M.StudentLeaveRequest ? 'studentLeave' : 'leaveReview', id: lv._id }
               });
-              sentCount++;
+              if (out.recipients) sentCount++;
             }
           }
         }

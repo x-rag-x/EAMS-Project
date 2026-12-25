@@ -2,6 +2,8 @@
  * public/js/pages/timetable.dashboard.js
  * Redesigned Weft Timetable Dashboard (dashboard view), matching dev/plan/ongoing/dashboard
  * and wired to live EAMS Timetable cockpit, slot-source, approvals, and versions APIs.
+ * The controller Overview shows the production dashboard too: controller.day.js gives the bridge a `host`
+ * { actions, tiles, freeLabel, nudge, shortcuts } that replaces what only works on the Timetable page.
  */
 (function () {
   'use strict';
@@ -71,6 +73,7 @@
   var _tickTimer = null;
 
   function B() { return window.WeftTimetableBridge || {}; }
+  function host() { return B().host || {}; }
   function mainState() { return B().state || window.state || {}; }
   function masterData() { return B().getMasterData ? B().getMasterData() : (window._masterData || { departments: [], classes: [], subjects: [], teachers: [], rooms: [] }); }
 
@@ -229,6 +232,8 @@
         if (found) return found;
       }
     }
+    var own = clsObj && sets.find(function (s) { return s.code === clsObj.timingSetCode; });
+    if (own) return own;
     var yr = String(clsObj && (clsObj.year || '')).toUpperCase();
     if (sets.length > 1 && (yr === '2' || yr === '3' || yr === 'II' || yr === 'III')) return sets[1];
     return sets[0];
@@ -328,7 +333,35 @@
         });
       });
     });
-    return blocks;
+    // Combine consecutive identical lab/double blocks for the same class (never across long lunch gaps)
+    blocks.sort(function (a, b) {
+      if (a.classId !== b.classId) return a.classId < b.classId ? -1 : 1;
+      return a.s - b.s;
+    });
+    var merged = [];
+    blocks.forEach(function (cur) {
+      var prev = merged[merged.length - 1];
+      var canMerge = prev
+        && prev.classId === cur.classId
+        && prev.p + prev.len === cur.p
+        && (cur.s - prev.e) <= 25
+        && String(prev.sub || '').trim().toLowerCase() === String(cur.sub || '').trim().toLowerCase()
+        && prev.t === cur.t
+        && prev.subT === cur.subT
+        && prev.room === cur.room
+        && prev.type === cur.type
+        && prev.isMarked === cur.isMarked
+        && prev.isLate === cur.isLate
+        && prev.isGap === cur.isGap
+        && prev.isCancelled === cur.isCancelled;
+      if (canMerge) {
+        prev.len += cur.len;
+        prev.e = Math.max(prev.e, cur.e);
+      } else {
+        merged.push(cur);
+      }
+    });
+    return merged;
   }
 
   function slotStatus(x, t) {
@@ -352,6 +385,25 @@
     act: 'Activity hour',
     actdone: 'Activity hour'
   };
+
+  // A covered period counts as live or done by the clock alone, so its text claims no register
+  function statusText(x, st) {
+    if (x.subT && !x.isMarked && st === 'live') return 'Running, substitute teaching';
+    if (x.subT && !x.isMarked && st === 'done') return 'Finished, substitute assigned';
+    return STATUS_TEXT[st] || '';
+  }
+
+  // The hover text of a slot (js/shared/slotTip.shared.js shows it): the first line is the title
+  function slotTipText(x, st) {
+    var who = x.subT ? (x.subT + (x.t ? ' for ' + x.t : '')) : (x.isGap && x.t ? x.t + ' is away' : x.t);
+    return [
+      x.sub,
+      x.className + ' · ' + (x.len > 1 ? 'Periods ' + x.p + '–' + (x.p + x.len - 1) : 'Period ' + x.p),
+      clock(x.s) + '–' + clock(x.e),
+      [who, x.room].filter(Boolean).join(' · '),
+      statusText(x, st)
+    ].filter(Boolean).join('\n');
+  }
 
   function headline(sets, win) {
     if (wf.t < win.start) return 'Classes start at ' + clock(win.start) + '.';
@@ -382,7 +434,7 @@
 
   // ── Production Renderers ──
   var tile = function (key, icon, title, sub, act) {
-    return '<button type="button" class="key" data-key="' + esc(key) + '" data-act="' + esc(act) + '"><span class="ic">' + ico(icon) + '</span><span class="t"><b>' + esc(title) + '</b><small>' + esc(sub) + '</small></span><kbd>' + esc(key.toUpperCase()) + '</kbd></button>';
+    return '<button type="button" class="key" data-key="' + esc(key) + '" data-act="' + esc(act) + '"><span class="ic">' + ico(icon) + '</span><span class="t"><b>' + esc(title) + '</b><small>' + esc(sub) + '</small></span>' + (key ? '<kbd>' + esc(key.toUpperCase()) + '</kbd>' : '') + '</button>';
   };
 
   function drawHero(el) {
@@ -403,7 +455,7 @@
         + '<h1 data-f="head"></h1><p data-f="sub"></p>'
         + '<div class="acts">'
         + '<button type="button" class="btn acc" data-act="cover"></button>'
-        + '<button type="button" class="btn" data-act="free">' + ico('search') + 'Find a free slot</button>'
+        + '<button type="button" class="btn" data-act="free">' + ico('search') + esc(host().freeLabel || 'Find a free slot') + '</button>'
         + '<button type="button" class="btn" data-act="classes">' + ico('calendar') + 'Open a class</button>'
         + '</div>'
         + '</div>'
@@ -420,7 +472,7 @@
 
     var f = function (k) { return $('[data-f="' + k + '"]', el); };
     f('clock').textContent = clock(wf.t);
-    f('scrubbed').innerHTML = wf.live ? '' : '· previewing, press <kbd>T</kbd> for now';
+    f('scrubbed').innerHTML = wf.live ? '' : (host().shortcuts === false ? '· previewing' : '· previewing, press <kbd>T</kbd> for now');
     f('head').textContent = headline(sets, win);
     f('sub').textContent = subline(blocks);
     var b = $('[data-act="cover"]', el);
@@ -448,7 +500,7 @@
   }
 
   function drawDock(el) {
-    el.innerHTML = [
+    el.innerHTML = (host().tiles || []).map(function (t) { return tile('', t.icon, t.title, t.sub, t.act); }).join('') || [
       tile('s', 'user-x', 'Cover a period', 'Assign a substitute', 'cover'),
       tile('f', 'search', 'Free slot', 'Teachers and rooms', 'free'),
       tile('n', 'plus', 'New entry', 'Open Matrix editor', 'new'),
@@ -490,7 +542,7 @@
 
     var runningAt = function (t) { return new Set(blocks.filter(function (b) { return b.s <= t && t < b.e; }).map(function (b) { return b.classId; })).size; };
     var started = blocks.filter(function (b) { return b.type !== 'activity' && b.s <= wf.t; });
-    var regPct = started.length ? Math.round(started.filter(function (b) { var st = slotStatus(b, wf.t); return st === 'done' || st === 'live'; }).length / started.length * 100) : 100;
+    var regPct = started.length ? Math.round(started.filter(function (b) { var st = slotStatus(b, wf.t); return st === 'done' || st === 'live'; }).length / started.length * 100) : null; // null: no class has started yet
     var gapsCount = blocks.filter(function (b) { return b.isGap && b.e > wf.t; }).length;
     var waitCount = blocks.filter(function (b) { var st = slotStatus(b, wf.t); return st === 'late' || st === 'open'; }).length;
     var freeRoomsCount = rooms.filter(function (r) { return r.state === 'free'; }).length;
@@ -523,7 +575,9 @@
       card.classList.toggle('bad', d.tone === 'bad' && d.v > 0);
       card.classList.toggle('warn', d.tone === 'warn' && d.v > 0);
       card.setAttribute('aria-pressed', wf.hl === d.k ? 'true' : 'false');
-      countUp($('[data-f="v"]', card), d.v, { suffix: d.suffix || '' });
+      var vEl = $('[data-f="v"]', card);
+      if (d.v === null) { vEl.dataset.v = 0; vEl.textContent = '–'; }
+      else countUp(vEl, d.v, { suffix: d.suffix || '' });
       if (d.of !== undefined) {
         var ofEl = $('[data-f="of"]', card);
         if (ofEl) ofEl.textContent = 'of ' + d.of;
@@ -553,6 +607,10 @@
     for (var m = win.start; m <= win.end; m += 60) axisMarks.push(m);
     if (axisMarks[axisMarks.length - 1] !== win.end) axisMarks.push(win.end);
 
+    // A background refresh keeps the board as it is, unless the classes or their times changed
+    var shape = JSON.stringify([rows.map(function (c) { return c.classId; }), blocks.map(function (b) { return [b.key, b.s, b.e]; })]);
+    if (el.dataset.shape !== shape) delete el.dataset.ready;
+    el.dataset.shape = shape;
     if (!el.dataset.ready) {
       var md = masterData();
       var classDocs = md.classes || [];
@@ -575,7 +633,7 @@
           var setObj = setForClass(clsDoc, sets);
           var cBlocks = blocksByClass.get(String(c.classId)) || [];
           return '<div class="lrow" data-set="' + esc(setObj.code) + '">'
-            + '<button type="button" class="lname" data-act="class" data-c="' + esc(c.classId) + '">' + esc(c.className) + '<small>' + esc(setObj.name) + '</small></button>'
+            + '<button type="button" class="lname" data-act="class" data-c="' + esc(c.classId) + '">' + esc(c.className) + '</button>'
             + '<div class="track">'
             + cBlocks.map(function (x) {
               return '<button type="button" class="cell" data-act="slot" data-k="' + esc(x.key) + '" style="left:' + pct(x.s) + '%;width:calc(' + Math.max(2, pct(x.e) - pct(x.s)) + '% - 3px);--x:' + (pct(x.s) / 100).toFixed(3) + ';--r:' + r + '"><b></b><small></small></button>';
@@ -586,7 +644,7 @@
         + '</div></div>'
         + '<div class="scrub"><span class="mono">' + clock(win.start) + '</span><input type="range" id="wf-scrub" min="' + win.start + '" max="' + win.end + '" aria-label="Preview the day at another time"><span class="mono">' + clock(win.end) + '</span></div>'
         + '<div class="legend">'
-        + [['done', 'Register taken'], ['live', 'Running'], ['open', 'Running, no register'], ['late', 'Overdue'], ['gap', 'No teacher'], ['sub', 'Substitute'], ['next', 'Upcoming'], ['act', 'Activity']].map(function (p) {
+        + [['done', 'Register taken'], ['live', 'Running'], ['open', 'Running, no register'], ['late', 'Overdue'], ['gap', 'No teacher'], ['sub', 'Substitute'], ['next', 'Upcoming'], ['next t-lab', 'Upcoming lab'], ['act', 'Activity']].map(function (p) {
           return '<span><i class="cell s-' + p[0] + '"></i>' + esc(p[1]) + '</span>';
         }).join('')
         + '</div>';
@@ -605,11 +663,11 @@
       if (!x) return;
       var st = slotStatus(x, wf.t);
       var who = x.subT || x.t;
-      b.className = 'cell s-' + st + (x.subT ? ' swapped' : '');
+      b.className = 'cell s-' + st + (x.type === 'lab' ? ' t-lab' : '') + (x.subT ? ' swapped' : '');
       b.children[0].textContent = x.shortSub;
       b.children[1].textContent = x.type === 'activity' ? '' : (x.isGap ? 'No teacher' : ((x.room ? x.room + ' · ' : '') + initials(who)));
-      b.setAttribute('aria-label', x.className + ', ' + clock(x.s) + ' to ' + clock(x.e) + ', ' + x.sub + ', ' + (STATUS_TEXT[st] || ''));
-      b.title = x.sub + ' · ' + clock(x.s) + '–' + clock(x.e) + ' · ' + (STATUS_TEXT[st] || '');
+      b.setAttribute('aria-label', x.className + ', ' + clock(x.s) + ' to ' + clock(x.e) + ', ' + x.sub + ', ' + statusText(x, st));
+      b.setAttribute('data-slot-tip', slotTipText(x, st));
     });
 
     var loom = $('.loom', el);
@@ -1655,13 +1713,13 @@
     nudge: function (d) {
       var alerts = cockpitData().unmarkedAlerts || [];
       var ua = alerts.find(function (u) { return (u.className + '_' + u.period) === d.k; }) || {};
-      B().apiCall('POST', '/timetable/dashboard/nudge-attendance', {
+      (host().nudge ? host().nudge(ua) : B().apiCall('POST', '/timetable/dashboard/nudge-attendance', {
         className: ua.className || String(d.k).split('_')[0],
         period: ua.period || String(d.k).split('_')[1] || 'P1',
         teacherTrackId: ua.teacherTrackId || '',
         subject: ua.subject || '',
         teacherName: ua.teacherName || ua.teacher || 'Teacher'
-      }).then(function () {
+      })).then(function () {
         wf.nudged.add(d.k);
         closeOverlay();
         refreshAll();
@@ -1701,6 +1759,12 @@
     }
   };
 
+  function runAct(b) {
+    var name = b.dataset.act;
+    var run = (host().actions || {})[name] || ACT[name];
+    if (run && !b.disabled) run(b.dataset, b);
+  }
+
   function bindGlobalOnce() {
     if (_boundGlobal) return;
     _boundGlobal = true;
@@ -1722,11 +1786,12 @@
     document.addEventListener('click', function (e) {
       if (!_overlay) return;
       var b = e.target.closest('[data-act]');
-      if (b && _overlay.contains(b) && !b.disabled && ACT[b.dataset.act]) ACT[b.dataset.act](b.dataset, b);
+      if (b && _overlay.contains(b)) runAct(b);
     });
 
     document.addEventListener('keydown', function (e) {
       if (!isWeftActive()) return;
+      if (host().shortcuts === false) { if (e.key === 'Escape') closeOverlay(); return; }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         e.stopPropagation();
@@ -1764,7 +1829,7 @@
       var envBtn = e.target.closest('.env button[data-env]');
       if (envBtn) { setLens(envBtn.dataset.env); return; }
       var b = e.target.closest('[data-act]');
-      if (b && !b.disabled && ACT[b.dataset.act]) ACT[b.dataset.act](b.dataset, b);
+      if (b) runAct(b);
     });
 
     var sb = document.getElementById('wf-search-btn');
@@ -1781,6 +1846,12 @@
   }
 
   window.WeftTimetableDashboard = {
+    skeletonHtml: function () {
+      return '<div class="wf-dash">'
+        + '<div class="wf-page" data-lens="production" aria-busy="true">'
+        + PROD.skeleton()
+        + '</div></div>';
+    },
     viewHtml: function () {
       var lens = mainState().env === 'production' ? 'production' : 'development';
       return '<div class="wf-dash">'
@@ -1792,6 +1863,17 @@
       bindRoot();
       wf.dept = mainState().dashboardDeptFilter || 'all';
       render();
-    }
+    },
+    // New data for a dashboard that is already on screen: no skeleton, and nothing is moved while someone drags the time
+    refresh: function () {
+      if ($('.wf-dash .dragging')) return;
+      var d = cockpitData();
+      if (d.currentTimeStr) {
+        wf.now = hm(d.currentTimeStr);
+        if (wf.live) wf.t = wf.now;
+      }
+      refreshAll();
+    },
+    showRooms: function () { flashTo('#wf-rooms'); }
   };
 })();

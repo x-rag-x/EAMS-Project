@@ -10,7 +10,7 @@
 const STAFF_PAGE_META = [
   { key: 'selector', file: 'selector.html', route: '/home', label: 'Workspace Selector', settingKey: 'pageSelector', icon: 'home' },
   { key: 'teacher', file: 'teacher.html', route: '/teacher', label: 'Teacher Portal', settingKey: 'pageTeachers', icon: 'teacher' },
-  { key: 'controller', file: 'controller.html', route: '/hod', label: 'Controller Hub', settingKey: 'pageController', icon: 'building2' },
+  { key: 'controller', file: 'controller.html', route: '/controller', label: 'Controller Hub', settingKey: 'pageController', icon: 'building2' },
   { key: 'admin', file: 'admin.html', route: '/admin', label: 'Admin Console', settingKey: null, icon: 'shield' },
   { key: 'control', file: 'control.html', route: '/control', label: 'Control Panel', settingKey: 'pageControl', icon: 'settings' },
   { key: 'manage', file: 'manage.html', route: '/manage', label: 'Data & Exam Manager', settingKey: 'pageManage', icon: 'clipboard-list' },
@@ -128,6 +128,7 @@ function resolvePreferredLandingFile(preferredKey, userDoc, resolvedAccess, port
 }
 
 module.exports = {
+  isPortalHidden,
   STAFF_PAGE_META,
   PAGE_META_BY_KEY,
   getAccessibleStaffPages,

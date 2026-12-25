@@ -2,21 +2,26 @@
 
 const { z } = require('zod');
 const f = require('./fields');
-const { noControl, optCacheBuster } = require('./attendance.common');
+const { noControl, optText, optCacheBuster } = require('./attendance.common');
+
+const ROMAN_YEARS = ['I', 'II', 'III', 'IV'];
+const ROMAN_SEMS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
 
 const batchItemSchema = z.object({
   batchTrackId: f.trackId.optional(),
   batch: f.batch,
-  currentYear: z.coerce.number().int().min(1).max(6),
-  currentSem: f.semester
+  currentYear: z.enum(ROMAN_YEARS),
+  currentSem: z.enum(ROMAN_SEMS),
+  regulation: optText(64, 'regulation').optional()
 }).passthrough();
 
 const semDateItemSchema = z.object({
-  semester: f.semester,
-  startDate: f.dateYmd.optional(),
-  endDate: f.dateYmd.optional(),
-  start: f.dateYmd.optional(),
-  end: f.dateYmd.optional()
+  year: z.enum(ROMAN_YEARS).optional(),
+  semester: z.enum(ROMAN_SEMS),
+  startDate: f.dateYmd.nullable().optional(),
+  endDate: f.dateYmd.nullable().optional(),
+  start: f.dateYmd.nullable().optional(),
+  end: f.dateYmd.nullable().optional()
 }).passthrough();
 
 const regulationItemSchema = z.object({

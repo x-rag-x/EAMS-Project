@@ -253,16 +253,16 @@
  ],
  "controller": [
   {
-   "data-page": "dashboard",
-   "onclick": "nav('dashboard')"
+   "data-page": "overview",
+   "onclick": "nav('overview')"
   },
   {
    "data-page": "inbox",
    "onclick": "nav('inbox')"
   },
   {
-   "data-page": "timetable",
-   "onclick": "nav('timetable')"
+   "data-page": "live",
+   "onclick": "nav('live')"
   },
   {
    "data-page": "attendance",
@@ -277,12 +277,12 @@
    "onclick": "nav('staff')"
   },
   {
-   "data-page": "broadcast",
-   "onclick": "nav('broadcast')"
+   "data-page": "notices",
+   "onclick": "nav('notices')"
   },
   {
-   "data-page": "policy-audit",
-   "onclick": "nav('policy-audit')"
+   "data-page": "department",
+   "onclick": "nav('department')"
   }
  ],
  "teacher": [
@@ -334,7 +334,7 @@
   },
   {
    "id": "sn-controller",
-   "onclick": "window.location.href='/hod'"
+   "onclick": "window.location.href='/controller'"
   },
   {
    "id": "sn-admin-hub",
@@ -344,23 +344,23 @@
  "student": [
   {
    "id": "nav-dashboard",
-   "href": "#dashboard"
+   "href": "/student/dashboard"
   },
   {
    "id": "nav-attendance",
-   "href": "#attendance"
+   "href": "/student/attendance"
   },
   {
    "id": "nav-requests",
-   "href": "#requests/leave"
+   "href": "/student/requests/leave"
   },
   {
    "id": "nav-timetable",
-   "href": "#timetable"
+   "href": "/student/timetable"
   },
   {
    "id": "nav-rep-att",
-   "href": "#rep-att"
+   "href": "/student/rep-att"
   }
  ]
 }

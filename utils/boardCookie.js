@@ -47,6 +47,8 @@ function verifyBoardSelfCookie(req) {
     if (!raw) return null;
     const dec = jwt.verify(raw, cfg.BOARD_JWT_SECRET, { algorithms: ['HS256'] });
     if (!dec || dec.aud !== 'board-self' || !dec.deviceId) return null;
+    // A cookie without a usable id (written by the code sign-in until 25 Dec 2026) still names its board by device id
+    if (!/^[a-f0-9]{24}$/i.test(String(dec.boardId || ''))) dec.boardId = null;
     return dec;
   } catch (_) {
     return null;

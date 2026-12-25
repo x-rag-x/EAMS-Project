@@ -135,6 +135,15 @@ async function verifyTeacherAssignment(user, classIdInput, subjectIdInput, conte
         }
       }
 
+      if (sessionDoc && ['cancelled', 'holiday'].includes(sessionDoc.status)) {
+        return {
+          allowed: false,
+          reason: sessionDoc.status === 'holiday'
+            ? 'This day is a holiday for the class, so attendance cannot be marked.'
+            : 'This class was cancelled, so attendance cannot be marked.'
+        };
+      }
+
       if (sessionDoc) {
         const schedId = sessionDoc.scheduledTeacher?.trackId || '';
         const actualId = sessionDoc.actualTeacher?.trackId || '';

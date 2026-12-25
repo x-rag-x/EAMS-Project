@@ -179,7 +179,7 @@
         h += '<div class="inf amb">' + B.ic('info', 's') + '<span>' + esc(util.plural(a.count, 'record was', 'records were') + ' added since the backup' + (a.newest ? ' (newest ' + util.when(a.newest) + ')' : '') + (a.sample.length ? ', e.g. ' + a.sample.join(', ') : '') + '. “Wipe & restore” deletes them.') + '</span></div>';
       }
       if (!c.compared && c.inBackup !== null) h += '<p class="hintp">This collection is too large to compare record by record. Counts only.</p>';
-      if (d && d.loading) h += '<p class="emptyp"><span class="spin" aria-hidden="true"></span> Loading the records that differ…</p>';
+      if (d && d.loading) h += (window.MusterSkeleton ? window.MusterSkeleton.list(3) : '<p class="emptyp"><span class="spin" aria-hidden="true"></span> Loading the records that differ…</p>');
       if (d && d.data && d.data.records && d.data.records.length) {
         var rd = d.rd || 0;
         var rec = d.data.records[rd] || d.data.records[0];
@@ -289,7 +289,7 @@
   function history() {
     var r = R();
     var h = '<div class="sect"><div class="sect-h"><b>Restore history</b><small>Every restore is logged with who, what and when</small></div>';
-    if (r.history === null) h += '<p class="emptyp"><span class="spin" aria-hidden="true"></span> Loading…</p>';
+    if (r.history === null) h += (window.MusterSkeleton ? window.MusterSkeleton.list(3) : '<p class="emptyp"><span class="spin" aria-hidden="true"></span> Loading…</p>');
     else if (!r.history.length) h += '<p class="emptyp">No restores yet.</p>';
     (r.history || []).forEach(function (x, i) {
       var t = x.totals || {};
@@ -524,14 +524,13 @@
   });
   B.on('rs-report', function () {
     var r = R();
-    if (typeof root.XLSX === 'undefined' || !r.run) return;
+    if (!r.run) return;
     var rows = [['Collection', 'Progress', 'Result']].concat((r.run.rows || []).map(function (x) { return [x.label, x.pct + '%', x.txt]; }));
     var t = (r.run.result && r.run.result.totals) || {};
     rows.push([], ['Totals', '', (t.back || 0) + ' back, ' + (t.changed || 0) + ' changed, ' + (t.removed || 0) + ' removed, ' + (t.skipped || 0) + ' skipped'],
       ['Snapshot', '', (r.run.result && r.run.result.snapshotId) || ''], ['Backup', '', (r.session && r.session.meta && r.session.meta.backupId) || 'uploaded file']);
-    var wb = root.XLSX.utils.book_new();
-    root.XLSX.utils.book_append_sheet(wb, root.XLSX.utils.aoa_to_sheet(rows), 'Restore');
-    root.XLSX.writeFile(wb, ((r.run.result && r.run.result.runId) || 'restore') + '_report.xlsx');
+    root.MusterLibs.saveSheets(((r.run.result && r.run.result.runId) || 'restore') + '_report.xlsx', [{ name: 'Restore', rows: rows }])
+      .catch(function (err) { B.toast(err.message); });
   });
 
   B.restore = { render: render, load: load };

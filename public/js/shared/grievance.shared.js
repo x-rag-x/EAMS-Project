@@ -16,7 +16,7 @@
   var STATUS_HELP = { new: 'Nobody has picked it up yet', progress: 'Someone is working on it', waiting: 'You asked the teacher something', resolved: 'Done, teacher told', declined: 'Won’t be done, with a reason' };
   var CATEGORIES = {
     attendance: 'Attendance correction', timetable: 'Timetable', leave_sub: 'Leave and substitution', od: 'OD approval',
-    facilities: 'Facilities', behaviour: 'Student behaviour', admin: 'Administrative', other: 'Other'
+    facilities: 'Facilities', behaviour: 'Student behaviour', admin: 'Administrative', security: 'Sign-in security', other: 'Other'
   };
   var PRIORITIES = ['Low', 'Normal', 'High', 'Urgent'];
   var DECLINE = { dup: 'Duplicate', scope: 'Outside admin’s say', policy: 'Policy doesn’t allow it', detail: 'Not enough detail', other: 'Other' };

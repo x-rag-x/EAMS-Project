@@ -17,6 +17,7 @@ const mongoose = require('mongoose');
 const cfg = require('../config');
 const M = require('../models');
 const { getSettings } = require('./settingsCache');
+const { isCampusAddress, CAMPUS_WRONG_PASSWORDS } = require('./campusNetwork');
 
 const SYSTEM_LOCK_COOKIE_NAME = 'muster_sys_lock';
 const DEVTOOLS_BLOCK_MS = 2 * 60 * 60 * 1000; // 2 hours
@@ -199,7 +200,9 @@ async function checkBlock(username, deviceId, ip) {
     return {
       blocked: true,
       block,
-      message: `Too many failed login attempts. Try again in ${remaining} minute(s).`,
+      message: block.reason === 'login-pace'
+        ? `You signed in and out too many times. Try again in ${remaining} minute(s).`
+        : `Too many failed login attempts. Try again in ${remaining} minute(s).`,
     };
   }
 
@@ -262,7 +265,8 @@ async function recordFailedAttempt(username, deviceId, ip) {
         lockoutMins = thresholds.deviceLockoutMins;
         break;
       case 'ip':
-        threshold = thresholds.ipThreshold;
+        // The college shares one address, so 50 people who each mistype once must not lock everyone out.
+        threshold = await isCampusAddress(ip) ? Math.max(thresholds.ipThreshold, CAMPUS_WRONG_PASSWORDS) : thresholds.ipThreshold;
         lockoutMins = thresholds.ipLockoutMins;
         break;
     }
@@ -429,7 +433,6 @@ async function createDevtoolsSystemBlock({
 async function checkSystemBlock({ cookieHeader = '', deviceId = '', fingerprintHash = '' } = {}) {
   const nowMs = Date.now();
   const cleanDeviceId = String(deviceId || '').trim().slice(0, 64);
-  const cleanFp = String(fingerprintHash || '').trim().slice(0, 120);
 
   // 1. Check signed HttpOnly cookie first
   const cookiePayload = verifySystemLockCookie(cookieHeader);
@@ -553,7 +556,6 @@ function checkSystemBlockSync({ cookieHeader = '', deviceId = '', fingerprintHas
     }
   }
   const cleanDeviceId = String(deviceId || '').trim().slice(0, 64);
-  const cleanFp = String(fingerprintHash || '').trim().slice(0, 120);
   if (cleanDeviceId) {
     const hit = systemBlockCache.get(`dev:${cleanDeviceId}`);
     if (hit && hit.expiresAtMs > nowMs) {

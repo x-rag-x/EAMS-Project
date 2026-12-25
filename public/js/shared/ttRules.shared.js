@@ -104,6 +104,7 @@
     'PER-14': { id: 'PER-14', level: 'Hard', when: 'edit', section: 'periods', name: 'Combined Sessions Owned by Subject Dept' },
     'PER-15': { id: 'PER-15', level: 'Hard', when: 'edit', section: 'periods', name: 'Combined Session Duration Cap' },
     'PER-16': { id: 'PER-16', level: 'Hard', when: 'edit', section: 'periods', name: 'At Most Two Doubles a Day' },
+    'PER-17': { id: 'PER-17', level: 'Preference', when: 'both', section: 'periods', name: 'Balanced Morning & Afternoon Lab Placement' },
     'SAT-4': { id: 'SAT-4', level: 'Hard', when: 'edit', section: 'periods', name: 'Mode 2 Saturday Does Not Count to Weekday Quota' },
 
     // Staffing & Workload
@@ -123,6 +124,8 @@
     'STF-14': { id: 'STF-14', level: 'Hard', when: 'edit', section: 'staffing', name: 'Guaranteed Free Lunch Window' },
     'STF-15': { id: 'STF-15', level: 'Preference', when: 'both', section: 'staffing', name: 'P1 and P9 Shared Fairly' },
     'STF-16': { id: 'STF-16', level: 'Hard', when: 'edit', section: 'staffing', name: 'Prep Load Beyond First Subject' },
+    'STF-17': { id: 'STF-17', level: 'Preference', when: 'both', section: 'staffing', name: 'Strong Subjects First' },
+    'STF-18': { id: 'STF-18', level: 'Hard', when: 'both', section: 'staffing', name: 'Approved Unavailable Slots' },
 
     // Halls & Physical Space
     'HALL-1': { id: 'HALL-1', level: 'Hard', when: 'submit', section: 'halls', name: 'Every Placed Session Has a Hall' },
@@ -590,17 +593,24 @@
         }
       }
 
-      // PER-2: Double rule for theory subjects
+      // PER-2: Double rule for theory subjects (hard/important/combined allow up to 2 doubles/week)
       for (const [sId, dblCount] of doubleCountBySubject.entries()) {
         const sDoc = subjectMap.get(sId);
         const sName = sDoc ? (sDoc.code || sDoc.name) : sId;
-        if (isEdit && dblCount > 1) {
+        const cat = String((sDoc && sDoc.category) || '').trim().toLowerCase();
+        const isCombSubj = slots.some(sl =>
+          sl && String(sl.subjectId || '') === sId && hasCombinedMembers(sl, deriveKind(sl, getSlotSpan(sl)))
+        );
+        const maxDoubles = (isCombSubj || cat === 'hard' || cat === 'important') ? 2 : 1;
+        if (isEdit && dblCount > maxDoubles) {
           findings.push({
             id: 'PER-2',
             level: 'Hard',
             when: 'edit',
-            message: `Theory subject ${sName} already has a double this week`,
-            details: { subjectId: sId, count: dblCount }
+            message: maxDoubles === 2
+              ? `Theory subject ${sName} exceeds 2 doubles this week (found ${dblCount})`
+              : `Theory subject ${sName} already has a double this week`,
+            details: { subjectId: sId, count: dblCount, maxDoubles }
           });
         }
       }
@@ -1142,28 +1152,29 @@
           });
         }
 
-        // HALL-4: Combined class hall capacity
+        // HALL-4: Combined class hall capacity (uses enrolled strength, fallback 60, +15 margin)
         // Note: rule applies ONLY to combined classes; ordinary classes may exceed capacity
+        const COMBINED_ROOM_TOLERANCE = 15;
         if (isCombined && hallDoc && typeof hallDoc.capacity === 'number') {
           let combinedStrength = 0;
           if (Array.isArray(slot.combinedWith) && slot.combinedWith.length > 0) {
             const memberIds = [slot.classId, ...slot.combinedWith];
             for (const mId of memberIds) {
               const mClass = classMap.get(String(mId));
-              combinedStrength += (mClass?.strength || 0);
+              combinedStrength += (Number(mClass?.strength || mClass?.studentCount || 0) || 60);
             }
           } else if (classDoc) {
-            combinedStrength = classDoc.strength || 0;
+            combinedStrength = Number(classDoc.strength || classDoc.studentCount || 0) || 60;
           }
 
-          if (combinedStrength > hallDoc.capacity) {
+          if (combinedStrength > hallDoc.capacity + COMBINED_ROOM_TOLERANCE) {
             findings.push({
               id: 'HALL-4',
               level: 'Hard',
               when: 'edit',
-              message: `Combined class (${combinedStrength} students) exceeds hall ${hallName} capacity (${hallDoc.capacity})`,
+              message: `Combined class (${combinedStrength} students) exceeds hall ${hallName} capacity (${hallDoc.capacity}, margin +${COMBINED_ROOM_TOLERANCE})`,
               slot,
-              details: { hallId, capacity: hallDoc.capacity, combinedStrength }
+              details: { hallId, capacity: hallDoc.capacity, tolerance: COMBINED_ROOM_TOLERANCE, combinedStrength }
             });
           }
         }
@@ -1456,23 +1467,23 @@
       }
     }
 
-    // STF-12 (Warning): a teacher's own unavailable slots
+    // STF-18 (Hard while the rule is on): a slot the HOD approved as unavailable; STF-12 (Warning): one not approved yet
     for (const s of slots) {
       const tId = teacherKey(s);
       const tDoc = tId ? teacherMap.get(tId) : null;
       if (!tDoc || !Array.isArray(tDoc.unavailableSlots)) continue;
-      const first = Number(s.period), last = first + getSlotSpan(s) - 1;
-      for (const u of tDoc.unavailableSlots) {
-        if (!u || normalizeDay(u.day) !== normalizeDay(s.day)) continue;
-        const p = Number(u.period);
-        if (p >= first && p <= last) {
-          findings.push({
-            id: 'STF-12', level: 'Warning', when: 'both',
-            message: `${tDoc.name || tId} marked ${normalizeDay(s.day)} P${p} unavailable`,
-            slot: s, details: { teacherId: tId, day: s.day }
-          });
-        }
-      }
+      const block = { day: s.day, period: s.period, span: getSlotSpan(s), setCode: getSlotTimingSet(s, classMap.get(String(s.classId || ctx.classId || ''))) };
+      const approved = TTTime.unavailableHit(tDoc.unavailableSlots, block, { approvedOnly: true });
+      const hit = approved || TTTime.unavailableHit(tDoc.unavailableSlots, block);
+      if (!hit) continue;
+      const who = tDoc.name || tDoc.fullName || tId;
+      findings.push({
+        id: approved ? 'STF-18' : 'STF-12', level: approved ? 'Hard' : 'Warning', when: 'both',
+        message: approved
+          ? `${who} is unavailable on ${normalizeDay(s.day)} P${s.period} (approved by the HOD). Choose a replacement teacher.`
+          : `${who} marked ${normalizeDay(s.day)} P${hit.period} unavailable`,
+        slot: s, details: { teacherId: tId, day: s.day, classId: s.classId || ctx.classId || '', needsReplacement: Boolean(approved) }
+      });
     }
 
     // STF-15 (Preference): P1 and P9 shared among a class's teachers
@@ -1554,7 +1565,7 @@
       }
     }
 
-    // HALL-7 (Preference): a teacher's back-to-back sessions in one building
+    // HALL-7 (Preference): a teacher's and students' (class's) back-to-back sessions in one building
     const hallMap = new Map();
     for (const h of ctx.halls || []) {
       if (!h) continue;
@@ -1562,11 +1573,20 @@
       for (const k of [h._id, h.id, h.hallNo, h.name]) if (k) hallMap.set(String(k), { building, label: h.buildingName || building });
     }
     const perTeacherDay = new Map();
+    const perClassDay = new Map();
     for (const s of slots) {
-      if (!teacherKey(s) || !slotRoomKey(s)) continue;
-      const k = `${teacherKey(s)}|${normalizeDay(s.day)}`;
-      if (!perTeacherDay.has(k)) perTeacherDay.set(k, []);
-      perTeacherDay.get(k).push(s);
+      if (!slotRoomKey(s)) continue;
+      const dayKey = normalizeDay(s.day);
+      if (teacherKey(s)) {
+        const tk = `${teacherKey(s)}|${dayKey}`;
+        if (!perTeacherDay.has(tk)) perTeacherDay.set(tk, []);
+        perTeacherDay.get(tk).push(s);
+      }
+      if (s.classId || ctx.classId) {
+        const ck = `${String(s.classId || ctx.classId)}|${dayKey}`;
+        if (!perClassDay.has(ck)) perClassDay.set(ck, []);
+        perClassDay.get(ck).push(s);
+      }
     }
     for (const [k, list] of perTeacherDay.entries()) {
       list.sort((a, b) => Number(a.period) - Number(b.period));
@@ -1580,7 +1600,64 @@
           findings.push({
             id: 'HALL-7', level: 'Preference', when: 'both',
             message: `${(tDoc && tDoc.name) || tId}: ${day} P${a.period} in ${ha.label}, then P${b.period} in ${hb.label}`,
-            slot: b, details: { teacherId: tId, day }
+            slot: b, details: { teacherId: tId, day, scope: 'teacher' }
+          });
+        }
+      }
+    }
+    for (const [k, list] of perClassDay.entries()) {
+      list.sort((a, b) => Number(a.period) - Number(b.period));
+      for (let i = 0; i + 1 < list.length; i++) {
+        const a = list[i], b = list[i + 1];
+        if (Number(a.period) + getSlotSpan(a) !== Number(b.period)) continue;
+        const ha = hallMap.get(slotRoomKey(a)), hb = hallMap.get(slotRoomKey(b));
+        if (ha && hb && ha.building && hb.building && ha.building !== hb.building) {
+          const [cId, day] = k.split('|');
+          const clsLabel = a.className || b.className || cId;
+          findings.push({
+            id: 'HALL-7', level: 'Preference', when: 'both',
+            message: `Students (${clsLabel}): ${day} P${a.period} in ${ha.label}, then P${b.period} in ${hb.label}`,
+            slot: b, details: { classId: cId, day, scope: 'students' }
+          });
+        }
+      }
+    }
+
+    // PER-17 (Preference): balance weekly lab blocks ~50/50 before and after lunch (|morning - afternoon| <= 1)
+    if (isRuleActive('PER-17', ctx.enabledRules, ctx.options)) {
+      for (const [cId, list] of byClass.entries()) {
+        const clsDoc = classMap.get(cId) || null;
+        let morningLabs = 0;
+        let afternoonLabs = 0;
+        let sampleLabSlot = null;
+        for (const s of list) {
+          if (!s) continue;
+          const span = getSlotSpan(s);
+          const isLab = deriveKind(s, span) === 'lab' || Boolean(s.isLab || s.kind === 'lab' || s.type === 'Lab');
+          if (!isLab) continue;
+          const ts = getSlotTimingSet(s, clsDoc);
+          const lunchAfter = (TTTime && TTTime.LUNCH_AFTER_PERIOD && TTTime.LUNCH_AFTER_PERIOD[ts])
+            ? Number(TTTime.LUNCH_AFTER_PERIOD[ts])
+            : ((String(ts).toUpperCase().includes('2') || ts === 2) ? 6 : 5);
+          const p0 = Number(s.period) || 0;
+          const pEnd = p0 + span - 1;
+          if (pEnd <= lunchAfter) {
+            morningLabs++;
+            if (!sampleLabSlot) sampleLabSlot = s;
+          } else if (p0 > lunchAfter) {
+            afternoonLabs++;
+            if (!sampleLabSlot) sampleLabSlot = s;
+          }
+        }
+        const totalLabs = morningLabs + afternoonLabs;
+        if (totalLabs >= 2 && Math.abs(morningLabs - afternoonLabs) > 1) {
+          findings.push({
+            id: 'PER-17',
+            level: 'Preference',
+            when: 'both',
+            message: `${className(cId)}: labs are unbalanced (${morningLabs} before lunch, ${afternoonLabs} after lunch) — prefer ~50/50 split when clash-free (PER-17).`,
+            slot: sampleLabSlot,
+            details: { classId: cId, morningLabs, afternoonLabs, totalLabs }
           });
         }
       }

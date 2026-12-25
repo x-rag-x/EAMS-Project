@@ -40,30 +40,22 @@ function createPwChangeToken(user = {}) {
 
 function verifyPwChangeToken(token) {
   if (!token || typeof token !== 'string') {
-    const err = new Error('Password change session token is required');
-    err.status = 401;
-    throw err;
+    throw Object.assign(new Error('Password change session token is required'), { status: 401 });
   }
   let decoded;
   try {
     decoded = jwt.verify(token, cfg.JWT_SECRET, { algorithms: ['HS256'] });
   } catch (jwtErr) {
-    const err = new Error(jwtErr.name === 'TokenExpiredError'
+    throw Object.assign(new Error(jwtErr.name === 'TokenExpiredError'
       ? 'Password change session expired. Please sign in again.'
-      : 'Invalid password change token. Please sign in again.');
-    err.status = 401;
-    throw err;
+      : 'Invalid password change token. Please sign in again.'), { status: 401 });
   }
   if (!decoded || decoded.purpose !== 'force_password_change' || !decoded.jti || !decoded.username || !decoded.role) {
-    const err = new Error('Invalid password change token payload.');
-    err.status = 401;
-    throw err;
+    throw Object.assign(new Error('Invalid password change token payload.'), { status: 401 });
   }
   pruneUsedPwChangeTokens();
   if (usedPwChangeTokens.has(decoded.jti)) {
-    const err = new Error('This password change session has already been used. Please sign in again.');
-    err.status = 401;
-    throw err;
+    throw Object.assign(new Error('This password change session has already been used. Please sign in again.'), { status: 401 });
   }
   return decoded;
 }

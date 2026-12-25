@@ -2043,8 +2043,6 @@ select.form-input {
   font-family: 'JetBrains Mono', monospace;
 }
 
-/* #page-loader and .three-body inherited from base.css */
-
 /* ── RECYCLE BIN STYLES ── */
 .rb-pill-count {
   display: inline-block;
@@ -6348,9 +6346,6 @@ select.form-input {
   color: #ffffff;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 #pg-overview .ov-hero-tile .health-dot {
@@ -6707,4 +6702,27 @@ select.form-input {
 }
 
 
-
+
+/* ── Data health (js/pages/control.health.js) ── */
+#sb-nav-health[hidden] { display: none !important; }
+.dh-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.dh-tools { display: flex; gap: 8px; align-items: center; }
+.dh-find { width: 270px; padding: 9px 12px; border: 1px solid var(--br); border-radius: 10px; background: #fff; color: var(--td); font: 400 13px 'Poppins', sans-serif; }
+.dh-find:focus-visible { outline: 2px solid var(--gK); outline-offset: 1px; }
+.dh-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; align-items: start; }
+.dh-card.card { margin: 0; }
+.dh-card .card-hd { padding: 0; margin-bottom: 12px; }
+.dh-wait { min-height: 180px; opacity: .6; }
+.dh-head { flex: 1; min-width: 0; }
+.dh-count { font-size: 22px; font-weight: 700; color: var(--gK); font-variant-numeric: tabular-nums; }
+.dh-count.is-bad { color: var(--warn); }
+.dh-list { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow-y: auto; }
+.dh-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-top: 1px solid var(--brl); }
+.dh-list span { min-width: 0; }
+.dh-list b { display: block; font-size: 13px; font-weight: 600; color: var(--td); }
+.dh-list small { display: block; font-size: 12px; color: var(--tmu); overflow-wrap: anywhere; }
+.dh-list em { flex: none; font: 600 11.5px 'Poppins', sans-serif; color: var(--gD); background: var(--gLt); padding: 3px 8px; border-radius: 6px; }
+.dh-foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 12px; }
+.dh-foot a { text-decoration: none; }
+.dh-none { font-size: 13px; color: var(--tmu); padding: 10px 0; }
+.dh-failed { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

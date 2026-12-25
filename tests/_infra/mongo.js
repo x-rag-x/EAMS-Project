@@ -8,8 +8,14 @@
  */
 
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const mongoose = require('mongoose');
 const { assertSafeMongoUri } = require('./bootstrap');
+
+// In the project folder, not the system temp folder: each database takes about 200 MB and an interrupted run leaves it behind.
+// tmp/ is ignored by git and by the dev server's file watcher.
+const DB_ROOT = path.join(__dirname, '../../tmp/test-db');
 
 let replSet = null;
 let sharedUri = null;
@@ -19,6 +25,11 @@ function makeWorkerDbName(prefix = 'muster_test') {
   const workerId = process.env.MUSTER_TEST_WORKER_ID || String(process.pid);
   const rand = crypto.randomBytes(3).toString('hex');
   return `${prefix}_w${workerId}_${rand}`.slice(0, 60);
+}
+
+function makeDbDir() {
+  fs.mkdirSync(DB_ROOT, { recursive: true });
+  return fs.mkdtempSync(path.join(DB_ROOT, 'mongo-mem-'));
 }
 
 async function startMongo({ dbName, replicaSet = true } = {}) {
@@ -34,10 +45,11 @@ async function startMongo({ dbName, replicaSet = true } = {}) {
     if (replicaSet) {
       replSet = await MongoMemoryReplSet.create({
         replSet: { count: 1, storageEngine: 'wiredTiger' },
+        instanceOpts: [{ dbPath: makeDbDir() }],
       });
       sharedUri = replSet.getUri();
     } else {
-      replSet = await MongoMemoryServer.create();
+      replSet = await MongoMemoryServer.create({ instance: { dbPath: makeDbDir() } });
       sharedUri = replSet.getUri();
     }
   }
@@ -86,7 +98,7 @@ async function stopMongo({ drop = true } = {}) {
     const instance = replSet;
     replSet = null;
     sharedUri = null;
-    await instance.stop();
+    await instance.stop({ doCleanup: true, force: true }); // force: a folder we chose ourselves is kept otherwise
   }
   activeDbName = null;
 }

@@ -19,26 +19,9 @@ const TTViews = require('../public/js/shared/ttViews.shared');
 const { computeTeacherLoad, getTeacherAllowedLoad } = require('./workload');
 const { getEffective } = require('./timetableEffective');
 const { getSetting } = require('../utils/settingsCache');
+const { failClosedDb, isModelStubbed } = require('./freeRoomsClock');
 
 const VALID_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-
-function failClosedDb(message, err) {
-  const error = new Error(message + (err && err.message ? `: ${err.message}` : ''));
-  error.statusCode = 503;
-  error.isDbUnavailable = true;
-  return error;
-}
-
-function normalizeTeacherIdList(teacher) {
-  const keys = new Set();
-  if (!teacher) return keys;
-  if (teacher._id) keys.add('id:' + String(teacher._id));
-  if (teacher.id) keys.add('id:' + String(teacher.id));
-  if (teacher.trackId) keys.add('track:' + String(teacher.trackId).trim());
-  if (teacher.employeeNo) keys.add('emp:' + String(teacher.employeeNo).trim().toLowerCase());
-  if (teacher.fullName) keys.add('name:' + String(teacher.fullName).trim().toLowerCase());
-  return keys;
-}
 
 function slotMatchesTeacher(slot, teacher) {
   if (!slot || !teacher) return false;
@@ -57,11 +40,6 @@ function overrideMatchesTeacher(ovSlot, teacher) {
   if (ovSlot.teacherId && teacher._id && String(ovSlot.teacherId) === String(teacher._id)) return true;
   const ovName = String(ovSlot.teacherName || ovSlot.teacher || '').trim().toLowerCase();
   return Boolean(ovName && teacher.fullName && ovName === String(teacher.fullName).trim().toLowerCase());
-}
-
-function isModelStubbed(Model, method = 'find') {
-  const mongoose = require('mongoose');
-  return Boolean(Model && typeof Model[method] === 'function' && Model[method] !== mongoose.Model[method]);
 }
 
 function isDbReachableOrStubbed(deps = {}) {
@@ -93,25 +71,19 @@ async function findFreeTeachersByClock(params = {}, deps = {}) {
 
   const dateStr = String(params.date || deps.todayStr || '').trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-    const bad = new Error('Invalid date format. Expected YYYY-MM-DD.');
-    bad.statusCode = 400;
-    throw bad;
+    throw Object.assign(new Error('Invalid date format. Expected YYYY-MM-DD.'), { statusCode: 400 });
   }
 
   const dateObj = new Date(dateStr + 'T00:00:00.000Z');
   if (isNaN(dateObj.getTime())) {
-    const bad = new Error('Invalid date value.');
-    bad.statusCode = 400;
-    throw bad;
+    throw Object.assign(new Error('Invalid date value.'), { statusCode: 400 });
   }
 
   let dayName = params.day ? String(params.day).trim() : '';
   if (dayName) {
     const matched = VALID_DAYS.find(d => d.toLowerCase() === dayName.toLowerCase());
     if (!matched) {
-      const bad = new Error(`Invalid weekday "${dayName}".`);
-      bad.statusCode = 400;
-      throw bad;
+      throw Object.assign(new Error(`Invalid weekday "${dayName}".`), { statusCode: 400 });
     }
     dayName = matched;
   } else {
@@ -125,9 +97,7 @@ async function findFreeTeachersByClock(params = {}, deps = {}) {
     ? parseInt(String(rawPeriod).replace(/\D/g, ''), 10)
     : null;
   if (rawPeriod && (!targetPeriod || targetPeriod < 1 || targetPeriod > 9)) {
-    const bad = new Error('periodNumber must be between 1 and 9.');
-    bad.statusCode = 400;
-    throw bad;
+    throw Object.assign(new Error('periodNumber must be between 1 and 9.'), { statusCode: 400 });
   }
 
   const span = Math.max(1, Math.min(3, parseInt(params.span || params.duration || '1', 10) || 1));

@@ -83,7 +83,7 @@ async function getLiveBoardSnapshot({ asRole, deptCodes, dateStr = null, atTime 
 
   const presentPct = totalEnrolledCount > 0
     ? Math.round((totalPresentCount / totalEnrolledCount) * 100)
-    : 0;
+    : null; // null: nothing marked yet
 
   return {
     date: targetDate,
@@ -139,6 +139,9 @@ async function getDayMatrixSnapshot({ deptCodes, dateStr = null }) {
     row.periods[s.periodNumber] = {
       sessionId: s._id,
       subjectName: s.subjectName,
+      room: s.room || '',
+      start: s.start || '',
+      end: s.end || '',
       teacher: s.actualTeacher?.name || s.scheduledTeacher?.name || 'TBA',
       state: derived.state,
       label: derived.label,

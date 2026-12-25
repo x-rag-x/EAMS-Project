@@ -34,6 +34,7 @@ const NotificationEventSchema = new Schema({
 }, { timestamps: true, collection: 'notification_events' });
 NotificationEventSchema.index({ dedupeKey: 1 }, { unique: true, sparse: true });
 NotificationEventSchema.index({ legacyId: 1 }, { sparse: true });
+NotificationEventSchema.index({ 'subject.id': 1 }); // settle(): find the notices about one record
 
 const InboxSchema = new Schema({
   eventId:        { type: Schema.Types.ObjectId, ref: 'NotificationEvent', required: true },
@@ -70,7 +71,8 @@ const NotificationPrefSchema = new Schema({
     from: str(5, { default: '22:00' }),
     to:   str(5, { default: '07:00' })
   },
-  digest: { type: String, enum: ['off', 'daily'], default: 'off', maxlength: 8 }
+  digest: { type: String, enum: ['off', 'daily'], default: 'off', maxlength: 8 },
+  lastDigestKey: str(10) // the date (YYYY-MM-DD) the last digest was handled, so one day sends one email
 }, { timestamps: true, collection: 'notification_prefs' });
 NotificationPrefSchema.index({ userId: 1, userModel: 1 }, { unique: true });
 

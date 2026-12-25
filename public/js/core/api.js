@@ -32,6 +32,57 @@ function triggerForcePwModal(opts) {
   });
 }
 
+/**
+ * The server wants the person's own password before a restore or a role change (403 CONFIRM_PASSWORD).
+ * Asks for it and answers the confirmation id to send with the request, or null when they pressed Cancel.
+ */
+var _askingPassword = null;
+function askOwnPassword(use) {
+  if (_askingPassword && use === 'roles') return _askingPassword; // several changes sent together ask once
+  function ask(problem) {
+    return window.showPopup({
+      isPrompt: true, inputType: 'password', icon: 'lock', type: problem ? 'warn' : 'info',
+      title: 'Confirm it is you', inputLabel: 'Your password', confirmText: 'Continue',
+      message: (problem ? problem + ' ' : '') + (use === 'roles'
+        ? 'Type your own password to change roles and page rights. You will not be asked again for 10 minutes.'
+        : 'Type your own password to continue.')
+    }).then(function (password) {
+      if (password === null) return null;
+      if (!password) return ask('The password is empty.');
+      return fetch('/api/auth/confirm-password', {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + (sessionStorage.getItem('eams_token') || ''), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: password, use: use })
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (d) {
+          if (r.ok && d.data) return d.data.confirmId;
+          return ask(d.error || 'That did not go through.');
+        });
+      }, function () { return ask('No connection.'); });
+    });
+  }
+  var asking = ask('');
+  if (use === 'roles') {
+    _askingPassword = asking;
+    asking.then(function () { _askingPassword = null; }, function () { _askingPassword = null; });
+  }
+  return asking;
+}
+
+/** fetch for pages with their own request function: asks for the password when the server wants it, then sends again. */
+function confirmFetch(url, options) {
+  return fetch(url, options).then(function (r) {
+    if (r.status !== 403) return r;
+    return r.clone().json().catch(function () { return {}; }).then(function (d) {
+      if (d.code !== 'CONFIRM_PASSWORD' || typeof window.showPopup !== 'function') return r;
+      return askOwnPassword(d.use).then(function (id) {
+        if (!id) return r;
+        return fetch(url, Object.assign({}, options, { headers: Object.assign({}, options.headers, { 'X-Confirm-Id': id }) }));
+      });
+    });
+  });
+}
+
 function cloneCachedPayload(cachedData) {
   if (Array.isArray(cachedData)) {
     return cachedData.slice();
@@ -72,6 +123,7 @@ function isLowBandwidthEnvironment() {
 
 function showNetworkWarning(msg, type) {
   if (typeof document === 'undefined') return;
+  if (window.MusterNet) return; // core/netStore.js has its own line on the page, which also says from when the data is
   var pill = document.getElementById('eams-net-indicator');
   if (!pill) {
     pill = document.createElement('div');
@@ -292,6 +344,10 @@ function api(arg1, arg2, arg3, arg4) {
       signal: controller.signal
     }).then(function (r) {
       cleanupSignals();
+      var isSavedFallback = Boolean(r && r.headers && r.headers.get && r.headers.get('X-Muster-Saved'));
+      if (r && !isSavedFallback && r.status < 502 && typeof window !== 'undefined' && window.MusterNet && typeof window.MusterNet.reportOnline === 'function') {
+        window.MusterNet.reportOnline();
+      }
 
       // Unauthorized / Expired session
       if (r.status === 401) {
@@ -419,6 +475,19 @@ function api(arg1, arg2, arg3, arg4) {
             pwErr._toastShown = true;
             throw pwErr;
           }
+          if (data.code === 'CONFIRM_PASSWORD' && !headers['X-Confirm-Id'] && typeof window.showPopup === 'function') {
+            return askOwnPassword(data.use).then(function (id) {
+              if (id) {
+                headers['X-Confirm-Id'] = id;
+                return executeFetchWithRetry(attempt);
+              }
+              var askErr = new Error('Nothing was changed. Your password is needed for this.');
+              askErr.status = 403;
+              askErr.isHttpError = true;
+              askErr.code = 'CONFIRM_PASSWORD';
+              throw askErr;
+            });
+          }
           if (data.portalDisabled && typeof dbToast === 'function') {
             dbToast(data.error || 'This portal is currently turned off by an administrator.', 'warn', '', { key: 'portal-disabled' });
           }
@@ -531,6 +600,9 @@ function api(arg1, arg2, arg3, arg4) {
 
       // Only genuine network dropouts or request timeouts may retry or serve cached fallback
       var isTimeoutOrNetworkError = isNetworkOrTimeoutError(err, timedOut, callerAborted);
+      if (isTimeoutOrNetworkError && attempt >= maxRetries && typeof window !== 'undefined' && window.MusterNet && typeof window.MusterNet.reportOffline === 'function') {
+        window.MusterNet.reportOffline();
+      }
       if (isTimeoutOrNetworkError && attempt < maxRetries) {
         var backoffMs = Math.min(1000 * Math.pow(1.5, attempt), 3000);
         if (!isBg) {
@@ -669,6 +741,7 @@ if (typeof window !== 'undefined') {
   window.api = api;
   window.apiCall = apiCall;
   window.apiDownload = apiDownload;
+  window.confirmFetch = confirmFetch;
   window.eamsIsLowBandwidth = isLowBandwidthEnvironment;
   window.eamsSetLowBandwidth = function(val) {
     window.EAMS_LOW_BANDWIDTH = Boolean(val);

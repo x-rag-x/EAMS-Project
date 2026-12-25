@@ -7,16 +7,21 @@
   <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&family=DM+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/base.css?v=20261217">
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&family=DM+Mono:wght@400;500;600&family=Gabarito:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/base.css?v=20261223">
+  <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
   <link rel="stylesheet" href="/css/timetable.tokens.css?v=1.0.0">
   <link rel="stylesheet" href="/css/timetableShare.css?v=1.0.0">
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script defer src="/js/core/escape.js"></script>
+  <script defer src="/js/shared/disabledTip.shared.js"></script>
   <script src="/js/core/icons.js?v=2.6.2"></script>
 </head>
 <body class="ts-body">
+  <!-- Page loader: drawn at once by the script below it, closed by MusterLoader.done() when the page is ready -->
+  <div id="page-loader" class="plr pl-load pl-share ws-share" data-portal="share" role="status" aria-label="Opening Shared Timetables"></div>
+  <script src="/js/shared/pageLoader.shared.js?v=1.0.0"></script>
   <header class="ts-topbar">
     <div class="ts-brand-wrap">
       <a href="/home" class="ts-back-link" title="Back to App Hub">
@@ -34,7 +39,7 @@
     </div>
 
     <div class="ts-meta-bar" id="ts-meta-bar">
-      <span class="ts-pill ts-pill-role" id="ts-access-pill">Loading…</span>
+      <span class="ts-pill ts-pill-role" id="ts-access-pill"><span class="ui-skeleton ui-skeleton-inline" style="width:74px;height:14px;" aria-hidden="true"></span></span>
       <span class="ts-pill ts-pill-sync" id="ts-sync-pill" hidden>Live Sync</span>
       <a href="/timetable/share" class="ts-btn ts-btn-ghost" id="ts-all-shares-btn" hidden>All Shared Links</a>
       <a href="/timetable" class="ts-btn ts-btn-primary" id="ts-open-main-btn" hidden>Open in Timetable</a>
@@ -42,10 +47,19 @@
   </header>
 
   <main class="ts-main">
-    <section id="ts-loading-view" class="ts-state-card">
-      <div class="ts-spinner" aria-hidden="true"></div>
-      <h2 class="ts-state-title">Loading shared timetable…</h2>
-      <p class="ts-state-desc">Verifying your per-user share link and fetching the latest schedule.</p>
+    <section id="ts-loading-view" class="ts-state-card" aria-busy="true" aria-label="Loading shared timetable" style="text-align:left;">
+      <div class="ui-skeleton-wrap">
+        <div class="ui-ldb" aria-hidden="true"></div>
+        <div class="ui-skeleton-tt-card">
+          <div class="ui-skeleton-tt-hd">
+            <div class="ui-skeleton" style="width:210px;height:22px;border-radius:8px;"></div>
+            <div style="display:flex;gap:8px;"><div class="ui-skeleton" style="width:92px;height:30px;border-radius:999px;"></div><div class="ui-skeleton" style="width:74px;height:30px;border-radius:999px;"></div></div>
+          </div>
+          <div class="ui-skeleton-tt-grid"><div class="ui-skeleton" style="height:12px;width:60%;margin:0 auto;"></div><div class="ui-skeleton" style="height:12px;width:60%;margin:0 auto;"></div><div class="ui-skeleton" style="height:12px;width:60%;margin:0 auto;"></div><div class="ui-skeleton" style="height:12px;width:60%;margin:0 auto;"></div><div class="ui-skeleton" style="height:12px;width:60%;margin:0 auto;"></div><div class="ui-skeleton" style="height:12px;width:60%;margin:0 auto;"></div><div class="ui-skeleton" style="height:12px;width:60%;margin:0 auto;"></div></div>
+          <div class="ui-skeleton-tt-grid"><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div></div>
+          <div class="ui-skeleton-tt-grid"><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div></div>
+        </div>
+      </div>
     </section>
 
     <section id="ts-error-view" class="ts-state-card ts-state-error" hidden>

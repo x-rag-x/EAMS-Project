@@ -350,7 +350,7 @@
     }
 
     return {
-      signature: signature,
+      signature: signature || undefined, // left out when this phone has no key; the server refuses an empty one
       ts: ts,
       installId: installId,
       fingerprintHash: fingerprintHash

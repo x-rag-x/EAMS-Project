@@ -1,0 +1,402 @@
+/**
+ * public/js/shared/disabledTip.shared.js
+ * Global hover tooltip explaining why any disabled / locked / `cursor: not-allowed` control
+ * is unavailable, styled identically to `.cs-tip` (the `.cs-tab-btn.act` hover tooltip).
+ *
+ * Automatically handles:
+ *  - Elements with `cursor: not-allowed`
+ *  - `:disabled`, `[aria-disabled="true"]`, `.is-locked`, `.muster-feature-locked-tab`
+ *  - Native disabled controls that still carry `pointer-events: none` (via rAF hit-test)
+ *
+ * Reason priority (never invents false permissions):
+ *  1. `data-disabled-reason` (+ optional `data-disabled-title` / `data-disabled-foot`)
+ *  2. `title` (moved to `data-dtip-title` while shown so native tooltip never overlaps)
+ *  3. `aria-describedby` element text (excluding `#cs-hover-tip` and `#muster-disabled-tip`)
+ *  4. Nearby `[data-disabled-hint]` text
+ *  5. Concise truthful fallback based on element role / label
+ */
+(function () {
+  'use strict';
+  if (window.DisabledTip) return;
+
+  var TIP_ID = 'muster-disabled-tip';
+  var OWNED_BY_OTHER_TIP = '#cs-type-tabs .cs-tab-btn, #dept-filter-pills .t-pill, .env-toggle .env-side';
+  var DISABLED_SEL = 'button:disabled, input:disabled, select:disabled, textarea:disabled, [aria-disabled="true"], .is-locked, .muster-feature-locked-tab, [style*="not-allowed"]';
+  var GAP = 10;
+  var EDGE = 8;
+  var SHOW_DELAY_MS = 110;
+  var MAX_HIT_SCAN = 120;
+
+  var tipEl = null;
+  var titleEl = null;
+  var bodyEl = null;
+  var footEl = null;
+  var anchor = null;
+  var pendingEl = null;
+  var timer = 0;
+  var rafId = 0;
+  var lastEvent = null;
+  var suppressed = null;
+  var titleStash = new WeakMap();
+
+  function buildTip() {
+    if (tipEl && tipEl.isConnected) return tipEl;
+    tipEl = document.createElement('div');
+    tipEl.className = 'cs-tip';
+    tipEl.id = TIP_ID;
+    tipEl.setAttribute('role', 'tooltip');
+    tipEl.dataset.tone = 'service';
+    tipEl.dataset.state = 'locked';
+
+    var hd = document.createElement('span');
+    hd.className = 'cs-tip-hd';
+
+    var lock = document.createElement('span');
+    lock.className = 'cs-tip-lock';
+    lock.setAttribute('aria-hidden', 'true');
+    var svgNS = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    var rect = document.createElementNS(svgNS, 'rect');
+    rect.setAttribute('x', '4');
+    rect.setAttribute('y', '11');
+    rect.setAttribute('width', '16');
+    rect.setAttribute('height', '10');
+    rect.setAttribute('rx', '2');
+    var path = document.createElementNS(svgNS, 'path');
+    path.setAttribute('d', 'M8 11V7a4 4 0 0 1 8 0v4');
+    svg.appendChild(rect);
+    svg.appendChild(path);
+    lock.appendChild(svg);
+
+    titleEl = document.createElement('strong');
+    hd.appendChild(lock);
+    hd.appendChild(titleEl);
+
+    bodyEl = document.createElement('span');
+    bodyEl.className = 'cs-tip-body';
+
+    footEl = document.createElement('span');
+    footEl.className = 'cs-tip-foot';
+
+    tipEl.appendChild(hd);
+    tipEl.appendChild(bodyEl);
+    tipEl.appendChild(footEl);
+    document.body.appendChild(tipEl);
+    return tipEl;
+  }
+
+  function isExcluded(el) {
+    if (!el || el.nodeType !== 1) return true;
+    var tag = el.tagName;
+    if (tag === 'HTML' || tag === 'BODY') return true;
+    if (el.id === TIP_ID || el.id === 'cs-hover-tip' || el.id === 'slot-tip') return true;
+    if (el.closest && el.closest(OWNED_BY_OTHER_TIP)) return true;
+    return false;
+  }
+
+  function isDisabledEl(el) {
+    if (isExcluded(el)) return false;
+    try {
+      if (el.matches(':disabled')) return true;
+    } catch (_) { /* ignore */ }
+    if (el.getAttribute('aria-disabled') === 'true') return true;
+    if (el.classList && (el.classList.contains('is-locked') || el.classList.contains('muster-feature-locked-tab'))) return true;
+    var cs = window.getComputedStyle(el);
+    if (cs && cs.cursor === 'not-allowed') return true;
+    return false;
+  }
+
+  function isVisibleRect(r) {
+    return r && r.width > 0 && r.height > 0;
+  }
+
+  function pointInRect(x, y, r) {
+    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  }
+
+  function findTargetFromPoint(rawTarget, x, y) {
+    if (!rawTarget || rawTarget.nodeType !== 1) return null;
+    if (rawTarget.closest && rawTarget.closest(OWNED_BY_OTHER_TIP)) return null;
+
+    // 1. Walk up from direct hit target
+    var cur = rawTarget;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (isDisabledEl(cur)) return cur;
+      cur = cur.parentElement;
+    }
+
+    // 2. Fallback hit-test for disabled controls carrying pointer-events: none
+    if (rawTarget === document.body || rawTarget === document.documentElement) return null;
+    if (typeof x !== 'number' || typeof y !== 'number') return null;
+
+    var list;
+    try {
+      list = rawTarget.querySelectorAll(DISABLED_SEL);
+    } catch (_) { return null; }
+    if (!list || !list.length || list.length > MAX_HIT_SCAN) return null;
+
+    var best = null;
+    var bestArea = Infinity;
+    for (var i = 0; i < list.length; i++) {
+      var cand = list[i];
+      if (isExcluded(cand)) continue;
+      var r = cand.getBoundingClientRect();
+      if (!isVisibleRect(r) || !pointInRect(x, y, r)) continue;
+      var cs = window.getComputedStyle(cand);
+      if (!cs || cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) === 0) continue;
+      var area = r.width * r.height;
+      if (area < bestArea) {
+        bestArea = area;
+        best = cand;
+      }
+    }
+    return best;
+  }
+
+  function suppressNativeTitle(el) {
+    if (!el || !el.hasAttribute('title')) return;
+    var t = el.getAttribute('title');
+    if (t && !titleStash.has(el)) {
+      titleStash.set(el, t);
+      el.removeAttribute('title');
+    }
+  }
+
+  function restoreNativeTitle(el) {
+    if (!el || !titleStash.has(el)) return;
+    var t = titleStash.get(el);
+    titleStash.delete(el);
+    if (!el.hasAttribute('title') && t) el.setAttribute('title', t);
+  }
+
+  function cleanText(str) {
+    return String(str || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function describeByText(el) {
+    var ids = el.getAttribute('aria-describedby');
+    if (!ids) return '';
+    var parts = ids.split(/\s+/);
+    for (var i = 0; i < parts.length; i++) {
+      var id = parts[i];
+      if (!id || id === TIP_ID || id === 'cs-hover-tip' || id === 'slot-tip') continue;
+      var node = document.getElementById(id);
+      if (node) {
+        var txt = cleanText(node.textContent);
+        if (txt) return txt;
+      }
+    }
+    return '';
+  }
+
+  function nearbyHintText(el) {
+    var container = el.closest && el.closest('.fg, .form-group, .field, .row, td, li');
+    if (!container) return '';
+    var hint = container.querySelector('[data-disabled-hint]');
+    return hint ? cleanText(hint.textContent) : '';
+  }
+
+  function describeDisabled(el) {
+    var explicitReason = cleanText(el.getAttribute('data-disabled-reason'));
+    var explicitTitle = cleanText(el.getAttribute('data-disabled-title'));
+    var explicitFoot = cleanText(el.getAttribute('data-disabled-foot'));
+    var stashedTitle = cleanText(titleStash.get(el) || el.getAttribute('title'));
+
+    if (explicitReason) {
+      return {
+        title: explicitTitle || 'Unavailable',
+        body: explicitReason,
+        foot: explicitFoot
+      };
+    }
+
+    if (stashedTitle) {
+      var shortTitle = stashedTitle.length <= 42 && stashedTitle.indexOf('.') === -1 && stashedTitle.indexOf(':') === -1;
+      return {
+        title: explicitTitle || (shortTitle ? stashedTitle : 'Why this is disabled'),
+        body: shortTitle ? 'This option is currently disabled and cannot be used right now.' : stashedTitle,
+        foot: explicitFoot
+      };
+    }
+
+    var desc = describeByText(el);
+    if (desc) {
+      return { title: explicitTitle || 'Why this is disabled', body: desc, foot: explicitFoot };
+    }
+
+    var hint = nearbyHintText(el);
+    if (hint) {
+      return { title: explicitTitle || 'Why this is disabled', body: hint, foot: explicitFoot };
+    }
+
+    var label = cleanText(el.getAttribute('aria-label') || (el.tagName === 'BUTTON' ? el.textContent : '')).toLowerCase();
+    if (/\bapproved\b/.test(label)) {
+      return { title: 'Already approved', body: 'This item has already been approved, so no further action is needed.', foot: '' };
+    }
+    if (/\brejected\b/.test(label)) {
+      return { title: 'Already rejected', body: 'This item has already been rejected, so no further action is needed.', foot: '' };
+    }
+    if (/\bfinal semester\b/.test(label)) {
+      return { title: 'Final semester reached', body: 'This batch is already in its final semester and cannot be advanced further.', foot: '' };
+    }
+    if (/\blocked\b/.test(label) || el.classList.contains('is-locked') || el.classList.contains('muster-feature-locked-tab')) {
+      return { title: 'Locked', body: 'This option is currently locked and cannot be changed right now.', foot: '' };
+    }
+    if (el.tagName === 'SELECT') {
+      return { title: 'Selection locked', body: 'This dropdown is currently disabled and cannot be changed right now.', foot: '' };
+    }
+    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+      return { title: 'Field locked', body: 'This field is currently disabled and cannot be edited right now.', foot: '' };
+    }
+    return {
+      title: explicitTitle || 'Currently unavailable',
+      body: 'This option is disabled right now. Complete any required fields or wait for the current action to finish.',
+      foot: ''
+    };
+  }
+
+  function positionTip(el) {
+    if (!tipEl || !el || !el.isConnected) return;
+    var r = el.getBoundingClientRect();
+    if (!isVisibleRect(r)) return hide();
+    var vw = document.documentElement.clientWidth;
+    var vh = document.documentElement.clientHeight;
+    var centre = r.left + r.width / 2;
+    var tipW = tipEl.offsetWidth || 280;
+    var tipH = tipEl.offsetHeight || 84;
+    var left = Math.max(EDGE, Math.min(centre - tipW / 2, vw - tipW - EDGE));
+    var showAbove = r.bottom + GAP + tipH > vh - EDGE && r.top - GAP - tipH >= EDGE;
+    var top = showAbove ? (r.top - tipH - GAP) : (r.bottom + GAP);
+    tipEl.classList.toggle('is-above', showAbove);
+    tipEl.style.left = left + 'px';
+    tipEl.style.top = Math.max(EDGE, top) + 'px';
+    tipEl.style.setProperty('--cs-tip-arrow', Math.max(14, Math.min(tipW - 14, centre - left)) + 'px');
+  }
+
+  function show(el) {
+    if (!el || !el.isConnected || !isDisabledEl(el)) return hide();
+    suppressNativeTitle(el);
+    var info = describeDisabled(el);
+    buildTip();
+    anchor = el;
+    pendingEl = el;
+    tipEl.dataset.tone = 'service';
+    tipEl.dataset.state = 'locked';
+    titleEl.textContent = info.title;
+    bodyEl.textContent = info.body;
+    footEl.textContent = info.foot || '';
+    positionTip(el);
+    tipEl.classList.add('is-open');
+    var prevDesc = el.getAttribute('aria-describedby') || '';
+    if (prevDesc.split(/\s+/).indexOf(TIP_ID) === -1) {
+      el.setAttribute('aria-describedby', (prevDesc ? prevDesc + ' ' : '') + TIP_ID);
+    }
+  }
+
+  function hide() {
+    clearTimeout(timer);
+    timer = 0;
+    pendingEl = null;
+    if (anchor) {
+      var prev = anchor;
+      anchor = null;
+      var desc = prev.getAttribute('aria-describedby') || '';
+      if (desc) {
+        var next = desc.split(/\s+/).filter(function (id) { return id && id !== TIP_ID; }).join(' ');
+        if (next) prev.setAttribute('aria-describedby', next);
+        else prev.removeAttribute('aria-describedby');
+      }
+      if (!isDisabledEl(prev)) restoreNativeTitle(prev);
+    }
+    if (tipEl) tipEl.classList.remove('is-open');
+  }
+
+  function scheduleShow(el) {
+    if (el === suppressed) return;
+    suppressed = null;
+    if (el === anchor && tipEl && tipEl.classList.contains('is-open')) {
+      positionTip(el);
+      return;
+    }
+    if (el === pendingEl && timer) return;
+    var immediate = Boolean(anchor);
+    clearTimeout(timer);
+    pendingEl = el;
+    if (immediate) {
+      show(el);
+    } else {
+      timer = setTimeout(function () {
+        timer = 0;
+        if (pendingEl === el) show(el);
+      }, SHOW_DELAY_MS);
+    }
+  }
+
+  function processPointer() {
+    rafId = 0;
+    var e = lastEvent;
+    if (!e || e.pointerType === 'touch') return;
+    // Fast path: keep current tip while cursor remains inside its rect and element stays disabled
+    if (anchor && anchor.isConnected) {
+      var ar = anchor.getBoundingClientRect();
+      if (isVisibleRect(ar) && pointInRect(e.clientX, e.clientY, ar) && isDisabledEl(anchor)) {
+        return;
+      }
+    }
+    var hit = findTargetFromPoint(e.target, e.clientX, e.clientY);
+    if (hit) scheduleShow(hit);
+    else {
+      suppressed = null;
+      if (anchor || pendingEl) hide();
+    }
+  }
+
+  document.addEventListener('pointermove', function (e) {
+    if (e.pointerType === 'touch') return;
+    lastEvent = e;
+    if (!rafId) rafId = window.requestAnimationFrame(processPointer);
+  }, { passive: true });
+
+  document.addEventListener('pointerover', function (e) {
+    if (e.pointerType === 'touch') return;
+    lastEvent = e;
+    var hit = findTargetFromPoint(e.target, e.clientX, e.clientY);
+    if (hit) scheduleShow(hit);
+  }, { passive: true });
+
+  document.addEventListener('focusin', function (e) {
+    var t = e.target;
+    if (!t || !t.matches) return;
+    var matchesVis = false;
+    try { matchesVis = t.matches(':focus-visible'); } catch (_) { matchesVis = true; }
+    if (matchesVis && isDisabledEl(t)) show(t);
+  });
+
+  document.addEventListener('focusout', function () {
+    if (anchor) hide();
+  });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && anchor) {
+      suppressed = anchor;
+      hide();
+    }
+  }, true);
+
+  window.addEventListener('scroll', function () {
+    if (anchor) positionTip(anchor);
+  }, { capture: true, passive: true });
+
+  window.addEventListener('resize', hide);
+  document.documentElement.addEventListener('pointerleave', hide);
+
+  window.DisabledTip = { hide: hide, showFor: show };
+})();

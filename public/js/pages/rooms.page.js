@@ -173,7 +173,6 @@ if (typeof window !== 'undefined' && window.addEventListener) {
 
 // ── Data Initialization ──
 async function loadAllData() {
-  const loader = document.getElementById('page-loader');
   try {
     const [blocksData, roomsData, deptsData, boardsData] = await Promise.all([
       roomsApi('/api/timetable/buildings').catch(() => []),
@@ -225,10 +224,7 @@ async function loadAllData() {
     console.error('Failed to load facility data:', err);
     if (typeof dbToast === 'function') dbToast('Unable to load the buildings right now', 'error', err);
   } finally {
-    if (loader) {
-      loader.classList.add('loader-fade');
-      setTimeout(() => { loader.style.display = 'none'; }, 300);
-    }
+    if (window.MusterLoader) window.MusterLoader.done();
     const shell = document.getElementById('app-shell');
     if (shell) {
       shell.classList.add('vis');
@@ -3309,7 +3305,7 @@ async function loadHallShifts() {
   if (!tbody) return;
   const statusSel = document.getElementById('hs-status-filter');
   const statusVal = statusSel ? statusSel.value : '';
-  tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:22px;color:var(--tmu);">Loading exam hall shifts…</td></tr>';
+  tbody.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.tableRows(6, 4) : '<tr><td colspan="6" style="text-align:center;padding:22px;color:var(--tmu);">Loading exam hall shifts…</td></tr>';
   try {
     const qs = statusVal ? ('?status=' + encodeURIComponent(statusVal)) : '';
     const res = await roomsApi('/api/hall-shifts' + qs);

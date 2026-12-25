@@ -15,6 +15,7 @@
  */
 
 const mongoose = require('mongoose');
+const { isModelOverridden } = require('../utils/dbQuery');
 const M = require('../models');
 const { sendNotice } = require('./notify/legacy');
 const { getInstitutionTimezone } = require('../utils/institutionTime');
@@ -22,7 +23,7 @@ const logActionUtil = require('../utils/logAction');
 const { getNextRequestId } = require('../utils/requestIds');
 const ttAccess = require('./ttAccess');
 const { skipsDateWait, devWindowRange } = require('../public/js/shared/ttEffectiveDate.shared');
-const { isSudoAdmin, isSuperAdmin, isSudo } = require('../utils/access');
+const { isSudoAdmin, isSuperAdmin } = require('../utils/access');
 
 // In-process single-flight booking mutex ensuring racing requests for overlapping windows resolve deterministically
 let bookingMutexChain = Promise.resolve();
@@ -32,16 +33,12 @@ function withBookingMutex(fn) {
   return next;
 }
 
-// In-memory cache for active maintenance window to prevent database load on every request (5s TTL)
-let cachedActiveWindow = null;
-let cachedActiveWindowExpiry = 0;
+// In-memory cache for active maintenance windows to prevent database load on every request (5s TTL)
 let cachedActiveWindows = null;
 let cachedActiveWindowsExpiry = 0;
 const WINDOW_CACHE_TTL_MS = 5000;
 
 function clearActiveWindowCache() {
-  cachedActiveWindow = null;
-  cachedActiveWindowExpiry = 0;
   cachedActiveWindows = null;
   cachedActiveWindowsExpiry = 0;
 }
@@ -210,18 +207,31 @@ async function validateWindowTiming({ effectiveDateKey, startTime, durationMinut
   };
 }
 
+/** True when windows can be read: the database is connected, or a test answers in its place. */
+function windowsReadable() {
+  const model = M.MaintenanceWindow;
+  return Boolean(model) && (model.db?.readyState === 1 || isModelOverridden(model, 'findOne') || isModelOverridden(model, 'findOneAndUpdate'));
+}
+
+/** Lets the coordinator pick a new date for the commit this window was booked for (PUB-21). */
+async function reopenBooking(windowDoc, caller) {
+  if (!windowDoc?.commitTrackId || !M.TimetableCommit) return;
+  try {
+    await M.TimetableCommit.updateOne(
+      { trackId: windowDoc.commitTrackId },
+      { $set: { 'windowBooking.status': 'unbooked', 'windowBooking.open': true, 'windowBooking.windowId': null, goLiveAt: null } }
+    );
+  } catch (err) {
+    console.warn(`[${caller}] Failed to reset commit booking:`, err.message);
+  }
+}
+
 /**
  * Checks for overlapping maintenance windows across the entire institution
  * Condition: startTime < existing.endTime && endTime > existing.startTime
  */
 async function findOverlappingWindow(startTime, endTime, excludeWindowId = null, session = null) {
-  if (!M.MaintenanceWindow) return null;
-  const isMocked = Object.prototype.hasOwnProperty.call(M.MaintenanceWindow, 'findOne') ||
-    Object.prototype.hasOwnProperty.call(M.MaintenanceWindow, 'findOneAndUpdate') ||
-    (mongoose.Model && (M.MaintenanceWindow.findOne !== mongoose.Model.findOne || M.MaintenanceWindow.findOneAndUpdate !== mongoose.Model.findOneAndUpdate));
-  if (M.MaintenanceWindow.db?.readyState !== 1 && !isMocked) {
-    return null;
-  }
+  if (!windowsReadable()) return null;
   const query = {
     status: { $in: ['scheduled', 'active'] },
     startTime: { $lt: endTime },
@@ -711,13 +721,7 @@ async function notifySudoAdminsOfBooking({ window, commit, _actor, timeZone }) {
  * Returns active or upcoming maintenance window information
  */
 async function getActiveOrNextWindow() {
-  if (!M.MaintenanceWindow) return null;
-  const isMocked = Object.prototype.hasOwnProperty.call(M.MaintenanceWindow, 'findOne') ||
-    Object.prototype.hasOwnProperty.call(M.MaintenanceWindow, 'findOneAndUpdate') ||
-    (mongoose.Model && (M.MaintenanceWindow.findOne !== mongoose.Model.findOne || M.MaintenanceWindow.findOneAndUpdate !== mongoose.Model.findOneAndUpdate));
-  if (M.MaintenanceWindow.db?.readyState !== 1 && !isMocked) {
-    return null;
-  }
+  if (!windowsReadable()) return null;
   const now = new Date();
   // 1. Currently running (active or just-started scheduled window before job tick)
   const active = await M.MaintenanceWindow.findOne({
@@ -898,13 +902,7 @@ function getWindowFilter(idOrTrackId) {
  * Dispatches urgent in-app and email notifications to coordinator and admins (PUB-24).
  */
 async function setWindowRunFinished(windowIdOrTrackId, finishedAt = new Date()) {
-  if (!M.MaintenanceWindow) return null;
-  const isMocked = Object.prototype.hasOwnProperty.call(M.MaintenanceWindow, 'findOne') ||
-    Object.prototype.hasOwnProperty.call(M.MaintenanceWindow, 'findOneAndUpdate') ||
-    (mongoose.Model && (M.MaintenanceWindow.findOne !== mongoose.Model.findOne || M.MaintenanceWindow.findOneAndUpdate !== mongoose.Model.findOneAndUpdate));
-  if (M.MaintenanceWindow.db?.readyState !== 1 && !isMocked) {
-    return null;
-  }
+  if (!windowsReadable()) return null;
   const filter = getWindowFilter(windowIdOrTrackId);
   const doc = await M.MaintenanceWindow.findOneAndUpdate(
     filter,
@@ -995,7 +993,6 @@ async function notifyRunFinishedUrgent({ windowDoc, commitDoc, timeZone } = {}) 
     }
   }
 
-  const urgentTitle = `[URGENT] Timetable Deployment Completed – Verification Required (${windowDoc.trackId})`;
   const alertMsg = `Timetable push deployment for window ${windowDoc.trackId} (${classesList}) completed at ${formattedFinished} (${tz}). You have verification access now. System reopens to all users when maintenance window ends at ${formattedEnd}.`;
 
   // 2. Dispatch urgent in-app notifications
@@ -1026,20 +1023,7 @@ async function notifyRunFinishedUrgent({ windowDoc, commitDoc, timeZone } = {}) 
         const { sendGenericMail } = require('../utils/mailer');
         await sendGenericMail({
           to: r.email,
-          subject: urgentTitle,
-          text: alertMsg,
-          html: `<div style="font-family:sans-serif;line-height:1.6;color:#1e293b;max-width:600px;margin:0 auto;border:1px solid #e2e8f0;border-radius:8px;padding:24px;">
-            <div style="background:#ef4444;color:#fff;font-weight:700;padding:6px 12px;border-radius:4px;display:inline-block;margin-bottom:12px;font-size:12px;letter-spacing:1px;">URGENT VERIFICATION REQUIRED</div>
-            <h2 style="color:#0f172a;margin-top:0;">Timetable Deployment Finished</h2>
-            <p>${alertMsg}</p>
-            <div style="background:#f8fafc;border-left:4px solid #3b82f6;padding:12px;margin:16px 0;">
-              <div><strong>Maintenance Window:</strong> ${windowDoc.trackId}</div>
-              <div><strong>Finished At:</strong> ${formattedFinished} (${tz})</div>
-              <div><strong>Window Closes At:</strong> ${formattedEnd} (${tz})</div>
-              <div><strong>Classes:</strong> ${classesList}</div>
-            </div>
-            <p style="font-size:13px;color:#64748b;">Please sign in immediately to inspect before the window closes.</p>
-          </div>`
+          ...require('./mail/formats').goLiveFinished({ message: alertMsg, windowId: windowDoc.trackId, finished: formattedFinished, closes: formattedEnd, tz, classes: classesList })
         });
       } catch (err) {
         console.warn('[Mailer] Failed to send urgent run finished email:', err.message);
@@ -1054,13 +1038,7 @@ async function notifyRunFinishedUrgent({ windowDoc, commitDoc, timeZone } = {}) 
  * Resets commit windowBooking so old timetable stays and coordinator can pick a new date (PUB-21, dev plan 11.2).
  */
 async function endWindowEarly({ windowId, endedBy, reason = 'Ended early by administrator', req } = {}) {
-  if (!M.MaintenanceWindow) return null;
-  const isMocked = Object.prototype.hasOwnProperty.call(M.MaintenanceWindow, 'findOne') ||
-    Object.prototype.hasOwnProperty.call(M.MaintenanceWindow, 'findOneAndUpdate') ||
-    (mongoose.Model && (M.MaintenanceWindow.findOne !== mongoose.Model.findOne || M.MaintenanceWindow.findOneAndUpdate !== mongoose.Model.findOneAndUpdate));
-  if (M.MaintenanceWindow.db?.readyState !== 1 && !isMocked) {
-    return null;
-  }
+  if (!windowsReadable()) return null;
   const reasonText = (typeof reason === 'string' ? reason.trim() : '');
   if (!reasonText) {
     return { ok: false, status: 400, code: 'REASON_REQUIRED', error: 'A reason is required to end a maintenance window early' };
@@ -1107,23 +1085,7 @@ async function endWindowEarly({ windowId, endedBy, reason = 'Ended early by admi
   clearActiveWindowCache();
 
   // Reset commit windowBooking so old timetable stays and coordinator can pick a new date (PUB-21, dev plan 11.2)
-  if (doc?.commitTrackId && M.TimetableCommit) {
-    try {
-      await M.TimetableCommit.updateOne(
-        { trackId: doc.commitTrackId },
-        {
-          $set: {
-            'windowBooking.status': 'unbooked',
-            'windowBooking.open': true,
-            'windowBooking.windowId': null,
-            goLiveAt: null
-          }
-        }
-      );
-    } catch (err) {
-      console.warn('[endWindowEarly] Failed to reset commit booking:', err.message);
-    }
-  }
+  await reopenBooking(doc, 'endWindowEarly');
 
   // Broadcast to boards that maintenance is ended
   try {
@@ -1165,13 +1127,7 @@ async function endWindowEarly({ windowId, endedBy, reason = 'Ended early by admi
  * Cancels a scheduled maintenance window before it starts, reopening window booking on the commit.
  */
 async function cancelScheduledWindow({ windowId, cancelledBy, reason = 'Cancelled by coordinator or administrator', req } = {}) {
-  if (!M.MaintenanceWindow) return null;
-  const isMocked = Object.prototype.hasOwnProperty.call(M.MaintenanceWindow, 'findOne') ||
-    Object.prototype.hasOwnProperty.call(M.MaintenanceWindow, 'findOneAndUpdate') ||
-    (mongoose.Model && (M.MaintenanceWindow.findOne !== mongoose.Model.findOne || M.MaintenanceWindow.findOneAndUpdate !== mongoose.Model.findOneAndUpdate));
-  if (M.MaintenanceWindow.db?.readyState !== 1 && !isMocked) {
-    return null;
-  }
+  if (!windowsReadable()) return null;
 
   const filter = getWindowFilter(windowId);
   const existing = await M.MaintenanceWindow.findOne(filter);
@@ -1205,23 +1161,7 @@ async function cancelScheduledWindow({ windowId, cancelledBy, reason = 'Cancelle
   );
   clearActiveWindowCache();
 
-  if (doc?.commitTrackId && M.TimetableCommit) {
-    try {
-      await M.TimetableCommit.updateOne(
-        { trackId: doc.commitTrackId },
-        {
-          $set: {
-            'windowBooking.status': 'unbooked',
-            'windowBooking.open': true,
-            'windowBooking.windowId': null,
-            goLiveAt: null
-          }
-        }
-      );
-    } catch (err) {
-      console.warn('[cancelScheduledWindow] Failed to reset commit booking:', err.message);
-    }
-  }
+  await reopenBooking(doc, 'cancelScheduledWindow');
 
   if (doc) {
     try {
@@ -1263,13 +1203,7 @@ async function cancelScheduledWindow({ windowId, cancelledBy, reason = 'Cancelle
  * When status is ended/completed/cancelled, notifies smart boards to dismiss maintenance.
  */
 async function updateWindowStatus(windowIdOrTrackId, status, extra = {}) {
-  if (!M.MaintenanceWindow) return null;
-  const isMocked = Object.prototype.hasOwnProperty.call(M.MaintenanceWindow, 'findOne') ||
-    Object.prototype.hasOwnProperty.call(M.MaintenanceWindow, 'findOneAndUpdate') ||
-    (mongoose.Model && (M.MaintenanceWindow.findOne !== mongoose.Model.findOne || M.MaintenanceWindow.findOneAndUpdate !== mongoose.Model.findOneAndUpdate));
-  if (M.MaintenanceWindow.db?.readyState !== 1 && !isMocked) {
-    return null;
-  }
+  if (!windowsReadable()) return null;
   const filter = getWindowFilter(windowIdOrTrackId);
   const doc = await M.MaintenanceWindow.findOneAndUpdate(
     filter,

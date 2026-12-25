@@ -10,8 +10,8 @@
  */
 'use strict';
 
-const mongoose = require('mongoose');
 const M = require('../models');
+const { isModelQueryable } = require('../utils/dbQuery');
 const ttChecks = require('./ttChecks');
 const ttRulebook = require('./ttRulebook');
 const TTTime = require('../public/js/shared/ttTime.shared');
@@ -20,13 +20,6 @@ const { timingSetCodeForYear } = require('../utils/timingSet');
 
 const OBJECT_ID = /^[0-9a-f]{24}$/i;
 const VALID_DAYS = new Set(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']);
-
-function isModelQueryable(model, method = 'find') {
-  if (!model || typeof model[method] !== 'function') return false;
-  if (mongoose.connection && mongoose.connection.readyState === 1) return true;
-  return Object.prototype.hasOwnProperty.call(model, method) ||
-    (mongoose.Model && model[method] !== mongoose.Model[method]);
-}
 
 async function safeExec(q) {
   if (!q) return [];

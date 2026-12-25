@@ -17,7 +17,7 @@
     return TA.get('/api/timetable/my-schedule?from=' + dates[0] + '&to=' + dates[5]).then(function (res) {
       var days = (res.data && res.data.days) || [];
       S.days = {};
-      days.forEach(function (d) { S.days[d.date] = { date: d.date, isHoliday: !!d.isHoliday, blocks: L.mergeBlocks(d.slots || []) }; });
+      days.forEach(function (d) { S.days[d.date] = { date: d.date, isHoliday: !!d.isHoliday, blocks: L.mergeBlocks(d.slots || [], { mergeCombined: true }) }; });
       dates.forEach(function (d) { if (!S.days[d]) S.days[d] = { date: d, isHoliday: false, blocks: [] }; });
       S.week = dates;
     });
@@ -26,7 +26,7 @@
     if (S.days[date]) return Promise.resolve();
     return TA.get('/api/timetable/my-schedule?from=' + date + '&to=' + date).then(function (res) {
       var d = ((res.data && res.data.days) || [])[0];
-      S.days[date] = { date: date, isHoliday: !!(d && d.isHoliday), blocks: L.mergeBlocks((d && d.slots) || []) };
+      S.days[date] = { date: date, isHoliday: !!(d && d.isHoliday), blocks: L.mergeBlocks((d && d.slots) || [], { mergeCombined: true }) };
     }).catch(function () { S.days[date] = { date: date, isHoliday: false, blocks: [] }; });
   }
 
@@ -43,6 +43,8 @@
       if (target) applyTarget(target); else autoPickNow();
       render();
       startClock();
+      var today = S.days[now.today];
+      if (today) TA.prepareToday(today.blocks.filter(function (b) { var k = stateOf(now.today, b).kind; return b.classId && b.subjectId && k !== 'ok' && k !== 'lk'; }).slice(0, 6).map(function (b) { return { classId: b.classId, subjectId: b.subjectId, date: now.today, periodNumbers: b.periodNumbers, isCombined: b.isCombined, combinedClasses: b.combinedClasses }; }));
     }).catch(function (e) { S.loading = false; S.error = e.message || 'Could not load your schedule.'; render(); });
   }
 
@@ -53,7 +55,18 @@
       S.day = S.week && S.week.indexOf(date) >= 0 ? date : S.day;
       var per = (t.periodNumbers && t.periodNumbers.length ? t.periodNumbers : [Number(t.periodNumber) || 1]).map(Number);
       var hit = (S.days[date].blocks || []).find(function (b) {
-        return (String(b.classId) === String(t.rawClassId || t.classId) || String(b.classId) === String(t.classId)) && per.some(function (p) { return b.periodNumbers.indexOf(p) >= 0; });
+        var wantRaw = String(t.rawClassId || t.classId || ''), want = String(t.classId || '');
+        var matchesSingle = function (cid, ctrack) {
+          return (cid && (cid === wantRaw || cid === want)) || (ctrack && (ctrack === wantRaw || ctrack === want));
+        };
+        var clsOk = matchesSingle(String(b.classId || ''), String(b.classTrackId || ''));
+        if (!clsOk && Array.isArray(b.combinedClasses)) {
+          clsOk = b.combinedClasses.some(function (c) { return matchesSingle(String(c.classId || ''), String(c.classTrackId || '')); });
+        }
+        if (!clsOk && Array.isArray(b.classIds)) {
+          clsOk = b.classIds.some(function (id) { return String(id) === wantRaw || String(id) === want; });
+        }
+        return clsOk && per.some(function (p) { return b.periodNumbers.indexOf(p) >= 0; });
       });
       if (hit) { pick(date, hit.key); if (t.autoLoadSheet) { render(); TA.rollcall.open(); return; } }
       else { S.manual = true; S.m = { classId: String(t.rawClassId || t.classId || ''), subjectId: String(t.subjectId || ''), date: date, per: per.reduce(function (o, p) { o[p] = true; return o; }, {}) }; evalManual(); }
@@ -83,12 +96,59 @@
     var st = stateOf(date, b);
     if (!st.selectable) return;
     S.manual = false; S.selKey = date + '|' + key;
-    TA.sel = { classId: b.classId, className: b.className, subjectId: b.subjectId, subjectName: b.subject, date: date, periodNumbers: b.periodNumbers.slice(), start: b.start, end: b.end, room: b.room || '', roomId: b.roomId || '', kind: st.kind, note: st.note, sessionId: b.sessionId, attendance: b.attendance, editUntil: st.editUntil, inTimetable: true, role: b.role };
-    S.n = null; loadCount();
+    TA.sel = {
+      classId: b.classId,
+      classTrackId: b.classTrackId || '',
+      classIds: Array.isArray(b.classIds) ? b.classIds.slice() : [b.classId],
+      className: b.className,
+      subjectId: b.subjectId,
+      subjectName: b.subject,
+      date: date,
+      periodNumbers: b.periodNumbers.slice(),
+      start: b.start,
+      end: b.end,
+      room: b.room || '',
+      roomId: b.roomId || '',
+      kind: st.kind,
+      note: st.note,
+      sessionId: b.sessionId,
+      attendance: b.attendance,
+      editUntil: st.editUntil,
+      inTimetable: true,
+      role: b.role,
+      isCombined: !!(b.isCombined && Array.isArray(b.combinedClasses) && b.combinedClasses.length > 1),
+      combinedClasses: Array.isArray(b.combinedClasses) ? b.combinedClasses.slice() : null
+    };
+    S.n = null; S.nParts = null; loadCount(); prefillTopic();
+  }
+  /** The topic planned in My Schedule fills the topic box. What the teacher typed stays, and saved attendance keeps its own topic. */
+  function prefillTopic() {
+    var sel = TA.sel, plans = window.TeacherMaterials;
+    if (!sel || !plans || (TA.topic && TA.topic !== S.planTopic)) return;
+    var saved = sel.kind === 'ok' || sel.kind === 'lk';
+    if (S.planTopic) { TA.topic = S.planTopic = ''; } // it belonged to the class picked before
+    if (saved) return;
+    plans.planTopic(sel.date, sel.classId, sel.periodNumbers[0]).then(function (topic) {
+      if (TA.sel !== sel || TA.topic || !topic) return;
+      TA.topic = S.planTopic = topic;
+      var box = TA.current === 'start' && root.querySelector('#t-topic');
+      if (box) box.value = topic;
+    }).catch(function () {}); // the box simply stays empty
   }
   function loadCount() {
-    var id = TA.sel && TA.sel.classId; if (!id) return;
-    TA.roster(id).then(function (list) { if (TA.sel && TA.sel.classId === id) { S.n = list.length; TA.sel.n = list.length; if (TA.current === 'start') render(); } }).catch(function () {});
+    var sel = TA.sel; if (!sel || !sel.classId) return;
+    if (TA.isCombined(sel)) {
+      TA.combinedRoster(sel).then(function (r) {
+        if (TA.sel !== sel) return;
+        S.n = r.all.length;
+        S.nParts = r.classes.map(function (c) { return (r.byClass[c.classId] || []).length; });
+        sel.n = S.n;
+        if (TA.current === 'start') render();
+      }).catch(function () {});
+      return;
+    }
+    var id = sel.classId;
+    TA.roster(id).then(function (list) { if (TA.sel && TA.sel.classId === id) { S.n = list.length; S.nParts = null; TA.sel.n = list.length; if (TA.current === 'start') render(); } }).catch(function () {});
   }
 
   function assignments() { return (TA.ctx && TA.ctx.assignments) || []; }
@@ -110,12 +170,35 @@
     S.mMatch = null;
     if (!m.classId || !m.subjectId || !m.date || !per.length) { TA.sel = null; return Promise.resolve(); }
     return ensureDay(m.date).then(function () {
-      var hit = (S.days[m.date].blocks || []).find(function (b) { return String(b.classId) === String(m.classId) && per.every(function (p) { return b.periodNumbers.indexOf(p) >= 0; }); });
+      var hit = (S.days[m.date].blocks || []).find(function (b) {
+        var clsOk = String(b.classId) === String(m.classId) || (Array.isArray(b.classIds) && b.classIds.indexOf(String(m.classId)) >= 0);
+        return clsOk && per.every(function (p) { return b.periodNumbers.indexOf(p) >= 0; });
+      });
       S.mMatch = !!hit;
       var cls = classOptions().find(function (c) { return c.id === String(m.classId); }), sub = subjectOptions(m.classId).find(function (s) { return s.id === String(m.subjectId); });
       var diff = L.dayDiff(m.date, today), kind = diff > 0 ? 'later' : (diff < 0 ? 'miss' : 'now');
-      TA.sel = { classId: String(m.classId), className: cls ? cls.name : '', subjectId: String(m.subjectId), subjectName: sub ? sub.name : '', date: m.date, periodNumbers: per, start: hit ? hit.start : '', end: hit ? hit.end : '', room: (hit && hit.room) || '', roomId: (hit && hit.roomId) || '', kind: kind, note: 'Not in your timetable', inTimetable: !!hit, sessionId: hit ? hit.sessionId : null, attendance: hit ? hit.attendance : null };
-      S.n = null; loadCount();
+      var hitComb = hit && hit.isCombined && Array.isArray(hit.combinedClasses) && hit.combinedClasses.length > 1;
+      TA.sel = {
+        classId: hitComb ? hit.classId : String(m.classId),
+        classIds: hitComb ? hit.classIds.slice() : [String(m.classId)],
+        className: hitComb ? hit.className : (cls ? cls.name : ''),
+        subjectId: hitComb ? hit.subjectId : String(m.subjectId),
+        subjectName: hitComb ? hit.subject : (sub ? sub.name : ''),
+        date: m.date,
+        periodNumbers: per,
+        start: hit ? hit.start : '',
+        end: hit ? hit.end : '',
+        room: (hit && hit.room) || '',
+        roomId: (hit && hit.roomId) || '',
+        kind: kind,
+        note: hit ? (hitComb ? 'Combined class' : 'In your timetable') : 'Not in your timetable',
+        inTimetable: !!hit,
+        sessionId: hit ? hit.sessionId : null,
+        attendance: hit ? hit.attendance : null,
+        isCombined: !!hitComb,
+        combinedClasses: hitComb ? hit.combinedClasses.slice() : null
+      };
+      S.n = null; S.nParts = null; loadCount(); prefillTopic();
     });
   }
   function matchMode() { return TA.policy && (TA.policy.forceTimetableSlots ? 'block' : TA.policy.timetableMatch); }
@@ -176,7 +259,6 @@
     var kind = sel ? sel.kind : '';
     var av = L.methodAvailability({ kind: kind, policy: pol, notInTimetable: notIn === 'block' ? 'block' : null });
     var html = head() + wakeBanner() +
-      (enf ? '<div class="ban g" role="note">' + TA.icon('info', 18) + '<span><b>Timetable enforced.</b> You can mark only your scheduled slots and approved substitutions. Classes, subjects and periods come from your timetable.</span></div>' : '') +
       (kind === 'miss' && sel ? '<div class="ban a" role="note">' + TA.icon('alert-triangle', 16) + '<span><b>Late marking.</b> ' + esc(sel.className) + ' ' + esc(L.periodLabel(sel.periodNumbers)) + ' on ' + esc(L.dmy(sel.date)) + ' was not marked. You can mark it with roll call.</span></div>' : '') +
       (locked ? '<div class="ban r" role="alert">' + TA.icon('lock', 16) + '<span><b>Attendance marking is locked by the administrator.</b> You can still view saved attendance. Ask the admin office to unlock marking.</span></div>' : '') +
       scheduleCard() + manualToggle() + (S.manual ? manualCard(notIn) : '') + summary(sel) + methodsBlock(av, sel) + topicBlock() + takenToday();
@@ -202,9 +284,14 @@
 
   function head() {
     var pol = TA.policy, wakeBusy = !!(S.wake && S.wake.busy);
+    var enfTip = 'Timetable enforced. You can mark only your scheduled slots and approved substitutions. Classes, subjects and periods come from your timetable.';
+    var enfChip = (pol && matchMode() === 'block')
+      ? '<span class="ta-enf-tip" tabindex="0" data-tip="' + esc(enfTip) + '" aria-label="' + esc(enfTip) + '">' + TA.chip('g', 'Timetable enforced', 'shield-check') + '</span>'
+      : '';
     return '<div class="hd"><div><h2>Which class are you taking?</h2><p>Pick a slot from this week’s timetable, then choose how to take attendance.</p></div><span class="sp" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+      '<button class="bt sm" type="button" data-ta="boards"><re-icon icon="tv" size="14"></re-icon> Boards &amp; Codes</button>' +
       '<button class="bt sm" type="button" data-ta="wakeup"' + (wakeBusy ? ' disabled' : '') + '>' + TA.icon('zap', 14) + ' ' + (wakeBusy ? 'Waking…' : 'Wake Up Board') + '</button>' +
-      (pol && matchMode() === 'block' ? TA.chip('g', 'Timetable enforced', 'shield-check') : '') + '</span></div>' + (S.toast ? TA.toastBar(S.toast) : '');
+      enfChip + '</span></div>' + (S.toast ? TA.toastBar(S.toast) : '');
   }
 
   function scheduleCard() {
@@ -225,9 +312,12 @@
   function blockRow(date, b) {
     var st = stateOf(date, b), on = !S.manual && S.selKey === date + '|' + b.key;
     var cls = { ok: 'ok', lk: 'lk', miss: 'miss', overdue: 'miss', now: 'now', later: 'later', sub: 'sub', cancelled: 'later', covered: 'later', old: 'later' }[st.kind] || 'later';
+    var combBadge = b.isCombined && Array.isArray(b.combinedClasses) && b.combinedClasses.length > 1
+      ? ' <span class="comb-pill">Combined · ' + b.combinedClasses.length + '</span>'
+      : '';
     return '<li><button class="srow" type="button" aria-pressed="' + on + '"' + (st.selectable ? '' : ' disabled') + ' data-ta="pick" data-d="' + date + '" data-k="' + esc(b.key) + '">' +
       '<span class="tm"><b>' + esc(L.fmt12(b.start)) + '</b><small>to ' + esc(L.fmt12(b.end)) + '</small></span><span class="pp">' + esc(b.label) + '</span>' +
-      '<span class="sj"><b>' + esc(b.className) + '</b><small>' + esc(b.subject) + (b.isLab ? ' · Lab' : '') + '</small></span>' +
+      '<span class="sj"><b>' + esc(b.className) + combBadge + '</b><small>' + esc(b.subject) + (b.isLab ? ' · Lab' : '') + '</small></span>' +
       '<span class="nt ' + cls + '">' + (st.kind === 'now' ? '<i aria-hidden="true"></i>' : '') + '<span class="mt">' + esc(st.note) + '</span></span><span class="rd" aria-hidden="true"></span></button></li>';
   }
 
@@ -250,9 +340,11 @@
 
   function summary(sel) {
     if (!sel) return '<div class="sum" aria-live="polite"><div><small>Taking attendance for</small><b>Pick a class above</b><p>Choose a slot from your schedule or pick another class.</p></div></div>';
-    var left = sel.kind === 'now' && sel.end ? Math.max(0, L.toMin(sel.end) - NOW().nowMin) + ' min left in this slot' : (sel.kind === 'ok' || sel.kind === 'lk' ? sel.note : sel.note);
-    return '<div class="sum" aria-live="polite"><div><small>Taking attendance for</small><b>' + esc(sel.className) + ' · ' + esc(sel.subjectName) + '</b><p>' + esc(L.periodLabel(sel.periodNumbers)) + (sel.start ? ' · ' + esc(L.fmt12(sel.start)) + ' – ' + esc(L.fmt12(sel.end)) : '') + (sel.room ? ' · Room ' + esc(sel.room) : '') + ' · ' + esc(L.longDate(sel.date)) + '</p></div>' +
-      '<div class="sp"><span class="pill">' + TA.icon('users', 14) + ' ' + (S.n == null ? '…' : S.n) + ' students</span><span class="pill">' + TA.icon('clock', 14) + ' ' + esc(left) + '</span></div></div>';
+    var left = sel.kind === 'now' && sel.end ? Math.max(0, L.toMin(sel.end) - NOW().nowMin) + ' min left in this slot' : sel.note;
+    var isComb = TA.isCombined(sel);
+    var countText = S.n == null ? '…' : (S.n + ' students' + (S.nParts && S.nParts.length > 1 ? ' (' + S.nParts.join(' + ') + ')' : ''));
+    return '<div class="sum" aria-live="polite"><div><small>' + (isComb ? 'Combined attendance for' : 'Taking attendance for') + '</small><b>' + esc(sel.className) + ' · ' + esc(sel.subjectName) + '</b><p>' + esc(L.periodLabel(sel.periodNumbers)) + (sel.start ? ' · ' + esc(L.fmt12(sel.start)) + ' – ' + esc(L.fmt12(sel.end)) : '') + (sel.room ? ' · Room ' + esc(sel.room) : '') + ' · ' + esc(L.longDate(sel.date)) + (isComb ? ' · saves per class' : '') + '</p></div>' +
+      '<div class="sp">' + (isComb ? '<span class="pill">' + TA.icon('users', 14) + ' Combined · ' + TA.classesOf(sel).length + ' classes</span>' : '') + '<span class="pill">' + TA.icon('users', 14) + ' ' + esc(countText) + '</span><span class="pill">' + TA.icon('clock', 14) + ' ' + esc(left) + '</span></div></div>';
   }
   function topicBlock() {
     var req = !!(TA.policy && TA.policy.remarkRequired);
@@ -261,17 +353,19 @@
   }
 
   var METHODS = [
-    { k: 'rc', icon: 'clipboard-check', title: 'Roll call', what: 'Tap each student present or absent. Also used to fix any saved attendance.', t1: function () { return 'About 3 min for 60'; }, t2: 'Best for corrections' },
-    { k: 'qp', icon: 'hashtag', title: 'Quick Pass', what: 'Show a 12-character code. Students type it in the Muster app before it rotates.', t1: function () { return L.etaText(TA.policy.rotationCount, TA.policy.rotationTimeSec); }, t2: 'No camera needed' },
-    { k: 'sl', icon: 'camera', title: 'Scan Live', what: 'Project a rotating QR. Students scan it and their device trust is checked.', t1: function () { return L.etaText(TA.policy.rotationCount, TA.policy.qrIntervalSec); }, t2: 'Most secure' },
-    { k: 'rs', icon: 'users', title: 'Rep Share', what: 'Both class reps get it and mark one shared draft. A rep who is away is replaced by their chosen substitute.', t1: function () { return 'You approve before it counts'; }, t2: 'Reps decide who marks' }
+    { k: 'rc', icon: 'clipboard-check', title: 'Roll call', what: function (comb) { return comb ? 'One combined list with separate class tabs. Saves each class normally.' : 'Tap each student present or absent. Also used to fix any saved attendance.'; }, t1: function () { return 'About 3 min for 60'; }, t2: 'Best for corrections' },
+    { k: 'qp', icon: 'hashtag', title: 'Quick Pass', what: function (comb) { return comb ? 'One single 12-character code for all combined classes. Switch between combined and separate class views.' : 'Show a 12-character code. Students type it in the Muster app before it rotates.'; }, t1: function () { return L.etaText(TA.policy.rotationCount, TA.policy.rotationTimeSec); }, t2: 'No camera needed' },
+    { k: 'sl', icon: 'camera', title: 'Scan Live', what: function (comb) { return comb ? 'One single rotating QR for all combined classes. View combined or each class separately before saving.' : 'Project a rotating QR. Students scan it and their device trust is checked.'; }, t1: function () { return L.etaText(TA.policy.rotationCount, TA.policy.qrIntervalSec); }, t2: 'Most secure' },
+    { k: 'rs', icon: 'users', title: 'Rep Share', what: function (comb) { return comb ? 'Each class’s reps are informed separately and mark their own class roster. You approve and save each class.' : 'Both class reps get it and mark one shared draft. A rep who is away is replaced by their chosen substitute.'; }, t1: function () { return 'You approve before it counts'; }, t2: 'Reps decide who marks' }
   ];
   function methodsBlock(av, sel) {
+    var comb = TA.isCombined(sel);
     var hint = !sel ? 'Pick a class to continue.' : (sel.kind === 'miss' || sel.kind === 'overdue') ? 'Only roll call works for a class that has ended.' : (sel.kind === 'ok' || sel.kind === 'lk') ? 'This class is already saved, so only roll call is open.' : !av.rc.ok ? 'Unavailable for this class right now.' : 'Every method ends with you reviewing and saving.';
     return '<div class="mh"><h3>How do you want to take attendance?</h3><p>' + esc(hint) + '</p></div><div class="mths">' + METHODS.map(function (m) {
       var a = av[m.k], icon = '<span class="mi">' + TA.icon(m.icon, 24) + '</span>';
-      if (!a.ok) return '<div class="mc ' + m.k + ' off" aria-disabled="true">' + icon + '<h4>' + m.title + '</h4><p>' + m.what + '</p><span class="why">' + TA.icon('lock', 16) + ' ' + esc(a.why) + '</span></div>';
-      return '<button class="mc ' + m.k + '" type="button" data-ta="method" data-m="' + m.k + '">' + icon + '<h4>' + m.title + '</h4><p>' + m.what + '</p><span class="mt"><span>' + esc(m.t1()) + '</span><span>' + esc(m.t2) + '</span></span><span class="go">' + esc(a.cta) + ' ' + TA.icon('arrow-right', 15) + '</span></button>';
+      var what = typeof m.what === 'function' ? m.what(comb) : m.what;
+      if (!a.ok) return '<div class="mc ' + m.k + ' off" aria-disabled="true">' + icon + '<h4>' + m.title + '</h4><p>' + what + '</p><span class="why">' + TA.icon('lock', 16) + ' ' + esc(a.why) + '</span></div>';
+      return '<button class="mc ' + m.k + '" type="button" data-ta="method" data-m="' + m.k + '">' + icon + '<h4>' + m.title + '</h4><p>' + what + '</p><span class="mt"><span>' + esc(m.t1()) + '</span><span>' + esc(m.t2) + '</span></span><span class="go">' + esc(a.cta) + ' ' + TA.icon('arrow-right', 15) + '</span></button>';
     }).join('') + '</div>';
   }
 
@@ -310,6 +404,7 @@
     topic: function (el) { TA.topic = el.value; },
     notes: function (el) { TA.notes = el.value; },
     reload: function () { S.wake = null; S.wakeCode = ''; init(null); },
+    boards: function () { if (typeof window.openTeacherBoardsModal === 'function') window.openTeacherBoardsModal(); },
     wakecode: function (el) { S.wakeCode = String(el.value || '').replace(/\D/g, '').slice(0, 6); },
     wakeup: function (el) {
       S.wake = { busy: true }; render();
@@ -362,6 +457,7 @@
       var k = el.getAttribute('data-m');
       if (!ready()) return;
       if (S.manual && S.mMatch === false && matchMode() === 'block') { flash('Not allowed: this class isn’t in your timetable.'); return; }
+      if (window.TeacherMaterials) window.TeacherMaterials.freeBoard(TA.sel.date, TA.sel.periodNumbers);
       if (k === 'rc') TA.rollcall.open();
       else if (k === 'qp') TA.quickpass.open();
       else if (k === 'sl') TA.scanlive.open();
@@ -375,4 +471,15 @@
     /** Let session views know about changes (e.g. after a save) */
     flash: flash
   };
+
+  document.addEventListener('muster:fresh-data', function (e) {
+    if (TA.current !== 'start' || S.loading) return;
+    var ae = document.activeElement;
+    if (ae && root && root.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) return;
+    var urls = (e && e.detail && Array.isArray(e.detail.urls)) ? e.detail.urls : [];
+    if (urls.some(function (u) { return /^\/api\/(timetable\/my-schedule|settings\/teacher-portal)(\?|$)/.test(u); })) {
+      if (typeof e.detail.claim === 'function') e.detail.claim();
+      TA.start.refresh();
+    }
+  });
 })();

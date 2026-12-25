@@ -16,35 +16,34 @@ const { timingSetCodeForYear } = require('../../utils/timingSet');
 const { normalizeYearRange } = require('../../utils/yearFormat');
 const ttRulebook = require('../ttRulebook');
 const timingSetsService = require('../timingSets.service');
+const { WEEKDAYS, spanOf, roomIdOf, makeError, pushTo } = require('./slotKit');
 
-const WEEKDAYS_5 = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
-const WEEKDAYS_6 = [...WEEKDAYS_5, 'Saturday'];
+const WEEKDAYS_6 = [...WEEKDAYS, 'Saturday'];
 
-async function safeFind(Model, filter = {}, projection = null) {
-  if (!ttAccess.isModelQueryable(Model, 'find')) return [];
-  const q = projection ? Model.find(filter, projection) : Model.find(filter);
-  if (q && typeof q.lean === 'function') return await q.lean();
-  return await q;
+const leanOf = (query) => (query && typeof query.lean === 'function' ? query.lean() : query);
+
+async function safeFind(Model, filter = {}) {
+  return ttAccess.isModelQueryable(Model, 'find') ? leanOf(Model.find(filter)) : [];
 }
 
 async function safeFindOne(Model, filter = {}) {
-  if (!ttAccess.isModelQueryable(Model, 'findOne')) return null;
-  const q = Model.findOne(filter);
-  if (q && typeof q.lean === 'function') return await q.lean();
-  return await q;
+  return ttAccess.isModelQueryable(Model, 'findOne') ? leanOf(Model.findOne(filter)) : null;
 }
 
-async function safeFindById(Model, id) {
-  if (!id) return null;
-  if (ttAccess.isModelQueryable(Model, 'findById')) {
-    const q = Model.findById(id);
-    if (q && typeof q.lean === 'function') return await q.lean();
-    return await q;
-  }
-  if (ttAccess.isModelQueryable(Model, 'findOne')) {
-    return safeFindOne(Model, { _id: id });
-  }
-  return null;
+async function findWorkspace(id) {
+  const Model = M.TimetableWorkspace;
+  let doc = null;
+  if (id) doc = await (ttAccess.isModelQueryable(Model, 'findById') ? leanOf(Model.findById(id)) : safeFindOne(Model, { _id: id }));
+  if (!doc) throw makeError(404, 'WORKSPACE_NOT_FOUND', 'Timetable workspace not found');
+  return doc;
+}
+
+const idMap = (docs, field = '_id') => new Map((docs || []).map(d => [String(d[field]), d]));
+
+function groupBy(docs, field) {
+  const groups = new Map();
+  for (const doc of docs) pushTo(groups, String(doc[field] || ''), doc);
+  return groups;
 }
 
 function normalizeHallType(type) {
@@ -255,25 +254,27 @@ function resolveClassCurriculum(cls, context) {
   const classAssignments = assignmentsByClass.get(cid) || [];
   const classSubjectsMap = new Map();
   const classStaffLinks = [];
+  const addLink = (subjectId, part, { teacherId, roomId }) => classStaffLinks.push({
+    classId: cid, subjectId, part, teacherId: String(teacherId), roomId: roomId ? String(roomId) : ''
+  });
+  // A class's own weekly periods become the target and stretch the subject's limits to fit
+  const withPeriods = (base, periodsPerWeek) => {
+    const target = periodsPerWeek || base.slotsTarget;
+    return buildSubjectEntry(base, { slotsTarget: target, slotsMin: Math.min(base.slotsMin, target), slotsMax: Math.max(base.slotsMax, target) });
+  };
 
   const clsDept = String(cls.deptId || cls.departmentId || '');
   const clsBatch = normalizeBatchRange(cls.batch);
   const clsYear = normalizeYearToken(cls.year);
   const clsSem = normalizeSemesterToken(cls.sem || cls.semester);
-  const semSetRank = (s) => (s.status === 'Locked' ? 3 : (s.status === 'HOD_Approved' ? 2 : 1));
-  const semSetsForClass = (semesterSubjectSets || []).filter(s => {
-    const linked = Array.isArray(s.classIds) && s.classIds.some(id => String(id) === cid);
-    if (linked) return true;
-    if (s.deptId && clsDept && String(s.deptId) !== clsDept) return false;
-    if (s.batch && clsBatch && normalizeBatchRange(s.batch) !== clsBatch) return false;
-    if (s.year && clsYear && normalizeYearToken(s.year) !== clsYear) return false;
-    if (s.semester && clsSem && normalizeSemesterToken(s.semester) !== clsSem) return false;
-    return true;
-  }).sort((a, b) => {
-    const aLink = Array.isArray(a.classIds) && a.classIds.some(id => String(id) === cid) ? 1 : 0;
-    const bLink = Array.isArray(b.classIds) && b.classIds.some(id => String(id) === cid) ? 1 : 0;
-    return (bLink - aLink) || (semSetRank(b) - semSetRank(a));
-  });
+  const isLinked = (s) => Array.isArray(s.classIds) && s.classIds.some(id => String(id) === cid);
+  const rankOf = (s) => (s.status === 'Locked' ? 3 : (s.status === 'HOD_Approved' ? 2 : 1));
+  const semSetsForClass = (semesterSubjectSets || []).filter(s => isLinked(s) || !(
+    (s.deptId && clsDept && String(s.deptId) !== clsDept)
+    || (s.batch && clsBatch && normalizeBatchRange(s.batch) !== clsBatch)
+    || (s.year && clsYear && normalizeYearToken(s.year) !== clsYear)
+    || (s.semester && clsSem && normalizeSemesterToken(s.semester) !== clsSem)
+  )).sort((a, b) => (isLinked(b) - isLinked(a)) || (rankOf(b) - rankOf(a)));
   const matchingSemSet = semSetsForClass[0] || null;
 
   if (css && Array.isArray(css.items) && css.items.length) {
@@ -281,20 +282,8 @@ function resolveClassCurriculum(cls, context) {
       const sid = String(item.subjectId || '');
       const base = subjectById.get(sid);
       if (!base) continue;
-      classSubjectsMap.set(sid, buildSubjectEntry(base, {
-        slotsTarget: item.periodsPerWeek || base.slotsTarget,
-        slotsMin: Math.min(base.slotsMin, item.periodsPerWeek || base.slotsTarget),
-        slotsMax: Math.max(base.slotsMax, item.periodsPerWeek || base.slotsTarget)
-      }));
-      if (item.teacherId) {
-        classStaffLinks.push({
-          classId: cid,
-          subjectId: sid,
-          part: item.part || (item.isLab ? 'lab' : 'theory'),
-          teacherId: String(item.teacherId),
-          roomId: item.roomId ? String(item.roomId) : ''
-        });
-      }
+      classSubjectsMap.set(sid, withPeriods(base, item.periodsPerWeek));
+      if (item.teacherId) addLink(sid, item.part || (item.isLab ? 'lab' : 'theory'), item);
     }
   } else {
     if (matchingSemSet && Array.isArray(matchingSemSet.subjects)) {
@@ -321,22 +310,8 @@ function resolveClassCurriculum(cls, context) {
     for (const asgn of classAssignments) {
       const sid = String(asgn.subjectId || '');
       const base = subjectById.get(sid);
-      if (base && !classSubjectsMap.has(sid)) {
-        classSubjectsMap.set(sid, buildSubjectEntry(base, {
-          slotsTarget: asgn.periodsPerWeek || base.slotsTarget,
-          slotsMin: Math.min(base.slotsMin, asgn.periodsPerWeek || base.slotsTarget),
-          slotsMax: Math.max(base.slotsMax, asgn.periodsPerWeek || base.slotsTarget)
-        }));
-      }
-      if (asgn.teacherId && sid) {
-        classStaffLinks.push({
-          classId: cid,
-          subjectId: sid,
-          part: asgn.isLab ? 'lab' : 'theory',
-          teacherId: String(asgn.teacherId),
-          roomId: asgn.roomId ? String(asgn.roomId) : ''
-        });
-      }
+      if (base && !classSubjectsMap.has(sid)) classSubjectsMap.set(sid, withPeriods(base, asgn.periodsPerWeek));
+      if (asgn.teacherId && sid) addLink(sid, asgn.isLab ? 'lab' : 'theory', asgn);
     }
     if (classSubjectsMap.size === 0 && !matchingSemSet) {
       // Fallback: dept subjects only when neither assignments nor subject sets exist
@@ -355,7 +330,8 @@ function resolveClassCurriculum(cls, context) {
   return {
     subjects: [...classSubjectsMap.values()],
     staffLinks: classStaffLinks,
-    subjectSetConfirmed: hasConfirm || semApproved
+    subjectSetConfirmed: hasConfirm || semApproved,
+    subjectSetTrackId: (matchingSemSet && matchingSemSet.trackId) || (css && css.trackId) || ''
   };
 }
 
@@ -370,7 +346,8 @@ async function buildWorkspaceSnapshot(params = {}) {
     targetClassId = null,
     targetClassIds: explicitTargetClassIds = null,
     referenceClassIds: explicitReferenceClassIds = null,
-    saturdayMode = 'Mode 1'
+    saturdayMode = 'Mode 1',
+    draftStaffLinks = null
   } = params;
   const enabledRules = params.enabledRules || await ttRulebook.getEnabledRulesMap();
   const timingSets = Array.isArray(params.timingSets) && params.timingSets.length
@@ -379,13 +356,7 @@ async function buildWorkspaceSnapshot(params = {}) {
   const gen6Enabled = ttRulebook.isEnabledInMap(enabledRules, 'GEN-6');
   const env10Enabled = ttRulebook.isEnabledInMap(enabledRules, 'ENV-10');
 
-  const workspace = await safeFindById(M.TimetableWorkspace, workspaceId);
-  if (!workspace) {
-    const err = new Error('Timetable workspace not found');
-    err.status = 404;
-    err.code = 'WORKSPACE_NOT_FOUND';
-    throw err;
-  }
+  const workspace = await findWorkspace(workspaceId);
 
   const wsIdStr = String(workspace._id);
   const deptIdStr = String(workspace.deptId || '');
@@ -395,6 +366,7 @@ async function buildWorkspaceSnapshot(params = {}) {
     allClassesDocs,
     allSubjectsDocs,
     allRoomsDocs,
+    allBuildingsDocs,
     allTeachersDocs,
     assignmentsDocs,
     policiesDocs,
@@ -404,12 +376,14 @@ async function buildWorkspaceSnapshot(params = {}) {
     otherWorkspacesDocs,
     classSubjectSetsDocs,
     confirmationsDocs,
-    semSetsDocs
+    semSetsDocs,
+    studentCountsRaw
   ] = await Promise.all([
     safeFindOne(M.Department, { _id: workspace.deptId }),
     safeFind(M.Class),
     safeFind(M.Subject),
     safeFind(M.Room),
+    safeFind(M.Building),
     safeFind(M.Teacher),
     safeFind(M.Assignment),
     safeFind(M.WorkloadPolicy),
@@ -419,13 +393,25 @@ async function buildWorkspaceSnapshot(params = {}) {
     safeFind(M.TimetableWorkspace, { status: 'open', isAutogenOnly: { $ne: true }, _id: { $ne: workspace._id } }),
     safeFind(M.ClassSubjectSet),
     safeFind(M.SubjectSetConfirmation),
-    safeFind(M.SemesterSubjectSet)
+    safeFind(M.SemesterSubjectSet),
+    (M.Student && typeof M.Student.aggregate === 'function')
+      ? M.Student.aggregate([
+          { $match: { status: { $ne: 'archived' } } },
+          { $group: { _id: '$classId', count: { $sum: 1 } } }
+        ]).catch(() => [])
+      : Promise.resolve([])
   ]);
+
+  const studentCountByClassId = new Map();
+  for (const row of Array.isArray(studentCountsRaw) ? studentCountsRaw : []) {
+    if (row && row._id) studentCountByClassId.set(String(row._id), Number(row.count) || 0);
+  }
+  const buildingById = idMap(allBuildingsDocs);
 
   const otherOpenWsIds = otherWorkspacesDocs
     .filter(w => w && String(w._id) !== wsIdStr && w.status !== 'archived' && !w.isAutogenOnly)
     .map(w => w._id);
-  const otherWsById = new Map(otherWorkspacesDocs.map(w => [String(w._id), w]));
+  const otherWsById = idMap(otherWorkspacesDocs);
 
   const allDraftDocs = await safeFind(M.WorkspaceClassDraft, {
     workspaceId: { $in: [workspace._id, ...otherOpenWsIds] }
@@ -436,52 +422,30 @@ async function buildWorkspaceSnapshot(params = {}) {
   const wsClassIdSet = new Set((workspace.classIds || []).map(String));
   const workspaceClasses = allClassesDocs.filter(c => {
     const cid = String(c._id);
-    if (wsClassIdSet.size > 0) return wsClassIdSet.has(cid);
-    return String(c.deptId || '') === deptIdStr;
+    if (wsClassIdSet.size > 0 && wsClassIdSet.has(cid)) return true;
+    return Boolean(deptIdStr && String(c.deptId || '') === deptIdStr);
   });
 
   let targetClassDocs = workspaceClasses;
   if (Array.isArray(explicitTargetClassIds) && explicitTargetClassIds.length > 0) {
     const wanted = new Set(explicitTargetClassIds.map(String));
-    const matched = workspaceClasses.filter(c => wanted.has(String(c._id)));
-    if (!matched.length) {
-      const err = new Error('Selected target classes do not belong to this workspace');
-      err.status = 400;
-      err.code = 'INVALID_TARGET_CLASS';
-      throw err;
-    }
-    targetClassDocs = matched;
+    targetClassDocs = workspaceClasses.filter(c => wanted.has(String(c._id)));
+    if (!targetClassDocs.length) throw makeError(400, 'INVALID_TARGET_CLASS', 'Selected target classes do not belong to this workspace');
   } else if (scope === 'single_class') {
-    const tId = String(targetClassId || '');
-    const match = workspaceClasses.find(c => String(c._id) === tId);
-    if (!match) {
-      const err = new Error('Target class does not belong to this workspace');
-      err.status = 400;
-      err.code = 'INVALID_TARGET_CLASS';
-      throw err;
-    }
+    const match = workspaceClasses.find(c => String(c._id) === String(targetClassId || ''));
+    if (!match) throw makeError(400, 'INVALID_TARGET_CLASS', 'Target class does not belong to this workspace');
     targetClassDocs = [match];
   }
 
   const targetClassIds = targetClassDocs.map(c => String(c._id));
   const targetClassIdSet = new Set(targetClassIds);
 
-  const draftByClassId = new Map(currentWsDrafts.map(d => [String(d.classId), d]));
-  const prodByClassId = new Map(allProdDocs.map(p => [String(p.classId), p]));
-  const subjectById = new Map(allSubjectsDocs.map(s => [String(s._id), s]));
-  const assignmentsByClass = new Map();
-  for (const a of assignmentsDocs) {
-    const k = String(a.classId || '');
-    if (!assignmentsByClass.has(k)) assignmentsByClass.set(k, []);
-    assignmentsByClass.get(k).push(a);
-  }
-  const classSubjectSetByClass = new Map(classSubjectSetsDocs.map(cs => [String(cs.classId), cs]));
-  const confirmationsByClass = new Map();
-  for (const cf of confirmationsDocs) {
-    const k = String(cf.classId);
-    if (!confirmationsByClass.has(k)) confirmationsByClass.set(k, []);
-    confirmationsByClass.get(k).push(cf);
-  }
+  const draftByClassId = idMap(currentWsDrafts, 'classId');
+  const prodByClassId = idMap(allProdDocs, 'classId');
+  const subjectById = idMap(allSubjectsDocs);
+  const assignmentsByClass = groupBy(assignmentsDocs, 'classId');
+  const classSubjectSetByClass = idMap(classSubjectSetsDocs, 'classId');
+  const confirmationsByClass = groupBy(confirmationsDocs, 'classId');
 
   // Advisor map from Class docs (primary & secondary)
   const advisorMap = new Map();
@@ -490,7 +454,7 @@ async function buildWorkspaceSnapshot(params = {}) {
   }
 
   const { workloadPolicy, responsibilityLoadByTeacher, responsibilitiesByTeacher } = buildWorkloadPolicyMap(policiesDocs, responsibilitiesDocs, deptIdStr);
-  const availByTeacher = new Map(availDocs.map(a => [String(a.teacherId), a]));
+  const availByTeacher = idMap(availDocs, 'teacherId');
 
   const teacherSeniority = {};
   const teachers = allTeachersDocs.map(t => {
@@ -504,7 +468,11 @@ async function buildWorkspaceSnapshot(params = {}) {
       name: t.fullName || t.name || id,
       departmentId: t.deptId ? String(t.deptId) : '',
       isAdvisorOf: advisorMap.get(id) || t.isAdvisorOf || null,
-      unavailableSlots: (avail && Array.isArray(avail.unavailable) ? avail.unavailable : t.unavailableSlots) || [],
+      // The teacher's own requests keep their approval; slots set by a coordinator stay a soft warning (STF-12)
+      unavailableSlots: [
+        ...(Array.isArray(t.unavailableSlots) ? t.unavailableSlots : []),
+        ...(avail && Array.isArray(avail.unavailable) ? avail.unavailable : [])
+      ],
       preferredSlots: (avail && Array.isArray(avail.preferred) ? avail.preferred : []) || [],
       responsibilityLoad: responsibilityLoadByTeacher[id] || 0,
       responsibilities: responsibilitiesByTeacher[id] || []
@@ -530,101 +498,107 @@ async function buildWorkspaceSnapshot(params = {}) {
     }
   }
 
+  const pendingMeta = Array.isArray(workspace.pendingClassMeta) ? workspace.pendingClassMeta : [];
+  const pendingMetaByClassId = idMap(pendingMeta.filter(pm => pm && pm.classId), 'classId');
+
   const classes = allClassesDocs.map(c => {
     const id = String(c._id);
+    // A change waiting in the workspace wins over the live class document
+    const pm = pendingMetaByClassId.get(id) || {};
+    const room = pm.hasRoomChange ? pm : c;
+    const advisor = pm.hasAdvisorChange ? pm : c;
+    const secondary = pm.hasSecondaryAdvisorChange ? pm : c;
     const { timingSetCode: tsCode, resolvedYear } = resolveCanonicalTimingSetCode(c, { batchYearMap, semSetsDocs });
-    const resolvedRoomId = c.roomId
-      ? String(c.roomId)
-      : (roomIdByHallNo.get(String(c.hallNo || '').trim().toLowerCase()) || '');
+    const resolvedRoomId = room.roomId
+      ? String(room.roomId)
+      : (roomIdByHallNo.get(String(room.hallNo || '').trim().toLowerCase()) || '');
+    const strength = studentCountByClassId.get(id) || Number(c.strength || c.studentCount || 0) || 60;
     return {
       ...c,
       id,
       _id: id,
       name: c.name || id,
+      strength,
+      studentCount: strength,
       year: c.year || resolvedYear || '',
       departmentId: c.deptId ? String(c.deptId) : '',
       timingSetCode: tsCode,
       roomId: resolvedRoomId,
-      hallId: resolvedRoomId
+      hallId: resolvedRoomId,
+      hallNo: room.hallNo || c.hallNo || '',
+      advisorTeacherId: advisor.advisorTeacherId || null,
+      advisorTeacherName: advisor.advisorTeacherName || '',
+      advisorTeacherTrackId: advisor.advisorTeacherTrackId || '',
+      secondaryAdvisorTeacherId: secondary.secondaryAdvisorTeacherId || null,
+      secondaryAdvisorTeacherName: secondary.secondaryAdvisorTeacherName || '',
+      secondaryAdvisorTeacherTrackId: secondary.secondaryAdvisorTeacherTrackId || ''
     };
   });
 
   const halls = allRoomsDocs.map(r => {
     const id = String(r._id);
+    const name = r.hallNo || r.name || id;
+    const type = normalizeHallType(r.type);
+    const bId = r.buildingId ? String(r.buildingId) : '';
+    const bDoc = bId ? buildingById.get(bId) : null;
     return {
       ...r,
       id,
       _id: id,
-      name: r.hallNo || r.name || id,
-      hallNo: r.hallNo || r.name || id,
-      type: normalizeHallType(r.type),
+      name,
+      hallNo: name,
+      category: r.category || (type === 'Lab' ? 'Lab' : 'Room'),
+      type,
       rawType: r.type || 'Theory',
       departmentId: r.deptId ? String(r.deptId) : '',
-      buildingId: r.buildingId ? String(r.buildingId) : '',
+      buildingId: bId,
+      buildingName: r.buildingName || (bDoc ? bDoc.name : ''),
+      buildingType: (bDoc && bDoc.type) || r.buildingType || 'Academic',
       status: r.status || 'Available'
     };
   });
 
   // Fixed / Reference Class Occupancy (hard-locked rooms, faculty slots, and faculty weekly load)
   const productionSlots = [];
-  const overriddenClassIds = new Set();
-  const hasExplicitRefs = Array.isArray(explicitReferenceClassIds);
-  const explicitRefSet = hasExplicitRefs
-    ? new Set(explicitReferenceClassIds.map(String).filter(cid => !targetClassIdSet.has(cid)))
-    : null;
   const accountedRefClassIds = new Set();
+  const overriddenClassIds = new Set();
+  const addReference = (classId, blocks, className, extra) => {
+    accountedRefClassIds.add(classId);
+    for (const b of blocks) productionSlots.push({ ...b, classId, className, ...extra });
+  };
 
-  if (hasExplicitRefs) {
+  if (Array.isArray(explicitReferenceClassIds)) {
     // User explicitly verified which fixed/reference classes must be accounted for (always hard-enforced)
     const otherDraftByClassId = new Map();
     for (const od of otherWsDrafts) {
       const ocid = String(od.classId);
       if (!otherDraftByClassId.has(ocid) && !isPristineDraft(od)) otherDraftByClassId.set(ocid, od);
     }
-    for (const refCid of explicitRefSet) {
+    for (const refCid of new Set(explicitReferenceClassIds.map(String))) {
+      if (targetClassIdSet.has(refCid)) continue;
       const curDraft = draftByClassId.get(refCid);
       const prodDoc = prodByClassId.get(refCid);
       const otherDraft = otherDraftByClassId.get(refCid);
-      let blocks = [];
-      let clsName = '';
-      if (curDraft && !isPristineDraft(curDraft)) {
-        blocks = extractBlocksFromSource(curDraft.grid, refCid);
-        clsName = curDraft.className || 'Draft';
-      } else if (prodDoc && prodDoc.slots) {
-        blocks = extractBlocksFromSource(prodDoc.slots, refCid);
-        clsName = prodDoc.className || 'Production';
-      } else if (otherDraft) {
-        blocks = extractBlocksFromSource(otherDraft.grid, refCid);
-        clsName = otherDraft.className || 'Other Draft';
-      }
-      if (blocks.length) {
-        overriddenClassIds.add(refCid);
-        accountedRefClassIds.add(refCid);
-        for (const b of blocks) {
-          productionSlots.push({ ...b, classId: refCid, className: clsName, referenceLocked: true });
-        }
-      }
+      let source = [null, ''];
+      if (curDraft && !isPristineDraft(curDraft)) source = [curDraft.grid, curDraft.className || 'Draft'];
+      else if (prodDoc && prodDoc.slots) source = [prodDoc.slots, prodDoc.className || 'Production'];
+      else if (otherDraft) source = [otherDraft.grid, otherDraft.className || 'Other Draft'];
+      const blocks = extractBlocksFromSource(source[0], refCid);
+      if (!blocks.length) continue;
+      overriddenClassIds.add(refCid);
+      addReference(refCid, blocks, source[1], { referenceLocked: true });
     }
   } else if (gen6Enabled) {
     for (const dd of currentWsDrafts) {
       const cid = String(dd.classId);
       if (targetClassIdSet.has(cid) || isPristineDraft(dd)) continue;
       overriddenClassIds.add(cid);
-      accountedRefClassIds.add(cid);
-      const clsName = dd.className || 'Draft';
-      for (const b of extractBlocksFromSource(dd.grid, cid)) {
-        productionSlots.push({ ...b, classId: cid, className: clsName });
-      }
+      addReference(cid, extractBlocksFromSource(dd.grid, cid), dd.className || 'Draft');
     }
-
     for (const prodDoc of allProdDocs) {
       const cid = String(prodDoc.classId);
       if (targetClassIdSet.has(cid) || overriddenClassIds.has(cid)) continue;
-      accountedRefClassIds.add(cid);
-      const clsName = prodDoc.className || 'Production';
-      for (const b of extractBlocksFromSource(prodDoc.slots, cid)) {
-        productionSlots.push({ ...b, classId: cid, className: clsName });
-      }
+      addReference(cid, extractBlocksFromSource(prodDoc.slots, cid), prodDoc.className || 'Production');
     }
   }
 
@@ -651,21 +625,18 @@ async function buildWorkspaceSnapshot(params = {}) {
   const classConfigs = {};
   const baseVersions = [];
   const allTargetStaffLinks = [];
+  // SAT-3: Mode 2 generates a dedicated 6-day grid including Saturday
+  const workingDays = (saturdayMode === 'separate' || saturdayMode === 'Mode 2') ? WEEKDAYS_6 : WEEKDAYS;
+  // workspace.draftAllocations (from the Subject->Teacher assignment step), then unsaved links, win over staffLinks
+  const linkOverrides = [workspace.draftAllocations, draftStaffLinks].flatMap(list => (Array.isArray(list) ? list : []));
   const allTargetSubjectsMap = new Map();
   let allSubjectSetsConfirmed = true;
 
   for (const cls of targetClassDocs) {
     const cid = String(cls._id);
     const { timingSetCode: tsCode } = resolveCanonicalTimingSetCode(cls, { batchYearMap, semSetsDocs });
-    // Rule SAT-3: Mode 2 generates a dedicated 6-day grid including Saturday
-    const workingDays = (saturdayMode === 'separate' || saturdayMode === 'Mode 2') ? WEEKDAYS_6 : WEEKDAYS_5;
-    const maxPeriod = maxPeriodForTimingSet(tsCode);
     const draftDoc = draftByClassId.get(cid);
     const prodDoc = prodByClassId.get(cid);
-    const draftGrid = draftDoc
-      ? extractBlocksFromSource(draftDoc.grid, cid)
-      : extractBlocksFromSource(prodDoc?.slots, cid);
-    const prodGrid = extractBlocksFromSource(prodDoc?.slots, cid);
 
     const curr = resolveClassCurriculum(cls, {
       subjectById,
@@ -675,6 +646,23 @@ async function buildWorkspaceSnapshot(params = {}) {
       confirmationsByClass,
       semesterSubjectSets: semSetsDocs
     });
+
+    const classOverrides = linkOverrides.filter(a => a && String(a.classId) === cid && a.subjectId && a.teacherId);
+    if (classOverrides.length > 0) {
+      const keyOf = (l) => `${String(l.subjectId)}|${String(l.part || 'theory').toLowerCase()}`;
+      const linkMap = new Map(curr.staffLinks.map(l => [keyOf(l), l]));
+      for (const ov of classOverrides) {
+        const prev = linkMap.get(keyOf(ov));
+        linkMap.set(keyOf(ov), {
+          classId: cid,
+          subjectId: String(ov.subjectId),
+          part: String(ov.part || 'theory').toLowerCase(),
+          teacherId: String(ov.teacherId),
+          roomId: ov.roomId ? String(ov.roomId) : (prev ? prev.roomId : '')
+        });
+      }
+      curr.staffLinks = [...linkMap.values()];
+    }
 
     if (!curr.subjectSetConfirmed) allSubjectSetsConfirmed = false;
     curr.subjects.forEach(s => allTargetSubjectsMap.set(s.id, s));
@@ -686,12 +674,13 @@ async function buildWorkspaceSnapshot(params = {}) {
       batch: cls.batch || '',
       timingSetCode: tsCode,
       workingDays,
-      maxPeriod,
+      maxPeriod: maxPeriodForTimingSet(tsCode),
       subjectSetConfirmed: curr.subjectSetConfirmed,
+      subjectSetTrackId: curr.subjectSetTrackId || '',
       subjects: curr.subjects,
       staffLinks: curr.staffLinks,
-      draftGrid,
-      prodGrid
+      draftGrid: extractBlocksFromSource(draftDoc ? draftDoc.grid : prodDoc?.slots, cid),
+      prodGrid: extractBlocksFromSource(prodDoc?.slots, cid)
     };
 
     baseVersions.push({
@@ -703,16 +692,13 @@ async function buildWorkspaceSnapshot(params = {}) {
   }
 
   // Req #7: Snapshot Production headTrackIds for accounted external classes too so stale checks detect live changes
-  const allClassById = new Map(allClassesDocs.map(c => [String(c._id), c]));
+  const allClassById = idMap(allClassesDocs);
   for (const refCid of accountedRefClassIds) {
-    if (targetClassIdSet.has(refCid)) continue;
-    const refProd = prodByClassId.get(refCid);
-    const refCls = allClassById.get(refCid);
     baseVersions.push({
       classId: refCid,
-      className: refCls?.name || refCid,
+      className: allClassById.get(refCid)?.name || refCid,
       draftRevision: 0,
-      prodHeadTrackId: String(refProd?.headTrackId || '')
+      prodHeadTrackId: String(prodByClassId.get(refCid)?.headTrackId || '')
     });
   }
 
@@ -744,9 +730,9 @@ async function buildWorkspaceSnapshot(params = {}) {
     referenceClassIds: [...accountedRefClassIds],
     referenceSummary: {
       classCount: accountedRefClassIds.size,
-      slotCount: productionSlots.reduce((sum, b) => sum + Math.max(1, Number(b.span || 1)), 0),
+      slotCount: productionSlots.reduce((sum, b) => sum + spanOf(b), 0),
       facultyCount: new Set(productionSlots.map(b => b.teacherId).filter(Boolean)).size,
-      roomCount: new Set(productionSlots.map(b => b.hallId || b.roomId).filter(Boolean)).size
+      roomCount: new Set(productionSlots.map(roomIdOf).filter(Boolean)).size
     },
     saturdayMode,
     subjectSetConfirmed: allSubjectSetsConfirmed,
@@ -772,13 +758,7 @@ async function buildWorkspaceSnapshot(params = {}) {
  * for the AutoGen pre-run verification popup.
  */
 async function getReferenceClassesPreview(workspaceId) {
-  const workspace = await safeFindById(M.TimetableWorkspace, workspaceId);
-  if (!workspace) {
-    const err = new Error('Timetable workspace not found');
-    err.status = 404;
-    err.code = 'WORKSPACE_NOT_FOUND';
-    throw err;
-  }
+  const workspace = await findWorkspace(workspaceId);
   const wsIdStr = String(workspace._id);
   const deptIdStr = String(workspace.deptId || '');
 
@@ -789,9 +769,9 @@ async function getReferenceClassesPreview(workspaceId) {
     safeFind(M.WorkspaceClassDraft, { workspaceId: workspace._id })
   ]);
 
-  const deptById = new Map(allDeptsDocs.map(d => [String(d._id), d]));
-  const draftByClassId = new Map(currentWsDrafts.map(d => [String(d.classId), d]));
-  const prodByClassId = new Map(allProdDocs.map(p => [String(p.classId), p]));
+  const deptById = idMap(allDeptsDocs);
+  const draftByClassId = idMap(currentWsDrafts, 'classId');
+  const prodByClassId = idMap(allProdDocs, 'classId');
   const wsClassIdSet = new Set((workspace.classIds || []).map(String));
 
   const items = [];
@@ -818,9 +798,9 @@ async function getReferenceClassesPreview(workspaceId) {
     // Include all workspace classes, all same-dept classes, and any cross-dept class that has an existing matrix
     if (!inWorkspace && !sameDept && blocks.length === 0) continue;
 
-    const slotCount = blocks.reduce((sum, b) => sum + Math.max(1, Number(b.span || 1)), 0);
+    const slotCount = blocks.reduce((sum, b) => sum + spanOf(b), 0);
     const facultyCount = new Set(blocks.map(b => b.teacherId).filter(Boolean)).size;
-    const roomCount = new Set(blocks.map(b => b.hallId || b.roomId).filter(Boolean)).size;
+    const roomCount = new Set(blocks.map(roomIdOf).filter(Boolean)).size;
 
     items.push({
       classId: cid,

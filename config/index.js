@@ -57,7 +57,7 @@ if (nodeEnv === 'production' || process.env.STRICT_PRODUCTION_SECRETS === 'true'
       throw new Error(errorMsg);
     }
   }
-  const optionalSeparatedSecrets = ['BOARD_JWT_SECRET', 'BACKUP_ENCRYPTION_KEY', 'BULK_SECRET_KEY'];
+  const optionalSeparatedSecrets = ['BOARD_JWT_SECRET', 'BACKUP_ENCRYPTION_KEY', 'BACKUP_RECOVERY_KEY', 'BULK_SECRET_KEY'];
   for (const sName of optionalSeparatedSecrets) {
     const rawVal = (process.env[sName] || '').trim();
     if (!rawVal) continue;
@@ -94,6 +94,19 @@ if (!ttLinkSecret || !ttLinkSecret.trim()) {
     .digest('hex');
 }
 
+// Settings a live server works badly without. Named here, never shown.
+if (nodeEnv === 'production') {
+  const without = {
+    PRODUCTION_DOMAIN: 'links in emails and QR codes may use the wrong address',
+    CORS_ORIGIN: 'only pages from this server may call it',
+    BACKUP_RECOVERY_KEY: 'a backup can only be opened with the password in its email',
+    BACKUP_ENCRYPTION_KEY: 'backups are tied to another key, and are lost if that key changes'
+  };
+  for (const [name, effect] of Object.entries(without)) {
+    if (!String(process.env[name] || '').trim()) console.warn(`[Config] ${name} is not set: ${effect}.`);
+  }
+}
+
 module.exports = {
   // MongoDB database connection settings
   MONGO_URI: process.env.MONGO_URI,
@@ -122,6 +135,9 @@ module.exports = {
 
   // Allowed cross-origin resource sharing origins
   CORS_ORIGIN: process.env.CORS_ORIGIN || 'http://localhost:5500',
+
+  // How many people may use Muster from one shared college address. The per-address limits follow it.
+  CAMPUS_PEOPLE: Math.min(100000, Math.max(500, parseInt(process.env.CAMPUS_PEOPLE, 10) || 5000)),
 
   // Production domain for QR code generation (use in production, localhost in dev)
   PRODUCTION_DOMAIN: process.env.PRODUCTION_DOMAIN || '',

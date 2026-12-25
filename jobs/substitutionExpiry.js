@@ -3,6 +3,10 @@ const M = require('../models');
 const { getTodayIST } = require('../middleware/scope');
 const { getSettings } = require('../utils/settingsCache');
 
+// Set by server.js. The notice service loads the sign-in code, which loads this job, so it cannot be required here.
+let onExpired = async () => {};
+function setOnExpired(fn) { onExpired = fn; }
+
 let lastRunAt = null;
 let lastExpiredCount = 0;
 let skippedForMaintenance = 0;
@@ -48,7 +52,7 @@ async function expireSubstitutions(customToday = null, customTime = null) {
   let expiredCount = 0;
 
   for (const req of activeRequests) {
-    let modified = false;
+    const expired = [];
     for (const sub of req.substitutions) {
       if (sub.date === todayIST && ['pending', 'requested'].includes(sub.status)) {
         // Approximate standard college period start:
@@ -60,13 +64,14 @@ async function expireSubstitutions(customToday = null, customTime = null) {
           sub.status = 'expired';
           sub.rejectionReason = 'Request expired (no answer 2 hours before period)';
           sub.isUnresolved = true;
-          modified = true;
+          expired.push(sub);
           expiredCount++;
         }
       }
     }
-    if (modified) {
+    if (expired.length) {
       await req.save();
+      await onExpired(req, expired);
     }
   }
 
@@ -126,6 +131,7 @@ function resetSkipCounter() {
 }
 
 module.exports = {
+  setOnExpired,
   expireSubstitutions,
   startJob,
   stopJob,

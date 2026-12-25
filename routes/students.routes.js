@@ -7,12 +7,12 @@ const mongoose = require('mongoose');
 const bcrypt = require('@node-rs/bcrypt');
 const M = require('../models');
 const cfg = require('../config');
-const { authMiddleware, requirePage, scopeFilter, assertInScope, isSudo, requireRole } = require('../middleware/auth');
+const { authMiddleware, requirePage, assertInScope, isSudo } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/students.schema');
 const { checkModuleGuard } = require('../middleware/portalGuard');
 const { sendError } = require('../utils/sendError');
-const { isAdminUser, isSudoAdmin, hasInstitutionReach } = require('../utils/access');
+const { isSudoAdmin, hasInstitutionReach } = require('../utils/access');
 const { logAction } = require('../utils/logAction');
 const countService = require('../services/countService');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
@@ -21,7 +21,7 @@ const { percentagesByTrackId, trackIdsInBand } = require('../services/students/a
 const account = require('../services/students/account');
 const { overview } = require('../services/students/overview');
 const { studentAccessLimiter, studentResetLimiter } = require('../utils/rateLimiters');
-const { normalizeYearRange, isValidYearRange, toBatchTrackId, buildStudentTrackId } = require('../utils/yearFormat');
+const { normalizeYearRange, toBatchTrackId, buildStudentTrackId } = require('../utils/yearFormat');
 const { sanitizeFullName, splitFirstLastName } = require('../utils/nameFormat');
 const escapeRegex = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -42,7 +42,29 @@ async function signInAndAttendanceClauses(query) {
   return clauses;
 }
 
-const canView = requirePage('admin', 'view', { tab: 'students' });
+// Quiet: an HOD who is refused here is let in by the controller guard, which logs its own refusals
+const canViewAdmin = requirePage('admin', 'view', { tab: 'students', quiet: true });
+const canViewController = requirePage('controller', 'view', { tab: 'students' });
+const canView = (req, res, next) => {
+  let settled = false;
+  const fallback = () => {
+    if (settled) return;
+    settled = true;
+    return canViewController(req, res, next);
+  };
+  const probeRes = {
+    status() { return probeRes; },
+    json() { return fallback(); },
+    send() { return fallback(); },
+    setHeader: res.setHeader.bind(res)
+  };
+  Promise.resolve(canViewAdmin(req, probeRes, (err) => {
+    if (settled) return;
+    if (err) return fallback();
+    settled = true;
+    return next();
+  })).catch(fallback);
+};
 
 // GET /api/students -> Fetch students (paginated, sortable)
 router.get('/', authMiddleware, validate(S['GET /']), async (req, res) => {
@@ -898,218 +920,214 @@ router.get('/:id', authMiddleware, validate(S['GET /:id']), async (req, res) => 
   }
 });
 
-router.post('/', authMiddleware, checkModuleGuard('modelAddStudent', 'Manual Student Adder'), requirePage('admin', 'create', { tab: 'students' }), validate(S['POST /']), asyncHandler(async (req, res, next) => {
+router.post('/', authMiddleware, checkModuleGuard('modelAddStudent', 'Manual Student Adder'), requirePage('admin', 'create', { tab: 'students' }), validate(S['POST /']), asyncHandler(async (req, res) => {
+  if (req.scope && req.scope.type === 'department' && req.scope.deptId) {
+    if (req.body.deptId && String(req.body.deptId) !== String(req.scope.deptId)) {
+      return res.status(403).json({ error: 'Access denied: cannot create student for another department' });
+    }
+    req.body.deptId = req.scope.deptId;
+    if (!req.body.deptName && req.scope.deptName) {
+      req.body.deptName = req.scope.deptName;
+    }
+    if (req.body.classId) {
+      const clsDoc = await M.Class.findById(req.body.classId).lean();
+      if (clsDoc && clsDoc.deptId && String(clsDoc.deptId) !== String(req.scope.deptId)) {
+        return res.status(403).json({ error: 'Access denied: cannot assign student to a class in another department' });
+      }
+    }
+  }
+  const { name, regNo, rollNo, trackId, academicYear, courseType, branch, deptId, deptName, classId, className, email, username, password, isRep, batch, batchTrackId, firstName, lastName, residency, gender, admissionType } = req.body;
+  const cleanFullName = sanitizeFullName(name);
+  const splitNames = splitFirstLastName(cleanFullName);
+  const finalFirstName = (firstName ? sanitizeFullName(firstName) : splitNames.firstName) || '';
+  const finalLastName = (lastName !== undefined && lastName !== null && String(lastName).trim() !== '') ? sanitizeFullName(lastName) : splitNames.lastName;
+  
+  const cleanUsername = (username || regNo || '').toLowerCase().trim();
+  if (!cleanUsername) return res.status(400).json({ error: 'Username or Register No is required' });
+  if (cleanUsername.startsWith('sb-') || cleanUsername.startsWith('tr-')) {
+    return res.status(400).json({ error: "Username prefixes 'SB-' and 'TR-' are reserved for smart board device IDs" });
+  }
+
+  // Check if student with registerNo or username already exists
+  const [existsRegNo, existsUser] = await Promise.all([
+    M.Student.findOne({ registerNo: regNo }).lean(),
+    M.User.findOne({ username: cleanUsername }).lean()
+  ]);
+  if (existsRegNo) return res.status(400).json({ error: 'Student with this Register No already exists' });
+  if (existsUser) return res.status(400).json({ error: `Username "${cleanUsername}" is already taken` });
+
+  const oneTimePassword = password ? null : account.generatePassword();
+  const hash = await bcrypt.hash(password || oneTimePassword, cfg.BCRYPT_ROUNDS);
+
+  let resolvedBatch = normalizeYearRange(batch);
+  let resolvedAcademicYear = normalizeYearRange(academicYear);
+  let resolvedBatchTrackId = (batchTrackId || '').trim();
+  if (!resolvedBatch && classId) {
+    const clsDoc = await M.Class.findById(classId).lean();
+    if (clsDoc && clsDoc.batch) resolvedBatch = normalizeYearRange(clsDoc.batch);
+  }
+  if (!resolvedBatchTrackId && resolvedBatch) {
+    resolvedBatchTrackId = toBatchTrackId(resolvedBatch);
+  }
+
+  let finalDeptId = req.body.deptId || deptId;
+  let finalDeptName = deptName || req.body.deptName || '';
+  if (!finalDeptName && finalDeptId) {
+    const dDoc = await M.Department.findById(finalDeptId).lean();
+    if (dDoc) finalDeptName = dDoc.name;
+  }
+
+  const allDepts = await M.Department.find({}).lean();
+  const generatedTrackId = (trackId && !trackId.startsWith('TRSTU_') && !trackId.startsWith('STU'))
+    ? trackId.trim()
+    : buildStudentTrackId(regNo, finalDeptId || finalDeptName, resolvedBatch, resolvedAcademicYear, allDepts);
+
+  let stu;
   try {
-    if (req.scope && req.scope.type === 'department' && req.scope.deptId) {
-      if (req.body.deptId && String(req.body.deptId) !== String(req.scope.deptId)) {
-        return res.status(403).json({ error: 'Access denied: cannot create student for another department' });
-      }
-      req.body.deptId = req.scope.deptId;
-      if (!req.body.deptName && req.scope.deptName) {
-        req.body.deptName = req.scope.deptName;
-      }
-      if (req.body.classId) {
-        const clsDoc = await M.Class.findById(req.body.classId).lean();
-        if (clsDoc && clsDoc.deptId && String(clsDoc.deptId) !== String(req.scope.deptId)) {
-          return res.status(403).json({ error: 'Access denied: cannot assign student to a class in another department' });
-        }
-      }
+    stu = await M.Student.create({
+      fullName: cleanFullName,
+      firstName: finalFirstName,
+      lastName: finalLastName,
+      registerNo: regNo,
+      rollNo: (rollNo !== undefined && rollNo !== null) ? String(rollNo).trim() : '',
+      class: className || '',
+      classId,
+      courseType: courseType || 'UG',
+      branch: branch || 'None',
+      department: finalDeptName || '',
+      deptId: finalDeptId || null,
+      admissionYear: resolvedAcademicYear || '',
+      batch: resolvedBatch,
+      batchTrackId: resolvedBatchTrackId,
+      gender: toGender(gender),
+      residency: (residency && String(residency).toLowerCase().includes('hostel')) ? 'hostel' : 'dayscholar',
+      admissionType: (admissionType && String(admissionType).toLowerCase().includes('lateral')) ? 'Lateral Entry' : 'Regular',
+      email: email || '',
+      username: cleanUsername,
+      password: hash,
+      trackId: generatedTrackId,
+      isRep: !!isRep,
+      mustChangePassword: true
+    });
+    await M.User.create({
+      username: cleanUsername,
+      role: 'student',
+      trackId: generatedTrackId,
+      status: 'active'
+    });
+  } catch (createErr) {
+    if (stu) await M.Student.findByIdAndDelete(stu._id).catch(() => {});
+    throw createErr;
+  }
+
+  const studentObj = stu.toObject();
+  delete studentObj.password;
+
+  await Promise.resolve(countService.modifyCount && countService.modifyCount('students', 1)).catch(() => {});
+
+  await logAction(
+    req.user.trackId || req.user._id,
+    req.user.name,
+    req.user.role,
+    'Student Added',
+    `${stu.fullName} (${stu.registerNo})`,
+    'data',
+    'info',
+    req.ip,
+    req.user.sessionId,
+    {
+      module: 'admin',
+      subType: 'entry-create',
+      trackId: req.user.trackId,
+      actingWithAdminRights: req.user.actingWithAdminRights,
+      changes: { before: null, after: studentObj }
     }
-    const { name, regNo, rollNo, trackId, academicYear, courseType, branch, deptId, deptName, classId, className, email, username, password, isRep, batch, batchTrackId, firstName, lastName, residency, gender, admissionType } = req.body;
-    const cleanFullName = sanitizeFullName(name);
-    const splitNames = splitFirstLastName(cleanFullName);
-    const finalFirstName = (firstName ? sanitizeFullName(firstName) : splitNames.firstName) || '';
-    const finalLastName = (lastName !== undefined && lastName !== null && String(lastName).trim() !== '') ? sanitizeFullName(lastName) : splitNames.lastName;
-    
-    const cleanUsername = (username || regNo || '').toLowerCase().trim();
-    if (!cleanUsername) return res.status(400).json({ error: 'Username or Register No is required' });
-    if (cleanUsername.startsWith('sb-') || cleanUsername.startsWith('tr-')) {
-      return res.status(400).json({ error: "Username prefixes 'SB-' and 'TR-' are reserved for smart board device IDs" });
-    }
-
-    // Check if student with registerNo or username already exists
-    const [existsRegNo, existsUser] = await Promise.all([
-      M.Student.findOne({ registerNo: regNo }).lean(),
-      M.User.findOne({ username: cleanUsername }).lean()
-    ]);
-    if (existsRegNo) return res.status(400).json({ error: 'Student with this Register No already exists' });
-    if (existsUser) return res.status(400).json({ error: `Username "${cleanUsername}" is already taken` });
-
-    const oneTimePassword = password ? null : account.generatePassword();
-    const hash = await bcrypt.hash(password || oneTimePassword, cfg.BCRYPT_ROUNDS);
-
-    let resolvedBatch = normalizeYearRange(batch);
-    let resolvedAcademicYear = normalizeYearRange(academicYear);
-    let resolvedBatchTrackId = (batchTrackId || '').trim();
-    if (!resolvedBatch && classId) {
-      const clsDoc = await M.Class.findById(classId).lean();
-      if (clsDoc && clsDoc.batch) resolvedBatch = normalizeYearRange(clsDoc.batch);
-    }
-    if (!resolvedBatchTrackId && resolvedBatch) {
-      resolvedBatchTrackId = toBatchTrackId(resolvedBatch);
-    }
-
-    let finalDeptId = req.body.deptId || deptId;
-    let finalDeptName = deptName || req.body.deptName || '';
-    if (!finalDeptName && finalDeptId) {
-      const dDoc = await M.Department.findById(finalDeptId).lean();
-      if (dDoc) finalDeptName = dDoc.name;
-    }
-
-    const allDepts = await M.Department.find({}).lean();
-    const generatedTrackId = (trackId && !trackId.startsWith('TRSTU_') && !trackId.startsWith('STU'))
-      ? trackId.trim()
-      : buildStudentTrackId(regNo, finalDeptId || finalDeptName, resolvedBatch, resolvedAcademicYear, allDepts);
-
-    let stu;
-    try {
-      stu = await M.Student.create({
-        fullName: cleanFullName,
-        firstName: finalFirstName,
-        lastName: finalLastName,
-        registerNo: regNo,
-        rollNo: (rollNo !== undefined && rollNo !== null) ? String(rollNo).trim() : '',
-        class: className || '',
-        classId,
-        courseType: courseType || 'UG',
-        branch: branch || 'None',
-        department: finalDeptName || '',
-        deptId: finalDeptId || null,
-        admissionYear: resolvedAcademicYear || '',
-        batch: resolvedBatch,
-        batchTrackId: resolvedBatchTrackId,
-        gender: toGender(gender),
-        residency: (residency && String(residency).toLowerCase().includes('hostel')) ? 'hostel' : 'dayscholar',
-        admissionType: (admissionType && String(admissionType).toLowerCase().includes('lateral')) ? 'Lateral Entry' : 'Regular',
-        email: email || '',
-        username: cleanUsername,
-        password: hash,
-        trackId: generatedTrackId,
-        isRep: !!isRep,
-        mustChangePassword: true
-      });
-      await M.User.create({
-        username: cleanUsername,
-        role: 'student',
-        trackId: generatedTrackId,
-        status: 'active'
-      });
-    } catch (createErr) {
-      if (stu) await M.Student.findByIdAndDelete(stu._id).catch(() => {});
-      throw createErr;
-    }
-
-    const studentObj = stu.toObject();
-    delete studentObj.password;
-
-    await Promise.resolve(countService.modifyCount && countService.modifyCount('students', 1)).catch(() => {});
-
-    await logAction(
-      req.user.trackId || req.user._id,
-      req.user.name,
-      req.user.role,
-      'Student Added',
-      `${stu.fullName} (${stu.registerNo})`,
-      'data',
-      'info',
-      req.ip,
-      req.user.sessionId,
-      {
-        module: 'admin',
-        subType: 'entry-create',
-        trackId: req.user.trackId,
-        actingWithAdminRights: req.user.actingWithAdminRights,
-        changes: { before: null, after: studentObj }
-      }
-    );
-    res.status(201).json({ ...studentObj, name: stu.fullName, regNo: stu.registerNo, firstName: stu.firstName, lastName: stu.lastName, gender: stu.gender || 'Male', residency: stu.residency || 'dayscholar', admissionType: stu.admissionType || 'Regular', ...(oneTimePassword ? { oneTimePassword } : {}) });
-  } catch (err) { return next(err); }
+  );
+  res.status(201).json({ ...studentObj, name: stu.fullName, regNo: stu.registerNo, firstName: stu.firstName, lastName: stu.lastName, gender: stu.gender || 'Male', residency: stu.residency || 'dayscholar', admissionType: stu.admissionType || 'Regular', ...(oneTimePassword ? { oneTimePassword } : {}) });
 }));
 
-router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'students' }), validate(S['PUT /:id']), asyncHandler(async (req, res, next) => {
-  try {
-    const stu = await M.Student.findById(req.params.id);
-    if (!stu) return res.status(404).json({ error: 'Student not found' });
-    if (!assertInScope(req, stu.deptId)) {
-      return res.status(403).json({ error: 'Access denied: student is outside your department scope' });
-    }
-    if (!(await targetInScope(req, req.body))) {
-      return res.status(403).json({ error: 'Access denied: the target department or class is outside your scope' });
-    }
+router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'students' }), validate(S['PUT /:id']), asyncHandler(async (req, res) => {
+  const stu = await M.Student.findById(req.params.id);
+  if (!stu) return res.status(404).json({ error: 'Student not found' });
+  if (!assertInScope(req, stu.deptId)) {
+    return res.status(403).json({ error: 'Access denied: student is outside your department scope' });
+  }
+  if (!(await targetInScope(req, req.body))) {
+    return res.status(403).json({ error: 'Access denied: the target department or class is outside your scope' });
+  }
 
-    const before = stu.toObject();
-    delete before.password;
-    delete before.passwordHistory;
+  const before = stu.toObject();
+  delete before.password;
+  delete before.passwordHistory;
 
-    // password, username and track id are not edited here (ST-S2): they have their own actions.
-    const { name, regNo, rollNo, className, classId, courseType, branch, deptName, deptId, academicYear, batch, batchTrackId, email, isRep, firstName, lastName, residency, gender, admissionType } = req.body;
+  // password, username and track id are not edited here (ST-S2): they have their own actions.
+  const { name, regNo, rollNo, className, classId, courseType, branch, deptName, deptId, academicYear, batch, batchTrackId, email, isRep, firstName, lastName, residency, gender, admissionType } = req.body;
 
-    if (name) {
-      stu.fullName = sanitizeFullName(name);
-      const computed = splitFirstLastName(stu.fullName);
-      stu.firstName = (firstName ? sanitizeFullName(firstName) : computed.firstName) || '';
-      stu.lastName = (lastName !== undefined && lastName !== null && String(lastName).trim() !== '') ? sanitizeFullName(lastName) : computed.lastName;
-    } else {
-      if (firstName !== undefined) stu.firstName = sanitizeFullName(firstName);
-      if (lastName !== undefined) stu.lastName = sanitizeFullName(lastName);
-    }
+  if (name) {
+    stu.fullName = sanitizeFullName(name);
+    const computed = splitFirstLastName(stu.fullName);
+    stu.firstName = (firstName ? sanitizeFullName(firstName) : computed.firstName) || '';
+    stu.lastName = (lastName !== undefined && lastName !== null && String(lastName).trim() !== '') ? sanitizeFullName(lastName) : computed.lastName;
+  } else {
+    if (firstName !== undefined) stu.firstName = sanitizeFullName(firstName);
+    if (lastName !== undefined) stu.lastName = sanitizeFullName(lastName);
+  }
 
-    if (regNo) stu.registerNo = regNo;
-    if (rollNo !== undefined) stu.rollNo = String(rollNo).trim();
-    if (className !== undefined) stu.class = className;
-    if (classId !== undefined) stu.classId = classId;
-    if (courseType !== undefined) stu.courseType = courseType;
-    if (branch !== undefined) stu.branch = branch;
-    if (deptName !== undefined) stu.department = deptName;
-    if (deptId !== undefined) stu.deptId = deptId;
-    if (academicYear !== undefined) stu.admissionYear = normalizeYearRange(academicYear);
-    if (batch !== undefined) {
-      stu.batch = normalizeYearRange(batch);
-      stu.batchTrackId = toBatchTrackId(stu.batch);
-    }
-    if (batchTrackId !== undefined) {
-      stu.batchTrackId = batchTrackId.trim();
-    } else if (batch !== undefined && !stu.batchTrackId) {
-      stu.batchTrackId = toBatchTrackId(stu.batch);
-    }
-    if (email !== undefined) stu.email = email;
-    if (isRep !== undefined) stu.isRep = isRep;
-    if (gender !== undefined) {
-      stu.gender = toGender(gender);
-    }
-    if (residency !== undefined) {
-      stu.residency = (String(residency).toLowerCase().includes('hostel')) ? 'hostel' : 'dayscholar';
-    }
-    if (admissionType !== undefined) {
-      stu.admissionType = (String(admissionType).toLowerCase().includes('lateral')) ? 'Lateral Entry' : 'Regular';
-    }
+  if (regNo) stu.registerNo = regNo;
+  if (rollNo !== undefined) stu.rollNo = String(rollNo).trim();
+  if (className !== undefined) stu.class = className;
+  if (classId !== undefined) stu.classId = classId;
+  if (courseType !== undefined) stu.courseType = courseType;
+  if (branch !== undefined) stu.branch = branch;
+  if (deptName !== undefined) stu.department = deptName;
+  if (deptId !== undefined) stu.deptId = deptId;
+  if (academicYear !== undefined) stu.admissionYear = normalizeYearRange(academicYear);
+  if (batch !== undefined) {
+    stu.batch = normalizeYearRange(batch);
+    stu.batchTrackId = toBatchTrackId(stu.batch);
+  }
+  if (batchTrackId !== undefined) {
+    stu.batchTrackId = batchTrackId.trim();
+  } else if (batch !== undefined && !stu.batchTrackId) {
+    stu.batchTrackId = toBatchTrackId(stu.batch);
+  }
+  if (email !== undefined) stu.email = email;
+  if (isRep !== undefined) stu.isRep = isRep;
+  if (gender !== undefined) {
+    stu.gender = toGender(gender);
+  }
+  if (residency !== undefined) {
+    stu.residency = (String(residency).toLowerCase().includes('hostel')) ? 'hostel' : 'dayscholar';
+  }
+  if (admissionType !== undefined) {
+    stu.admissionType = (String(admissionType).toLowerCase().includes('lateral')) ? 'Lateral Entry' : 'Regular';
+  }
 
-    await stu.save();
+  await stu.save();
 
-    const after = stu.toObject();
-    delete after.password;
-    delete after.passwordHistory;
+  const after = stu.toObject();
+  delete after.password;
+  delete after.passwordHistory;
 
-    await logAction(
-      req.user.trackId || req.user._id,
-      req.user.name,
-      req.user.role,
-      'Student Updated',
-      stu.fullName,
-      'data',
-      'info',
-      req.ip,
-      req.user.sessionId,
-      {
-        module: 'admin',
-        subType: 'field-edit',
-        trackId: req.user.trackId,
-        actingWithAdminRights: req.user.actingWithAdminRights,
-        changes: { before, after }
-      }
-    );
-    res.json({ ...after, name: stu.fullName, regNo: stu.registerNo, firstName: stu.firstName, lastName: stu.lastName });
-  } catch (err) { return next(err); }
+  await logAction(
+    req.user.trackId || req.user._id,
+    req.user.name,
+    req.user.role,
+    'Student Updated',
+    stu.fullName,
+    'data',
+    'info',
+    req.ip,
+    req.user.sessionId,
+    {
+      module: 'admin',
+      subType: 'field-edit',
+      trackId: req.user.trackId,
+      actingWithAdminRights: req.user.actingWithAdminRights,
+      changes: { before, after }
+    }
+  );
+  res.json({ ...after, name: stu.fullName, regNo: stu.registerNo, firstName: stu.firstName, lastName: stu.lastName });
 }));
 
 // Sign-in access has its own routes (ST-S3): scoped, logged, and restricting ends the sessions.

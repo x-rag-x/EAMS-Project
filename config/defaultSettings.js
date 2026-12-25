@@ -64,6 +64,8 @@ const DEFAULT_SETTINGS_MAP = {
       enforceAttendanceGeofence: true,
       attendanceMaxRadiusM: 200,
       attendanceMaxAccuracyM: 100,
+      lateMarks: true,         // marks signed on a phone without network (services/lateMark.js); always wait for the teacher
+      lateMarkMinutes: 15,
     }
   },
 
@@ -79,6 +81,7 @@ const DEFAULT_SETTINGS_MAP = {
       medicalDocThresholdDays: 3,
       requireSubstitution: true,
       allowPeriodLeave: true,
+      allowSwaps: true,
       carryForward: true,
       autoEscalatePrincipal: false,
     }
@@ -148,11 +151,15 @@ const DEFAULT_SETTINGS_MAP = {
       requireStrongPassword: true,
       sessionTimeout: true,
       sessionTimeoutMins: 10,
+      maxActiveSessionsPerUser: 'off',
       teacherInactivityMins: 10,
       maxSessionLifetimeHours: 24,
       studentDeviceSessionLifetimeDays: 15,
       maxLoginAttempts: 3,
       lockoutDurationMins: 15,
+      quickLoginMax: 5,
+      quickLoginWindowMins: 5,
+      quickLoginBlockMins: 15,
       allowSubAdminLogs: false,
       logRetentionDays: 0,
       loginLocationRequired: true,
@@ -236,6 +243,12 @@ const DEFAULT_SETTINGS_MAP = {
       dailyReportAt: '17:30',
       letterheadImage: null
     }
+  },
+
+  // Rights of the Principal, HOD and Acting HOD. Holds only what differs from services/controllerRights.js
+  controllerRights: {
+    card: 'Controller Rights',
+    value: { principal: {}, hod: {}, actingHod: {} }
   },
 
   // Student Leave policy settings
@@ -331,7 +344,7 @@ const DEFAULT_SETTINGS_MAP = {
       enabled: true,
       startScore: 100,
       bands: { normal: 80, monitor: 60, verify: 40 },
-      uninformedAbsencePenalty: 4,
+      uninformedAbsencePenalty: 2,
       frequentAbsenceThreshold: 6,
       frequentAbsencePenalty: 2,
       countApprovedLeaveInFrequency: false,

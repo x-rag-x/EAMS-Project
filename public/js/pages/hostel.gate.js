@@ -41,8 +41,7 @@
           }
           if (!isSudo && pState === 'disabled') {
             var showLockout = function () {
-              var loader = document.getElementById('page-loader');
-              if (loader) loader.style.display = 'none';
+              if (window.MusterLoader) window.MusterLoader.hide();
               document.body.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;background:#06101e;color:#e2e8f0;font-family:sans-serif;text-align:center;padding:24px;">'
                 + '<div style="width:64px;height:64px;border-radius:50%;background:rgba(239,68,68,0.15);color:#ef4444;display:flex;align-items:center;justify-content:center;font-size:30px;margin-bottom:20px;"><re-icon icon="lock" size="32"></re-icon></div>'
                 + '<h1 style="font-size:24px;font-weight:700;margin-bottom:8px;">Hostel Portal Disabled</h1>'

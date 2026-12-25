@@ -17,6 +17,7 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const M = require('../models');
 const TTBlocks = require('../utils/spanBlocks');
+const { todayIST } = require('../utils/institutionTime');
 
 const DEFAULT_BUCKET_MINUTES = 30;
 const VERSION_TTL_DAYS = 20;
@@ -95,7 +96,6 @@ function getIstBucket(date = new Date(), bucketMinutes = DEFAULT_BUCKET_MINUTES)
   const minute = istDate.getUTCMinutes();
 
   const bucketStartMin = Math.floor(minute / bucketMinutes) * bucketMinutes;
-  const bucketEndMin = bucketStartMin + bucketMinutes;
 
   const startHourStr = String(hour).padStart(2, '0');
   const startMinStr = String(bucketStartMin).padStart(2, '0');
@@ -114,17 +114,15 @@ function getIstBucket(date = new Date(), bucketMinutes = DEFAULT_BUCKET_MINUTES)
  */
 function formatVersionLabel(startedAt) {
   const d = new Date(startedAt);
-  const timeStr = d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true });
-  
-  const now = new Date();
-  const isToday = d.toDateString() === now.toDateString();
-  const yesterday = new Date(now);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const isYesterday = d.toDateString() === yesterday.toDateString();
+  const timeStr = d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' });
+
+  const day = todayIST(d);
+  const isToday = day === todayIST();
+  const isYesterday = day === todayIST(new Date(Date.now() - 24 * 60 * 60 * 1000));
 
   if (isToday) return `${timeStr} version`;
   if (isYesterday) return `Yesterday · ${timeStr}`;
-  const dateStr = d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  const dateStr = d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
   return `${dateStr} · ${timeStr}`;
 }
 
@@ -311,10 +309,7 @@ async function applyDraftOps(draftRef, ops, actor = {}) {
     }
 
     if (draftClass && draftClass.state === 'submitted') {
-      const err = new Error('Draft is locked after submit for HoD approval (Rule SCR-6)');
-      err.statusCode = 409;
-      err.code = 'SCR-6';
-      throw err;
+      throw Object.assign(new Error('Draft is locked after submit for HoD approval (Rule SCR-6)'), { statusCode: 409, code: 'SCR-6' });
     }
 
     draftClass.slotRevs = draftClass.slotRevs || {};
@@ -387,10 +382,7 @@ async function applyDraftOps(draftRef, ops, actor = {}) {
             roomCache.set(ridStr, exists);
           }
           if (!exists) {
-            const err = new Error(`Room ID '${after.roomId}' does not exist in the campus facility registry.`);
-            err.code = 'ROOM_NOT_REGISTERED';
-            err.statusCode = 400;
-            throw err;
+            throw Object.assign(new Error(`Room ID '${after.roomId}' does not exist in the campus facility registry.`), { code: 'ROOM_NOT_REGISTERED', statusCode: 400 });
           }
         }
         const placed = TTBlocks.place(grid, {
@@ -989,16 +981,12 @@ async function recordHistoryEvents(draftRef = {}, events = [], actor = {}) {
 async function saveDraftVersionPermanently(draftRef, versionId, actor = {}, options = {}) {
   const version = await M.DraftVersion.findById(versionId);
   if (!version) {
-    const err = new Error('Version not found');
-    err.statusCode = 404;
-    throw err;
+    throw Object.assign(new Error('Version not found'), { statusCode: 404 });
   }
   const wsMismatch = version.workspaceId && draftRef.workspaceId && String(version.workspaceId) !== String(draftRef.workspaceId);
   const draftMismatch = !version.workspaceId && version.draftId && draftRef.draftId && String(version.draftId) !== String(draftRef.draftId);
   if (wsMismatch || draftMismatch) {
-    const err = new Error('Version not found in this workspace');
-    err.statusCode = 404;
-    throw err;
+    throw Object.assign(new Error('Version not found in this workspace'), { statusCode: 404 });
   }
 
   if (version.status === 'open' && Array.isArray(version.classIds) && version.classIds.length && isStoreQueryable(M.WorkspaceClassDraft, ['find'])) {
@@ -1041,22 +1029,15 @@ async function saveDraftVersionPermanently(draftRef, versionId, actor = {}, opti
 async function deleteDraftVersion(draftRef, versionId, actor = {}) {
   const version = await M.DraftVersion.findById(versionId);
   if (!version) {
-    const err = new Error('Version not found');
-    err.statusCode = 404;
-    throw err;
+    throw Object.assign(new Error('Version not found'), { statusCode: 404 });
   }
   const wsMismatch = version.workspaceId && draftRef.workspaceId && String(version.workspaceId) !== String(draftRef.workspaceId);
   const draftMismatch = !version.workspaceId && version.draftId && draftRef.draftId && String(version.draftId) !== String(draftRef.draftId);
   if (wsMismatch || draftMismatch) {
-    const err = new Error('Version not found in this workspace');
-    err.statusCode = 404;
-    throw err;
+    throw Object.assign(new Error('Version not found in this workspace'), { statusCode: 404 });
   }
   if (!isVersionEditableByCaller(version, actor)) {
-    const err = new Error('Only the editor who created or edited this version can delete it.');
-    err.statusCode = 403;
-    err.code = 'VERSION_DELETE_FORBIDDEN';
-    throw err;
+    throw Object.assign(new Error('Only the editor who created or edited this version can delete it.'), { statusCode: 403, code: 'VERSION_DELETE_FORBIDDEN' });
   }
 
   await M.DraftVersion.deleteOne({ _id: version._id });

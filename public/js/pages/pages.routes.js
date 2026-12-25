@@ -83,7 +83,7 @@
         });
       }
     },
-    home: { nav: function () {}, close: { 'modal-request-access': 'closeRequestAccessModal' } }
+    home: { nav: function () {} }
   };
 
   var portal = R.portalOf(window.location.pathname);

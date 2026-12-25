@@ -313,10 +313,7 @@
           </div>
 
           <div id="tt-compare-body" style="padding:20px;overflow-y:auto;flex:1;">
-            <div style="display:flex;align-items:center;justify-content:center;padding:40px;color:#64748b;gap:10px;">
-              <div style="width:20px;height:20px;border:3px solid #cbd5e1;border-top-color:#1b5e20;border-radius:50%;animation:spin 1s linear infinite;"></div>
-              <span>Calculating schedule diffs and workload dumbbells...</span>
-            </div>
+            ${window.MusterSkeleton ? window.MusterSkeleton.page(3, 5) : '<div style="padding:40px;text-align:center;color:#64748b;">Calculating schedule diffs…</div>'}
           </div>
 
           <div class="tt-modal-footer" style="padding:14px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;display:flex;justify-content:flex-end;gap:10px;">

@@ -3,7 +3,8 @@
  * Teacher page addresses (URL plan Task 7b, dev/plan/ongoing/url-routing/PLAN.md). Loaded after teacher.page.js
  * and the scripts it uses (roster, registry, device verification). Pattern: public/js/pages/admin.routes.js.
  *
- *   /teacher/schedule/week        Schedule, Week sub-tab
+ *   /teacher/schedule/week        Schedule, Week sub-tab (also timetable, day, library)
+ *   /teacher/materials            old Class Materials tab, opens Schedule (`moved` in route.shared.js)
  *   /teacher/classes/defaulters   My Classes, Defaulters sub-tab
  *   /teacher/approvals/od         Approvals, OD queue (the page keeps the queue in ?queue=)
  *   /teacher/attendance?classId=..&date=..&period=..   Take Attendance for a session (query kept as before)
@@ -62,7 +63,6 @@
   // router -> page: open a popup for a typed or shared address. Record popups load their own record and
   // show the page's own error when it cannot be loaded.
   var openers = {
-    'mgriev': function () { window.openModal('mgriev'); if (typeof window.applyGrievanceUrlPrefill === 'function') window.applyGrievanceUrlPrefill(); },
     'm-teacher-apply-leave': function () { window.openTeacherApplyLeaveModal(); },
     'm-advisor-file-leave': function () { window.openAdvisorFileLeaveModal(); },
     'm-faculty-group-od': function () { window.openFacultyGroupODModal(); },
@@ -80,6 +80,11 @@
       close: closeById(id)
     };
   });
+  // Opens after its first answer from the server, so the router has to wait for it
+  popups.mgriev = {
+    open: function () { return window.openGrievanceForm(5000).then(function () { return true; }); },
+    close: closeById('mgriev')
+  };
 
   function showTab(tab, sub) {
     if (tab === 'rep') tab = 'rep-att';

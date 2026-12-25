@@ -1483,9 +1483,8 @@
     // -------------------------------------------------------------------------
     const meta2Row = r;
     ws.getRow(r).height = 28;
-    const facTitle = M.facultyDeptCode ? `${M.className} (${M.facultyDeptCode})` : (M.className || '—');
     const cFacName = mergeRow(r, 2, 4);
-    cFacName.value = `Faculty: ${facTitle}`;
+    cFacName.value = `Faculty: ${M.facultyDeptCode ? `${M.className} (${M.facultyDeptCode})` : (M.className || '—')}`;
     cFacName.font = { name: FONT_TNR, size: 12.5, bold: true, color: argb('000000') };
     cFacName.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     boxBorders(r, 2, 4);
@@ -1962,9 +1961,8 @@
     // 4. METADATA ROW 2 (Room | AY & SEM | Block & Capacity | Utilization formula)
     // -------------------------------------------------------------------------
     ws.getRow(r).height = 28;
-    const roomTitle = M.roomType ? `${M.className} (${M.roomType})` : (M.className || '—');
     const cRoom = mergeRow(r, 2, 4);
-    cRoom.value = `Room: ${roomTitle}`;
+    cRoom.value = `Room: ${M.roomType ? `${M.className} (${M.roomType})` : (M.className || '—')}`;
     cRoom.font = { name: FONT_TNR, size: 12.5, bold: true, color: argb('000000') };
     cRoom.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     boxBorders(r, 2, 4);
@@ -2852,13 +2850,13 @@
     const opt = Object.assign({}, o, { copy, trackId, branding });
     let blob, mimeType, fileName;
     if (format === 'pdf') {
-      const pm = o.pdfMake || root.pdfMake || null;
+      const pm = o.pdfMake || (root.MusterLibs ? await root.MusterLibs.pdf() : root.pdfMake) || null;
       if (!pm) throw new Error('pdfmake is not loaded – add the pdfmake + vfs_fonts script tags.');
       blob = await pdfBlobFromDoc(pm, buildTimetablePdf(data, opt));
       mimeType = 'application/pdf';
       fileName = base + '.pdf';
     } else {
-      const lib = o.ExcelJS || root.ExcelJS || null;
+      const lib = o.ExcelJS || (root.MusterLibs ? await root.MusterLibs.excel() : root.ExcelJS) || null;
       if (!lib) throw new Error('ExcelJS is not loaded – add the exceljs script tag.');
       const buf = await buildTimetableWorkbook(lib, data, opt).xlsx.writeBuffer();
       mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -3861,14 +3859,14 @@
     const base = o.filename || `${slug(o.title || bulkType)}_${copyTag}_${trackId}`;
     let blob, mimeType, fileName;
     if (format === 'pdf') {
-      const pm = o.pdfMake || root.pdfMake || null;
+      const pm = o.pdfMake || (root.MusterLibs ? await root.MusterLibs.pdf() : root.pdfMake) || null;
       if (!pm) throw new Error('pdfmake is not loaded – add the pdfmake + vfs_fonts script tags.');
       const payload = bulkType === 'department-matrix' ? { classItems, facultyItems } : items;
       blob = await pdfBlobFromDoc(pm, buildBulkTimetablePdf(bulkType, payload, opt));
       mimeType = 'application/pdf';
       fileName = base + '.pdf';
     } else {
-      const lib = o.ExcelJS || root.ExcelJS || null;
+      const lib = o.ExcelJS || (root.MusterLibs ? await root.MusterLibs.excel() : root.ExcelJS) || null;
       if (!lib) throw new Error('ExcelJS is not loaded – add the exceljs script tag.');
       let wb;
       if (bulkType === 'department-matrix') {

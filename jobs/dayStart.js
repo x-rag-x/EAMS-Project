@@ -1,6 +1,10 @@
 const mongoose = require('mongoose');
 const M = require('../models');
 const { getTimetable } = require('../services/timetableEffective');
+const { resolveSaturdayWeekday } = require('../utils/timetableResolver');
+const { hasOwnSaturday, readOverrideSlot } = require('../utils/teacherSchedule');
+const { calendarForClass } = require('../services/deptHolidays');
+const jobTimer = require('../utils/jobTimer');
 
 const DAY_MAP = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const FULL_DAY_MAP = {
@@ -59,6 +63,15 @@ function extractSlotsForDay(slotsData, dayName) {
   return result;
 }
 
+const parsePeriodNumber = (p) => (typeof p === 'number' ? p : parseInt(String(p || '').replace(/\D/g, ''), 10));
+
+/** Older overrides name the substitute by id only. */
+async function trackIdOfTeacher(id) {
+  if (!id || !mongoose.isValidObjectId(id)) return '';
+  const doc = await M.Teacher.findById(id).select('trackId').lean();
+  return (doc && doc.trackId) || '';
+}
+
 /**
  * Bootstrap ClassSessions for a date via getTimetable, Overrides, and Calendar.
  *
@@ -104,6 +117,12 @@ async function generateDailyClassSessions(targetDate = null, options = {}) {
     }) ||
     ['leave', 'holiday', 'vacation', 'exam', 'event'].includes(String(calendarDay?.type || calendarDay?.dayType || '').toLowerCase())
   );
+
+  // A working Saturday runs one weekday's timetable, unless a class has its own Saturday column (Rules SAT-1, SAT-2).
+  // My Schedule and the month timetable follow the same rule.
+  const followedDay = dayName === 'Sat' && !isGlobalHoliday
+    ? String(await resolveSaturdayWeekday(dateStr, calendarDay) || '').slice(0, 3)
+    : '';
 
   // Retrieve default timing set to resolve period timings
   const timingSet = M.TimingSet
@@ -170,8 +189,9 @@ async function generateDailyClassSessions(targetDate = null, options = {}) {
     const clsYearRoman = TO_ROMAN_MAP[clsYear] || clsYear;
 
     let isHoliday = isGlobalHoliday;
-    if (!isHoliday && calendarDay?.details?.length) {
-      const hol = calendarDay.details.find(d => {
+    const classCalendar = await calendarForClass(calendarDay, classDoc, dateStr);
+    if (!isHoliday && classCalendar?.details?.length) {
+      const hol = classCalendar.details.find(d => {
         if (!['leave', 'holiday', 'vacation', 'exam', 'event'].includes(String(d.dayType || '').toLowerCase())) return false;
         if (!d.year) return true;
         const dYear = String(d.year).trim().toUpperCase();
@@ -180,7 +200,8 @@ async function generateDailyClassSessions(targetDate = null, options = {}) {
       if (hol) isHoliday = true;
     }
 
-    const daySlots = extractSlotsForDay(st.slots, dayName);
+    const slotDay = followedDay && !isHoliday && !hasOwnSaturday(st.slots) ? followedDay : dayName;
+    const daySlots = extractSlotsForDay(st.slots, slotDay);
 
     // Overrides for this class and date
     const overrides = M.Override
@@ -195,7 +216,7 @@ async function generateDailyClassSessions(targetDate = null, options = {}) {
     for (let pNum = 1; pNum <= maxPeriodsCount; pNum++) {
       const slot = Array.isArray(daySlots)
         ? daySlots.find(s => {
-            const pVal = typeof s.period === 'number' ? s.period : parseInt(String(s.period || '').replace(/\D/g, ''), 10);
+            const pVal = parsePeriodNumber(s.period);
             const span = Number(s.span || 1);
             return pVal === pNum || (pVal <= pNum && pNum < pVal + span);
           })
@@ -209,7 +230,10 @@ async function generateDailyClassSessions(targetDate = null, options = {}) {
       const teacherTrackId = slot.teacherTrackId || '';
       const teacherName = slot.teacher || '';
 
-      const ov = overrides.find(o => (o.period === pNum || o.periodNumber === pNum));
+      // A lab over several periods has one override, on its first period
+      const isFor = (o, p) => o.period === p || o.periodNumber === p;
+      const blockStart = parsePeriodNumber(slot.period);
+      const ov = overrides.find(o => isFor(o, pNum)) || (Number(slot.span) > 1 ? overrides.find(o => isFor(o, blockStart)) : undefined);
 
       let sessionStatus = isHoliday ? 'holiday' : 'scheduled';
       let sessionSource = 'timetable';
@@ -218,6 +242,7 @@ async function generateDailyClassSessions(targetDate = null, options = {}) {
         name: teacherName
       };
       let room = slot.room || '';
+      let roomId = slot.roomId || null;
 
       if (ov) {
         if (ov.type === 'cancelled') {
@@ -227,14 +252,16 @@ async function generateDailyClassSessions(targetDate = null, options = {}) {
         } else if (ov.type === 'substitute') {
           sessionSource = 'substitution';
           const sub = ov.substituteTeacher || {};
+          const subSlot = readOverrideSlot(ov.newSlot);
           actualTeacher = {
-            trackId: sub.trackId || ov.substituteTeacherTrackId || '',
-            name: sub.name || ov.substituteTeacherName || ''
+            trackId: sub.trackId || subSlot.teacherTrackId || await trackIdOfTeacher(subSlot.teacherId),
+            name: sub.name || subSlot.teacher || ''
           };
           if (ov.newSlot?.room) room = ov.newSlot.room;
         } else if (ov.type === 'room_change') {
           room = ov.newSlot?.room || ov.reason || room;
         }
+        if (room !== (slot.room || '')) roomId = ov.newSlot?.roomId || null;
       }
 
       const sessionData = {
@@ -260,13 +287,13 @@ async function generateDailyClassSessions(targetDate = null, options = {}) {
         actualTeacher,
         source: sessionSource,
         status: sessionStatus,
-        slotKey: `${dayName}_${pNum}`,
-        slotHash: `${dayName}_${pNum}_${slot.subjectId || slot.subject || ''}_${teacherTrackId}_${room}`,
+        slotKey: `${slotDay}_${pNum}`,
+        slotHash: `${slotDay}_${pNum}_${slot.subjectId || slot.subject || ''}_${teacherTrackId}_${room}`,
         timetableTrackId: (options && options.commitTrackId) || st.timetableTrackId || st.headTrackId || '',
         timetableVersion: Number(st.headVersion || 1),
         // Rule ATT-1: stamp per-class immutable Production version ID on generated ClassSession
         productionVersionId: st.headTrackId ? `${st.headTrackId}_v${st.headVersion || 1}` : `v${st.headVersion || 1}`,
-        roomId: slot.roomId || null,
+        roomId,
         timetableDrift: false
       };
 
@@ -282,7 +309,8 @@ async function generateDailyClassSessions(targetDate = null, options = {}) {
       } else {
         // Do not overwrite completed attendance
         if (!existing.attendance?.savedAt) {
-          existing.status = sessionData.status;
+          // An exam set on the class stays until a day off or a cancellation replaces it
+          if (existing.status !== 'exam' || sessionData.status !== 'scheduled') existing.status = sessionData.status;
           existing.scheduledTeacher = sessionData.scheduledTeacher;
           if (existing.source === 'timetable' || sessionSource === 'substitution') {
             existing.actualTeacher = sessionData.actualTeacher;
@@ -295,7 +323,7 @@ async function generateDailyClassSessions(targetDate = null, options = {}) {
           existing.slotKey = sessionData.slotKey;
           existing.slotHash = sessionData.slotHash;
           existing.timetableTrackId = sessionData.timetableTrackId;
-          if (sessionData.roomId) existing.roomId = sessionData.roomId;
+          if (sessionData.roomId || ov) existing.roomId = sessionData.roomId;
           await existing.save();
           updated++;
         } else {
@@ -308,34 +336,11 @@ async function generateDailyClassSessions(targetDate = null, options = {}) {
   return { created, updated, skipped, date: dateStr };
 }
 
-let dayStartInterval = null;
-
-function startJob(intervalMs = 60 * 60 * 1000) {
-  if (dayStartInterval) return;
-  if (mongoose.connection && mongoose.connection.readyState === 1) {
-    generateDailyClassSessions().catch(err => {
-      console.warn('[Day Start Job Initial Run Error]:', err.message);
-    });
-  }
-  dayStartInterval = setInterval(() => {
-    if (mongoose.connection && mongoose.connection.readyState === 1) {
-      generateDailyClassSessions().catch(err => {
-        console.warn('[Day Start Job Periodic Error]:', err.message);
-      });
-    }
-  }, intervalMs);
-  if (dayStartInterval.unref) dayStartInterval.unref();
-}
-
-function stopJob() {
-  if (dayStartInterval) {
-    clearInterval(dayStartInterval);
-    dayStartInterval = null;
-  }
-}
+const timer = jobTimer(phase => {
+  generateDailyClassSessions().catch(err => console.warn(`[Day Start Job ${phase} Error]:`, err.message));
+}, 60 * 60 * 1000, { needsDb: true, runAtStart: true });
 
 module.exports = {
   generateDailyClassSessions,
-  startJob,
-  stopJob
+  ...timer
 };

@@ -13,17 +13,10 @@
 
 'use strict';
 
-const mongoose = require('mongoose');
 const M = require('../models');
+const { isModelQueryable } = require('../utils/dbQuery');
 const { logAction } = require('../utils/logAction');
 const TTBlocks = require('../utils/spanBlocks');
-
-function isModelQueryable(model, method = 'findOne') {
-  if (!model || typeof model[method] !== 'function') return false;
-  if (mongoose.connection && mongoose.connection.readyState === 1) return true;
-  return Object.prototype.hasOwnProperty.call(model, method) ||
-    (mongoose.Model && model[method] !== mongoose.Model[method]);
-}
 
 /**
  * Checks if two slot objects are substantially equal.
@@ -486,22 +479,15 @@ async function executeReloadBase({ workspaceId, classId, resolutions = {}, custo
   const wsQ = M.TimetableWorkspace.findById(workspaceId);
   const ws = await (typeof wsQ?.lean === 'function' ? wsQ.lean() : wsQ);
   if (!ws) {
-    const err = new Error('Workspace not found');
-    err.statusCode = 404;
-    throw err;
+    throw Object.assign(new Error('Workspace not found'), { statusCode: 404 });
   }
 
   const draft = await M.WorkspaceClassDraft.findOne({ workspaceId, classId });
   if (!draft) {
-    const err = new Error('Class draft not found in workspace');
-    err.statusCode = 404;
-    throw err;
+    throw Object.assign(new Error('Class draft not found in workspace'), { statusCode: 404 });
   }
   if (draft.state === 'submitted') {
-    const err = new Error('Draft is locked after submit for HoD approval (Rule SCR-6)');
-    err.statusCode = 409;
-    err.code = 'SCR-6';
-    throw err;
+    throw Object.assign(new Error('Draft is locked after submit for HoD approval (Rule SCR-6)'), { statusCode: 409, code: 'SCR-6' });
   }
 
   const secQ = M.SectionTimetable.findOne({ classId });

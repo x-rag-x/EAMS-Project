@@ -7,7 +7,7 @@
  * attendanceSummary); this file only reads, writes and notifies.
  */
 const M = require('../../models');
-const { sendNotice } = require('../notify/legacy');
+const { sendNotice, alreadySent } = require('../notify/legacy');
 const { getSettings } = require('../../utils/settingsCache');
 const { todayIST } = require('../../utils/institutionTime');
 const { normalizeYearRange } = require('../../utils/yearFormat');
@@ -332,8 +332,8 @@ async function notifyStaff({ student, plan, own, periods, reason, undo }) {
   for (const [tid, e] of byStaff) {
     const label = periodsLabel(e.periods.sort((a, b) => a - b)) + (e.codes.size ? ' ' + Array.from(e.codes).join('/') : '');
     const key = (undo ? 'selfabs-undo:' : 'selfabs:') + [plan.todayDateStr, student.trackId, tid, e.periods.join('-')].join(':');
-    if (await M.Notification.exists({ dedupeKey: key })) continue;
-    await sendNotice('att.alert', {
+    if (await alreadySent(key)) continue;
+    const out = await sendNotice('att.alert', {
       type: 'attendance-alert', from: student.fullName || student.name || 'Student', fromRole: 'Student',
       toTeacherTrackId: tid, toTeacherName: e.name || '',
       classId: plan.cls && plan.cls._id, className: (plan.cls && plan.cls.name) || student.class || '',
@@ -341,8 +341,8 @@ async function notifyStaff({ student, plan, own, periods, reason, undo }) {
         ? who + ' has cancelled the self-absence for ' + label + ' today.'
         : who + ' will be absent for ' + label + ' today' + (reason ? ' (' + reason.toLowerCase() + ')' : '') + '.',
       priority: 'Normal', status: 'Delivered', dedupeKey: key
-    }, { reason: 'chosen' });
-    sent++;
+    }, { reason: 'chosen', once: true });
+    if (out.recipients) sent++;
   }
   return sent;
 }

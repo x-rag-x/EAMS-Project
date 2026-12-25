@@ -987,7 +987,7 @@
 
   function renderMainTabsBar() {
     const shared = getSharedCatalog();
-    const totalRules = shared ? shared.RULES.length : 138;
+    const totalRules = shared ? shared.RULES.length : 139;
     const wlDepts = resolveWorkloadDepts();
     const tabs = [
       { id: 'rulebook', icon: 'book-open', label: 'Rule Book Toggles', badge: String(totalRules) },
@@ -1115,7 +1115,7 @@
     const shared = getSharedCatalog();
     if (!shared) return '<div class="rb-empty">Rule Book shared catalog not loaded.</div>';
     if (state.loading && !state.loaded) {
-      return '<div class="rb-empty">Loading Timetable Rule Book configuration…</div>';
+      return window.MusterSkeleton ? window.MusterSkeleton.page(4, 4) : '<div class="rb-empty">Loading Timetable Rule Book configuration…</div>';
     }
     if (state.loadError && !state.loaded) {
       return `<div class="rb-empty"><strong>${esc(state.loadError)}</strong><br><button type="button" class="rb-btn rb-btn-sm" id="rb-retry-load-btn" style="margin-top:12px">Retry</button></div>`;
@@ -1289,7 +1289,7 @@
       </div>
 
       ${state.staffWorkloadLoading[deptKey]
-        ? '<div class="rb-empty">Loading department staff…</div>'
+        ? (window.MusterSkeleton ? window.MusterSkeleton.table(7, 5) : '<div class="rb-empty">Loading department staff…</div>')
         : !filteredStaff.length
           ? '<div class="rb-empty">No staff found for this department or search filter.</div>'
           : `<div class="rb-wl-table-wrap">
@@ -1444,7 +1444,7 @@
 
   function renderHistoryTab() {
     if (state.historyLoading && !state.historyLoaded) {
-      return '<div class="rb-empty">Loading Rule Book &amp; Workload Policy change history…</div>';
+      return window.MusterSkeleton ? window.MusterSkeleton.list(5) : '<div class="rb-empty">Loading Rule Book &amp; Workload Policy change history…</div>';
     }
     const items = state.historyItems || [];
     return `
@@ -1726,7 +1726,7 @@
   function renderResetModal() {
     if (!state.resetModalOpen) return '';
     const shared = getSharedCatalog();
-    const totalRules = shared && Array.isArray(shared.RULES) ? shared.RULES.length : 138;
+    const totalRules = shared && Array.isArray(shared.RULES) ? shared.RULES.length : 139;
     return `
       <div class="rb-modal-bg" id="rb-reset-modal-bg" role="dialog" aria-modal="true" aria-labelledby="rb-reset-title">
         <div class="rb-modal">
@@ -2483,6 +2483,25 @@
     });
   }
 
+  let ruleParamTimer = null;
+
+  function scheduleClearRuleParam() {
+    if (ruleParamTimer) {
+      clearTimeout(ruleParamTimer);
+      ruleParamTimer = null;
+    }
+    ruleParamTimer = setTimeout(() => {
+      ruleParamTimer = null;
+      try {
+        const u = new URL(window.location.href);
+        if (u.searchParams.has('rule')) {
+          u.searchParams.delete('rule');
+          window.history.replaceState(null, '', u.pathname + u.search + u.hash);
+        }
+      } catch (_) {}
+    }, 10000);
+  }
+
   function mount(container, ctx) {
     if (!container) return;
     if (ctx) state.ctx = ctx;
@@ -2498,6 +2517,7 @@
         state.stateFilter = 'all';
         state.searchQuery = '';
         state.pendingFocusRuleId = String(qRule).trim().toUpperCase();
+        scheduleClearRuleParam();
       }
     } catch (_) {}
     state.containerEl = container;
@@ -2514,6 +2534,10 @@
   }
 
   function unmount() {
+    if (ruleParamTimer) {
+      clearTimeout(ruleParamTimer);
+      ruleParamTimer = null;
+    }
     hideHoverPopover();
     state.containerEl = null;
   }

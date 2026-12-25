@@ -1,10 +1,10 @@
-const mongoose = require('mongoose');
 const M = require('../models');
 const { sendNotice } = require('../services/notify/legacy');
 const { getTodayIST } = require('../middleware/scope');
 const { getSettings } = require('../utils/settingsCache');
 const { recordApprovalHistory } = require('../utils/approvalWorkflow');
 const { todayIST: toIST } = require('../utils/institutionTime');
+const jobTimer = require('../utils/jobTimer');
 
 /**
  * Daily job to check completed OD events and manage outcome deadlines.
@@ -138,35 +138,11 @@ async function runODCompletionJob() {
   };
 }
 
-let odInterval = null;
-
-function startJob(intervalMs = 60 * 60 * 1000) {
-  if (odInterval) return;
-  // Run on startup
-  if (mongoose.connection && mongoose.connection.readyState === 1) {
-    runODCompletionJob().catch(err => {
-      console.warn('[OD Completion Job Initial Run Error]:', err.message);
-    });
-  }
-  odInterval = setInterval(() => {
-    if (mongoose.connection && mongoose.connection.readyState === 1) {
-      runODCompletionJob().catch(err => {
-        console.warn('[OD Completion Job Periodic Error]:', err.message);
-      });
-    }
-  }, intervalMs);
-  if (odInterval.unref) odInterval.unref();
-}
-
-function stopJob() {
-  if (odInterval) {
-    clearInterval(odInterval);
-    odInterval = null;
-  }
-}
+const timer = jobTimer(phase => {
+  runODCompletionJob().catch(err => console.warn(`[OD Completion Job ${phase} Error]:`, err.message));
+}, 60 * 60 * 1000, { needsDb: true, runAtStart: true });
 
 module.exports = {
   runODCompletionJob,
-  startJob,
-  stopJob
+  ...timer
 };

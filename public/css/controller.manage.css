@@ -1,0 +1,89 @@
+/* Controller, Management screen (v3.11 plan 9). Loaded after controller.screens.css, whose .cx-* parts it reuses. */
+
+/* Top bar: a long department name in the list must not squeeze the labels beside it */
+#global-dept-select { width: 230px; min-width: 0; text-overflow: ellipsis; }
+.ctrl-topbar :is(.ctrl-scope-pill, .ctrl-date-badge, .search-kbd, .ctrl-dept-filter-wrap label) { white-space: nowrap; }
+
+/* What is missing, as sentences. Pressing one filters the table below. */
+.mg-gaps { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0 0 16px; }
+.mg-gaps:empty { display: none; }
+.mg-gap { padding: 2px 0; border: 0; border-bottom: 2px solid rgba(180, 83, 9, .32); background: none; font: 500 15px 'Poppins', sans-serif; color: #92400e; cursor: pointer; }
+.mg-gap:hover { border-bottom-color: #b45309; }
+.mg-gap[aria-pressed="true"] { border-bottom-color: #92400e; font-weight: 600; }
+.mg-complete { margin: 0; font-size: 15px; font-weight: 500; color: var(--gD); }
+
+/* The table */
+.mg-table table { table-layout: auto; }
+.ctrl-page .mg-table :is(th, td).mg-num { text-align: right; font-variant-numeric: tabular-nums; }
+.ctrl-page .mg-table td.is-bad { color: var(--danger); font-weight: 600; }
+.mg-table .cx-note { margin-top: 1px; }
+.mg-quiet { color: var(--tdi); font-weight: 400; }
+.mg-lacks { color: #92400e; }
+.mg-who { display: block; padding: 0; border: 0; background: none; font: 500 13px/1.45 'Poppins', sans-serif; color: var(--td); text-align: left; }
+button.mg-who { cursor: pointer; }
+button.mg-who:hover { color: var(--gD); text-decoration: underline; }
+.mg-who.is-missing { color: #92400e; font-weight: 600; }
+.mg-who.is-second { margin-top: 1px; font-size: 12.5px; font-weight: 400; color: var(--tdi); }
+.mg-who.is-add { opacity: 0; }
+tr:hover .mg-who.is-add, .mg-who.is-add:focus-visible { opacity: 1; }
+.mg-today { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mg-meter { width: 46px; height: 6px; border-radius: 3px; background: #dfeae0; overflow: hidden; }
+.mg-meter i { display: block; height: 100%; background: var(--gK); }
+
+/* Tools */
+#mg-tools { columns: 2; column-gap: 36px; }
+#mg-tools > :not(.mg-group) { column-span: all; }
+.mg-group { break-inside: avoid; margin: 0 0 24px; }
+.mg-group h2 { margin: 0 0 4px; font-size: 15px; font-weight: 600; color: var(--gD); }
+.mg-tool { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; border-top: 1px solid var(--cx-line); }
+.mg-tool > div { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.mg-tool b { font-size: 13.5px; font-weight: 500; color: var(--td); }
+.mg-tool span { font-size: 12.5px; color: var(--tdi); }
+.mg-tool span.is-hot { color: #92400e; font-weight: 600; }
+.ctrl-page .mg-tool .btn { flex: none; min-width: 88px; justify-content: center; text-align: center; text-decoration: none; }
+
+/* People */
+#mg-people { border: 1px solid var(--cx-line); border-radius: 13px; background: #fff; }
+.mg-person { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(330px, auto); align-items: center; gap: 6px 18px; padding: 12px 16px; border-top: 1px solid var(--cx-line); }
+.mg-person:first-child { border-top: 0; }
+.mg-person b { display: block; font-size: 13.5px; font-weight: 600; color: var(--td); }
+.mg-person > div:first-child span { font-size: 12.5px; color: var(--tdi); }
+.mg-person-acts { display: flex; justify-content: flex-end; gap: 8px; }
+.mg-state { padding: 2px 9px; border-radius: 7px; background: var(--tone-bg); color: var(--tone); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.mg-pass { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 10px; background: var(--gLt); font-size: 12.5px; color: var(--tmu); }
+.mg-pass code { font: 600 16px 'JetBrains Mono', monospace; color: var(--gD); user-select: all; }
+
+/* Rights */
+.ctrl-page .mg-rights :is(th, td).mg-role { width: 150px; text-align: center; }
+.mg-rights th.mg-role span { display: block; font-size: 11.5px; font-weight: 500; color: var(--gD); text-transform: none; letter-spacing: 0; }
+.ctrl-page .mg-rights td.is-mine { background: var(--cx-soft); }
+.ctrl-page .mg-rights .mg-rights-group th { padding: 16px 12px 6px; background: #fff; font-size: 13.5px; font-weight: 600; color: var(--gD); text-align: left; text-transform: none; letter-spacing: 0; }
+.mg-yes { font-weight: 600; color: var(--gD); }
+.mg-switch { display: inline-block; position: relative; width: 38px; height: 22px; cursor: pointer; vertical-align: middle; }
+.mg-switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.mg-switch i { position: absolute; inset: 0; border-radius: 11px; background: #b9c8bb; pointer-events: none; transition: background .15s; }
+.mg-switch i::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.mg-switch input:checked + i { background: var(--gK); }
+.mg-switch input:checked + i::after { transform: translateX(16px); }
+.mg-switch input:disabled + i { opacity: .55; }
+
+/* Choosing an advisor or class reps */
+#m-mg-choose .modal-hd { margin-bottom: 0; }
+#m-mg-choose .modal-body { margin-bottom: 0; padding: 16px 20px 8px; }
+#mg-choose-hint { margin: 0 0 10px; font-size: 13px; color: var(--tmu); }
+#mg-choose-list { height: 320px; margin-top: 10px; overflow-y: auto; }
+.mg-opt { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 8px; cursor: pointer; }
+.mg-opt:hover { background: var(--gP); }
+.mg-opt input { flex: none; width: 17px; height: 17px; accent-color: var(--gD); }
+.mg-opt > span { flex: 1; min-width: 0; }
+.mg-opt b { display: block; font-size: 13.5px; font-weight: 500; color: var(--td); }
+.mg-opt small { font-size: 12px; color: var(--tdi); }
+.mg-opt em { font-style: normal; font-size: 12px; font-weight: 600; color: var(--gD); }
+#m-mg-choose .modal-ft { justify-content: flex-start; }
+#mg-choose-remove { color: var(--danger); }
+#mg-choose-save { margin-left: 0; }
+#m-mg-choose .modal-ft > .mg-push { margin-left: auto; }
+
+.ctrl-page :is(.mg-gap, .mg-who, .mg-tool .btn):focus-visible, .mg-switch input:focus-visible + i, .mg-opt input:focus-visible { outline: 2px solid var(--gK); outline-offset: 2px; }
+@media (max-width: 900px) { #mg-tools { columns: 1; } }
+@media (prefers-reduced-motion: reduce) { .mg-switch i, .mg-switch i::after { transition: none; } }

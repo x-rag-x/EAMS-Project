@@ -68,6 +68,9 @@ const boardMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('ping'),
     time: z.number().finite().min(0).max(1e15).optional()
+  }).passthrough(),
+  z.object({
+    type: z.literal('pong') // answers the ping of an admin
   }).passthrough()
 ]);
 

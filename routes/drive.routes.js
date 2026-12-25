@@ -18,11 +18,14 @@ const S = require('../validation/drive.schema');
 const { logAction, getNextLogTrackId } = require('../utils/logAction');
 const { criticalDeleteLimiter } = require('../utils/rateLimiters');
 const driveManager = require('../services/driveManager');
+const { uploadGate } = require('../utils/uploadGate');
 
 const memUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 50 * 1024 * 1024 } // 50 MB max
 });
+// Each file is held in memory while it is sent to Google, so only a few run at once
+const driveUploadGate = uploadGate({ perUser: 2, total: 3 });
 
 function requireSudoAdmin(req, res, next) {
   if (req.user && req.user.role !== 'student' && isSudo(req)) {
@@ -181,7 +184,7 @@ router.delete('/items/:id', del, criticalDeleteLimiter, validate(S['DELETE /item
 }));
 
 // POST /api/drive/upload - Upload a file directly to a Drive folder
-router.post('/upload', create, memUpload.single('file'), validate(S['POST /upload']), handle(async (req, res) => {
+router.post('/upload', create, driveUploadGate, memUpload.single('file'), validate(S['POST /upload']), handle(async (req, res) => {
   if (!req.file) {
     return res.status(400).json({ error: 'No file attached for upload.' });
   }

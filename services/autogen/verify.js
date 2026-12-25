@@ -11,9 +11,10 @@ const TTTime = require('../../public/js/shared/ttTime.shared');
 const snapshotSvc = require('./snapshot');
 const conditionsSvc = require('./conditions');
 const certifySvc = require('./certify');
+const { WEEKDAYS, spanOf, roomIdOf, isPinned, homeHallIdOf, personName, pushTo } = require('./slotKit');
 
-const WEEKDAYS_5 = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
-const WEEKDAYS_6 = [...WEEKDAYS_5, 'Saturday'];
+const WEEKDAYS_6 = [...WEEKDAYS, 'Saturday'];
+const addTo = (map, key, amount) => map.set(key, (map.get(key) || 0) + amount);
 
 function makeClassDisplayName(cls) {
   if (!cls) return 'Class';
@@ -22,36 +23,30 @@ function makeClassDisplayName(cls) {
 }
 
 function getWorkingDays(saturdayMode) {
-  return (saturdayMode === 'separate' || saturdayMode === 'Mode 2') ? WEEKDAYS_6 : WEEKDAYS_5;
+  return (saturdayMode === 'separate' || saturdayMode === 'Mode 2') ? WEEKDAYS_6 : WEEKDAYS;
 }
 
+/** Fills the by-id and by-class lookups a snapshot may be missing; lookups it already has are kept. */
 function normalizeSnapshotMaps(rawSnap) {
-  const classes = Array.isArray(rawSnap?.classes) ? rawSnap.classes : [];
-  const teachers = Array.isArray(rawSnap?.teachers) ? rawSnap.teachers : [];
-  const halls = Array.isArray(rawSnap?.halls) ? rawSnap.halls : (Array.isArray(rawSnap?.rooms) ? rawSnap.rooms : []);
+  const listOf = (v) => (Array.isArray(v) ? v : []);
+  const classes = listOf(rawSnap?.classes);
+  const teachers = listOf(rawSnap?.teachers);
+  const halls = Array.isArray(rawSnap?.halls) ? rawSnap.halls : listOf(rawSnap?.rooms);
   const configs = (rawSnap && rawSnap.classConfigs && typeof rawSnap.classConfigs === 'object') ? rawSnap.classConfigs : {};
+  const indexed = (known, docs) => {
+    const map = { ...(known || {}) };
+    for (const doc of docs) {
+      const id = String(doc._id || doc.id || '');
+      if (id && !map[id]) map[id] = doc;
+    }
+    return map;
+  };
 
-  const classesById = { ...(rawSnap?.classesById || {}) };
   const timingSetByClass = { ...(rawSnap?.timingSetByClass || {}) };
   for (const c of classes) {
     const cid = String(c._id || c.id || '');
-    if (!cid) continue;
-    if (!classesById[cid]) classesById[cid] = c;
-    if (!timingSetByClass[cid]) timingSetByClass[cid] = c.timingSetCode || 'SET_1';
+    if (cid && !timingSetByClass[cid]) timingSetByClass[cid] = c.timingSetCode || 'SET_1';
   }
-
-  const teachersById = { ...(rawSnap?.teachersById || {}) };
-  for (const t of teachers) {
-    const tid = String(t._id || t.id || '');
-    if (tid && !teachersById[tid]) teachersById[tid] = t;
-  }
-
-  const roomsById = { ...(rawSnap?.roomsById || {}) };
-  for (const r of halls) {
-    const rid = String(r._id || r.id || '');
-    if (rid && !roomsById[rid]) roomsById[rid] = r;
-  }
-
   const subjectsByClass = { ...(rawSnap?.subjectsByClass || {}) };
   const staffLinksByClass = { ...(rawSnap?.staffLinksByClass || {}) };
   const gridsByClass = { ...(rawSnap?.gridsByClass || {}) };
@@ -69,9 +64,9 @@ function normalizeSnapshotMaps(rawSnap) {
     teachers,
     halls,
     rooms: halls,
-    classesById,
-    teachersById,
-    roomsById,
+    classesById: indexed(rawSnap?.classesById, classes),
+    teachersById: indexed(rawSnap?.teachersById, teachers),
+    roomsById: indexed(rawSnap?.roomsById, halls),
     timingSetByClass,
     subjectsByClass,
     staffLinksByClass,
@@ -79,31 +74,15 @@ function normalizeSnapshotMaps(rawSnap) {
   };
 }
 
-function getClassWeeklyCapacity(ts, workingDays) {
-  const periods = (ts && Array.isArray(ts.periods) ? ts.periods : []).filter(p => !p.isBreak);
-  const perDay = periods.length || 8;
-  return workingDays.length * perDay;
-}
-
 function resolveSlotTeacherIds(slot) {
-  const ids = [];
-  if (slot && slot.teacherId) ids.push(String(slot.teacherId));
-  if (slot && Array.isArray(slot.coTeacherIds)) {
-    for (const cid of slot.coTeacherIds) {
-      if (cid) ids.push(String(cid));
-    }
-  }
-  return [...new Set(ids)];
+  const co = Array.isArray(slot.coTeacherIds) ? slot.coTeacherIds : [];
+  return [...new Set([slot.teacherId, ...co].filter(Boolean).map(String))];
 }
 
 function resolveSlotRoomId(slot, cls) {
-  if (!slot) return '';
   const explicit = slot.roomId || slot.hallId || '';
   if (explicit) return String(explicit);
-  if (!slot.isLab && cls && (cls.roomId || cls.hallId)) {
-    return String(cls.roomId || cls.hallId);
-  }
-  return '';
+  return slot.isLab ? '' : homeHallIdOf(cls);
 }
 
 function isCombinedPair(slotA, slotB) {
@@ -123,80 +102,60 @@ function isCombinedPair(slotA, slotB) {
  * Req #8: Builds a single faculty x day x interval and room x day x interval occupancy index.
  */
 function buildOccupancyIndex(slots, timingSetByClass = {}, classesById = {}, timingSets = null) {
-  if (Array.isArray(timingSets) && timingSets.length) {
-    TTTime.applyTimingSets(timingSets);
-  }
+  if (Array.isArray(timingSets) && timingSets.length) TTTime.applyTimingSets(timingSets);
   const teacherByDay = new Map(); // teacherId -> Map<day, Entry[]>
   const roomByDay = new Map();    // roomId -> Map<day, Entry[]>
   const classDayPeriods = new Map(); // classId -> Map<day, Set<period>>
   const frozenTeacherIds = new Set();
   const frozenRoomIds = new Set();
 
-  function addEntry(map, id, day, entry) {
-    if (!id || !day) return;
-    if (!map.has(id)) map.set(id, new Map());
-    const dayMap = map.get(id);
-    if (!dayMap.has(day)) dayMap.set(day, []);
-    dayMap.get(day).push(entry);
-  }
+  const innerOf = (map, key, make) => {
+    if (!map.has(key)) map.set(key, make());
+    return map.get(key);
+  };
+  const newMap = () => new Map();
+  const addEntry = (map, id, entry) => {
+    if (id && entry.day) pushTo(innerOf(map, id, newMap), entry.day, entry);
+  };
 
   for (const raw of slots || []) {
     if (!raw || !raw.day || !raw.period) continue;
     const cid = String(raw.classId || '');
     const cls = classesById[cid] || null;
     const tsCode = timingSetByClass[cid] || raw.timingSetCode || 'SET_1';
-    const interval = TTTime.getSlotInterval({
-      day: raw.day,
-      period: Number(raw.period),
-      span: Math.max(1, Number(raw.span || 1) || 1),
-      timingSetCode: tsCode
-    }, tsCode);
-
+    const { span, startMin, endMin } = TTTime.getSlotInterval({ day: raw.day, period: Number(raw.period), span: spanOf(raw), timingSetCode: tsCode }, tsCode);
     const entry = {
       classId: cid,
       className: makeClassDisplayName(cls) || raw.className || cid,
       day: String(raw.day),
       period: Number(raw.period),
-      span: interval.span,
-      startMin: interval.startMin,
-      endMin: interval.endMin,
+      span,
+      startMin,
+      endMin,
       subjectId: raw.subjectId ? String(raw.subjectId) : String(raw.subject || ''),
       roomId: resolveSlotRoomId(raw, cls),
       slot: raw
     };
 
     if (cid) {
-      if (!classDayPeriods.has(cid)) classDayPeriods.set(cid, new Map());
-      const cDayMap = classDayPeriods.get(cid);
-      if (!cDayMap.has(entry.day)) cDayMap.set(entry.day, new Set());
-      const pSet = cDayMap.get(entry.day);
-      for (let k = 0; k < entry.span; k++) pSet.add(entry.period + k);
+      const periods = innerOf(innerOf(classDayPeriods, cid, newMap), entry.day, () => new Set());
+      for (let k = 0; k < span; k++) periods.add(entry.period + k);
     }
-
     for (const tid of resolveSlotTeacherIds(raw)) {
       frozenTeacherIds.add(tid);
-      addEntry(teacherByDay, tid, entry.day, entry);
+      addEntry(teacherByDay, tid, entry);
     }
     if (entry.roomId) {
       frozenRoomIds.add(entry.roomId);
-      addEntry(roomByDay, entry.roomId, entry.day, entry);
+      addEntry(roomByDay, entry.roomId, entry);
     }
   }
 
-  function hasOverlap(map, key, day, startMin, endMin, excludeClassId = null) {
-    const byDay = map.get(String(key));
-    if (!byDay) return null;
-    const entries = byDay.get(String(day));
-    if (!entries || !entries.length) return null;
-    const targetInt = [startMin, endMin];
-    for (const e of entries) {
-      if (excludeClassId && e.classId === String(excludeClassId)) continue;
-      if (TTTime.overlaps(targetInt, [e.startMin, e.endMin])) {
-        return e;
-      }
-    }
-    return null;
-  }
+  const overlapIn = (map) => (key, day, startMin, endMin, excludeClassId = null) => {
+    const entries = map.get(String(key))?.get(String(day)) || [];
+    return entries.find(e => !(excludeClassId && e.classId === String(excludeClassId))
+      && TTTime.overlaps([startMin, endMin], [e.startMin, e.endMin])) || null;
+  };
 
   return {
     teacherByDay,
@@ -204,58 +163,41 @@ function buildOccupancyIndex(slots, timingSetByClass = {}, classesById = {}, tim
     classDayPeriods,
     frozenTeacherIds,
     frozenRoomIds,
-    isTeacherBusy(teacherId, day, startMin, endMin, excludeClassId = null) {
-      return hasOverlap(teacherByDay, teacherId, day, startMin, endMin, excludeClassId);
-    },
-    isRoomBusy(roomId, day, startMin, endMin, excludeClassId = null) {
-      return hasOverlap(roomByDay, roomId, day, startMin, endMin, excludeClassId);
-    },
-    isClassPeriodBusy(classId, day, period) {
-      const cMap = classDayPeriods.get(String(classId));
-      const pSet = cMap ? cMap.get(String(day)) : null;
-      return Boolean(pSet && pSet.has(Number(period)));
-    }
+    isTeacherBusy: overlapIn(teacherByDay),
+    isRoomBusy: overlapIn(roomByDay),
+    isClassPeriodBusy: (classId, day, period) => Boolean(classDayPeriods.get(String(classId))?.get(String(day))?.has(Number(period)))
   };
 }
 
-function detectIndexClashes(entriesByResourceDay, getResourceLabel, teachersById, roomsById, isTeacherMode, workingDaysSet) {
+/** Pairs of classes holding one teacher or room at the same time, one entry per resource, day and pair. */
+function detectIndexClashes(entriesByResourceDay, { type, verb, labelOf }, workingDaysSet) {
   const clashes = [];
   const seen = new Set();
-  for (const [resId, dayMap] of entriesByResourceDay.entries()) {
-    for (const [day, list] of dayMap.entries()) {
+  for (const [resourceId, dayMap] of entriesByResourceDay) {
+    for (const [day, list] of dayMap) {
       if (day === 'Saturday' && !workingDaysSet.has('Saturday')) continue;
-      if (list.length < 2) continue;
       const sorted = [...list].sort((a, b) => a.startMin - b.startMin || a.classId.localeCompare(b.classId));
       for (let i = 0; i < sorted.length; i++) {
         const a = sorted[i];
-        for (let j = i + 1; j < sorted.length; j++) {
+        for (let j = i + 1; j < sorted.length && sorted[j].startMin < a.endMin; j++) {
           const b = sorted[j];
-          if (b.startMin >= a.endMin) break;
-          if (a.classId === b.classId) continue;
-          if (isCombinedPair(a.slot, b.slot)) continue;
-          const pair = a.classId < b.classId ? `${a.classId}|${b.classId}` : `${b.classId}|${a.classId}`;
-          const periodKey = Math.max(a.period, b.period);
-          const dedupKey = `${resId}|${day}|${pair}`;
+          if (a.classId === b.classId || isCombinedPair(a.slot, b.slot)) continue;
+          const dedupKey = `${resourceId}|${day}|${a.classId < b.classId ? `${a.classId}|${b.classId}` : `${b.classId}|${a.classId}`}`;
           if (seen.has(dedupKey)) continue;
           seen.add(dedupKey);
-          const label = getResourceLabel(resId, a.slot, b.slot, teachersById, roomsById);
-          const shortDay = day.slice(0, 3);
-          const classAName = a.className;
-          const classBName = b.className;
-          const msg = isTeacherMode
-            ? `${label}, ${shortDay} · Period ${periodKey} is scheduled in ${classAName} and ${classBName}.`
-            : `${label}, ${shortDay} · Period ${periodKey} is held by ${classAName} and ${classBName}.`;
+          const period = Math.max(a.period, b.period);
+          const resourceName = labelOf(resourceId, a.slot, b.slot);
           clashes.push({
-            type: isTeacherMode ? 'faculty_clash' : 'room_clash',
-            resourceId: resId,
-            resourceName: label,
+            type,
+            resourceId,
+            resourceName,
             day,
-            period: periodKey,
+            period,
             classAId: a.classId,
-            classAName,
+            classAName: a.className,
             classBId: b.classId,
-            classBName,
-            message: msg
+            classBName: b.className,
+            message: `${resourceName}, ${day.slice(0, 3)} · Period ${period} is ${verb} ${a.className} and ${b.className}.`
           });
         }
       }
@@ -264,6 +206,7 @@ function detectIndexClashes(entriesByResourceDay, getResourceLabel, teachersById
   return clashes;
 }
 
+/** Weekly periods the target classes need, by teacher, subject and class, and how many their pins already cover. */
 function computeTargetCurriculumRequirements(snap, workingDays, pinnedTargetSlots) {
   const teacherTargetNeed = new Map();
   const teacherPinnedFixed = new Map();
@@ -271,657 +214,411 @@ function computeTargetCurriculumRequirements(snap, workingDays, pinnedTargetSlot
   const classStats = new Map();   // classId -> { classId, className, need, fixed, items: [] }
   const targetTeacherIds = new Set();
   const targetRoomIds = new Set();
-  const workingDaysSet = new Set(workingDays);
+  const uniqueIds = (links, field) => [...new Set(links.map(l => String(l[field] || '')).filter(Boolean))];
 
   for (const cidRaw of snap.targetClassIds || []) {
     const cid = String(cidRaw);
     const cls = snap.classesById[cid] || {};
     const className = makeClassDisplayName(cls);
-    const subjs = snap.subjectsByClass[cid] || [];
     const links = snap.staffLinksByClass[cid] || [];
-    if (cls.roomId || cls.hallId) targetRoomIds.add(String(cls.roomId || cls.hallId));
+    if (homeHallIdOf(cls)) targetRoomIds.add(homeHallIdOf(cls));
 
-    const linksBySubjPart = new Map();
+    const linksByPart = new Map();
     for (const l of links) {
       if (!l || !l.subjectId) continue;
       if (l.teacherId) targetTeacherIds.add(String(l.teacherId));
       if (l.roomId) targetRoomIds.add(String(l.roomId));
-      const pKey = `${String(l.subjectId)}|${l.part || 'theory'}`;
-      if (!linksBySubjPart.has(pKey)) linksBySubjPart.set(pKey, []);
-      linksBySubjPart.get(pKey).push(l);
+      pushTo(linksByPart, `${String(l.subjectId)}|${l.part || 'theory'}`, l);
     }
 
-    let classNeed = 0;
-    const classItems = [];
-
-    for (const s of subjs) {
+    const stat = { classId: cid, className, need: 0, fixed: 0, items: [] };
+    for (const s of snap.subjectsByClass[cid] || []) {
       const sid = String(s.id || s._id);
       const label = String(s.shortForm || s.shortName || s.code || s.name || sid);
-      const fullName = String(s.name || label);
-      const pushNeed = (part, hrs, isLab, blockLen) => {
+      const isLabType = String(s.type || '').toLowerCase() === 'lab';
+      const labBlock = Math.max(2, Number(s.blockLength) || 3);
+      const pushNeed = (part, hrs) => {
         if (hrs <= 0) return;
-        classNeed += hrs;
+        stat.need += hrs;
         if (!subjectStats.has(sid)) {
-          subjectStats.set(sid, { subjectId: sid, name: fullName, shortName: label, need: 0, fixed: 0 });
+          const isLab = isLabType || s.isLab === true;
+          subjectStats.set(sid, {
+            subjectId: sid,
+            code: s.courseCode || s.code || label,
+            courseCode: s.courseCode || '',
+            name: String(s.name || label),
+            shortName: label,
+            isLab,
+            type: isLab ? 'Lab' : 'Theory',
+            min: s.slotsMin != null ? Number(s.slotsMin) : hrs,
+            target: s.slotsTarget != null ? Number(s.slotsTarget) : hrs,
+            max: s.slotsMax != null ? Number(s.slotsMax) : hrs,
+            need: 0,
+            fixed: 0
+          });
         }
         subjectStats.get(sid).need += hrs;
 
-        const matchingLinks = linksBySubjPart.get(`${sid}|${part}`)
-          || links.filter(l => String(l.subjectId) === sid);
-        const teacherIds = [...new Set(matchingLinks.map(l => String(l.teacherId || '')).filter(Boolean))];
+        const partLinks = linksByPart.get(`${sid}|${part}`) || links.filter(l => String(l.subjectId) === sid);
+        const teacherIds = uniqueIds(partLinks, 'teacherId');
         for (const tid of teacherIds) {
           targetTeacherIds.add(tid);
-          teacherTargetNeed.set(tid, (teacherTargetNeed.get(tid) || 0) + hrs);
+          addTo(teacherTargetNeed, tid, hrs);
         }
-        const preferredRoomIds = [...new Set(matchingLinks.map(l => String(l.roomId || '')).filter(Boolean))];
-        classItems.push({
+        stat.items.push({
           classId: cid,
           className,
           subjectId: sid,
           subjectName: label,
           part,
-          isLab,
-          blockLength: blockLen,
+          isLab: part === 'lab',
+          blockLength: part === 'lab' ? labBlock : 1,
           need: hrs,
           teacherIds,
-          preferredRoomIds
+          preferredRoomIds: uniqueIds(partLinks, 'roomId')
         });
       };
 
       if (s.isBlend) {
-        const tHrs = Number(s.blendTheorySlots) || 0;
-        const lHrs = Number(s.blendLabSlots) || 0;
-        const labLen = Math.max(2, Number(s.blockLength) || 3);
-        pushNeed('theory', tHrs, false, 1);
-        pushNeed('lab', lHrs, true, labLen);
+        pushNeed('theory', Number(s.blendTheorySlots) || 0);
+        pushNeed('lab', Number(s.blendLabSlots) || 0);
       } else {
-        const isLab = s.type === 'Lab' || (Number(s.blockLength) || 1) >= 2;
-        const hrs = Number(s.slotsTarget || s.slotsMin || 0) || 0;
-        const len = isLab ? Math.max(2, Number(s.blockLength) || 3) : 1;
-        pushNeed(isLab ? 'lab' : 'theory', hrs, isLab, len);
+        pushNeed(isLabType ? 'lab' : 'theory', Number(s.slotsTarget || s.slotsMin || 0) || 0);
       }
     }
-
-    classStats.set(cid, { classId: cid, className, need: classNeed, fixed: 0, items: classItems });
+    classStats.set(cid, stat);
   }
 
   for (const slot of pinnedTargetSlots) {
-    if (!workingDaysSet.has(slot.day)) continue;
+    if (!workingDays.includes(slot.day)) continue;
     const cid = String(slot.classId);
-    const span = Math.max(1, Number(slot.span || 1) || 1);
-    if (classStats.has(cid)) {
-      classStats.get(cid).fixed += span;
-    }
+    const span = spanOf(slot);
     const sid = String(slot.subjectId || '');
-    if (sid && subjectStats.has(sid)) {
-      subjectStats.get(sid).fixed += span;
-    }
-    const cls = snap.classesById[cid] || null;
-    const rid = resolveSlotRoomId(slot, cls);
+    if (classStats.has(cid)) classStats.get(cid).fixed += span;
+    if (sid && subjectStats.has(sid)) subjectStats.get(sid).fixed += span;
+    const rid = resolveSlotRoomId(slot, snap.classesById[cid] || null);
     if (rid) targetRoomIds.add(rid);
     for (const tid of resolveSlotTeacherIds(slot)) {
       targetTeacherIds.add(tid);
-      teacherPinnedFixed.set(tid, (teacherPinnedFixed.get(tid) || 0) + span);
+      addTo(teacherPinnedFixed, tid, span);
     }
   }
 
-  return {
-    teacherTargetNeed,
-    teacherPinnedFixed,
-    subjectStats,
-    classStats,
-    targetTeacherIds,
-    targetRoomIds
-  };
+  return { teacherTargetNeed, teacherPinnedFixed, subjectStats, classStats, targetTeacherIds, targetRoomIds };
 }
 
-function checkConsecutiveAndCapacityFeasibility(snap, index, workingDays, pinnedTargetSlots, targetReq, accountTeacherFixed, extraBlockers = [], extraWarnings = []) {
-  const blockers = [...extraBlockers];
-  const warnings = [...extraWarnings];
-  const labRooms = (snap.rooms || []).filter(r => String(r.type || '').toLowerCase() === 'lab');
-  const anyLabRoomIds = labRooms.map(r => String(r._id || r.id));
+const SHORTAGE_FALLBACK_PERIODS = [1, 2, 3, 4, 5, 6, 7, 8];
 
-  // Pre-count pinned periods per (classId, subjectId, part) to know exact remaining items
-  const pinnedPeriodsByKey = new Map();
+/** Adds what the frozen index makes impossible (blockers) or tight (warnings) to the certifier's own findings. */
+function checkConsecutiveAndCapacityFeasibility(snap, index, workingDays, pinnedTargetSlots, targetReq, accountTeacherFixed, blockers, warnings) {
+  const anyLabRoomIds = (snap.rooms || []).filter(r => String(r.type || '').toLowerCase() === 'lab').map(r => String(r._id || r.id));
+  const teacherName = (tid, fallback = 'Faculty') => personName(snap.teachersById[tid]) || fallback;
+
+  // Pinned periods per (classId, subjectId, part), to know the exact remaining items
+  const pinnedPeriods = new Map();
   for (const ps of pinnedTargetSlots) {
-    if (!workingDays.includes(ps.day)) continue;
-    const part = ps.isLab ? 'lab' : 'theory';
-    const k = `${ps.classId}|${ps.subjectId}|${part}`;
-    pinnedPeriodsByKey.set(k, (pinnedPeriodsByKey.get(k) || 0) + Math.max(1, Number(ps.span || 1) || 1));
+    if (workingDays.includes(ps.day)) addTo(pinnedPeriods, `${ps.classId}|${ps.subjectId}|${ps.isLab ? 'lab' : 'theory'}`, spanOf(ps));
   }
 
-  for (const [cid, cStat] of targetReq.classStats.entries()) {
-    const cls = snap.classesById[cid] || {};
+  for (const [cid, { className, need, fixed, items }] of targetReq.classStats) {
     const tsCode = snap.timingSetByClass[cid] || 'SET_1';
     const ts = TTTime.getTimingSet(tsCode) || (snap.timingSets || []).find(t => t.code === tsCode) || { periods: [] };
-    const periods = (ts.periods || []).filter(p => !p.isBreak).map(p => Number(p.periodNumber || p.number)).filter(Boolean);
-    const periodList = periods.length ? periods : [1, 2, 3, 4, 5, 6, 7, 8];
+    const ownPeriods = (ts.periods || []).filter(p => !p.isBreak).map(p => Number(p.periodNumber || p.number)).filter(Boolean);
+    const periodList = ownPeriods.length ? ownPeriods : SHORTAGE_FALLBACK_PERIODS;
+    const remainingOf = (item) => Math.max(0, item.need - (pinnedPeriods.get(`${cid}|${item.subjectId}|${item.part}`) || 0));
+    const intervalOf = (day, period, span) => TTTime.getSlotInterval({ day, period, span, timingSetCode: tsCode }, tsCode);
 
     // 1. Total free class slots vs remaining periods
-    let freeClassSlots = 0;
+    const freeCells = [];
     for (const day of workingDays) {
-      for (const p of periodList) {
-        if (!index.isClassPeriodBusy(cid, day, p)) freeClassSlots += 1;
-      }
+      for (const p of periodList) if (!index.isClassPeriodBusy(cid, day, p)) freeCells.push({ day, p });
     }
-    const remClassPeriods = Math.max(0, cStat.need - cStat.fixed);
-    if (remClassPeriods > freeClassSlots) {
+    const remClassPeriods = Math.max(0, need - fixed);
+    if (remClassPeriods > freeCells.length) {
       blockers.push({
         code: 'CAPACITY_SHORTAGE',
         classId: cid,
-        className: cStat.className,
-        message: `${cStat.className} needs ${remClassPeriods} more periods, but only ${freeClassSlots} open slots remain.`
+        className,
+        message: `${className} needs ${remClassPeriods} more periods, but only ${freeCells.length} open slots remain.`
       });
     }
 
     // 2. Consecutive lab block feasibility against frozen occupancy index
-    for (const item of cStat.items) {
-      if (!item.isLab || item.blockLength < 2) continue;
-      const pinnedAlready = pinnedPeriodsByKey.get(`${cid}|${item.subjectId}|${item.part}`) || 0;
-      const remainingHrs = Math.max(0, item.need - pinnedAlready);
-      const sessionsNeeded = Math.ceil(remainingHrs / item.blockLength);
+    for (const item of items) {
+      const len = item.blockLength;
+      if (!item.isLab || len < 2) continue;
+      const sessionsNeeded = Math.ceil(remainingOf(item) / len);
       if (sessionsNeeded <= 0) continue;
 
-      let totalCandidateWindows = 0;
+      const starts = periodList.filter(p => TTTime.isAllowedBlock(tsCode, len >= 3 ? 'lab' : 'double', p, len) && periodList.includes(p + len - 1));
+      const rooms = item.preferredRoomIds.length ? item.preferredRoomIds : anyLabRoomIds;
+      const candidateWindows = workingDays.length * starts.length;
+      const blockedByTeacher = new Map();
       let freeWindows = 0;
-      const blockedByTeacherCount = new Map();
-      let blockedByRoomCount = 0;
-      let blockedByClassPinCount = 0;
+      let blockedByRoom = 0;
+      let blockedByClassPin = 0;
 
       for (const day of workingDays) {
-        for (const p of periodList) {
-          const kind = item.blockLength >= 3 ? 'lab' : 'double';
-          if (!TTTime.isAllowedBlock(tsCode, kind, p, item.blockLength)) continue;
-          if (!periodList.includes(p + item.blockLength - 1)) continue;
-          totalCandidateWindows += 1;
-
-          // Check class pinned occupancy across span
-          let classBusy = false;
-          for (let k = 0; k < item.blockLength; k++) {
-            if (index.isClassPeriodBusy(cid, day, p + k)) {
-              classBusy = true;
-              break;
-            }
-          }
-          if (classBusy) {
-            blockedByClassPinCount += 1;
+        for (const p of starts) {
+          if (Array.from({ length: len }, (_, k) => p + k).some(cell => index.isClassPeriodBusy(cid, day, cell))) {
+            blockedByClassPin += 1;
             continue;
           }
-
-          const spanInt = TTTime.getSlotInterval({ day, period: p, span: item.blockLength, timingSetCode: tsCode }, tsCode);
-
-          // Check assigned teachers across span on single occupancy index
-          let blockingTeacher = null;
-          for (const tid of item.teacherIds) {
-            if (index.isTeacherBusy(tid, day, spanInt.startMin, spanInt.endMin)) {
-              blockingTeacher = tid;
-              blockedByTeacherCount.set(tid, (blockedByTeacherCount.get(tid) || 0) + 1);
-            }
-          }
-          if (blockingTeacher) continue;
-
-          // Check at least one eligible lab room is free across span
-          const candidateRooms = item.preferredRoomIds.length ? item.preferredRoomIds : anyLabRoomIds;
-          if (candidateRooms.length > 0) {
-            const hasFreeRoom = candidateRooms.some(rid => !index.isRoomBusy(rid, day, spanInt.startMin, spanInt.endMin));
-            if (!hasFreeRoom) {
-              blockedByRoomCount += 1;
-              continue;
-            }
-          }
-
-          freeWindows += 1;
+          const { startMin, endMin } = intervalOf(day, p, len);
+          const busyTeachers = item.teacherIds.filter(tid => index.isTeacherBusy(tid, day, startMin, endMin));
+          for (const tid of busyTeachers) addTo(blockedByTeacher, tid, 1);
+          if (busyTeachers.length) continue;
+          if (rooms.length && !rooms.some(rid => !index.isRoomBusy(rid, day, startMin, endMin))) blockedByRoom += 1;
+          else freeWindows += 1;
         }
       }
+      if (freeWindows >= sessionsNeeded) continue;
 
-      if (freeWindows < sessionsNeeded) {
-        let reason = `${cStat.className} ${item.subjectName} needs ${item.blockLength} consecutive periods`;
-        if (blockedByTeacherCount.size > 0) {
-          const [[topTid, topCount]] = [...blockedByTeacherCount.entries()].sort((a, b) => b[1] - a[1]);
-          const tName = snap.teachersById[topTid]?.fullName || snap.teachersById[topTid]?.name || 'Assigned faculty';
-          if (freeWindows === 0 && topCount >= totalCandidateWindows - blockedByClassPinCount) {
-            reason += `, but ${tName} is fixed in every available slot.`;
-          } else {
-            reason += `, and ${tName} is fixed in ${topCount} of ${totalCandidateWindows} candidate windows (${freeWindows} open).`;
-          }
-        } else if (blockedByRoomCount > 0) {
-          reason += `, but lab rooms are locked in ${blockedByRoomCount} candidate windows.`;
-        } else {
-          reason += `, but only ${freeWindows} free window(s) remain (need ${sessionsNeeded}).`;
-        }
-        blockers.push({
-          code: 'LAB_WINDOW_BLOCKED',
-          classId: cid,
-          className: cStat.className,
-          subjectId: item.subjectId,
-          message: reason
-        });
+      let reason = `, but only ${freeWindows} free window(s) remain (need ${sessionsNeeded}).`;
+      if (blockedByTeacher.size > 0) {
+        const [[tid, count]] = [...blockedByTeacher].sort((a, b) => b[1] - a[1]);
+        const name = teacherName(tid, 'Assigned faculty');
+        reason = freeWindows === 0 && count >= candidateWindows - blockedByClassPin
+          ? `, but ${name} is fixed in every available slot.`
+          : `, and ${name} is fixed in ${count} of ${candidateWindows} candidate windows (${freeWindows} open).`;
+      } else if (blockedByRoom > 0) {
+        reason = `, but lab rooms are locked in ${blockedByRoom} candidate windows.`;
       }
+      blockers.push({
+        code: 'LAB_WINDOW_BLOCKED',
+        classId: cid,
+        className,
+        subjectId: item.subjectId,
+        message: `${className} ${item.subjectName} needs ${len} consecutive periods${reason}`
+      });
     }
 
     // 3. Per-teacher mutual free slot check in this class
     const teacherNeedInClass = new Map();
-    for (const item of cStat.items) {
-      if (item.isLab) continue;
-      const pinnedAlready = pinnedPeriodsByKey.get(`${cid}|${item.subjectId}|${item.part}`) || 0;
-      const rem = Math.max(0, item.need - pinnedAlready);
-      if (rem <= 0) continue;
-      for (const tid of item.teacherIds) {
-        teacherNeedInClass.set(tid, (teacherNeedInClass.get(tid) || 0) + rem);
-      }
+    for (const item of items) {
+      const rem = item.isLab ? 0 : remainingOf(item);
+      if (rem > 0) for (const tid of item.teacherIds) addTo(teacherNeedInClass, tid, rem);
     }
-    for (const [tid, needInClass] of teacherNeedInClass.entries()) {
-      let mutualFree = 0;
-      for (const day of workingDays) {
-        for (const p of periodList) {
-          if (index.isClassPeriodBusy(cid, day, p)) continue;
-          const pInt = TTTime.getSlotInterval({ day, period: p, span: 1, timingSetCode: tsCode }, tsCode);
-          if (!index.isTeacherBusy(tid, day, pInt.startMin, pInt.endMin)) mutualFree += 1;
-        }
-      }
-      if (mutualFree < needInClass) {
-        const tName = snap.teachersById[tid]?.fullName || snap.teachersById[tid]?.name || 'Faculty';
-        blockers.push({
-          code: 'FACULTY_NO_MUTUAL_SLOTS',
-          classId: cid,
-          className: cStat.className,
-          teacherId: tid,
-          message: `${cStat.className} needs ${needInClass} theory periods from ${tName}, but only ${mutualFree} mutually free slots remain.`
-        });
-      }
-    }
-  }
-
-  // 4. Total remaining faculty hours vs weekly available periods across working days
-  for (const [tid, tNeed] of targetReq.teacherTargetNeed.entries()) {
-    const pinnedFixed = targetReq.teacherPinnedFixed.get(tid) || 0;
-    const remNeed = Math.max(0, tNeed - pinnedFixed);
-    if (remNeed <= 0) continue;
-    const acctFixed = accountTeacherFixed.get(tid) || 0;
-    const totalPerWeekCap = workingDays.length * 8;
-    const approxFree = Math.max(0, totalPerWeekCap - acctFixed - pinnedFixed);
-    if (remNeed > approxFree && !blockers.some(b => b.teacherId === tid)) {
-      const tName = snap.teachersById[tid]?.fullName || snap.teachersById[tid]?.name || 'Faculty';
-      warnings.push({
-        code: 'FACULTY_TIGHT_CAPACITY',
+    for (const [tid, needInClass] of teacherNeedInClass) {
+      const mutualFree = freeCells.filter(({ day, p }) => {
+        const { startMin, endMin } = intervalOf(day, p, 1);
+        return !index.isTeacherBusy(tid, day, startMin, endMin);
+      }).length;
+      if (mutualFree >= needInClass) continue;
+      blockers.push({
+        code: 'FACULTY_NO_MUTUAL_SLOTS',
+        classId: cid,
+        className,
         teacherId: tid,
-        message: `${tName} needs ${remNeed} remaining periods with ~${approxFree} free weekly periods.`
+        message: `${className} needs ${needInClass} theory periods from ${teacherName(tid)}, but only ${mutualFree} mutually free slots remain.`
       });
     }
   }
 
+  // 4. Total remaining faculty hours vs weekly available periods across working days
+  for (const [tid, tNeed] of targetReq.teacherTargetNeed) {
+    const pinnedFixed = targetReq.teacherPinnedFixed.get(tid) || 0;
+    const remNeed = Math.max(0, tNeed - pinnedFixed);
+    const approxFree = Math.max(0, workingDays.length * 8 - (accountTeacherFixed.get(tid) || 0) - pinnedFixed);
+    if (remNeed <= approxFree || blockers.some(b => b.teacherId === tid)) continue;
+    warnings.push({
+      code: 'FACULTY_TIGHT_CAPACITY',
+      teacherId: tid,
+      message: `${teacherName(tid)} needs ${remNeed} remaining periods with ~${approxFree} free weekly periods.`
+    });
+  }
   return { blockers, warnings };
+}
+
+/** Pinned slots of the classes being generated: these stay frozen whatever else is accounted for (Req #6). */
+function pinnedSlotsOf(snap, targetClassIds) {
+  const pinned = [];
+  for (const classId of targetClassIds) {
+    for (const s of snap.gridsByClass[classId] || []) if (s && isPinned(s)) pinned.push({ ...s, classId });
+  }
+  return pinned;
+}
+
+/** Req #2: staff clashes, room clashes and missing assignments among the frozen slots, plus each teacher's fixed periods. */
+function verifyFrozenSlots(snap, accountedSlots, pinnedTargetSlots, workingDaysSet) {
+  const index = buildOccupancyIndex([...accountedSlots, ...pinnedTargetSlots], snap.timingSetByClass, snap.classesById, snap.timingSets);
+  const facultyClashes = detectIndexClashes(index.teacherByDay, {
+    type: 'faculty_clash',
+    verb: 'scheduled in',
+    labelOf: (tid, a, b) => personName(snap.teachersById[tid]) || a.teacher || b.teacher || 'Faculty'
+  }, workingDaysSet);
+  const roomClashes = detectIndexClashes(index.roomByDay, {
+    type: 'room_clash',
+    verb: 'held by',
+    labelOf: (rid, a, b) => {
+      const room = snap.roomsById[rid];
+      return room?.hallNo || room?.roomNo || room?.name || a.room || b.room || 'Room';
+    }
+  }, workingDaysSet);
+
+  const missingAssignments = [];
+  const accountTeacherFixed = new Map();
+  for (const slot of accountedSlots) {
+    const classId = String(slot.classId || '');
+    const cls = snap.classesById[classId] || {};
+    const isActivity = Boolean(slot.activityId || slot.kind === 'activity' || slot.type === 'Special');
+    if (!isActivity && (slot.subjectId || slot.subject)) {
+      const className = makeClassDisplayName(cls);
+      const report = (type, what) => missingAssignments.push({
+        type,
+        classId,
+        className,
+        day: slot.day,
+        period: slot.period,
+        message: `${className} (${String(slot.day).slice(0, 3)} · P${slot.period}) has no ${what} assigned.`
+      });
+      if (!slot.teacherId && !String(slot.teacher || '').trim()) report('missing_faculty', 'faculty');
+      if (!resolveSlotRoomId(slot, cls) && !String(slot.room || slot.hallNo || '').trim()) report('missing_room', 'room');
+    }
+    if (workingDaysSet.has(slot.day)) {
+      for (const tid of resolveSlotTeacherIds(slot)) addTo(accountTeacherFixed, tid, spanOf(slot));
+    }
+  }
+  return {
+    index,
+    facultyClashes,
+    roomClashes,
+    missingAssignments,
+    accountTeacherFixed,
+    errorCount: facultyClashes.length + roomClashes.length + missingAssignments.length
+  };
+}
+
+/** Req #4: feasibility only runs once the frozen slots verify cleanly. */
+function checkRunFeasibility(snap, frozen, workingDays, pinnedTargetSlots, targetReq, conditions) {
+  if (frozen.errorCount > 0) return { ran: false, ok: false, blockers: [], warnings: [] };
+  const cert = certifySvc.checkFeasibility(snap, conditionsSvc.buildConditionPolicy(conditions, snap.enabledRules || null));
+  const { blockers, warnings } = checkConsecutiveAndCapacityFeasibility(
+    snap, frozen.index, workingDays, pinnedTargetSlots, targetReq, frozen.accountTeacherFixed, [...(cert.blockers || [])], [...(cert.warnings || [])]
+  );
+  return { ran: true, ok: blockers.length === 0, blockers, warnings };
 }
 
 /**
  * Verifies a pre-built snapshot directly (used on POST /api/autogen/runs hard gate).
  */
 async function verifySnapshotForRun(rawSnap, { conditions = [] } = {}) {
-  const targetSet = new Set(((rawSnap && rawSnap.targetClassIds) || []).map(String));
+  const targetIds = new Set(((rawSnap && rawSnap.targetClassIds) || []).map(String));
   const snap = normalizeSnapshotMaps(rawSnap);
   const workingDays = getWorkingDays(snap.saturdayMode);
-  const workingDaysSet = new Set(workingDays);
-
-  const accountedSlots = [];
-  const pinnedTargetSlots = [];
-  for (const s of snap.productionSlots || []) {
-    accountedSlots.push(s);
-  }
-  for (const cid of targetSet) {
-    const gSlots = snap.gridsByClass[cid] || [];
-    for (const s of gSlots) {
-      if (s && (s.pinned || s.isPinned)) pinnedTargetSlots.push({ ...s, classId: cid });
-    }
-  }
-
-  const allFrozenSlots = [...accountedSlots, ...pinnedTargetSlots];
-  const index = buildOccupancyIndex(allFrozenSlots, snap.timingSetByClass, snap.classesById, snap.timingSets);
-
-  const facultyClashes = detectIndexClashes(
-    index.teacherByDay,
-    (tid, sA, sB, tMap) => tMap[tid]?.fullName || tMap[tid]?.name || sA.teacher || sB.teacher || 'Faculty',
-    snap.teachersById,
-    snap.roomsById,
-    true,
-    workingDaysSet
-  );
-  const roomClashes = detectIndexClashes(
-    index.roomByDay,
-    (rid, sA, sB, _t, rMap) => rMap[rid]?.hallNo || rMap[rid]?.roomNo || rMap[rid]?.name || sA.room || sB.room || 'Room',
-    snap.teachersById,
-    snap.roomsById,
-    false,
-    workingDaysSet
-  );
-
-  const missingAssignments = [];
-  const overPlacedSubjects = [];
-  const accountTeacherFixed = new Map();
-
-  for (const slot of accountedSlots) {
-    const cid = String(slot.classId || '');
-    const cls = snap.classesById[cid] || {};
-    const className = makeClassDisplayName(cls);
-    const isActivity = Boolean(slot.activityId || slot.kind === 'activity' || slot.type === 'Special');
-    if (!isActivity && (slot.subjectId || slot.subject)) {
-      if (!slot.teacherId && !String(slot.teacher || '').trim()) {
-        missingAssignments.push({
-          type: 'missing_faculty',
-          classId: cid,
-          className,
-          day: slot.day,
-          period: slot.period,
-          message: `${className} (${slot.day.slice(0, 3)} · P${slot.period}) has no faculty assigned.`
-        });
-      }
-      if (!resolveSlotRoomId(slot, cls) && !String(slot.room || slot.hallNo || '').trim()) {
-        missingAssignments.push({
-          type: 'missing_room',
-          classId: cid,
-          className,
-          day: slot.day,
-          period: slot.period,
-          message: `${className} (${slot.day.slice(0, 3)} · P${slot.period}) has no room assigned.`
-        });
-      }
-    }
-    if (workingDaysSet.has(slot.day)) {
-      const span = Math.max(1, Number(slot.span || 1) || 1);
-      for (const tid of resolveSlotTeacherIds(slot)) {
-        accountTeacherFixed.set(tid, (accountTeacherFixed.get(tid) || 0) + span);
-      }
-    }
-  }
-
-  const verificationErrorCount =
-    facultyClashes.length + roomClashes.length + missingAssignments.length;
-
+  const pinnedTargetSlots = pinnedSlotsOf(snap, targetIds);
+  const frozen = verifyFrozenSlots(snap, snap.productionSlots || [], pinnedTargetSlots, new Set(workingDays));
   const targetReq = computeTargetCurriculumRequirements(snap, workingDays, pinnedTargetSlots);
-  const policy = conditionsSvc.buildConditionPolicy(conditions, snap.enabledRules || null);
-  const cert = certifySvc.checkFeasibility(snap, policy);
-
-  let feasibility = { ran: false, ok: false, blockers: [], warnings: [] };
-  if (verificationErrorCount === 0) {
-    const diag = checkConsecutiveAndCapacityFeasibility(
-      snap,
-      index,
-      workingDays,
-      pinnedTargetSlots,
-      targetReq,
-      accountTeacherFixed,
-      cert.blockers || [],
-      cert.warnings || []
-    );
-    feasibility = {
-      ran: true,
-      ok: diag.blockers.length === 0,
-      blockers: diag.blockers,
-      warnings: diag.warnings
-    };
-  }
-
   return {
     verification: {
-      errorCount: verificationErrorCount,
-      facultyClashes,
-      roomClashes,
-      missingAssignments,
-      overPlacedSubjects
+      errorCount: frozen.errorCount,
+      facultyClashes: frozen.facultyClashes,
+      roomClashes: frozen.roomClashes,
+      missingAssignments: frozen.missingAssignments,
+      overPlacedSubjects: []
     },
-    feasibility
+    feasibility: checkRunFeasibility(snap, frozen, workingDays, pinnedTargetSlots, targetReq, conditions)
   };
 }
 
-/**
- * Full pre-run modal payload for POST /api/autogen/verify-matrices.
- */
-async function verifyMatricesForWorkspace(params = {}) {
-  const {
-    workspaceId,
-    scope = 'batch',
-    targetClassId = null,
-    targetClassIds: explicitTargetClassIds = null,
-    accountedClassIds = null,
-    skippedClassIds = null,
-    saturdayMode = 'Mode 1',
-    conditions = []
-  } = params;
-
-  const [rawSnapAll, preview, deptsRaw] = await Promise.all([
-    snapshotSvc.buildWorkspaceSnapshot({
-      workspaceId,
-      scope,
-      targetClassId,
-      targetClassIds: Array.isArray(explicitTargetClassIds) && explicitTargetClassIds.length ? explicitTargetClassIds : null,
-      referenceClassIds: null,
-      saturdayMode
-    }),
-    snapshotSvc.getReferenceClassesPreview(workspaceId),
-    ttAccess.isModelQueryable(M.Department, 'find') ? M.Department.find({}, { name: 1, code: 1 }).lean() : []
-  ]);
-
-  const targetSet = new Set((rawSnapAll.targetClassIds || []).map(String));
-  const snapAll = normalizeSnapshotMaps(rawSnapAll);
-
+/** Every class not being generated, with its Production slots and whether it is accounted for or skipped. */
+function collectNonTargetEntries(snap, preview, depts, targetSet, workingDaysSet, { skippedClassIds, accountedClassIds }) {
+  const previewClasses = (preview && preview.classes) || [];
   const deptById = new Map();
-  for (const d of deptsRaw || []) {
-    deptById.set(String(d._id), { id: String(d._id), name: d.name || d.code || 'Department', code: d.code || '' });
+  for (const d of depts || []) deptById.set(String(d._id), { name: d.name || d.code || 'Department', code: d.code || '' });
+  for (const c of previewClasses) {
+    if (c.deptId && !deptById.has(String(c.deptId))) deptById.set(String(c.deptId), { name: c.deptName || 'Department', code: '' });
   }
-  for (const c of (preview && preview.classes) || []) {
-    if (c.deptId && !deptById.has(String(c.deptId))) {
-      deptById.set(String(c.deptId), { id: String(c.deptId), name: c.deptName || 'Department', code: '' });
-    }
-  }
+  const slotsByClass = new Map();
+  for (const s of snap.productionSlots || []) if (s.classId) pushTo(slotsByClass, String(s.classId), s);
 
-  const workingDays = getWorkingDays(snapAll.saturdayMode || saturdayMode);
-  const workingDaysSet = new Set(workingDays);
+  const previewByClass = new Map(previewClasses.map(c => [String(c.classId), c]));
+  const skipped = Array.isArray(skippedClassIds) ? new Set(skippedClassIds.map(String)) : null;
+  const accounted = Array.isArray(accountedClassIds) ? new Set(accountedClassIds.map(String)) : null;
 
-  // Group all non-target slots from Production / sibling snapshot by classId
-  const slotsByNonTargetClass = new Map();
-  for (const s of snapAll.productionSlots || []) {
-    const cid = String(s.classId || '');
-    if (!cid || targetSet.has(cid)) continue;
-    if (!slotsByNonTargetClass.has(cid)) slotsByNonTargetClass.set(cid, []);
-    slotsByNonTargetClass.get(cid).push(s);
-  }
+  const entries = [];
+  for (const cls of snap.classes || []) {
+    const classId = String(cls._id || cls.id);
+    if (targetSet.has(classId)) continue;
+    const meta = previewByClass.get(classId) || {};
+    const slots = slotsByClass.get(classId) || [];
+    const hasMatrix = slots.length > 0 || Boolean(meta.hasMatrix);
+    const tsCode = snap.timingSetByClass[classId] || 'SET_1';
+    const ts = TTTime.getTimingSet(tsCode) || (snap.timingSets || []).find(t => t.code === tsCode);
+    const periodsPerDay = (ts && Array.isArray(ts.periods) ? ts.periods : []).filter(p => !p.isBreak).length || 8;
 
-  const previewByClassId = new Map(((preview && preview.classes) || []).map(c => [String(c.classId), c]));
-  const explicitSkippedSet = Array.isArray(skippedClassIds) ? new Set(skippedClassIds.map(String)) : null;
-  const explicitAccountedSet = Array.isArray(accountedClassIds) ? new Set(accountedClassIds.map(String)) : null;
+    // Req #1: every non-empty Production/source class is accounted for unless the caller says otherwise
+    const isAccounted = !(skipped && skipped.has(classId)) && (accounted ? accounted.has(classId) : hasMatrix);
+    const deptId = String(cls.deptId || cls.departmentId || meta.deptId || 'other');
+    const dept = deptById.get(deptId) || { name: meta.deptName || 'Other Department', code: '' };
 
-  const nonTargetEntries = [];
-  for (const cls of snapAll.classes || []) {
-    const cid = String(cls._id || cls.id);
-    if (targetSet.has(cid)) continue;
-    const pMeta = previewByClassId.get(cid) || {};
-    const classSlots = slotsByNonTargetClass.get(cid) || [];
-    const filledPeriods = classSlots.reduce((sum, s) => {
-      if (!workingDaysSet.has(s.day)) return sum;
-      return sum + Math.max(1, Number(s.span || 1) || 1);
-    }, 0);
-    const hasMatrix = classSlots.length > 0 || Boolean(pMeta.hasMatrix);
-
-    const tsCode = snapAll.timingSetByClass[cid] || 'SET_1';
-    const ts = TTTime.getTimingSet(tsCode) || (snapAll.timingSets || []).find(t => t.code === tsCode);
-    const capacity = getClassWeeklyCapacity(ts, workingDays);
-
-    let mode;
-    if (explicitSkippedSet && explicitSkippedSet.has(cid)) {
-      mode = 'skip';
-    } else if (explicitAccountedSet !== null) {
-      mode = explicitAccountedSet.has(cid) ? 'account' : 'skip';
-    } else {
-      // Req #1: Default every non-empty Production/source class to Account
-      mode = hasMatrix ? 'account' : 'skip';
-    }
-
-    const did = String(cls.deptId || cls.departmentId || pMeta.deptId || 'other');
-    const dMeta = deptById.get(did) || { id: did, name: pMeta.deptName || 'Other Department', code: '' };
-
-    nonTargetEntries.push({
-      classId: cid,
+    entries.push({
+      classId,
       className: makeClassDisplayName(cls),
-      deptId: did,
-      deptName: dMeta.name,
-      deptCode: dMeta.code,
-      source: pMeta.source || (classSlots.length ? 'Production' : 'None'),
-      headTrackId: pMeta.headTrackId || '',
-      filled: filledPeriods,
-      capacity,
+      deptId,
+      deptName: dept.name,
+      deptCode: dept.code,
+      source: meta.source || (slots.length ? 'Production' : 'None'),
+      headTrackId: meta.headTrackId || '',
+      filled: slots.reduce((sum, s) => (workingDaysSet.has(s.day) ? sum + spanOf(s) : sum), 0),
+      capacity: workingDaysSet.size * periodsPerDay,
       hasMatrix,
-      mode,
-      slots: classSlots
+      mode: isAccounted ? 'account' : 'skip',
+      slots
     });
   }
+  return entries;
+}
 
-  // Target pinned slots remain frozen regardless of non-target toggles (Req #6)
-  const pinnedTargetSlots = [];
-  for (const cid of targetSet) {
-    for (const s of snapAll.gridsByClass[cid] || []) {
-      if (s && (s.pinned || s.isPinned)) pinnedTargetSlots.push({ ...s, classId: cid });
-    }
+/** Req #1: warns when a skipped non-empty class shares faculty or rooms with the target classes. */
+function findSkippedShared(entries, snap, { targetTeacherIds, targetRoomIds }) {
+  const warnings = [];
+  for (const { mode, hasMatrix, classId, className, slots } of entries) {
+    if (mode !== 'skip' || !hasMatrix) continue;
+    const cls = snap.classesById[classId] || {};
+    const teachers = new Set(slots.flatMap(resolveSlotTeacherIds).filter(tid => targetTeacherIds.has(tid)));
+    const rooms = new Set(slots.map(s => resolveSlotRoomId(s, cls)).filter(rid => rid && targetRoomIds.has(rid)));
+    if (!teachers.size && !rooms.size) continue;
+    const parts = [];
+    if (teachers.size) parts.push(`${teachers.size} faculty`);
+    if (rooms.size) parts.push(`${rooms.size} room${rooms.size === 1 ? '' : 's'}`);
+    warnings.push({
+      classId,
+      className,
+      sharedFacultyCount: teachers.size,
+      sharedRoomCount: rooms.size,
+      message: `${className} shares ${parts.join(' and ')} with the classes being generated.`
+    });
   }
+  return warnings;
+}
 
-  const accountedSlots = [];
-  const accountedClassIdsFinal = [];
-  for (const entry of nonTargetEntries) {
-    if (entry.mode === 'account') {
-      accountedClassIdsFinal.push(entry.classId);
-      for (const s of entry.slots) accountedSlots.push(s);
-    }
-  }
+const ERROR_STATUSES = ['room_clash', 'faculty_clash', 'missing'];
 
-  // Req #8: Single occupancy index built once for accounted classes + target pins
-  const allFrozenSlots = [...accountedSlots, ...pinnedTargetSlots];
-  const index = buildOccupancyIndex(allFrozenSlots, snapAll.timingSetByClass, snapAll.classesById, snapAll.timingSets);
+/** Per-class status badges, grouped by department with the workspace's own department first. */
+function groupByDepartment(entries, frozen, skippedShared, workspaceDeptId) {
+  const classesIn = (clashes) => new Set(clashes.flatMap(c => [c.classAId, c.classBId]));
+  const roomClash = classesIn(frozen.roomClashes);
+  const facultyClash = classesIn(frozen.facultyClashes);
+  const missing = new Set(frozen.missingAssignments.map(m => m.classId));
+  const shared = new Set(skippedShared.map(w => w.classId));
+  const statusOf = ({ classId, mode, hasMatrix }) => {
+    if (mode === 'skip') return hasMatrix ? (shared.has(classId) ? 'skipped_shared' : 'skipped') : 'empty';
+    if (roomClash.has(classId)) return 'room_clash';
+    if (facultyClash.has(classId)) return 'faculty_clash';
+    if (missing.has(classId)) return 'missing';
+    return hasMatrix ? 'verified' : 'empty';
+  };
 
-  // Req #2: 4 Hard Verification Checks
-  const facultyClashes = detectIndexClashes(
-    index.teacherByDay,
-    (tid, sA, sB, tMap) => tMap[tid]?.fullName || tMap[tid]?.name || sA.teacher || sB.teacher || 'Faculty',
-    snapAll.teachersById,
-    snapAll.roomsById,
-    true,
-    workingDaysSet
-  );
-  const roomClashes = detectIndexClashes(
-    index.roomByDay,
-    (rid, sA, sB, _t, rMap) => rMap[rid]?.hallNo || rMap[rid]?.roomNo || rMap[rid]?.name || sA.room || sB.room || 'Room',
-    snapAll.teachersById,
-    snapAll.roomsById,
-    false,
-    workingDaysSet
-  );
-
-  const missingAssignments = [];
-  const overPlacedSubjects = [];
-  const accountTeacherFixed = new Map();
-
-  for (const entry of nonTargetEntries) {
-    if (entry.mode !== 'account') continue;
-    const cls = snapAll.classesById[entry.classId] || {};
-    for (const slot of entry.slots) {
-      const isActivity = Boolean(slot.activityId || slot.kind === 'activity' || slot.type === 'Special');
-      if (!isActivity && (slot.subjectId || slot.subject)) {
-        if (!slot.teacherId && !String(slot.teacher || '').trim()) {
-          missingAssignments.push({
-            type: 'missing_faculty',
-            classId: entry.classId,
-            className: entry.className,
-            day: slot.day,
-            period: slot.period,
-            message: `${entry.className} (${String(slot.day).slice(0, 3)} · P${slot.period}) has no faculty assigned.`
-          });
-        }
-        if (!resolveSlotRoomId(slot, cls) && !String(slot.room || slot.hallNo || '').trim()) {
-          missingAssignments.push({
-            type: 'missing_room',
-            classId: entry.classId,
-            className: entry.className,
-            day: slot.day,
-            period: slot.period,
-            message: `${entry.className} (${String(slot.day).slice(0, 3)} · P${slot.period}) has no room assigned.`
-          });
-        }
-      }
-      if (workingDaysSet.has(slot.day)) {
-        const span = Math.max(1, Number(slot.span || 1) || 1);
-        for (const tid of resolveSlotTeacherIds(slot)) {
-          accountTeacherFixed.set(tid, (accountTeacherFixed.get(tid) || 0) + span);
-        }
-      }
-    }
-  }
-
-  // Req #3: Target curriculum & remaining workload
-  const targetReq = computeTargetCurriculumRequirements(snapAll, workingDays, pinnedTargetSlots);
-
-  // Req #1: Warn when a Skipped non-empty class shares faculty or rooms with target classes
-  const skippedSharedWarnings = [];
-  const skippedSharedByClass = new Map();
-  for (const entry of nonTargetEntries) {
-    if (entry.mode !== 'skip' || !entry.hasMatrix) continue;
-    const sharedFaculty = new Set();
-    const sharedRooms = new Set();
-    const cls = snapAll.classesById[entry.classId] || {};
-    for (const slot of entry.slots) {
-      for (const tid of resolveSlotTeacherIds(slot)) {
-        if (targetReq.targetTeacherIds.has(tid)) sharedFaculty.add(tid);
-      }
-      const rid = resolveSlotRoomId(slot, cls);
-      if (rid && targetReq.targetRoomIds.has(rid)) sharedRooms.add(rid);
-    }
-    if (sharedFaculty.size > 0 || sharedRooms.size > 0) {
-      const parts = [];
-      if (sharedFaculty.size > 0) parts.push(`${sharedFaculty.size} faculty`);
-      if (sharedRooms.size > 0) parts.push(`${sharedRooms.size} room${sharedRooms.size === 1 ? '' : 's'}`);
-      const warn = {
-        classId: entry.classId,
-        className: entry.className,
-        sharedFacultyCount: sharedFaculty.size,
-        sharedRoomCount: sharedRooms.size,
-        message: `${entry.className} shares ${parts.join(' and ')} with the classes being generated.`
-      };
-      skippedSharedWarnings.push(warn);
-      skippedSharedByClass.set(entry.classId, warn);
-    }
-  }
-
-  // Map per-class status badges & group by department
-  const facultyClashClasses = new Set();
-  for (const c of facultyClashes) {
-    facultyClashClasses.add(c.classAId);
-    facultyClashClasses.add(c.classBId);
-  }
-  const roomClashClasses = new Set();
-  for (const c of roomClashes) {
-    roomClashClasses.add(c.classAId);
-    roomClashClasses.add(c.classBId);
-  }
-  const missingClasses = new Set(missingAssignments.map(m => m.classId));
-
-  const deptGroupsMap = new Map();
-  const wsDeptStr = String(snapAll.deptId || '');
-  for (const entry of nonTargetEntries) {
-    let status = 'verified';
-    if (entry.mode === 'skip') {
-      status = entry.hasMatrix ? (skippedSharedByClass.has(entry.classId) ? 'skipped_shared' : 'skipped') : 'empty';
-    } else if (roomClashClasses.has(entry.classId)) {
-      status = 'room_clash';
-    } else if (facultyClashClasses.has(entry.classId)) {
-      status = 'faculty_clash';
-    } else if (missingClasses.has(entry.classId)) {
-      status = 'missing';
-    } else if (!entry.hasMatrix) {
-      status = 'empty';
-    }
-
-    if (!deptGroupsMap.has(entry.deptId)) {
-      deptGroupsMap.set(entry.deptId, {
-        deptId: entry.deptId,
-        deptName: entry.deptName,
-        deptCode: entry.deptCode,
-        isWorkspaceDept: Boolean(wsDeptStr && entry.deptId === wsDeptStr),
+  const groups = new Map();
+  for (const entry of entries) {
+    const { deptId, deptName, deptCode, mode, hasMatrix } = entry;
+    if (!groups.has(deptId)) {
+      groups.set(deptId, {
+        deptId,
+        deptName,
+        deptCode,
+        isWorkspaceDept: Boolean(workspaceDeptId && deptId === workspaceDeptId),
         totalClasses: 0,
         matrixClasses: 0,
         accountedCount: 0,
@@ -931,139 +628,163 @@ async function verifyMatricesForWorkspace(params = {}) {
         classes: []
       });
     }
-    const g = deptGroupsMap.get(entry.deptId);
+    const status = statusOf(entry);
+    const g = groups.get(deptId);
     g.totalClasses += 1;
-    if (entry.hasMatrix) g.matrixClasses += 1;
-    if (entry.mode === 'account') g.accountedCount += 1;
-    else if (entry.hasMatrix) g.skippedCount += 1;
-    if (['room_clash', 'faculty_clash', 'missing'].includes(status)) g.errorCount += 1;
+    if (hasMatrix) g.matrixClasses += 1;
+    if (mode === 'account') g.accountedCount += 1;
+    else if (hasMatrix) g.skippedCount += 1;
+    if (ERROR_STATUSES.includes(status)) g.errorCount += 1;
     if (status === 'skipped_shared') g.warningCount += 1;
-
     g.classes.push({
       classId: entry.classId,
       className: entry.className,
-      deptId: entry.deptId,
-      deptName: entry.deptName,
-      deptCode: entry.deptCode,
+      deptId,
+      deptName,
+      deptCode,
       filled: entry.filled,
       capacity: entry.capacity,
       source: entry.source,
       headTrackId: entry.headTrackId,
-      hasMatrix: entry.hasMatrix,
-      mode: entry.mode,
+      hasMatrix,
+      mode,
       status
     });
   }
 
-  const departments = [...deptGroupsMap.values()].sort((a, b) => {
-    if (a.isWorkspaceDept !== b.isWorkspaceDept) return a.isWorkspaceDept ? -1 : 1;
-    return a.deptName.localeCompare(b.deptName);
-  });
-  for (const d of departments) {
-    d.classes.sort((a, b) => a.className.localeCompare(b.className));
-  }
+  const departments = [...groups.values()].sort((a, b) =>
+    (b.isWorkspaceDept - a.isWorkspaceDept) || a.deptName.localeCompare(b.deptName));
+  for (const d of departments) d.classes.sort((a, b) => a.className.localeCompare(b.className));
+  return departments;
+}
 
-  // Remaining workload views: Faculty, Subjects, Classes
+/** Req #3: periods still to place, seen by faculty, subject, class and room. */
+function summarizeRemainingWorkload(snap, targetReq, accountTeacherFixed, accountedSlots, workingDays) {
   const byFaculty = [];
-  for (const tid of targetReq.targetTeacherIds) {
-    const tDoc = snapAll.teachersById[tid] || {};
-    const tTarget = targetReq.teacherTargetNeed.get(tid) || 0;
-    const tAcct = accountTeacherFixed.get(tid) || 0;
-    const tPinned = targetReq.teacherPinnedFixed.get(tid) || 0;
-    const need = tAcct + tTarget;
-    const fixed = tAcct + tPinned;
-    const toPlace = Math.max(0, need - fixed);
+  for (const teacherId of targetReq.targetTeacherIds) {
+    const teacher = snap.teachersById[teacherId] || {};
+    const accounted = accountTeacherFixed.get(teacherId) || 0;
+    const need = accounted + (targetReq.teacherTargetNeed.get(teacherId) || 0);
+    const fixed = accounted + (targetReq.teacherPinnedFixed.get(teacherId) || 0);
     if (need === 0 && fixed === 0) continue;
+    const policies = snap.workloadPolicy || {};
+    const designation = String(teacher.designation || '').trim();
+    const policy = policies[designation] || policies[designation.toLowerCase()] || policies.default || null;
+    const maxLoad = Number((policy && (policy.maxWeeklyPeriods ?? policy.maxPeriodsPerWeek ?? policy.maxLoad)) ?? teacher.maxPeriodsPerWeek ?? 18);
     byFaculty.push({
-      teacherId: tid,
-      name: tDoc.fullName || tDoc.name || 'Faculty',
+      teacherId,
+      name: personName(teacher) || 'Faculty',
       need,
       fixed,
-      toPlace
+      toPlace: Math.max(0, need - fixed),
+      maxLoad: Number.isFinite(maxLoad) && maxLoad > 0 ? maxLoad : 18
     });
   }
   byFaculty.sort((a, b) => (b.toPlace - a.toPlace) || (b.need - a.need) || a.name.localeCompare(b.name));
 
-  const bySubject = [...targetReq.subjectStats.values()].map(s => ({
-    ...s,
-    toPlace: Math.max(0, s.need - s.fixed)
-  })).sort((a, b) => (b.toPlace - a.toPlace) || a.shortName.localeCompare(b.shortName));
+  const bySubject = [...targetReq.subjectStats.values()]
+    .map(s => ({ ...s, toPlace: Math.max(0, s.need - s.fixed) }))
+    .sort((a, b) => (b.toPlace - a.toPlace) || a.shortName.localeCompare(b.shortName));
 
-  const byClass = [...targetReq.classStats.values()].map(c => ({
-    classId: c.classId,
-    className: c.className,
-    need: c.need,
-    fixed: c.fixed,
-    toPlace: Math.max(0, c.need - c.fixed)
-  })).sort((a, b) => a.className.localeCompare(b.className));
+  const byClass = [...targetReq.classStats.values()]
+    .map(({ classId, className, need, fixed }) => ({ classId, className, need, fixed, toPlace: Math.max(0, need - fixed) }))
+    .sort((a, b) => a.className.localeCompare(b.className));
 
-  const verificationErrorCount =
-    facultyClashes.length + roomClashes.length + missingAssignments.length;
-  const verificationWarningCount = skippedSharedWarnings.length;
-
-  // Req #4: Feasibility check (only runs once hard verification passes)
-  let feasibility = { ran: false, ok: false, blockers: [], warnings: [] };
-  if (verificationErrorCount === 0) {
-    const policy = conditionsSvc.buildConditionPolicy(conditions, snapAll.enabledRules || null);
-    // Build a scoped snapshot with only the accounted referenceClassIds for certifySvc
-    const scopedSnap = {
-      ...snapAll,
-      referenceClassIds: accountedClassIdsFinal,
-      productionSlots: accountedSlots
-    };
-    const cert = certifySvc.checkFeasibility(scopedSnap, policy);
-    const diag = checkConsecutiveAndCapacityFeasibility(
-      scopedSnap,
-      index,
-      workingDays,
-      pinnedTargetSlots,
-      targetReq,
-      accountTeacherFixed,
-      cert.blockers || [],
-      cert.warnings || []
-    );
-    feasibility = {
-      ran: true,
-      ok: diag.blockers.length === 0,
-      blockers: diag.blockers,
-      warnings: diag.warnings
-    };
+  // Free room slots per week after accounted fixed classes
+  const capacity = (workingDays.length || 5) * 9;
+  const usedByRoom = new Map();
+  for (const s of accountedSlots) {
+    const rid = roomIdOf(s);
+    if (rid) addTo(usedByRoom, rid, Math.max(1, Number(s.span || 1)));
   }
+  const byRoom = snap.halls
+    .filter(h => h && h._id && (!h.departmentId || !snap.deptId || String(h.departmentId) === String(snap.deptId) || usedByRoom.has(String(h._id))))
+    .map(h => {
+      const roomId = String(h._id);
+      const used = usedByRoom.get(roomId) || 0;
+      return { roomId, name: h.hallNo || h.name || roomId, type: h.type || 'Classroom', used, free: Math.max(0, capacity - used), capacity };
+    })
+    .sort((a, b) => (b.used - a.used) || a.name.localeCompare(b.name, undefined, { numeric: true }));
 
-  const selectedClasses = [...targetSet].map(cid => ({
-    classId: cid,
-    className: makeClassDisplayName(snapAll.classesById[cid])
+  return { byFaculty, bySubject, byClass, byRoom };
+}
+
+/**
+ * Full pre-run modal payload for POST /api/autogen/verify-matrices.
+ */
+async function verifyMatricesForWorkspace({
+  workspaceId,
+  scope = 'batch',
+  targetClassId = null,
+  targetClassIds = null,
+  accountedClassIds = null,
+  skippedClassIds = null,
+  saturdayMode = 'Mode 1',
+  conditions = []
+} = {}) {
+  const [rawSnap, preview, depts] = await Promise.all([
+    snapshotSvc.buildWorkspaceSnapshot({
+      workspaceId,
+      scope,
+      targetClassId,
+      targetClassIds: Array.isArray(targetClassIds) && targetClassIds.length ? targetClassIds : null,
+      referenceClassIds: null,
+      saturdayMode
+    }),
+    snapshotSvc.getReferenceClassesPreview(workspaceId),
+    ttAccess.isModelQueryable(M.Department, 'find') ? M.Department.find({}, { name: 1, code: 1 }).lean() : []
+  ]);
+
+  const targetSet = new Set((rawSnap.targetClassIds || []).map(String));
+  const snap = normalizeSnapshotMaps(rawSnap);
+  const workingDays = getWorkingDays(snap.saturdayMode || saturdayMode);
+  const workingDaysSet = new Set(workingDays);
+
+  const entries = collectNonTargetEntries(snap, preview, depts, targetSet, workingDaysSet, { skippedClassIds, accountedClassIds });
+  const accounted = entries.filter(e => e.mode === 'account');
+  const accountedIds = accounted.map(e => e.classId);
+  const accountedSlots = accounted.flatMap(e => e.slots);
+  const pinnedTargetSlots = pinnedSlotsOf(snap, targetSet);
+
+  // Req #8: one occupancy index, built once for the accounted classes and the target pins
+  const frozen = verifyFrozenSlots(snap, accountedSlots, pinnedTargetSlots, workingDaysSet);
+  const targetReq = computeTargetCurriculumRequirements(snap, workingDays, pinnedTargetSlots);
+  const skippedSharedWarnings = findSkippedShared(entries, snap, targetReq);
+
+  const selectedClasses = [...targetSet].map(classId => ({
+    classId,
+    className: makeClassDisplayName(snap.classesById[classId]),
+    subjectSetTrackId: snap.classConfigs?.[classId]?.subjectSetTrackId || ''
   }));
-  const withMatrixCount = nonTargetEntries.filter(e => e.hasMatrix).length;
-  const totalNonTarget = nonTargetEntries.length;
 
   return {
     selectedClasses,
-    accountedClassIds: accountedClassIdsFinal,
+    subjectSetTrackIds: [...new Set(selectedClasses.map(c => c.subjectSetTrackId).filter(Boolean))],
+    currentStaffLinks: (Array.isArray(snap.staffLinks) ? snap.staffLinks : []).filter(l => l && targetSet.has(String(l.classId))),
+    accountedClassIds: accountedIds,
     summary: {
-      accountedCount: accountedClassIdsFinal.length,
-      totalClasses: withMatrixCount > 0 ? withMatrixCount : totalNonTarget,
-      totalWithEmpty: totalNonTarget,
-      frozenFacultyCount: index.frozenTeacherIds.size,
-      frozenRoomCount: index.frozenRoomIds.size,
+      accountedCount: accountedIds.length,
+      totalClasses: entries.filter(e => e.hasMatrix).length || entries.length,
+      totalWithEmpty: entries.length,
+      frozenFacultyCount: frozen.index.frozenTeacherIds.size,
+      frozenRoomCount: frozen.index.frozenRoomIds.size,
       pinnedTargetSlotCount: pinnedTargetSlots.length
     },
-    departments,
+    departments: groupByDepartment(entries, frozen, skippedSharedWarnings, String(snap.deptId || '')),
     verification: {
-      errorCount: verificationErrorCount,
-      warningCount: verificationWarningCount,
-      facultyClashes,
-      roomClashes,
-      missingAssignments,
-      overPlacedSubjects,
+      errorCount: frozen.errorCount,
+      warningCount: skippedSharedWarnings.length,
+      facultyClashes: frozen.facultyClashes,
+      roomClashes: frozen.roomClashes,
+      missingAssignments: frozen.missingAssignments,
+      overPlacedSubjects: [],
       skippedSharedWarnings
     },
-    remainingWorkload: {
-      byFaculty,
-      bySubject,
-      byClass
-    },
-    feasibility
+    remainingWorkload: summarizeRemainingWorkload(snap, targetReq, frozen.accountTeacherFixed, accountedSlots, workingDays),
+    // The certifier only sees the accounted classes
+    feasibility: checkRunFeasibility(
+      { ...snap, referenceClassIds: accountedIds, productionSlots: accountedSlots }, frozen, workingDays, pinnedTargetSlots, targetReq, conditions
+    )
   };
 }
 

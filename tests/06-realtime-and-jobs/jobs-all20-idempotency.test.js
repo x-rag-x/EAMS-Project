@@ -16,11 +16,14 @@ const JOB_TICK_MAP = {
   'jobs/approvalReminders.js': 'sendPendingApprovalReminders',
   'jobs/archiveCleanup.js': 'cleanup',
   'jobs/archiveIntegrity.js': 'tick',
+  'jobs/attendanceWarning.js': 'run',
+  'jobs/beforeBell.js': 'run',
   'jobs/bulkMailQueue.js': 'sweep',
   'jobs/dayStart.js': 'generateDailyClassSessions',
   'jobs/grievanceArchive.js': 'run',
   'jobs/grievanceAutoClose.js': 'run',
   'jobs/importWindow.js': 'sweep',
+  'jobs/notifyDigest.js': 'run',
   'jobs/notifyRetention.js': 'run',
   'jobs/odCompletion.js': 'runODCompletionJob',
   'jobs/substitutionExpiry.js': 'expireSubstitutions',
@@ -31,7 +34,7 @@ const JOB_TICK_MAP = {
   'jobs/workspaceShareExpiry.js': 'expireWorkspaceShares',
 };
 
-describe('Ring 6 · All 20 Background Jobs Lifecycle & Double-Tick Idempotency', () => {
+describe('Ring 6 · All 23 Background Jobs Lifecycle & Double-Tick Idempotency', () => {
   const jobFiles = walkFiles(path.join(ROOT, 'jobs'), (_, n) => n.endsWith('.js'));
   let clock;
 
@@ -52,8 +55,8 @@ describe('Ring 6 · All 20 Background Jobs Lifecycle & Double-Tick Idempotency',
     await stopMongo({ drop: true });
   });
 
-  it('loads all 20 jobs/*.js modules cleanly and verifies start/stop exports', () => {
-    assert.equal(jobFiles.length, 20, `Expected 20 background job files, found ${jobFiles.length}`);
+  it('loads all 23 jobs/*.js modules cleanly and verifies start/stop exports', () => {
+    assert.equal(jobFiles.length, 23, `Expected 23 background job files, found ${jobFiles.length}`);
     for (const f of jobFiles) {
       const mod = require(f);
       assert.ok(mod && typeof mod === 'object', `Job ${path.basename(f)} must export lifecycle functions`);
@@ -63,7 +66,7 @@ describe('Ring 6 · All 20 Background Jobs Lifecycle & Double-Tick Idempotency',
     }
   });
 
-  it('18/20 DB jobs execute double-tick/sweep/run cleanly & idempotently on real MongoDB', async () => {
+  it('21/23 DB jobs execute double-tick/sweep/run cleanly & idempotently on real MongoDB', async () => {
     let tickedCount = 0;
     const errors = [];
 
@@ -84,6 +87,6 @@ describe('Ring 6 · All 20 Background Jobs Lifecycle & Double-Tick Idempotency',
     }
 
     assert.deepStrictEqual(errors, [], `Jobs failed during double-tick:\n${errors.join('\n')}`);
-    assert.equal(tickedCount, 18, `Expected all 18 mapped DB jobs double-ticked, ran ${tickedCount}`);
+    assert.equal(tickedCount, 21, `Expected all 21 mapped DB jobs double-ticked, ran ${tickedCount}`);
   });
 });

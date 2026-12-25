@@ -9,6 +9,7 @@
 const mongoose = require('mongoose');
 const M = require('../../models');
 const { getTimetable } = require('../timetableEffective');
+const { calendarForClass } = require('../deptHolidays');
 
 /**
  * @param {object} reqUser  req.user of an authenticated student (or admin previewing)
@@ -239,6 +240,7 @@ async function loadTodayPlan(reqUser, nowP) {
       calendarDay = await M.CalendarDay.findOne({ date: { $gte: startOfDay, $lte: endOfDay } }).lean();
     } catch (_) {}
   }
+  calendarDay = await calendarForClass(calendarDay, cls, todayDateStr);
   let isHoliday = currentDay === 'Sunday';
   let holidayReason = isHoliday ? 'Sunday (Weekly Off)' : '';
   if (calendarDay?.details?.length) {

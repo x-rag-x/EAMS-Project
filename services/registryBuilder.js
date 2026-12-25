@@ -342,7 +342,6 @@ async function buildRegistry(params) {
           dayMarkedTotals[dIdx]++;
         } else {
           // Absent - Check Leave Overlay
-          const targetDateObj = new Date(day.date + 'T00:00:00.000Z');
           const matchedLeave = leaves.find(lv => {
             if (lv.studentTrackId !== st.trackId) return false;
             const coversDate = (lv.dates || []).some(d => formatISTDate(d) === day.date);

@@ -248,6 +248,10 @@
     window.location.replace('/index.html?logout=' + encodeURIComponent(reason || 'timeout'));
   }
 
+  // These pages load their own data in steps, so they close their loader and show themselves when that is in.
+  // Every other page is opened by revealPage() as soon as access is confirmed.
+  var CUSTOM_LOADER_PAGES = ['selector', 'admin', 'manage', 'timetable', 'timetable-share', 'controller', 'control', 'rooms', 'hostel'];
+
   var Guard = {
     access: null,
     currentAccessVersion: null,
@@ -700,7 +704,7 @@
       var rows = document.querySelectorAll('.msb .msb-brand-row');
       for (var j = 0; j < rows.length; j++) {
         var row = rows[j];
-        if (!row.querySelector('.msb-logo--maint')) {
+        if (on && !row.querySelector('.msb-logo--maint')) { // a 70 KB picture: only fetched when it is shown
           var img = document.createElement('img');
           img.className = 'msb-logo msb-logo--maint';
           img.src = maintLogo;
@@ -1528,29 +1532,11 @@
 
       var pageKey = getCurrentPageKey();
 
-      // Pages that manage their own multi-step data loading & loader lifecycle
-      // (e.g. selector, admin, manage, timetable, controller, control, rooms, hostel)
-      // must control their own loader dismissal and app-shell reveal to prevent
-      // premature flash of blank/unhydrated content.
-      var customLoaderPages = [
-        'selector',
-        'admin',
-        'manage',
-        'timetable',
-        'timetable-share',
-        'controller',
-        'control',
-        'rooms',
-        'hostel'
-      ];
-      var hasCustomLoader = customLoaderPages.includes(pageKey);
-
-      if (!hasCustomLoader) {
+      if (!CUSTOM_LOADER_PAGES.includes(pageKey)) {
         // Dismiss loader overlay if present
         var loader = document.getElementById('page-loader') || document.querySelector('.page-loader-overlay');
-        if (loader) {
-          loader.style.display = 'none';
-        }
+        if (window.MusterLoader) window.MusterLoader.done();
+        else if (loader) loader.style.display = 'none';
 
         // Show app shell
         var shell = document.getElementById('app-shell') || document.querySelector('.app-shell');
@@ -2015,6 +2001,7 @@
           console.error('[Muster Guard Init Error]:', err);
           // Allow existing fallback if DB offline
           showNotificationToast('Connection issue while verifying access permissions. Retrying...', 'warn');
+          if (window.MusterLoader && !CUSTOM_LOADER_PAGES.includes(getCurrentPageKey())) window.MusterLoader.done();
           setTimeout(function () {
             self.init();
           }, 4000);

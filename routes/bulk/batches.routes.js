@@ -345,237 +345,205 @@ router.post('/batches', authMiddleware, validate(S['POST /batches']), requireBul
 }));
 
 // ── GET ACTIVE RESUME BANNER (LEGACY COMPATIBILITY) ──
-router.get('/batches/active', authMiddleware, validate(S['GET /batches/active']), requireBulk('view'), asyncHandler(async (req, res, next) => {
-  try {
-    const query = {
-      'uploadedBy.userId': req.user._id,
-      status: { $in: ['staged', 'skipped_resolved', 'pending_sudo_initial', 'sudo_initial_approved', 'verifying', 'verified_all', 'pending_final_approval'] }
-    };
-    if (isSudoCaller(req.user)) {
-      delete query['uploadedBy.userId'];
-    }
-
-    const batch = await M.BulkImportBatch.findOne(query).sort({ updatedAt: -1 });
-    if (!batch) return res.json({ batch: null });
-
-    const limit24h = await get24HourVerificationCount();
-    res.json({
-      batch: toClient(batch, req.user),
-      limit24h
-    });
-  } catch (err) {
-    return next(err);
+router.get('/batches/active', authMiddleware, validate(S['GET /batches/active']), requireBulk('view'), asyncHandler(async (req, res) => {
+  const query = {
+    'uploadedBy.userId': req.user._id,
+    status: { $in: ['staged', 'skipped_resolved', 'pending_sudo_initial', 'sudo_initial_approved', 'verifying', 'verified_all', 'pending_final_approval'] }
+  };
+  if (isSudoCaller(req.user)) {
+    delete query['uploadedBy.userId'];
   }
+
+  const batch = await M.BulkImportBatch.findOne(query).sort({ updatedAt: -1 });
+  if (!batch) return res.json({ batch: null });
+
+  const limit24h = await get24HourVerificationCount();
+  res.json({
+    batch: toClient(batch, req.user),
+    limit24h
+  });
 }));
 
 // ── GET SINGLE BATCH DETAILS ──
-router.get('/batches/:id', authMiddleware, validate(S['GET /batches/:id']), requireBulk('view'), loadBatch('view'), asyncHandler(async (req, res, next) => {
-  try {
-    const limit24h = await get24HourVerificationCount();
-    const previewLimit = req.query.previewLimit ? parseInt(req.query.previewLimit, 10) : (req.query.includeAllRows === 'false' ? 50 : null);
-    const clientBatch = toClient(req.batch, req.user, { previewLimit });
-    res.json({
-      ok: true,
-      data: { batch: clientBatch, limit24h },
-      batch: clientBatch,
-      limit24h
-    });
-  } catch (err) {
-    return next(err);
-  }
+router.get('/batches/:id', authMiddleware, validate(S['GET /batches/:id']), requireBulk('view'), loadBatch('view'), asyncHandler(async (req, res) => {
+  const limit24h = await get24HourVerificationCount();
+  const previewLimit = req.query.previewLimit ? parseInt(req.query.previewLimit, 10) : (req.query.includeAllRows === 'false' ? 50 : null);
+  const clientBatch = toClient(req.batch, req.user, { previewLimit });
+  res.json({
+    ok: true,
+    data: { batch: clientBatch, limit24h },
+    batch: clientBatch,
+    limit24h
+  });
 }));
 
 // ── GET BATCH MESSAGES ──
-router.get('/batches/:id/messages', authMiddleware, validate(S['GET /batches/:id/messages']), requireBulk('view'), loadBatch('view'), asyncHandler(async (req, res, next) => {
-  try {
-    const afterSeq = Number(req.query.afterSeq !== undefined ? req.query.afterSeq : req.query.since) || 0;
-    const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
+router.get('/batches/:id/messages', authMiddleware, validate(S['GET /batches/:id/messages']), requireBulk('view'), loadBatch('view'), asyncHandler(async (req, res) => {
+  const afterSeq = Number(req.query.afterSeq !== undefined ? req.query.afterSeq : req.query.since) || 0;
+  const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
 
-    const messages = await M.BulkChatMessage.find({
-      batchId: req.batch._id,
-      seq: { $gt: afterSeq }
-    })
-      .sort({ seq: 1 })
-      .limit(limit)
-      .lean();
+  const messages = await M.BulkChatMessage.find({
+    batchId: req.batch._id,
+    seq: { $gt: afterSeq }
+  })
+    .sort({ seq: 1 })
+    .limit(limit)
+    .lean();
 
-    res.json({
-      ok: true,
-      data: {
-        messages,
-        lastSeq: req.batch.messageSeq || 0
-      },
+  res.json({
+    ok: true,
+    data: {
       messages,
       lastSeq: req.batch.messageSeq || 0
-    });
-  } catch (err) {
-    return next(err);
-  }
+    },
+    messages,
+    lastSeq: req.batch.messageSeq || 0
+  });
 }));
 
 // ── RENAME BATCH TITLE ──
-router.patch('/batches/:id', authMiddleware, validate(S['PATCH /batches/:id']), requireBulk('create'), loadBatch('ownerOrSudo'), asyncHandler(async (req, res, next) => {
-  try {
-    const title = String(req.body.title || '').trim().slice(0, 80);
-    if (!title) return res.status(400).json({ error: 'Title cannot be empty' });
+router.patch('/batches/:id', authMiddleware, validate(S['PATCH /batches/:id']), requireBulk('create'), loadBatch('ownerOrSudo'), asyncHandler(async (req, res) => {
+  const title = String(req.body.title || '').trim().slice(0, 80);
+  if (!title) return res.status(400).json({ error: 'Title cannot be empty' });
 
-    req.batch.title = title;
-    await req.batch.save();
+  req.batch.title = title;
+  await req.batch.save();
 
-    res.json({ ok: true, title });
-  } catch (err) {
-    return next(err);
-  }
+  res.json({ ok: true, title });
 }));
 
 // ── ARCHIVE / UNARCHIVE BATCH (PER-USER HIDE) ──
-router.post('/batches/:id/archive', authMiddleware, validate(S['POST /batches/:id/archive']), requireBulk('view'), loadBatch('view'), asyncHandler(async (req, res, next) => {
-  try {
-    const shouldArchive = req.body.archived !== false;
-    if (shouldArchive) {
-      await M.BulkImportBatch.updateOne(
-        { _id: req.batch._id },
-        { $addToSet: { archivedBy: req.user._id } }
-      );
-    } else {
-      await M.BulkImportBatch.updateOne(
-        { _id: req.batch._id },
-        { $pull: { archivedBy: req.user._id } }
-      );
-    }
-    res.json({ ok: true, archived: shouldArchive });
-  } catch (err) {
-    return next(err);
+router.post('/batches/:id/archive', authMiddleware, validate(S['POST /batches/:id/archive']), requireBulk('view'), loadBatch('view'), asyncHandler(async (req, res) => {
+  const shouldArchive = req.body.archived !== false;
+  if (shouldArchive) {
+    await M.BulkImportBatch.updateOne(
+      { _id: req.batch._id },
+      { $addToSet: { archivedBy: req.user._id } }
+    );
+  } else {
+    await M.BulkImportBatch.updateOne(
+      { _id: req.batch._id },
+      { $pull: { archivedBy: req.user._id } }
+    );
   }
+  res.json({ ok: true, archived: shouldArchive });
 }));
 
 // ── POST COMMENT TO CHAT ──
-router.post('/batches/:id/comments', authMiddleware, validate(S['POST /batches/:id/comments']), requireBulk('view'), loadBatch('participant'), asyncHandler(async (req, res, next) => {
-  try {
-    const text = String(req.body.text || '').trim();
-    if (!text || text.length > 1000) {
-      return res.status(400).json({ error: 'Comment must be between 1 and 1000 characters' });
-    }
-
-    const msg = await postMessage(req.batch._id, {
-      kind: 'text',
-      author: 'user',
-      actor: { _id: req.user._id, name: req.user.name || req.user.username, role: chatRole(req.user, req.batch) },
-      payload: { text }
-    });
-
-    const others = participantIds(req.batch).filter(id => id !== String(req.user._id));
-    notifyTeachers(others, {
-      message: `${req.user.name || 'Someone'} in ${req.batch.title || 'a bulk import'}: ${text.slice(0, 200)}`,
-      from: req.user.name || 'Muster',
-      subject: `[Muster] New message in ${req.batch.title || 'a bulk import'}`,
-      actor: req.user,
-      batch: req.batch
-    }).catch(() => {});
-
-    res.json({
-      ok: true,
-      data: { message: msg },
-      message: msg
-    });
-  } catch (err) {
-    return next(err);
+router.post('/batches/:id/comments', authMiddleware, validate(S['POST /batches/:id/comments']), requireBulk('view'), loadBatch('participant'), asyncHandler(async (req, res) => {
+  const text = String(req.body.text || '').trim();
+  if (!text || text.length > 1000) {
+    return res.status(400).json({ error: 'Comment must be between 1 and 1000 characters' });
   }
+
+  const msg = await postMessage(req.batch._id, {
+    kind: 'text',
+    author: 'user',
+    actor: { _id: req.user._id, name: req.user.name || req.user.username, role: chatRole(req.user, req.batch) },
+    payload: { text }
+  });
+
+  const others = participantIds(req.batch).filter(id => id !== String(req.user._id));
+  notifyTeachers(others, {
+    message: `${req.user.name || 'Someone'} in ${req.batch.title || 'a bulk import'}: ${text.slice(0, 200)}`,
+    from: req.user.name || 'Muster',
+    subject: `[Muster] New message in ${req.batch.title || 'a bulk import'}`,
+    actor: req.user,
+    batch: req.batch
+  }).catch(() => {});
+
+  res.json({
+    ok: true,
+    data: { message: msg },
+    message: msg
+  });
 }));
 
 // ── MARK MESSAGES SEEN (UNREAD TRACKING) ──
-router.post('/batches/:id/seen', authMiddleware, validate(S['POST /batches/:id/seen']), requireBulk('view'), loadBatch('view'), asyncHandler(async (req, res, next) => {
-  try {
-    const seq = Number(req.body.seq) || req.batch.messageSeq || 0;
+router.post('/batches/:id/seen', authMiddleware, validate(S['POST /batches/:id/seen']), requireBulk('view'), loadBatch('view'), asyncHandler(async (req, res) => {
+  const seq = Number(req.body.seq) || req.batch.messageSeq || 0;
 
-    await M.BulkImportBatch.updateOne(
-      { _id: req.batch._id, 'seenBy.userId': req.user._id },
-      { $set: { 'seenBy.$.seq': seq } }
-    );
+  await M.BulkImportBatch.updateOne(
+    { _id: req.batch._id, 'seenBy.userId': req.user._id },
+    { $set: { 'seenBy.$.seq': seq } }
+  );
 
-    // If not in seenBy, push
-    await M.BulkImportBatch.updateOne(
-      { _id: req.batch._id, 'seenBy.userId': { $ne: req.user._id } },
-      { $push: { seenBy: { userId: req.user._id, seq } } }
-    );
+  // If not in seenBy, push
+  await M.BulkImportBatch.updateOne(
+    { _id: req.batch._id, 'seenBy.userId': { $ne: req.user._id } },
+    { $push: { seenBy: { userId: req.user._id, seq } } }
+  );
 
-    res.json({ ok: true });
-  } catch (err) {
-    return next(err);
-  }
+  res.json({ ok: true });
 }));
 
 // ── CLONE BATCH (AFTER REJECTION) ──
-router.post('/batches/:id/clone', authMiddleware, validate(S['POST /batches/:id/clone']), requireBulk('create'), loadBatch('ownerOrSudo'), asyncHandler(async (req, res, next) => {
-  try {
-    const type = req.batch.type;
-    const batchTrackId = generateBatchTrackId();
-    const typeLabel = type.charAt(0).toUpperCase() + type.slice(1);
-    const title = `${typeLabel} Import · ${batchTrackId.slice(-6)} (Retry)`;
+router.post('/batches/:id/clone', authMiddleware, validate(S['POST /batches/:id/clone']), requireBulk('create'), loadBatch('ownerOrSudo'), asyncHandler(async (req, res) => {
+  const type = req.batch.type;
+  const batchTrackId = generateBatchTrackId();
+  const typeLabel = type.charAt(0).toUpperCase() + type.slice(1);
+  const title = `${typeLabel} Import · ${batchTrackId.slice(-6)} (Retry)`;
 
-    const newBatch = await M.BulkImportBatch.create({
-      batchTrackId,
-      title,
-      type,
-      parentBatchId: req.batch._id,
-      status: 'draft',
-      flow: req.batch.flow || (isSudoCaller(req.user) ? 'direct' : 'approval'),
-      uploadedBy: {
-        userId:   req.user._id,
-        trackId:  req.user.trackId || '',
-        name:     req.user.name || req.user.username || 'User',
-        role:     req.user.role || '',
-        deptId:   req.user.deptId || null,
-        deptName: req.user.deptName || '',
-        scope:    req.scope || req.batch.uploadedBy?.scope || null
-      },
-      deviceDetails: {
-        ip:         req.ip || '127.0.0.1',
-        userAgent:  req.headers['user-agent'] || '',
-        sessionId:  req.user.sessionId || '',
-        uploadedAt: new Date()
-      },
-      messageSeq: 0,
-      roadmap: [{
-        stage: 'draft',
-        status: 'CLONED_FROM_' + req.batch.batchTrackId,
-        timestamp: new Date(),
-        user: req.user.name || req.user.username,
-        details: { parentBatchId: req.batch._id }
-      }]
-    });
+  const newBatch = await M.BulkImportBatch.create({
+    batchTrackId,
+    title,
+    type,
+    parentBatchId: req.batch._id,
+    status: 'draft',
+    flow: req.batch.flow || (isSudoCaller(req.user) ? 'direct' : 'approval'),
+    uploadedBy: {
+      userId:   req.user._id,
+      trackId:  req.user.trackId || '',
+      name:     req.user.name || req.user.username || 'User',
+      role:     req.user.role || '',
+      deptId:   req.user.deptId || null,
+      deptName: req.user.deptName || '',
+      scope:    req.scope || req.batch.uploadedBy?.scope || null
+    },
+    deviceDetails: {
+      ip:         req.ip || '127.0.0.1',
+      userAgent:  req.headers['user-agent'] || '',
+      sessionId:  req.user.sessionId || '',
+      uploadedAt: new Date()
+    },
+    messageSeq: 0,
+    roadmap: [{
+      stage: 'draft',
+      status: 'CLONED_FROM_' + req.batch.batchTrackId,
+      timestamp: new Date(),
+      user: req.user.name || req.user.username,
+      details: { parentBatchId: req.batch._id }
+    }]
+  });
 
-    await postMessage(newBatch._id, {
-      kind: 'card',
-      card: 'type',
-      author: 'user',
-      actor: req.user,
-      payload: { type }
-    });
+  await postMessage(newBatch._id, {
+    kind: 'card',
+    card: 'type',
+    author: 'user',
+    actor: req.user,
+    payload: { type }
+  });
 
-    await postMessage(newBatch._id, {
-      kind: 'card',
-      card: 'column-ref',
-      author: 'system',
-      payload: { type }
-    });
+  await postMessage(newBatch._id, {
+    kind: 'card',
+    card: 'column-ref',
+    author: 'system',
+    payload: { type }
+  });
 
-    await postMessage(newBatch._id, {
-      kind: 'card',
-      card: 'upload',
-      author: 'system',
-      payload: { type }
-    });
+  await postMessage(newBatch._id, {
+    kind: 'card',
+    card: 'upload',
+    author: 'system',
+    payload: { type }
+  });
 
-    const clientBatch = toClient(newBatch, req.user);
-    res.status(201).json({
-      ok: true,
-      data: { batch: clientBatch },
-      batch: clientBatch
-    });
-  } catch (err) {
-    return next(err);
-  }
+  const clientBatch = toClient(newBatch, req.user);
+  res.status(201).json({
+    ok: true,
+    data: { batch: clientBatch },
+    batch: clientBatch
+  });
 }));
 
 // ── GET PAGINATED ROWS ──
@@ -644,19 +612,15 @@ router.get('/batches/:id/rows', authMiddleware, validate(S['GET /batches/:id/row
 }));
 
 // ── GET SINGLE ROW WITH PASSWORD (FOR VERIFY MODAL EDIT ONLY) ──
-router.get('/batches/:id/rows/:rowNumber', authMiddleware, validate(S['GET /batches/:id/rows/:rowNumber']), requireBulk('view'), loadBatch('view'), asyncHandler(async (req, res, next) => {
-  try {
-    const rowNum = Number(req.params.rowNumber);
-    const row = (req.batch.eligibleRows || []).find(r => r.rowNumber === rowNum);
-    if (!row) {
-      return res.status(404).json({ error: `Row ${rowNum} not found in eligible records` });
-    }
-    const clean = cleanRow(row);
-    clean.holder = holderOf(req.batch, clean.rowNumber);
-    res.json({ ok: true, data: { row: clean }, row: clean });
-  } catch (err) {
-    return next(err);
+router.get('/batches/:id/rows/:rowNumber', authMiddleware, validate(S['GET /batches/:id/rows/:rowNumber']), requireBulk('view'), loadBatch('view'), asyncHandler(async (req, res) => {
+  const rowNum = Number(req.params.rowNumber);
+  const row = (req.batch.eligibleRows || []).find(r => r.rowNumber === rowNum);
+  if (!row) {
+    return res.status(404).json({ error: `Row ${rowNum} not found in eligible records` });
   }
+  const clean = cleanRow(row);
+  clean.holder = holderOf(req.batch, clean.rowNumber);
+  res.json({ ok: true, data: { row: clean }, row: clean });
 }));
 
 module.exports = router;

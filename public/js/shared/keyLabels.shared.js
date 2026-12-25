@@ -368,6 +368,13 @@
       "trueEffect": "Faculty can apply for 1-2 period permission leaves for urgent work without full-day quota deduction.",
       "falseEffect": "Restricts faculty leave to full-day or standard half-day units only."
     },
+    "allowSwaps": {
+      "type": "boolean",
+      "name": "Allow Class Swaps",
+      "desc": "Lets two teachers take each other's class once, from My Schedule.",
+      "trueEffect": "Teachers can ask a colleague to swap. It is final when the colleague accepts, and the HOD can cancel it before the class begins.",
+      "falseEffect": "Teachers cannot ask for a swap. Swaps that were already accepted stay."
+    },
     "carryForward": {
       "type": "boolean",
       "name": "Carry Forward Unused Earned Leaves",
@@ -479,6 +486,12 @@
       "desc": "Automatically invalidates authenticated browser tokens after an idle period to prevent session hijacking.",
       "trueEffect": "Idle browser sessions automatically log out after the configured timeout duration.",
       "falseEffect": "User sessions persist indefinitely until the user explicitly clicks log out."
+    },
+    "maxActiveSessionsPerUser": {
+      "type": "enum",
+      "name": "Limit Active Sessions per User",
+      "desc": "Controls how many simultaneous login sessions a single user can keep active. New logins auto-logout the oldest conflicting session.",
+      "neutral": "Off: no session limit. 1: one active session total (mobile & website). 2: one mobile phone session + one website/desktop session."
     },
     "sessionTimeoutMins": {
       "type": "number",
@@ -622,7 +635,7 @@
       "type": "number",
       "name": "Uninformed Absence Penalty",
       "desc": "Trust score points deducted when a student is absent without prior approved leave or OD.",
-      "neutral": "Deducts points (e.g. 4 pts per day) from the student's trust score for unexcused non-attendance."
+      "neutral": "Deducts points (e.g. 2 pts per day) from the student's trust score for unexcused non-attendance."
     },
     "frequentAbsenceThreshold": {
       "type": "number",

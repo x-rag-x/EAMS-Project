@@ -753,45 +753,37 @@ function isAnyTabDirty() {
 }
 
 const DEV_ONLY_VIEWS = ['autogen'];
-const NON_APPLICABLE_ENV_VIEWS = ['approvals', 'mxm', 'presets', 'subjects', 'autogen'];
+// Views that belong to one environment, or to neither: the reason the toggle gives there
+const ENV_LOCK_NOTES = {
+  autogen: 'Auto Gen writes to drafts only, so the live timetable cannot be opened from this page.',
+  mxm: 'Manage × Matrix works on the live timetable only, so drafts cannot be opened from this page.',
+  approvals: 'This page reviews the step from draft to live, so there is nothing to switch here.',
+  subjects: 'Subjects are the same for drafts and the live timetable, so there is nothing to switch here.',
+  presets: 'Layout presets are the same for drafts and the live timetable, so there is nothing to switch here.'
+};
+let envToggle = null;
 
 function getEnvToggleDisabledReason(view) {
-  if (view === 'autogen') {
-    return 'Auto Gen is only available in Development mode — environment switching is disabled here';
+  return ENV_LOCK_NOTES[view] || '';
+}
+
+function getDevLockReason() {
+  if (isUserHod(state.user || getUser()) && !isUserAdminOrPrincipalReadOnly()) {
+    return 'HoDs review drafts in Conflict & Approvals, after a timetable coordinator submits them.';
   }
-  if (view === 'mxm') {
-    return 'Manage × Matrix only operates in Production mode — environment switching is disabled here';
-  }
-  if (NON_APPLICABLE_ENV_VIEWS.includes(view)) {
-    return 'Environment switching is not applicable for this view';
-  }
-  return '';
+  return window.MusterEnvToggle.NO_DRAFTS;
+}
+
+// Which side of the toggle is locked, and why (js/shared/envToggle.shared.js shows it)
+function getEnvLocks(view) {
+  if (!canAccessDev()) return { development: getDevLockReason() };
+  if (isEditShareOnlyMode()) return { production: 'You are here through a shared edit link, which opens the draft only.' };
+  const note = getEnvToggleDisabledReason(view);
+  return note ? { [state.env === 'production' ? 'development' : 'production']: note } : {};
 }
 
 function updateToggleApplicability() {
-  const disabledReason = getEnvToggleDisabledReason(state.view);
-  const wrapper = document.getElementById('envToggleWrapper');
-  const canDev = canAccessDev();
-  if (!wrapper) return;
-  const toggle = document.getElementById('envToggle');
-  if (disabledReason) {
-    wrapper.classList.add('disabled');
-    wrapper.classList.remove('prod-only');
-    wrapper.title = disabledReason;
-    wrapper.setAttribute('aria-label', disabledReason);
-    if (toggle) toggle.setAttribute('aria-disabled', 'true');
-  } else if (!canDev) {
-    wrapper.classList.add('prod-only');
-    wrapper.classList.remove('disabled');
-    wrapper.removeAttribute('aria-label');
-    wrapper.title = 'Sudo Admins have Production access only. Development drafts are managed by HODs and TT Coordinators.';
-    if (toggle) toggle.removeAttribute('aria-disabled');
-  } else {
-    wrapper.classList.remove('disabled', 'prod-only');
-    wrapper.removeAttribute('aria-label');
-    wrapper.title = 'Switch workspace between Live Production and Development Drafts';
-    if (toggle) toggle.removeAttribute('aria-disabled');
-  }
+  if (envToggle) envToggle.set({ mode: state.env, locks: getEnvLocks(state.view) });
 }
 
 function updateWorkspaceMode(mode) {
@@ -805,7 +797,6 @@ function updateWorkspaceMode(mode) {
     });
   }
   document.querySelectorAll('[data-tt-mode]').forEach(el => el.setAttribute('data-tt-mode', mode));
-  if (typeof window.ttEnvPillSet === 'function') window.ttEnvPillSet(mode);
   const chipText = document.querySelector('#mode-status-chip .mode-status-text');
   if (chipText) {
     chipText.textContent = mode === 'development' ? 'Draft, unpublished' : 'Live timetable';
@@ -833,7 +824,7 @@ async function switchEnv(targetEnv) {
   if (nextEnv === state.env) return;
 
   if (nextEnv === 'development' && !canAccessDev()) {
-    return notify('Development environment access is restricted to HODs and Timetable Coordinators. Sudo Admins have Production access only.', 'warn');
+    return notify(getDevLockReason(), 'warn');
   }
 
   if (state.env === 'development' && nextEnv === 'production' && isAnyTabDirty()) {
@@ -1677,7 +1668,9 @@ function setLiveSyncStatus(status, customText) {
   const byId = document.getElementById('tt-sync-text');
 
   badge.className = `tt-sync-badge status-${status}`;
-  let label = customText;
+  // The live timetable is not edited in place, so it is "Up to date" rather than "Saved"
+  const liveUpToDate = status === 'saved' && state.env === 'production' && (!customText || customText === 'Saved');
+  let label = liveUpToDate ? 'Up to date' : customText;
   if (!label) {
     if (status === 'saved') label = 'Saved';
     else if (status === 'saving') label = 'Saving..';
@@ -1692,7 +1685,8 @@ function setLiveSyncStatus(status, customText) {
   textEls.forEach(el => el.textContent = label);
   if (byId) byId.textContent = label;
 
-  if (status === 'saved') badge.title = 'All changes saved to database';
+  if (liveUpToDate) badge.title = 'You are seeing the current live timetable';
+  else if (status === 'saved') badge.title = 'All changes saved to database';
   else if (status === 'saving') badge.title = 'Saving changes to database…';
   else if (status === 'loading') badge.title = 'Fetching timetable workspace data…';
   else if (status === 'unsaved') badge.title = 'Unsaved changes in workspace (Ctrl+S to save, or hover to Force Save)';
@@ -1737,164 +1731,8 @@ function updateLiveSyncFromCurrentState() {
   setLiveSyncStatus('saved', 'Saved');
 }
 
-let _bootEtaInterval = null;
-let _bootStartMs = 0;
-
-function formatEta(ms) {
-  const sec = Math.max(1, Math.round(ms / 1000));
-  if (sec >= 60) return Math.floor(sec / 60) + 'm ' + (sec % 60) + 's';
-  return sec + 's';
-}
-
-function stopBootLoaderEta() {
-  if (_bootEtaInterval) {
-    clearInterval(_bootEtaInterval);
-    _bootEtaInterval = null;
-  }
-}
-
-function startBootLoaderEta(label) {
-  stopBootLoaderEta();
-  _bootStartMs = Date.now();
-  const renderEta = () => {
-    const etaEl = document.getElementById('loader-eta');
-    if (!etaEl) return;
-    const elapsedSec = Math.floor((Date.now() - _bootStartMs) / 1000);
-    etaEl.innerHTML = elapsedSec > 0
-      ? `ETA: <span class="eta-time">${elapsedSec}s</span> — ${esc(label)}`
-      : esc(label);
-  };
-  renderEta();
-  _bootEtaInterval = setInterval(renderEta, 1000);
-}
-
-function setLoaderMsg(idx, text, subText) {
-  // The Weft loader (js/shared/ttLoader.shared.js) owns the step dots, message crossfade and progress thread.
-  if (window.WMLoader) window.WMLoader.step(idx, text, subText);
-}
-
-// ── Pill slider (Development vs Production) ──
-// Same spring, colour mix and drag snap as the pill-slider design. pos 0 = Development, 1 = Production.
-function bindEnvPillToggle() {
-  const btn = document.getElementById('envToggle');
-  if (!btn || btn.dataset.pillBound === '1') return;
-  btn.dataset.pillBound = '1';
-
-  const thumb = btn.querySelector('.pill-thumb');
-  const devLabel = btn.querySelector('.pill-label.pill-dev');
-  const prodLabel = btn.querySelector('.pill-label.pill-prod');
-  const devIcon = devLabel ? devLabel.querySelector('.pill-icon') : null;
-  const prodIcon = prodLabel ? prodLabel.querySelector('.pill-icon') : null;
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  const mix = (a, b, t) => {
-    const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-    const x = p(a), y = p(b);
-    return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join('');
-  };
-
-  let pos = state.env === 'production' ? 1 : 0;
-  let raf = null;
-  let vel = 0;
-  let drag = null;
-
-  const stop = () => { if (raf) { cancelAnimationFrame(raf); raf = null; } };
-
-  const paint = () => {
-    const t = Math.min(1, Math.max(0, pos));
-    const travel = btn.clientWidth / 2;
-    const x = Math.min(1.03, Math.max(-0.03, pos)) * travel;
-    const cA = mix('#f4f2ff', '#ff8a66', t);
-    const cB = mix('#d9d5fb', '#ff6b4a', t);
-    if (thumb) {
-      thumb.style.transform = 'translateX(' + x + 'px)';
-      thumb.style.background = 'linear-gradient(135deg,' + cA + ',' + cB + ')';
-      thumb.style.boxShadow = '0 6px 26px ' + cA + '88';
-    }
-    if (devLabel) devLabel.style.color = mix('#1d1b3a', '#a6a3cf', t);
-    if (prodLabel) prodLabel.style.color = mix('#a6a3cf', '#1d1b3a', t);
-    if (devIcon) devIcon.style.transform = 'rotate(' + (-90 * t) + 'deg) scale(' + (1.15 - 0.3 * t) + ')';
-    if (prodIcon) prodIcon.style.transform = 'rotate(' + (45 * (1 - t)) + 'deg) scale(' + (0.85 + 0.3 * t) + ')';
-    btn.setAttribute('aria-checked', t >= 0.5 ? 'true' : 'false');
-  };
-
-  const go = (target) => {
-    stop();
-    if (reduced) { pos = target; paint(); return; }
-    vel = 0;
-    const step = () => {
-      vel = (vel + (target - pos) * 0.14) * 0.7;
-      pos += vel;
-      if (Math.abs(target - pos) < 0.002 && Math.abs(vel) < 0.002) { raf = null; pos = target; paint(); return; }
-      paint();
-      raf = requestAnimationFrame(step);
-    };
-    raf = requestAnimationFrame(step);
-  };
-
-  window.ttEnvPillSet = (mode) => { drag = null; btn.classList.remove('is-dragging'); go(mode === 'production' ? 1 : 0); };
-
-  const blocked = () => {
-    const wrapper = document.getElementById('envToggleWrapper');
-    if (wrapper && wrapper.classList.contains('disabled')) {
-      if (wrapper.title) notify(wrapper.title, 'info');
-      return true;
-    }
-    return false;
-  };
-
-  const commit = (target) => {
-    const mode = target >= 0.5 ? 'production' : 'development';
-    if (mode === state.env) { go(state.env === 'production' ? 1 : 0); return; }
-    const before = state.env;
-    Promise.resolve(switchEnv(mode)).then(() => {
-      if (state.env === before) go(before === 'production' ? 1 : 0);
-    });
-  };
-
-  btn.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || blocked()) return;
-    try { btn.setPointerCapture(e.pointerId); } catch (_) { /* already released */ }
-    stop();
-    const scale = btn.getBoundingClientRect().width / (btn.clientWidth || 1) || 1;
-    drag = { x: e.clientX, p: pos, scale: scale, moved: false };
-    btn.classList.add('is-dragging');
-  });
-  btn.addEventListener('pointermove', (e) => {
-    if (!drag) return;
-    const dx = (e.clientX - drag.x) / drag.scale;
-    if (Math.abs(dx) > 4) drag.moved = true;
-    pos = Math.min(1, Math.max(0, drag.p + dx / (btn.clientWidth / 2)));
-    paint();
-  });
-  const release = () => {
-    if (!drag) return;
-    const moved = drag.moved;
-    const at = pos;
-    drag = null;
-    btn.classList.remove('is-dragging');
-    // A drag snaps to whichever half it lands in; a click toggles environments.
-    if (moved) { commit(at > 0.5 ? 1 : 0); return; }
-    commit(state.env === 'production' ? 0 : 1);
-  };
-  btn.addEventListener('pointerup', release);
-  btn.addEventListener('pointercancel', release);
-  btn.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-    e.preventDefault();
-    if (blocked()) return;
-    if (e.key === 'ArrowLeft') { commit(0); return; }
-    if (e.key === 'ArrowRight') { commit(1); return; }
-    commit(state.env === 'production' ? 0 : 1);
-  });
-
-  paint();
-}
-
 // ── Auth & Initialization ──
 async function initApp() {
-  setLoaderMsg(0, 'Initializing Timetable Workspace…');
-  startBootLoaderEta('loading workspace config');
   setLiveSyncStatus('loading', 'Loading..');
 
   const user = typeof getUser === 'function' ? getUser() : null;
@@ -1953,7 +1791,6 @@ async function initApp() {
 
   const hasShareAccess = Array.isArray(state.activeShares) && state.activeShares.length > 0;
   if (!user || user.role === 'student' || user.kind === 'student' || (!hasStandingAccess && !hasShareAccess)) {
-    stopBootLoaderEta();
     showAccessDeniedGate();
     return;
   }
@@ -1961,7 +1798,6 @@ async function initApp() {
   // Non-coordinator users with ONLY View/Comment shares should use /timetable/share rather than main editor
   const editShareOnly = isEditShareOnlyMode(user);
   if (!fullTtAccess && !editShareOnly && hasShareAccess) {
-    stopBootLoaderEta();
     window.location.replace('/timetable/share');
     return;
   }
@@ -1979,8 +1815,6 @@ async function initApp() {
         const hasVisible = Array.from(sec.querySelectorAll('.sb-item[data-view]')).some(b => b.style.display !== 'none');
         if (!hasVisible) sec.style.display = 'none';
       });
-      const envWrap = document.getElementById('envToggleWrapper');
-      if (envWrap) envWrap.style.display = 'none';
     }
   } else {
     const agBtn = document.getElementById('sb-nav-autogen');
@@ -2072,7 +1906,6 @@ async function initApp() {
   const dismissBootLoader = () => {
     if (loaderDismissed) return;
     loaderDismissed = true;
-    stopBootLoaderEta();
     // The shell goes on screen first: the Weft icon flies to its sidebar slot as the loader closes onto it.
     const shell = document.getElementById('app-shell');
     if (shell) shell.style.display = 'flex';
@@ -2088,8 +1921,6 @@ async function initApp() {
   try {
     // Check client cache for instant SWR hydration
     const hasCache = hydrateFromCache();
-    setLoaderMsg(1, hasCache ? 'Academic Structure Ready' : 'Loading Academic Structure & Subjects…');
-    startBootLoaderEta(hasCache ? 'Syncing workspace updates' : 'Departments, Classes & Timing');
 
     // Reuse Guard's already-fetched public settings when available to avoid duplicate network roundtrip
     const existingPub = window._pubSettings || (window.Guard && window.Guard.publicSettings);
@@ -2117,8 +1948,6 @@ async function initApp() {
       }, 600);
     }
 
-    setLoaderMsg(2, 'Syncing Timetable Matrix & Grid…');
-    startBootLoaderEta('Readying coordinator workspace');
 
     state.loading = false;
     bindGlobal();
@@ -2131,7 +1960,6 @@ async function initApp() {
     await initTabWorkspace({ isMatrixInitial, deferRestore: state._restoringInitialTab });
     state._restoringInitialTab = false;
 
-    setLoaderMsg(3, 'Almost ready…');
     // A copied link with ?class= opens that class (task 1.7)
     if (hasClassAddress) {
       _addressRestoring = true;
@@ -2153,8 +1981,6 @@ async function initApp() {
       }
     }
 
-    stopBootLoaderEta();
-    setLoaderMsg(4, 'Almost ready…', '<re-icon icon="check"></re-icon> All data loaded');
 
     // Subscribe to network connection state changes for live-sync status & retry tickers
     if (window.TimetableNet) {
@@ -3733,6 +3559,18 @@ function resolveMasterSubject(entryOrName) {
     || String(s.shortName || '').toLowerCase() === needle
     || `${s.code || ''} ${s.shortName || ''}`.trim().toLowerCase() === needle
   ) || null;
+}
+
+/** The HOD-approved unavailable slot this class entry runs into, or null (STF-18). */
+function teacherOffHit(entry, teacher, setCode) {
+  const rules = (_masterData && _masterData.timetableRulebookRules) || {};
+  if (rules['STF-18'] === false || !entry || !window.TTTime || !window.TTTime.unavailableHit) return null;
+  const who = teacher || resolveMasterTeacher(entry);
+  if (!who || !Array.isArray(who.unavailableSlots) || !who.unavailableSlots.length) return null;
+  const set = setCode || timingSetForClassDoc((_masterData.classes || []).find(c => c.name === (entry.section || state.filterSection)));
+  return window.TTTime.unavailableHit(who.unavailableSlots, {
+    day: entry.day, period: entry.period, span: entry.duration || entry.span || 1, setCode: set
+  }, { approvedOnly: true });
 }
 
 function resolveMasterTeacher(entryOrName) {
@@ -5815,6 +5653,7 @@ function openTeacherOnlySwapModal(currentSubject, currentTeacher, partFilter = n
       .filter(e => e.teacher === name)
       .reduce((sum, e) => sum + Number(e.duration || e.span || 1), 0);
     const onLeave = (state.activeLeaves || []).find(l => (l.teacherName || '').toLowerCase() === name.toLowerCase());
+    const offAt = slots.find(ts => teacherOffHit(ts, t));
     const otherEntries = allEntriesPool.filter(e => e.teacher === name && (!currentSection || e.section !== currentSection));
     const clashes = [];
     slots.forEach(ts => {
@@ -5825,7 +5664,10 @@ function openTeacherOnlySwapModal(currentSubject, currentTeacher, partFilter = n
     let statusText = `Free at all ${slots.length} time${slots.length === 1 ? '' : 's'} · ${loadHours} of ${maxHours}`;
     let isBusy = false;
     if (isCurr) {
-      statusText = `Current · ${loadHours} of ${maxHours}`;
+      statusText = `Current${offAt ? ` · Not available ${String(offAt.day || '').slice(0, 3)} ${offAt.period}` : ''} · ${loadHours} of ${maxHours}`;
+    } else if (offAt) {
+      statusText = `Not available ${String(offAt.day || '').slice(0, 3)} ${offAt.period} · ${loadHours} of ${maxHours}`;
+      isBusy = true;
     } else if (onLeave) {
       statusText = `On ${onLeave.leaveType || 'leave'} · ${loadHours} of ${maxHours}`;
       isBusy = true;
@@ -6122,6 +5964,11 @@ function parseClassDept(str) {
   return found ? found.toUpperCase() : '';
 }
 
+function isServiceDeptCategory(cat) {
+  const c = String(cat || 'programme').trim().toLowerCase();
+  return c === 'supporting' || c === 'service';
+}
+
 function getAvailableDepartments() {
   const map = new Map();
 
@@ -6135,9 +5982,10 @@ function getAvailableDepartments() {
     return true;
   };
 
-  // From _masterData.departments
+  // From _masterData.departments (programme departments only — service departments do not own classes)
   if (Array.isArray(_masterData.departments)) {
     _masterData.departments.forEach(d => {
+      if (isServiceDeptCategory(d.category)) return;
       const code = (d.code || d.deptCode || '').trim().toUpperCase();
       const name = (d.name || d.deptName || '').trim();
       if (isValidDeptCode(code)) {
@@ -6768,7 +6616,11 @@ function grid(entries, editable) {
           : '';
 
         const hasConflict = Boolean(entry.hasConflict || entry.conflict);
-        const needsAttention = Boolean(teacherOnLeave || (!entry.teacher && entry.kind !== 'activity') || (!entry.room && entry.kind !== 'activity'));
+        const teacherOff = !sub && !examSessionMatch ? teacherOffHit(entry, null, timingSetForClassDoc(activeClassObj)) : null;
+        const teacherOffHtml = teacherOff
+          ? `<div class="tt-off-badge${editable ? ' is-replace' : ''}" data-subject="${esc(entry.subject || '')}" data-teacher="${esc(entry.teacher || '')}" title="${esc(entry.teacher || 'This teacher')} is not available here (approved by the HOD)${editable ? '. Click to choose a replacement.' : ''}">${editable ? 'Replace' : 'Not available'}</div>`
+          : '';
+        const needsAttention = Boolean(teacherOnLeave || teacherOff || (!entry.teacher && entry.kind !== 'activity') || (!entry.room && entry.kind !== 'activity'));
         const clashDotHtml = (hasConflict && !isPinned && !slotCommentCount)
           ? '<span class="tt-wm-clash-dot" title="May clash with another draft"></span>'
           : '';
@@ -6814,7 +6666,7 @@ function grid(entries, editable) {
               ${clashDotHtml}
               <div class="cd slot-subject">${esc(displaySub)}${blendLinkHtml}</div>
               <div class="tc slot-staff">${isSubstituted ? '⇄ ' : ''}${esc(staffDisplay)}</div>
-              <div class="hl slot-room-row">${isCombined ? 'C · ' : ''}${esc(displayRoom || '—')}${tagHtml}</div>
+              ${teacherOffHtml || `<div class="hl slot-room-row">${isCombined ? 'C · ' : ''}${esc(displayRoom || '—')}${tagHtml}</div>`}
               ${attBadgeHtml}
               ${subOverlayBadgeHtml}
               ${stitchHtml}
@@ -7322,7 +7174,7 @@ function editorView() {
       </div>
       ${(entries.length || showBlankGrid) ? grid(entries, !isPending) : emptyState('Your draft is empty', `Click "+ Add entry" or use "Auto-generate" to build a timetable for this class.${(state.production || []).length ? ' "Reset to Production" starts from the live timetable.' : ''}`)}
     </section>
-    ${renderTeachingPeriodsCoverage(entries, isPending ? true : false)}
+    ${(entries.length || showBlankGrid) ? renderTeachingPeriodsCoverage(entries, isPending ? true : false) : ''}
     ${renderMatrixFooterStrip(entries, isPending ? true : false)}
   </div>`;
 }
@@ -7676,7 +7528,7 @@ function dashboardView() {
       `;
     }
 
-    return heading('Faculty Timetable Matrix', 'Faculty Weekly Schedule', 'Individual weekly teaching schedule, hall allocations, and load across all classes', `${button('Export Excel / PDF', 'btn-pri', 'open-faculty-export-modal-btn')}${button('Export Schedule (CSV)', 'btn-out', 'export-workload-btn')}`) +
+    return heading('Faculty Timetable Matrix', 'Faculty Weekly Schedule', 'Individual weekly teaching schedule, hall allocations, and load across all classes', `${button('Export Excel / PDF', 'btn-pri', 'open-faculty-export-modal-btn')}${button('Export All Faculty Matrix (.xlsx)', 'btn-out', 'export-workload-btn')}`) +
       renderFacultySelectorCard(selectedTeacher, teachers, statPillsHtml) +
       subNav +
       (isAll ? emptyState('Select an instructor', 'Choose a faculty member to view their weekly schedule.') : renderSingleFacultyPanel(selectedTeacher, teacherEntries));
@@ -7697,7 +7549,7 @@ function dashboardView() {
     `;
   })();
 
-  return heading('Workload Analytics', 'Faculty Workload Distribution', 'Computed workload, prep load & total load benchmarked against department WorkloadPolicy', button('Export Workload (CSV)', 'btn-out', 'export-workload-btn')) +
+  return heading('Workload Analytics', 'Faculty Workload Distribution', 'Computed workload, prep load & total load benchmarked against department WorkloadPolicy', button('Export All Faculty Matrix (.xlsx)', 'btn-out', 'export-workload-btn')) +
     renderFacultySelectorCard(selectedTeacher, teachers, statPillsHtml) +
     subNav +
     facultyWorkloadContent(annotatedAll, selectedTeacher);
@@ -8344,7 +8196,7 @@ function roomsView() {
       <button type="button" class="wl-tab-btn ${roomsMode === 'matrix' ? 'active' : ''}" data-rooms-mode="matrix" role="tab" aria-selected="${roomsMode === 'matrix' ? 'true' : 'false'}">Room Matrices (${totalRooms})</button>
     </div>
   `;
-  const topActionsHtml = `${viewToggleHtml}${renderRoomDropdownControl(selectedRoom, allRoomNames, true)}${button('Export Excel / PDF', 'btn-pri', 'open-room-export-modal-btn')}${button('Export Room Report (CSV)', 'btn-out', 'export-rooms-btn')}`;
+  const topActionsHtml = `${viewToggleHtml}${renderRoomDropdownControl(selectedRoom, allRoomNames, true)}${button('Export Excel / PDF', 'btn-pri', 'open-room-export-modal-btn')}${button('Export Room Utilization (.xlsx)', 'btn-out', 'export-rooms-btn')}`;
 
   const renderSingleRoomMatrixCard = (r) => {
     const rEntries = allEntries.filter(e => (e.room || '').toLowerCase() === r.name.toLowerCase());
@@ -8534,6 +8386,11 @@ function otherView() {
       .map(d => ({ id: String(d._id || d.id || ''), name: d.name || d.code || '' }))
       .filter(d => d.name)
       .sort((a, b) => a.name.localeCompare(b.name));
+    const classDeptOptions = ((_masterData && _masterData.departments) || [])
+      .filter(d => !isServiceDeptCategory(d.category))
+      .map(d => ({ id: String(d._id || d.id || ''), name: d.name || d.code || '' }))
+      .filter(d => d.name)
+      .sort((a, b) => a.name.localeCompare(b.name));
     const blockSet = new Set();
     ((_masterData && _masterData.rooms) || []).forEach(r => {
       const blk = resolveRoomBlockName(r);
@@ -8664,7 +8521,7 @@ function otherView() {
           <div style="margin-bottom:10px;">
             <select id="tt-export-dept-select" class="in" style="width:100%;height:34px;font-size:12.5px;">
               <option value="__all__">All Departments</option>
-              ${deptOptions.map(d => `<option value="${esc(d.id || d.name)}">${esc(d.name)}</option>`).join('')}
+              ${classDeptOptions.map(d => `<option value="${esc(d.id || d.name)}">${esc(d.name)}</option>`).join('')}
             </select>
           </div>
           <div class="tt-export-card-actions">
@@ -9532,6 +9389,16 @@ function filterSubjectDropdown(query, inputEl) {
 }
 
 function subjectsView() {
+  const ttssTab = (window.TTSubjectSets && typeof window.TTSubjectSets.getActiveTab === 'function')
+    ? window.TTSubjectSets.getActiveTab()
+    : 'catalog';
+  const ttssToggle = (window.TTSubjectSets && typeof window.TTSubjectSets.renderToggle === 'function')
+    ? window.TTSubjectSets.renderToggle(ttssTab)
+    : '';
+  if (ttssTab === 'sets') {
+    return `${ttssToggle}<div id="ttss-mount"></div>`;
+  }
+
   const depts = _masterData.departments || [];
   const regs = _masterData.regulations || [];
   const subjects = state.subjectsList || [];
@@ -9639,7 +9506,7 @@ function subjectsView() {
     </div>`;
   };
 
-  return heading('Academic Curriculum', 'Department Subjects Management', 'Manage department-scoped subjects, curriculum regulations, short codes, and credits', button('+ Add Subject', 'btn-pri', 'tt-add-subj-btn')) +
+  return ttssToggle + heading('Academic Curriculum', 'Department Subjects Management', 'Manage department-scoped subjects, curriculum regulations, short codes, and credits', button('+ Add Subject', 'btn-pri', 'tt-add-subj-btn')) +
     renderSubjectSelectorCard() +
     `<div class="panel tt-subj-catalog">
       <div class="panel-head">
@@ -9759,6 +9626,27 @@ function subjectsView() {
 }
 
 function bindSubjectsView() {
+  document.querySelectorAll('[data-ttss-tab]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const nextTab = btn.getAttribute('data-ttss-tab') === 'sets' ? 'sets' : 'catalog';
+      if (window.TTSubjectSets && typeof window.TTSubjectSets.setActiveTab === 'function') {
+        if (window.TTSubjectSets.getActiveTab() === nextTab) return;
+        window.TTSubjectSets.setActiveTab(nextTab);
+      }
+      const fullPage = document.getElementById('tt-full-page-container');
+      if (fullPage && state.view === 'subjects') {
+        fullPage.innerHTML = subjectsView();
+        bindSubjectsView();
+      }
+    });
+  });
+
+  const ttssMount = document.getElementById('ttss-mount');
+  if (ttssMount && window.TTSubjectSets && typeof window.TTSubjectSets.mount === 'function') {
+    window.TTSubjectSets.mount(ttssMount);
+    return;
+  }
+
   $('#tt-add-subj-btn')?.addEventListener('click', openTtAddSubjectModal);
 
   const setViewMode = (mode) => {
@@ -15556,15 +15444,10 @@ function openEntryModal(entry = null, preset = {}) {
       if (onLeave) busyReason = `On Leave (${onLeave.leaveType || 'Approved'})`;
     }
 
-    // STF-12 Teacher unavailability check
-    if (!busyReason && Array.isArray(t.unavailableSlots)) {
-      const first = slotPeriodNum;
-      const last = slotPeriodNum + Math.max(1, span) - 1;
-      const hitUnavail = t.unavailableSlots.find(u =>
-        u && String(u.day || '').toLowerCase() === String(slotDay || '').toLowerCase()
-        && Number(u.period) >= first && Number(u.period) <= last
-      );
-      if (hitUnavail) busyReason = `Unavailable (${slotDay} P${hitUnavail.period})`;
+    // STF-18 (approved by the HOD) and STF-12 (still waiting) unavailability check
+    if (!busyReason && Array.isArray(t.unavailableSlots) && window.TTTime && window.TTTime.unavailableHit) {
+      const hitUnavail = window.TTTime.unavailableHit(t.unavailableSlots, { day: slotDay, period: slotPeriodNum, span, setCode: candSetCode });
+      if (hitUnavail) busyReason = hitUnavail.hodApproved ? `Not available (${slotDay} P${slotPeriodNum})` : `Asked to be free (${slotDay} P${slotPeriodNum})`;
     }
 
     // Institutional workload calculation across all classes + STF-9 deduction
@@ -16444,7 +16327,7 @@ async function openFacultyConflictModal(conflict = null, candidate = null) {
   // Loading state for timetable
   const ttContainer = document.getElementById('fcm-tt-container');
   if (ttContainer) {
-    ttContainer.innerHTML = '<div style="text-align:center;padding:28px;color:var(--tdi);font-size:12px;"><div class="db-spin" style="margin:0 auto 8px;"></div>Loading teacher timetable…</div>';
+    ttContainer.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.timetable() : '<div style="text-align:center;padding:28px;color:var(--tdi);font-size:12px;">Loading teacher timetable…</div>';
   }
 
   let teacherSlots = [];
@@ -17448,6 +17331,14 @@ async function saveEntry() {
     return notify(structErrors.map(e => e.message).join('; '), 'error');
   }
 
+  // STF-18: refused for a new teacher, day or period; a slot saved before the approval can still change its hall
+  const placedBefore = existingBefore && ['teacher', 'day', 'period'].every(k => String(existingBefore[k] || '') === String(candidate[k] || ''));
+  if (!isActivity && !placedBefore && teacherOffHit(candidate)) {
+    const search = document.getElementById('entry-teacher-search');
+    if (search) { search.focus(); search.select(); }
+    return notify(`${candidate.teacher} is not available on ${candidate.day} ${candidate.period} (approved by the HOD). Choose another teacher.`, 'error');
+  }
+
   const targetId = String(candidate.id || state.selectedId);
   const btn = document.getElementById('save-slot');
   const prevEntries = state.entries.slice();
@@ -18202,7 +18093,7 @@ function renderTimetableExportHistoryPanel() {
         <button type="button" class="btn-out" id="tt-export-history-refresh" style="height:32px;padding:0 12px;font-size:12px;">Refresh</button>
       </div>
     </div>
-    ${_ttExportHistory.loading ? '<div style="padding:20px;color:var(--tmu);font-size:13px;">Loading export history…</div>' : (items.length ? `<table class="table">
+    ${_ttExportHistory.loading ? (window.MusterSkeleton ? window.MusterSkeleton.table(8, 5) : '<div style="padding:20px;color:var(--tmu);font-size:13px;">Loading export history…</div>') : (items.length ? `<table class="table">
       <thead>
         <tr>
           <th>Track ID</th>
@@ -18605,140 +18496,11 @@ function openTimetableExportModal({ kind = 'class', target = '' } = {}) {
 }
 
 async function exportWorkloadCSV() {
-  if (!(_slotSourceCache[state.env]?.data?.length)) {
-    await loadSlotSource().catch(() => {});
-  }
-  const entries = getAllClassesEntries();
-  const facultyMap = new Map();
-  entries.forEach(e => {
-    const f = e.teacher || 'Unassigned';
-    const dur = Number(e.duration || 1);
-    const isLab = e.type === 'Lab' || (e.subject || '').toLowerCase().includes('lab');
-    if (!facultyMap.has(f)) facultyMap.set(f, { total: 0, theory: 0, lab: 0, sections: new Set(), subjects: new Set() });
-    const r = facultyMap.get(f);
-    r.total += dur;
-    if (isLab) r.lab += dur; else r.theory += dur;
-    if (e.section) r.sections.add(e.section);
-    if (e.subject) r.subjects.add(e.subject);
-  });
-
-  const totalFaculty = facultyMap.size;
-  const totalHours = Array.from(facultyMap.values()).reduce((sum, r) => sum + r.total, 0);
-  const deptAvg = totalFaculty ? (totalHours / totalFaculty).toFixed(1) : '0.0';
-
-  const isDev = state.env === 'development';
-  const watermark = isDev
-    ? [
-        `"MUSTER FACULTY WORKLOAD REPORT — [DRAFT / UNFINALIZED]"`,
-        `"Environment: DEVELOPMENT | Generated: ${new Date().toLocaleString()}"`,
-        `""`
-      ]
-    : [
-        `"MUSTER FACULTY WORKLOAD REPORT — [OFFICIAL LIVE PRODUCTION]"`,
-        `"Environment: PRODUCTION | Generated: ${new Date().toLocaleString()}"`,
-        `""`
-      ];
-
-  const headers = ['Faculty Name', 'Total Hours/Wk', 'Theory Hours', 'Lab Hours', 'Status', 'Dept Average', 'Sections Taught', 'Courses'];
-  const rows = Array.from(facultyMap.entries()).sort((a, b) => b[1].total - a[1].total).map(([name, r]) => [
-    `"${name.replace(/"/g, '""')}"`,
-    r.total,
-    r.theory,
-    r.lab,
-    r.total > 18 ? 'Heavy Load (>18h)' : (r.total >= 12 ? 'Standard (12-18h)' : 'Light (<12h)'),
-    deptAvg,
-    `"${Array.from(r.sections).join(', ').replace(/"/g, '""')}"`,
-    `"${Array.from(r.subjects).join(', ').replace(/"/g, '""')}"`
-  ]);
-
-  const csv = [...watermark, headers.join(','), ...rows.map(r => r.join(','))].join('\r\n');
-  downloadBlob(csv, `Faculty_Workload_Report_${isDev ? 'DRAFT_' : 'LIVE_'}${todayIST()}.csv`, 'text/csv;charset=utf-8');
-  notify('Faculty workload report exported.', 'success');
+  return runMusterBulkTimetableExport({ bulkType: 'all-faculty', copy: 'sharable', format: 'xlsx' });
 }
 
 async function exportRoomUtilizationCSV() {
-  if (!(_slotSourceCache[state.env]?.data?.length)) {
-    await loadSlotSource().catch(() => {});
-  }
-  const allEntries = getAllClassesEntries();
-  const roomMap = new Map();
-  (_masterData.rooms || []).forEach(r => {
-    const key = r.hallNo || r.name;
-    roomMap.set(key, {
-      name: key,
-      capacity: r.capacity || '—',
-      building: r.buildingId?.name || r.block || 'Academic Block',
-      type: r.type || (key.toLowerCase().includes('lab') ? 'Laboratory' : 'Lecture Hall'),
-      hours: 0,
-      sections: new Set()
-    });
-  });
-
-  allEntries.forEach(e => {
-    if (!e.room) return;
-    if (!roomMap.has(e.room)) {
-      roomMap.set(e.room, {
-        name: e.room,
-        capacity: '—',
-        building: 'Academic Block',
-        type: e.room.toLowerCase().includes('lab') ? 'Laboratory' : 'Lecture Hall',
-        hours: 0,
-        sections: new Set()
-      });
-    }
-    const r = roomMap.get(e.room);
-    r.hours += Number(e.duration || 1);
-    if (e.section) r.sections.add(e.section);
-  });
-
-  const standardCapacity = Math.max(1, (PERIODS.filter(p => !BREAK_PERIODS.has(p[0])).length || 9) * 5);
-
-  const isDev = state.env === 'development';
-  const watermark = isDev
-    ? [
-        `"MUSTER ROOM UTILIZATION REPORT — [DRAFT / UNFINALIZED]"`,
-        `"Environment: DEVELOPMENT | Generated: ${new Date().toLocaleString()}"`,
-        `""`
-      ]
-    : [
-        `"MUSTER ROOM UTILIZATION REPORT — [OFFICIAL LIVE PRODUCTION]"`,
-        `"Environment: PRODUCTION | Generated: ${new Date().toLocaleString()}"`,
-        `""`
-      ];
-
-  const headers = ['Room / Hall No', 'Type', 'Building', 'Seating Capacity', 'Weekly Hours Scheduled', `Utilization % (${standardCapacity}h Base)`, 'Status', 'Utilizing Sections'];
-  const rows = Array.from(roomMap.values()).sort((a, b) => b.hours - a.hours).map(r => {
-    const utilPct = Math.min(100, Math.round((r.hours / standardCapacity) * 100));
-    return [
-      `"${r.name.replace(/"/g, '""')}"`,
-      `"${r.type.replace(/"/g, '""')}"`,
-      `"${r.building.replace(/"/g, '""')}"`,
-      r.capacity,
-      r.hours,
-      `${utilPct}%`,
-      utilPct > 70 ? 'High Load (>70%)' : (utilPct >= 30 ? 'Optimal (30-70%)' : 'Underutilized (<30%)'),
-      `"${Array.from(r.sections).join(', ').replace(/"/g, '""')}"`
-    ];
-  });
-
-  const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
-  const fileName = `Room_Utilization_Report_${isDev ? 'DRAFT_' : 'LIVE_'}${todayIST()}.xlsx`;
-  if (!window.MusterExport || typeof window.MusterExport.triggerRows !== 'function') {
-    notify('Export authorization service is unavailable.', 'error');
-    return;
-  }
-  return window.MusterExport.triggerRows({
-    button: btn,
-    reportType: 'timetable-room-utilization',
-    format: 'xlsx',
-    sourcePortal: 'timetable',
-    sourcePage: window.location.pathname,
-    title: 'Room Utilization Report',
-    fileName,
-    filters: { env: state.env },
-    headers,
-    rows: rows.map(r => r.map(v => String(v).replace(/^"|"$/g, '').replace(/""/g, '"')))
-  });
+  return runMusterBulkTimetableExport({ bulkType: 'room-utilization', copy: 'sharable', format: 'xlsx' });
 }
 
 function downloadBlob(content, filename, mimeType = 'text/csv;charset=utf-8;') {
@@ -20701,11 +20463,18 @@ function bindView() {
   if (state.view === 'autogen') {
     if (window.TTAutogen && typeof window.TTAutogen.mount === 'function') {
       const fp = document.getElementById('tt-full-page-container');
+      const sp = new URLSearchParams(window.location.search || '');
+      const urlSessionId = sp.get('session') || '';
+      const urlRunId = sp.get('runId') || '';
       const from = window.TTAutogenOpen || {
         fresh: false,
+        sessionTrackId: urlSessionId,
+        runId: urlRunId,
         workspaceId: (typeof activeTabWorkspaceId === 'function' ? activeTabWorkspaceId() : '') || (state?.workspace?._id || ''),
         classId: (typeof getSelectedClassId === 'function' ? getSelectedClassId() : '') || (state?.selectedClassId || '')
       };
+      if (!from.sessionTrackId && urlSessionId) from.sessionTrackId = urlSessionId;
+      if (!from.runId && urlRunId) from.runId = urlRunId;
       window.TTAutogenOpen = null;
       window.TTAutogen.mount(fp, from);
     }
@@ -21285,7 +21054,7 @@ function bindGlobal() {
       return;
     }
 
-    const swapTeacherBtn = e.target.closest('.btn-swap-teacher');
+    const swapTeacherBtn = e.target.closest('.btn-swap-teacher, .tt-off-badge.is-replace');
     if (swapTeacherBtn) {
       e.preventDefault();
       e.stopPropagation();
@@ -21761,8 +21530,11 @@ function bindGlobal() {
     switchTab(node.dataset.view);
   }));
 
-  // Mode toggle (Development vs Production) — spring pill slider, copied from the pill-slider design.
-  bindEnvPillToggle();
+  // Development / Production toggle
+  const envHost = document.getElementById('envToggleWrapper');
+  if (envHost && !envToggle && window.MusterEnvToggle) {
+    envToggle = window.MusterEnvToggle.mount(envHost, { mode: state.env, locks: getEnvLocks(state.view), onChange: switchEnv });
+  }
 
   // Modal actions (Slot modal)
   document.querySelectorAll('.close-modal').forEach(node => node.addEventListener('click', (e) => closeModal(e)));
@@ -22227,6 +21999,25 @@ window.addEventListener('pagehide', () => {
     return ruleIdSet;
   }
 
+  let ruleParamTimer = null;
+
+  function scheduleClearRuleQueryParam() {
+    if (ruleParamTimer) {
+      clearTimeout(ruleParamTimer);
+      ruleParamTimer = null;
+    }
+    ruleParamTimer = setTimeout(() => {
+      ruleParamTimer = null;
+      try {
+        const u = new URL(window.location.href);
+        if (u.searchParams.has('rule')) {
+          u.searchParams.delete('rule');
+          window.history.replaceState(null, '', u.pathname + u.search + u.hash);
+        }
+      } catch (_) {}
+    }, 10000);
+  }
+
   function openRuleInRulebook(ruleId) {
     if (!ruleId) return;
     document.querySelectorAll('.modal-bg.act, .tt-modal-overlay.act').forEach(m => m.classList.remove('act'));
@@ -22237,6 +22028,7 @@ window.addEventListener('pagehide', () => {
       const u = new URL(window.location.href);
       u.searchParams.set('rule', ruleId);
       window.history.replaceState(null, '', u.pathname + u.search + u.hash);
+      scheduleClearRuleQueryParam();
     } catch (_) {}
     if (window.TTRulebookView && typeof window.TTRulebookView.focusRule === 'function') {
       window.TTRulebookView.focusRule(ruleId);

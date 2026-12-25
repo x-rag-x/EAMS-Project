@@ -5,10 +5,9 @@
  * Loaded synchronously right after the loader markup so the intro starts on first paint. Nothing here knows about the
  * timetable itself: the page drives it.
  *
- *   WMLoader.step(i, text, subHtml)  moves the step dots, the message and the thread (i is 0-based)
- *   WMLoader.finish(done)            plays the exit: the dark loader closes onto the sidebar slot while the Weft icon
- *                                    flies in. Waits for the intro to finish first. `done` runs once the page is clear.
- *   WMLoader.hide()                  removes the loader at once (access denied, errors)
+ *   WMLoader.finish(done)  plays the exit: the dark loader closes onto the sidebar slot while the Weft icon
+ *                          flies in. Waits for the intro to finish first. `done` runs once the page is clear.
+ *   WMLoader.hide()        removes the loader at once (access denied, errors)
  *
  * Safety: the loader can never be left covering the page. finish() and hide() always end in teardown(), and teardown()
  * also runs from a hard timer if an animation event never arrives.
@@ -55,26 +54,6 @@
       host.appendChild(p);
     }
   })();
-
-  var dots = el.querySelectorAll('.wm-step');
-  var thread = el.querySelector('.wm-thread');
-  var msg = byId('loader-msg');
-  var eta = byId('loader-eta');
-
-  function paintDots(i) {
-    for (var s = 0; s < dots.length; s++) dots[s].className = 'wm-step' + (s < i ? ' wm-done' : s === i ? ' wm-active' : '');
-    if (thread) thread.style.setProperty('--p', Math.min(100, ((i + 1) / dots.length) * 100) + '%');
-  }
-
-  function step(i, text, subHtml) {
-    if (gone || finishing) return;
-    if (msg && text != null && msg.textContent !== text) {
-      msg.classList.add('wm-msg-fade');
-      setTimeout(function () { msg.textContent = text; msg.classList.remove('wm-msg-fade'); }, 120);
-    }
-    if (eta && subHtml !== undefined) eta.innerHTML = subHtml;   // trusted strings from the page (it already did this)
-    paintDots(i);
-  }
 
   function pickSlot() {
     var slots = [byId('wm-slot-sb'), byId('wm-slot-top')];
@@ -131,8 +110,6 @@
       el.style.setProperty('--cx', (tt.left + tt.width / 2 - lr.left) + 'px');
       el.style.setProperty('--cy', (tt.top + tt.height / 2 - lr.top) + 'px');
     }
-    for (var s = 0; s < dots.length; s++) dots[s].className = 'wm-step wm-done';
-    if (thread) thread.style.setProperty('--p', '100%');
     el.classList.add('wm-exit');
     if (slot) after(480, function () { flyIn(slot); });
     else land();
@@ -157,9 +134,7 @@
   }
 
   // Intro: start the animation on the next frame so the initial state is painted first.
-  paintDots(0);
-  if (thread) thread.style.setProperty('--p', (100 / Math.max(1, dots.length)) + '%');
   (window.requestAnimationFrame || setTimeout)(function () { el.classList.add('wm-play'); });
 
-  window.WMLoader = { step: step, finish: finish, hide: hide };
+  window.WMLoader = { finish: finish, hide: hide };
 })();

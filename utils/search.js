@@ -23,9 +23,7 @@ function buildSearch(fields, term) {
     return null;
   }
   if (typeof term !== 'string') {
-    const err = new Error('Search term must be a string');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('Search term must be a string'), { status: 400 });
   }
 
   const trimmed = term.trim();
@@ -33,14 +31,10 @@ function buildSearch(fields, term) {
     return null;
   }
   if (trimmed.length < 2) {
-    const err = new Error('Search term must be at least 2 characters');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('Search term must be at least 2 characters'), { status: 400 });
   }
   if (trimmed.length > 64) {
-    const err = new Error('Search term must be at most 64 characters');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('Search term must be at most 64 characters'), { status: 400 });
   }
 
   const escaped = escapeRegex(trimmed);

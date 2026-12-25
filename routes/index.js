@@ -38,6 +38,7 @@ const yearRoutes = require('./year.routes');
 const leaveRoutes = require('./leave.routes');
 const controllerRoutes = require('./controller.routes');
 const qrAttendanceRoutes = require('./qrAttendance.routes');
+const lateMarkRoutes = require('./lateMark.routes');
 const quickPassRoutes = require('./quickPass.routes');
 const repShareRoutes = require('./repShare.routes');
 const exportRoutes = require('./export.routes');
@@ -62,21 +63,24 @@ const hallShiftRoutes = require('./hallShift.routes');
 const linksRoutes = require('./links.routes');
 const securityRoutes = require('./security.routes');
 const mxmRoutes = require('./mxm.routes');
+const boardMaterialsRoutes = require('./boardMaterials.routes');
 
 // Mount routes
 // Nothing is written to a class while its batch is being archived (A-S9).
 const { classArchiveGuard } = require('../middleware/classArchiveGuard');
-router.use(['/attendance', '/attendance-records', '/exam-attendance', '/leave', '/student-leave', '/od', '/live-session', '/quick-pass', '/qr-attendance', '/rep-share', '/timetable', '/mxm'], classArchiveGuard);
+router.use(['/attendance', '/attendance-records', '/exam-attendance', '/leave', '/student-leave', '/od', '/live-session', '/quick-pass', '/qr-attendance', '/late-mark', '/rep-share', '/timetable', '/mxm'], classArchiveGuard);
 
 router.use('/admin',            adminRoutes);
 router.use('/assignments',      assignmentRoutes);
 router.use('/attendance',       attendanceRoutes);
 router.use('/attendance-records', attendanceRecordsRoutes);
+router.use('/auth',             require('./authRecovery.routes'));
 router.use('/auth',             authRoutes);
 router.use('/bootstrap',        bootstrapRoutes);
 router.use('/bulk',             bulkRoutes);
 router.use('/calendar',         calendarRoutes);
 router.use('/classes',          classRoutes);
+router.use('/controller',       require('./controllerManage.routes')); // Management screen; falls through to the next line
 router.use('/controller',       controllerRoutes);
 router.use('/dashboard',        dashboardRoutes);
 router.use('/departments',      deptRoutes);
@@ -93,10 +97,12 @@ router.use('/student-leave',    studentLeaveRoutes);
 router.use('/od',               odRoutes);
 router.use('/participation',     participationRoutes);
 router.use('/substitution',      substitutionRoutes);
+router.use('/swaps',             require('./classSwap.routes'));
 router.use('/hostel',            hostelRoutes);
 router.use('/live-session',     liveSessionRoutes);
 router.use('/quick-pass',       quickPassRoutes);
 router.use('/qr-attendance',    qrAttendanceRoutes);
+router.use('/late-mark',        lateMarkRoutes);
 router.use('/rep-share',        repShareRoutes);
 router.use('/sessions',         sessionsRoutes);
 router.use('/export',           exportRoutes);
@@ -118,10 +124,12 @@ router.use('/timetable',        timetableRoutes);
 router.use('/recycle-bin',      undoRoutes);
 router.use('/undo',             (req, res) => res.redirect(308, `/api/recycle-bin${req.url === '/' ? '' : req.url}`));
 router.use('/users',            userRoutes);
+router.use('/logs/security',    require('./securityLogs.routes'));
 router.use('/logs',             logRoutes);
 router.use('/roles',            rolesRoutes);
 router.use('/access-requests',  accessRequestRoutes);
 router.use('/manage-admins',    manageAdminRoutes);
+router.use('/accounts',         require('./accounts.routes'));
 router.use('/trust',            trustRoutes);
 router.use('/year',             yearRoutes);
 router.use('/workload-policy',  workloadPolicyRoutes);
@@ -131,6 +139,7 @@ router.use('/hall-shifts',      hallShiftRoutes);
 router.use('/links',            linksRoutes);
 router.use('/security',         securityRoutes);
 router.use('/mxm',              mxmRoutes);
+router.use('/board-materials',  boardMaterialsRoutes);
 
 // Fallback for undefined /api routes (preserves EAMS JSON contract)
 router.use((req, res) => {

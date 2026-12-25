@@ -55,6 +55,9 @@ const ClassAttendanceSchema = new mongoose.Schema({
 });
 
 ClassAttendanceSchema.index({ classId: 1, date: 1 }, { unique: true });
+// Without these, a search by student or by date alone reads every register of the college
+ClassAttendanceSchema.index({ 'periods.records.studentTrackId': 1 });
+ClassAttendanceSchema.index({ date: 1 });
 
 const StudentAttendanceSchema = new mongoose.Schema({
     studentTrackId: { type: String, required: true, unique: true, maxlength: 64, trim: true },
@@ -107,6 +110,8 @@ const QuickPassSessionSchema = new mongoose.Schema({
     teacherId: { type: mongoose.Schema.Types.ObjectId, ref: 'Teacher' },
     teacherTrackId: { type: String, required: true, maxlength: 64, trim: true },
     classId: { type: mongoose.Schema.Types.ObjectId, ref: 'Class', required: true },
+    combinedClassIds: { type: [mongoose.Schema.Types.ObjectId], ref: 'Class', default: [] },
+    savedClassIds: { type: [mongoose.Schema.Types.ObjectId], ref: 'Class', default: [] },
     subjectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Subject', required: true },
     roomId: { type: mongoose.Schema.Types.ObjectId, ref: 'Room', default: null },
     showOnBoard: { type: Boolean, default: false },
@@ -139,6 +144,8 @@ const QuickPassSessionSchema = new mongoose.Schema({
     records: { type: [{
         studentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Student' },
         studentTrackId: { type: String, required: true, maxlength: 64, trim: true },
+        classId: { type: mongoose.Schema.Types.ObjectId, ref: 'Class', default: null },
+        className: { type: String, default: '', maxlength: 120, trim: true },
         regNo: { type: String, default: '', maxlength: 64, trim: true },
         studentName: { type: String, default: '', maxlength: 120, trim: true },
         codeUsed: { type: String, maxlength: 64, trim: true },       // which 12-char code they entered
@@ -153,6 +160,7 @@ const QuickPassSessionSchema = new mongoose.Schema({
         idempotencyKey: { type: String, default: null, maxlength: 64, trim: true },
         userAgent: { type: String, default: '', maxlength: 2048, trim: true },
         status: { type: String, enum: ['pending', 'completed'], default: 'completed', maxlength: 64, trim: true },
+        late: { receivedAt: { type: Date }, sentByName: { type: String, maxlength: 120, trim: true }, sentByTrackId: { type: String, maxlength: 64, trim: true } }, // signed without network, services/lateMark.js
         security: {
             deviceTrackId: { type: String, default: '', maxlength: 64, trim: true },
             deviceProofOk: { type: Boolean, default: false },
@@ -180,6 +188,7 @@ const QuickPassSessionSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 QuickPassSessionSchema.index({ classId: 1, active: 1 });
+QuickPassSessionSchema.index({ combinedClassIds: 1, active: 1 });
 QuickPassSessionSchema.index({ teacherTrackId: 1, active: 1 });
 
 // Scan Live Session Schema (Item 14 - migrated and expanded from LiveSessionsAtt)
@@ -188,6 +197,8 @@ const ScanLiveSessionSchema = new mongoose.Schema({
     teacherId: { type: mongoose.Schema.Types.ObjectId, ref: 'Teacher' },
     teacherTrackId: { type: String, required: true, maxlength: 64, trim: true },
     classId: { type: mongoose.Schema.Types.ObjectId, ref: 'Class', required: true },
+    combinedClassIds: { type: [mongoose.Schema.Types.ObjectId], ref: 'Class', default: [] },
+    savedClassIds: { type: [mongoose.Schema.Types.ObjectId], ref: 'Class', default: [] },
     subjectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Subject', required: true },
     roomId: { type: mongoose.Schema.Types.ObjectId, ref: 'Room', default: null },
     showOnBoard: { type: Boolean, default: false },
@@ -222,6 +233,8 @@ const ScanLiveSessionSchema = new mongoose.Schema({
     records: { type: [{
         studentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Student' },
         studentTrackId: { type: String, required: true, maxlength: 64, trim: true },
+        classId: { type: mongoose.Schema.Types.ObjectId, ref: 'Class', default: null },
+        className: { type: String, default: '', maxlength: 120, trim: true },
         studentName: { type: String, default: '', maxlength: 120, trim: true },
         regNo: { type: String, default: '', maxlength: 64, trim: true },
         qrTrackId: { type: String, required: true, maxlength: 64, trim: true },
@@ -242,6 +255,7 @@ const ScanLiveSessionSchema = new mongoose.Schema({
         status: { type: String, enum: ['pending', 'completed'], default: 'pending', maxlength: 64, trim: true },
         verificationDetails: { type: mongoose.Schema.Types.Mixed },
         verificationCompletedAt: { type: Date },
+        late: { receivedAt: { type: Date }, sentByName: { type: String, maxlength: 120, trim: true }, sentByTrackId: { type: String, maxlength: 64, trim: true } }, // signed without network, services/lateMark.js
         security: {
             deviceTrackId: { type: String, default: '', maxlength: 64, trim: true },
             deviceProofOk: { type: Boolean, default: false },
@@ -270,6 +284,7 @@ const ScanLiveSessionSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 ScanLiveSessionSchema.index({ classId: 1, active: 1 });
+ScanLiveSessionSchema.index({ combinedClassIds: 1, active: 1 });
 ScanLiveSessionSchema.index({ teacherTrackId: 1, active: 1 });
 
 // Rep Share Session Schema (Item 12 & 14)
@@ -280,6 +295,7 @@ const RepShareSessionSchema = new mongoose.Schema({
     teacherName: { type: String, default: '', maxlength: 120, trim: true },
     classId: { type: mongoose.Schema.Types.ObjectId, ref: 'Class', required: true },
     className: { type: String, default: '', maxlength: 120, trim: true },
+    combinedGroupId: { type: String, default: '', maxlength: 64, trim: true },
     subjectId: { type: mongoose.Schema.Types.ObjectId, ref: 'Subject', required: true },
     subjectName: { type: String, default: '', maxlength: 120, trim: true },
     date: { type: String, required: true, maxlength: 64, trim: true },
@@ -352,6 +368,7 @@ const RepShareSessionSchema = new mongoose.Schema({
 RepShareSessionSchema.index({ classId: 1, status: 1 });
 RepShareSessionSchema.index({ repStudentTrackId: 1, status: 1 });
 RepShareSessionSchema.index({ teacherTrackId: 1, status: 1 });
+RepShareSessionSchema.index({ combinedGroupId: 1 });
 
 module.exports = {
     ClassAttendance: mongoose.model('ClassAttendance', ClassAttendanceSchema),

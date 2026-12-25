@@ -7,24 +7,31 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const cfg = require('../config');
 const M = require('../models');
+const { findActingHodRole } = require('../utils/actingHod');
 const { authMiddleware, getRoleModel, isShadowStatusAdminBlocked, computeSessionPolicy, invalidateUserStatusCache } = require('../middleware/auth');
 const { verifyBoardApiKey } = require('../utils/boardKey');
 const { validate } = require('../middleware/validate');
+const passwordCheck = require('../services/passwordCheck');
 const S = require('../validation/auth.schema');
 const { logAction, parseUserAgent, normalizeIp, sanitizeLogField } = require('../utils/logAction');
 const { authLimiter, loginLimiter, loginUsernameLimiter } = require('../utils/rateLimiters');
 const { validatePassword } = require('../utils/passwordValidator');
+const securityNotices = require('../services/notify/security');
+const securityEvents = require('../services/security/events');
+const loginPace = require('../services/security/loginPace');
+const mailFormats = require('../services/mail/formats');
 const { setPassword, createPwChangeToken, verifyPwChangeToken, consumePwChangeToken } = require('../utils/passwordService');
 const { sendGenericMail } = require('../utils/mailer');
 
 const { reverseGeocode } = require('../utils/reverseGeocode');
 const { getSettings, getSettingsVersion } = require('../utils/settingsCache');
-const { hasSpecial, isAdminUser, resolveAccess } = require('../utils/access');
-const { resolvePreferredLandingFile } = require('../utils/staffPages');
+const { resolveAccess } = require('../utils/access');
+const { resolvePreferredLandingFile, isPortalHidden } = require('../utils/staffPages');
 const { buildPagesDictionary } = require('../config/pageRegistry');
 const ttAccess = require('../services/ttAccess');
 const { getAuthMaintenanceSnapshot, evaluateAuthMaintenanceBlock } = require('../middleware/maintenance');
 const systemMaintenanceService = require('../services/systemMaintenance.service');
+const { normalizeSessionLimit, enforceActiveSessionLimit } = require('../utils/sessionLimit');
 
 const LANDING_PAGE_SETTING_MAP = {
   'selector.html': 'pageSelector',
@@ -41,35 +48,28 @@ const LANDING_PAGE_SETTING_MAP = {
   'logs.html': 'pageLogs'
 };
 
-function isPageStateHidden(pages, key) {
-  if (!pages || !key) return false;
-  const val = pages[key];
-  return val === false || String(val || '').toLowerCase() === 'hidden';
-}
-
 function resolveSafeLanding({ isAnyAdmin, isBootstrapPending, isDev, access, pages, userRole, userDoc }) {
   if (!isDev && isBootstrapPending) return 'index.html';
   if (userRole !== 'student' && userDoc && userDoc.preferences && userDoc.preferences.defaultLandingPage) {
     const preferred = resolvePreferredLandingFile(userDoc.preferences.defaultLandingPage, userDoc, access, pages);
     if (preferred) return preferred;
   }
-  const selectorHidden = isPageStateHidden(pages, 'pageSelector');
+  const selectorHidden = isPortalHidden(pages, 'pageSelector');
   if (isAnyAdmin && !selectorHidden) return 'selector.html';
   const accessLanding = access && access.landing ? String(access.landing) : '';
   const accessKey = LANDING_PAGE_SETTING_MAP[accessLanding];
-  if (accessLanding && accessLanding !== 'selector.html' && !isPageStateHidden(pages, accessKey)) {
+  if (accessLanding && accessLanding !== 'selector.html' && !isPortalHidden(pages, accessKey)) {
     return accessLanding;
   }
   if (isAnyAdmin) return 'admin.html';
   if (userRole === 'student') {
-    return isPageStateHidden(pages, 'pageStudents') ? 'index.html' : 'student.html';
+    return isPortalHidden(pages, 'pageStudents') ? 'index.html' : 'student.html';
   }
-  if (!isPageStateHidden(pages, 'pageTeachers')) return 'teacher.html';
+  if (!isPortalHidden(pages, 'pageTeachers')) return 'teacher.html';
   return 'index.html';
 }
 
 // ── Unified Sign-In services ──
-const { resolveIdentity } = require('../utils/userResolver');
 const { checkBlock, recordFailedAttempt, clearBlocksForUser } = require('../utils/securityBlockService');
 
 // ── Short-lived in-memory verified credentials cache (accelerates two-step login) ──
@@ -145,6 +145,55 @@ const DUMMY_HASH = bcrypt.hashSync('eams_dummy_password_timing_pad_2026', cfg.BC
  * @param {object} options - { required: boolean }
  * @returns {{ ok: boolean, code?: string, reason?: string, value?: object, skipped?: boolean }}
  */
+/** The device details kept with a session: what the browser sent, then what its user agent says. */
+const sessionDevice = (sent, seen, { deviceInstallId, deviceId, deviceName }) => ({
+  installId: deviceInstallId,
+  deviceId,
+  deviceName,
+  deviceType: sent.deviceType || seen.deviceType,
+  browser: sent.browser || seen.browser,
+  os: sent.os || seen.os,
+  platform: sent.platform || seen.os,
+  screen: sent.screen || null,
+  pixelRatio: sent.pixelRatio || null,
+  language: sent.language || null,
+  timezone: sent.timezone || null,
+  touchSupport: sent.touchSupport !== undefined ? sent.touchSupport : null,
+  hardwareConcurrency: sent.hardwareConcurrency || null,
+  brand: sent.brand || null,
+  model: sent.model || null
+});
+
+const signToken = (shadowUser, userDoc, { role, sessionId, sessionClass, access }) => jwt.sign({
+  _id: shadowUser._id,
+  roleId: userDoc._id,
+  name: userDoc.fullName || userDoc.name || '',
+  username: userDoc.username,
+  role,
+  trackId: userDoc.trackId || shadowUser.trackId,
+  dept: userDoc.department || userDoc.deptName || '',
+  empId: userDoc.employeeNo || '',
+  desig: userDoc.designation || '',
+  regNo: userDoc.registerNo || '',
+  sessionId,
+  sessionClass,
+  av: access.version
+}, cfg.JWT_SECRET, { expiresIn: cfg.JWT_EXPIRES_IN || '24h' });
+
+/** The department roles sent to the browser at sign-in. */
+function rolesHeld(userDoc, access, role) {
+  const specials = Array.isArray(userDoc.specials) ? userDoc.specials : [];
+  const tt = specials.find(s => s.option === 'isTimeTableCoordinator');
+  const text = v => (typeof v === 'string' ? v.trim() : '');
+  let TTdeptName = '';
+  if (tt) {
+    if (text(tt.value) && tt.value !== 'true') TTdeptName = text(tt.value);
+    else if (text(tt.key) && !tt.key.startsWith('isTimeTableCoordinator') && tt.key !== 'true') TTdeptName = text(tt.key);
+    else TTdeptName = (userDoc.department || userDoc.deptName || '').trim();
+  }
+  return { isHod: access.flags.isHod, isPrincipal: access.flags.isPrincipal, isTimeTableCoordinator: role === 'teacher' && Boolean(tt), TTdeptName, specials };
+}
+
 function validateLocation(location, security = {}, options = { required: true }) {
   const isDevMode = cfg.NODE_ENV === 'development' || process.env.NODE_ENV === 'development';
   const isLocEnforced = !isDevMode && security.loginLocationRequired !== false && options.required !== false;
@@ -394,6 +443,21 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
     const deviceInstallId = sanitizeLogField(rawDeviceInstallId, 100);
     const deviceId = sanitizeLogField(rawDeviceId, 100);
     const deviceName = sanitizeLogField(rawDeviceName, 100) || `${clientDetails.browser} on ${clientDetails.os}`;
+    // Reads the variables when it is called, so it reports the account found by then.
+    const logRefusal = (action, details, { module = 'system', subType = 'auth-fail', place = true } = {}) => logAction(
+      shadowUser.trackId || shadowUser._id, shadowUser.username, role, action,
+      `${details} [Device: ${deviceName} (${deviceId || 'N/A'})]`, 'security', 'warning', clientDetails.ip, '',
+      {
+        module,
+        subType,
+        trackId: shadowUser.trackId,
+        deviceId,
+        deviceInstallId,
+        deviceName,
+        deviceInfo: clientDevice,
+        ...(place && { location: coords ? { latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy, address: initialLocationAddress } : null })
+      }
+    ).catch(() => {});
 
     clientDevice.deviceId = deviceId;
     clientDevice.installId = deviceInstallId;
@@ -588,7 +652,10 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
     timer.mark('db_read', 'DB Read Batch (1 Round Trip)', Number(process.hrtime.bigint() - initReadStart) / 1e6);
     isDebug = !!(settingsMap?.advanced?.debugMode);
 
+    const seen = { client: clientDetails, device: clientDevice, location: clientLocation };
+    const personSeen = shadowUser ? { trackId: shadowUser.trackId, username: shadowUser.username, name: (teacherDoc || studentDoc)?.fullName, role: shadowUser.role } : { username: identifier };
     if (!isDev && blockResult.blocked) {
+      securityEvents.record('login_blocked', { ...seen, user: personSeen, reason: blockResult.block?.reason === loginPace.REASON ? loginPace.REASON : 'too_many_failed' });
       return res.status(429).json({ error: blockResult.message, code: 'TOO_MANY_REQUESTS' });
     }
 
@@ -601,6 +668,7 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
       timer.mark('bcrypt', 'Password Compare (Timing Pad)', Number(process.hrtime.bigint() - bcryptStart) / 1e6);
 
       setImmediate(() => {
+        securityEvents.record('login_failed', { ...seen, user: personSeen, reason: 'no_account' });
         if (!isDev) recordFailedAttempt(identifier, deviceId, clientDetails.ip).catch(() => {});
         logAction(
           null,
@@ -630,7 +698,6 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
     const access = resolveAccess(role, userDoc, { env: cfg.NODE_ENV, now: new Date() });
     const security = settingsMap?.security || {};
     const pages = settingsMap?.pages || {};
-    const advanced = settingsMap?.advanced || {};
 
     const maxAttempts = security.maxLoginAttempts || 3;
     const lockoutMins = security.lockoutDurationMins || 15;
@@ -683,6 +750,7 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
     // L6: spend identical bcrypt timing and return generic reply so lockout status does not enumerate usernames)
     if (!isDev && (shadowUser.status === 'locked' || (lockedUntil && new Date(lockedUntil) > new Date()))) {
       if (lockedUntil && new Date(lockedUntil) > new Date()) {
+        securityEvents.record('login_blocked', { ...seen, user: personSeen, reason: 'locked' });
         await bcrypt.compare(password, DUMMY_HASH);
         return res.status(401).json({ error: 'Invalid credentials', code: 'INVALID_CREDENTIALS' });
       } else if (lockedUntil && new Date(lockedUntil) <= new Date()) {
@@ -722,27 +790,8 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
     if ((loginShadowStatus !== 'active' && loginShadowStatus !== 'restricted') || userDoc.active === false) {
       await bcrypt.compare(password, DUMMY_HASH);
       setImmediate(() => {
-        logAction(
-          shadowUser.trackId || shadowUser._id,
-          shadowUser.username,
-          role,
-          'Login Failed',
-          `Login failed: User "${shadowUser.username}" is ${userDoc.active === false ? 'deactivated' : shadowUser.status} [Device: ${deviceName} (${deviceId || 'N/A'})]`,
-          'security',
-          'warning',
-          clientDetails.ip,
-          '',
-          {
-            module: 'system',
-            subType: 'auth-fail',
-            trackId: shadowUser.trackId,
-            deviceId,
-            deviceInstallId,
-            deviceName,
-            deviceInfo: clientDevice,
-            location: coords ? { latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy, address: initialLocationAddress } : null
-          }
-        ).catch(() => {});
+        securityEvents.record('login_blocked', { ...seen, user: personSeen, reason: 'inactive' });
+        logRefusal('Login Failed', `Login failed: User "${shadowUser.username}" is ${userDoc.active === false ? 'deactivated' : shadowUser.status}`);
       });
       return res.status(401).json({ error: 'Invalid credentials', code: 'INVALID_CREDENTIALS' });
     }
@@ -901,6 +950,10 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
         );
         currentFailed = updatedUser ? updatedUser.failedLogins : 1;
       }
+      if (!isDev && currentFailed >= maxAttempts) {
+        setImmediate(() => securityNotices.failedSignins({ trackId: shadowUser.trackId, role: shadowUser.role },
+          { attempts: currentFailed, pausedMins: isAdminTarget ? 0 : lockoutMins }).catch(() => {}));
+      }
 
       if (!isDev && !isAdminTarget && currentFailed >= maxAttempts) {
         const lockDuration = new Date(Date.now() + lockoutMins * 60 * 1000);
@@ -913,27 +966,8 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
             { upsert: true }
           ).catch(() => {});
           recordFailedAttempt(identifier, deviceId, clientDetails.ip).catch(() => {});
-          logAction(
-            shadowUser.trackId || shadowUser._id,
-            shadowUser.username,
-            role,
-            'Login Failed (Locked)',
-            `Login failed: Account locked due to ${currentFailed} failed attempts [Device: ${deviceName} (${deviceId || 'N/A'})]`,
-            'security',
-            'warning',
-            clientDetails.ip,
-            '',
-            {
-              module: 'system',
-              subType: 'auth-fail',
-              trackId: shadowUser.trackId,
-              deviceId,
-              deviceInstallId,
-              deviceName,
-              deviceInfo: clientDevice,
-              location: coords ? { latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy, address: initialLocationAddress } : null
-            }
-          ).catch(() => {});
+          securityEvents.record('login_failed', { ...seen, user: personSeen, reason: 'wrong_password_locked' });
+          logRefusal('Login Failed (Locked)', `Login failed: Account locked due to ${currentFailed} failed attempts`);
         });
 
         // L6: Return generic reply so lockout timing/messages do not reveal valid usernames
@@ -950,27 +984,8 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
           { upsert: true }
         ).catch(() => {});
         if (!isDev) recordFailedAttempt(identifier, deviceId, clientDetails.ip).catch(() => {});
-        logAction(
-          shadowUser.trackId || shadowUser._id,
-          shadowUser.username,
-          role,
-          'Login Failed',
-          `Login failed: Incorrect password attempt [Device: ${deviceName} (${deviceId || 'N/A'})]`,
-          'security',
-          'warning',
-          clientDetails.ip,
-          '',
-          {
-            module: 'system',
-            subType: 'auth-fail',
-            trackId: shadowUser.trackId,
-            deviceId,
-            deviceInstallId,
-            deviceName,
-            deviceInfo: clientDevice,
-            location: coords ? { latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy, address: initialLocationAddress } : null
-          }
-        ).catch(() => {});
+        securityEvents.record('login_failed', { ...seen, user: personSeen, reason: 'wrong_password' });
+        logRefusal('Login Failed', `Login failed: Incorrect password attempt`);
       });
 
       return res.status(401).json({
@@ -981,26 +996,8 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
 
     if (loginShadowStatus === 'restricted') {
       setImmediate(() => {
-        logAction(
-          shadowUser.trackId || shadowUser._id,
-          shadowUser.username,
-          role,
-          'Login Blocked (Restricted)',
-          `Login blocked: User "${shadowUser.username}" is restricted [Device: ${deviceName} (${deviceId || 'N/A'})]`,
-          'security',
-          'warning',
-          clientDetails.ip,
-          '',
-          {
-            module: 'system',
-            subType: 'auth-block',
-            trackId: shadowUser.trackId,
-            deviceId,
-            deviceInstallId,
-            deviceName,
-            deviceInfo: clientDevice
-          }
-        ).catch(() => {});
+        securityEvents.record('login_blocked', { ...seen, user: personSeen, reason: 'restricted' });
+        logRefusal('Login Blocked (Restricted)', `Login blocked: User "${shadowUser.username}" is restricted`, { subType: 'auth-block', place: false });
       });
       return res.status(403).json({
         error: 'Your account is restricted. Please contact an administrator.',
@@ -1014,27 +1011,7 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
       const isStudentsDisabled = String(pageStudents).toLowerCase() === 'disabled' || String(pageStudents).toLowerCase() === 'hidden' || pageStudents === false;
       if (isStudentsDisabled) {
         setImmediate(() => {
-          logAction(
-            shadowUser.trackId || shadowUser._id,
-            shadowUser.username,
-            role,
-            'Student Login Blocked (Paused)',
-            `Student login blocked: Students portal is disabled by administrator [Device: ${deviceName} (${deviceId || 'N/A'})]`,
-            'security',
-            'warning',
-            clientDetails.ip,
-            '',
-            {
-              module: 'student',
-              subType: 'auth-block',
-              trackId: shadowUser.trackId,
-              deviceId,
-              deviceInstallId,
-              deviceName,
-              deviceInfo: clientDevice,
-              location: coords ? { latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy, address: initialLocationAddress } : null
-            }
-          ).catch(() => {});
+          logRefusal('Student Login Blocked (Paused)', `Student login blocked: Students portal is disabled by administrator`, { module: 'student', subType: 'auth-block' });
         });
         return res.status(403).json({
           error: 'Students Login are paused temporary.',
@@ -1052,27 +1029,7 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
       const isTeachersDisabled = String(pageTeachers).toLowerCase() === 'disabled' || String(pageTeachers).toLowerCase() === 'hidden' || pageTeachers === false;
       if (isTeachersDisabled) {
         setImmediate(() => {
-          logAction(
-            shadowUser.trackId || shadowUser._id,
-            shadowUser.username,
-            role,
-            'Teacher Login Blocked (Disabled)',
-            `Teacher login blocked: Teacher portal is disabled by administrator [Device: ${deviceName} (${deviceId || 'N/A'})]`,
-            'security',
-            'warning',
-            clientDetails.ip,
-            '',
-            {
-              module: 'teacher',
-              subType: 'auth-block',
-              trackId: shadowUser.trackId,
-              deviceId,
-              deviceInstallId,
-              deviceName,
-              deviceInfo: clientDevice,
-              location: coords ? { latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy, address: initialLocationAddress } : null
-            }
-          ).catch(() => {});
+          logRefusal('Teacher Login Blocked (Disabled)', `Teacher login blocked: Teacher portal is disabled by administrator`, { module: 'teacher', subType: 'auth-block' });
         });
         return res.status(403).json({
           error: 'Teacher Portal is currently disabled by administrator.',
@@ -1137,6 +1094,7 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
     const isLocRequired = !isDev && security.loginLocationRequired !== false && !access.exempt.location;
     const loc = validateLocation(clientLocation, security, { required: isLocRequired });
     if (!loc.ok) {
+      securityEvents.record('login_blocked', { ...seen, user: personSeen, reason: 'location' });
       if (!isDev && (locationError === 'PERMISSION_DENIED' || locationError === 'PROMPT_TIMEOUT')) {
         return lockForLocation(shadowUser, settingsMap, req, res, locationError);
       }
@@ -1210,6 +1168,21 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
       });
     }
 
+    // ── Signing in and out again and again: more than 5 in 5 minutes pauses sign-in for 15 minutes ──
+    if (!isDev) {
+      const tooQuick = await loginPace.check({ trackId: shadowUser.trackId, username: identifier, ip: clientDetails.ip }, security);
+      if (tooQuick) {
+        setImmediate(() => {
+          securityEvents.record('login_blocked', { ...seen, user: personSeen, reason: loginPace.REASON });
+          logAction(shadowUser.trackId || shadowUser._id, userFirstLastName, role, 'Login Blocked (Too Many Sign-ins)',
+            `Signed in and out too many times. Sign-in is paused for ${loginPace.limits(security).blockMins} minutes [Device: ${deviceName}]`,
+            'security', 'warning', clientDetails.ip, '', { module: 'system', subType: 'auth-block', trackId: shadowUser.trackId, deviceId, deviceInstallId, deviceName }).catch(() => {});
+        });
+        res.set('Retry-After', String(tooQuick.retryAfter));
+        return res.status(429).json({ error: tooQuick.error, code: tooQuick.code });
+      }
+    }
+
     // ── Session and JWT generation ──
     let sessionClass = role === 'student' ? 'student' : 'staff';
     let durationMins = (security.sessionTimeout !== false)
@@ -1279,25 +1252,7 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
     const sessionId = crypto.randomBytes(16).toString('hex');
 
     const jwtStart = process.hrtime.bigint();
-    const token = jwt.sign(
-      {
-        _id: shadowUser._id,
-        roleId: userDoc._id,
-        name: userDoc.fullName || userDoc.name || '',
-        username: userDoc.username,
-        role: role,
-        trackId: userDoc.trackId || shadowUser.trackId,
-        dept: userDoc.department || userDoc.deptName || '',
-        empId: userDoc.employeeNo || '',
-        desig: userDoc.designation || '',
-        regNo: userDoc.registerNo || '',
-        sessionId,
-        sessionClass,
-        av: access.version
-      },
-      cfg.JWT_SECRET,
-      { expiresIn: cfg.JWT_EXPIRES_IN || '24h' }
-    );
+    const token = signToken(shadowUser, userDoc, { role, sessionId, sessionClass, access });
     timer.mark('jwt', 'Token Signing', Number(process.hrtime.bigint() - jwtStart) / 1e6);
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
 
@@ -1321,23 +1276,7 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
       deviceId,
       deviceName,
       deviceInstallId,
-      deviceInfo: {
-        installId: deviceInstallId,
-        deviceId: deviceId,
-        deviceName: deviceName,
-        deviceType: clientDevice.deviceType || clientDetails.deviceType,
-        browser: clientDevice.browser || clientDetails.browser,
-        os: clientDevice.os || clientDetails.os,
-        platform: clientDevice.platform || clientDetails.os,
-        screen: clientDevice.screen || null,
-        pixelRatio: clientDevice.pixelRatio || null,
-        language: clientDevice.language || null,
-        timezone: clientDevice.timezone || null,
-        touchSupport: clientDevice.touchSupport !== undefined ? clientDevice.touchSupport : null,
-        hardwareConcurrency: clientDevice.hardwareConcurrency || null,
-        brand: clientDevice.brand || null,
-        model: clientDevice.model || null
-      },
+      deviceInfo: sessionDevice(clientDevice, clientDetails, { deviceInstallId, deviceId, deviceName }),
       identityType: 'human',
       location: {
         latitude: coords?.latitude,
@@ -1352,27 +1291,22 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
       lastActivity: new Date()
     };
 
-    const isMultiAdmin = Boolean(access.exempt.multiSession && advanced.multiAdminSession !== false);
+    const sessionLimitMode = normalizeSessionLimit(security.maxActiveSessionsPerUser);
+    const shouldEnforceLimit = sessionLimitMode === '1' || sessionLimitMode === '2';
 
     // ── ONE parallel write batch (S7.2: includes standalone LoginSession) ──
     const dbWriteStart = process.hrtime.bigint();
-    const terminatePriorPromise = isMultiAdmin ? Promise.resolve() : M.LoginHistory.updateOne(
-      { trackId: shadowUser.trackId },
-      {
-        $set: {
-          "history.$[h].active": false,
-          "history.$[h].current": "Logged Out",
-          "history.$[h].logoutTime": new Date(),
-          "history.$[h].logoutMethod": "forced"
-        }
-      },
-      { arrayFilters: [{ "h.active": true, "h.sessionId": { $ne: sessionId } }] }
-    );
-
-    const terminatePriorLoginSessionPromise = isMultiAdmin ? Promise.resolve() : M.LoginSession.updateMany(
-      { trackId: shadowUser.trackId, active: true, sessionId: { $ne: sessionId } },
-      { $set: { active: false, logoutAt: new Date(), logoutMethod: 'forced' } }
-    );
+    const enforceSessionLimitPromise = shouldEnforceLimit
+      ? enforceActiveSessionLimit({
+          M,
+          trackId: shadowUser.trackId,
+          newSessionId: sessionId,
+          newDeviceInfo: historyObj.deviceInfo,
+          newUserAgent: clientDetails.userAgent,
+          limitMode: sessionLimitMode,
+          now: new Date()
+        })
+      : Promise.resolve();
 
     const saveLoginSessionDocPromise = M.LoginSession.create({
       trackId: shadowUser.trackId,
@@ -1428,8 +1362,7 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
     );
 
     await Promise.all([
-      terminatePriorPromise,
-      terminatePriorLoginSessionPromise,
+      enforceSessionLimitPromise,
       saveLoginSessionDocPromise,
       saveSessionPromise,
       updateUserPromise,
@@ -1446,7 +1379,7 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
       role === 'admin' ||
       role === 'sudo'
     );
-    const bypassSelector = isPageStateHidden(pages, 'pageSelector') || (!isAnyAdmin && pages.pageSelector === 'disabled');
+    const bypassSelector = isPortalHidden(pages, 'pageSelector') || (!isAnyAdmin && pages.pageSelector === 'disabled');
     const finalLanding = resolveSafeLanding({
       isAnyAdmin,
       isBootstrapPending,
@@ -1459,23 +1392,7 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
     const redirectTo = finalLanding;
     const redirectUrl = finalLanding.startsWith('/') ? finalLanding : `/${finalLanding}`;
 
-    const specialsArr = Array.isArray(userDoc.specials) ? userDoc.specials : [];
-    const isHod = access.flags.isHod;
-    const isPrincipal = access.flags.isPrincipal;
-    const ttSpecial = specialsArr.find(s => s.option === 'isTimeTableCoordinator');
-    const isTimeTableCoordinator = role === 'teacher' ? !!ttSpecial : false;
-    let TTdeptName = '';
-    if (ttSpecial) {
-      if (typeof ttSpecial.value === 'string' && ttSpecial.value.trim() && ttSpecial.value !== 'true') {
-        TTdeptName = ttSpecial.value.trim();
-      } else if (typeof ttSpecial.key === 'string' && ttSpecial.key.trim() && !ttSpecial.key.startsWith('isTimeTableCoordinator') && ttSpecial.key !== 'true') {
-        TTdeptName = ttSpecial.key.trim();
-      } else {
-        TTdeptName = (userDoc.department || userDoc.deptName || '').trim();
-      }
-    }
-
-    res.json({
+        res.json({
       ok: true,
       token,
       sessionId,
@@ -1489,6 +1406,7 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
       bypassSelector,
       user: {
         _id: shadowUser._id,
+        trackId: userDoc.trackId || shadowUser.trackId || '', // a phone's signing key is stored under this
         name: userDoc.fullName || userDoc.name || '',
         username: userDoc.username,
         role,
@@ -1509,16 +1427,13 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
         pages: access.pages || {},
         adminFlag: access.adminFlag,
         access: access.access,
-        isHod,
-        isPrincipal,
-        isTimeTableCoordinator,
-        TTdeptName,
-        specials: specialsArr,
+        ...rolesHeld(userDoc, access, role),
         preferences: userDoc.preferences || {},
       }
     });
 
     // ── Non-blocking post-response background work ──
+    securityEvents.record('login', { ...seen, user: { ...personSeen, name: userDoc.fullName || userFirstLastName }, sessionId, location: historyObj.location });
     setImmediate(() => {
       const isSudo = Boolean(access && access.flags && access.flags.isSudo);
       const isAnyAdmin = Boolean(access.isAdmin || access.isSudoAdmin || access.isSuperAdmin || access.isSubAdmin || role === 'admin' || role === 'sudo');
@@ -1534,8 +1449,10 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
         (isSudo && secSettings.sudoNotifyOnLogin !== false && (userDoc.email || settingsMap?.institution?.institutionEmail))
           ? sendGenericMail({
               to: userDoc.email || settingsMap.institution.institutionEmail,
-              subject: `[Muster Security] Sudo Admin Sign-In Alert (@${userDoc.username})`,
-              text: `Sudo Administrator ${userFirstLastName} (@${userDoc.username}) signed in ${locationSummary} via ${deviceSummary} (IP: ${clientDetails.ip}).`,
+              ...mailFormats.sudoSignIn({
+                name: userFirstLastName, username: userDoc.username, when: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }),
+                place: locationSummary.replace(/^(from|at coordinates) /, ''), device: deviceName, ip: clientDetails.ip
+              }),
               eventKey: 'notifyOnSudoLogin'
             })
           : Promise.resolve(),
@@ -1567,6 +1484,7 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
         ),
         hasCoords ? reverseGeocode(coords.latitude, coords.longitude).then(async (resolvedAddress) => {
           if (resolvedAddress && resolvedAddress !== initialLocationAddress) {
+            securityEvents.setAddress(sessionId, resolvedAddress);
             await Promise.all([
               M.LoginHistory.updateOne(
                 { trackId: shadowUser.trackId, "history.sessionId": sessionId },
@@ -1601,6 +1519,7 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
               const knownIp = pastSessions.some(h => h.ip === clientDetails.ip);
 
               if (deviceInstallId && !knownInstallId) {
+                await securityNotices.newSignin({ trackId: shadowUser.trackId, role: shadowUser.role }, { device: deviceName, installId: deviceInstallId });
                 await logAction(
                   shadowUser.trackId || shadowUser._id,
                   userFirstLastName,
@@ -1787,6 +1706,20 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
     const deviceInstallId = sanitizeLogField(rawDeviceInstallId, 100);
     const deviceId = sanitizeLogField(rawDeviceId, 100);
     const deviceName = sanitizeLogField(rawDeviceName, 100) || `${clientDetails.browser} on ${clientDetails.os}`;
+    // Reads the variables when it is called, so it reports the account found by then.
+    const logRefusal = (action, details, { module = 'system', subType = 'auth-fail' } = {}) => logAction(
+      shadowUser.trackId || shadowUser._id, shadowUser.username, role, action,
+      `${details} [Device: ${deviceName} (${deviceId || 'N/A'})]`, 'security', 'warning', clientDetails.ip, '',
+      {
+        module,
+        subType,
+        trackId: shadowUser.trackId,
+        deviceId,
+        deviceInstallId,
+        deviceName,
+        deviceInfo: clientDevice
+      }
+    ).catch(() => {});
 
     clientDevice.deviceId = deviceId;
     clientDevice.installId = deviceInstallId;
@@ -1902,26 +1835,7 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
       });
     } else if (devShadowStatus !== 'active') {
       setImmediate(() => {
-        logAction(
-          shadowUser.trackId || shadowUser._id,
-          shadowUser.username,
-          role,
-          'Login Blocked (Dev)',
-          `Dev login blocked: User "${shadowUser.username}" has status "${devShadowStatus}" [Device: ${deviceName} (${deviceId || 'N/A'})]`,
-          'security',
-          'warning',
-          clientDetails.ip,
-          '',
-          {
-            module: 'system',
-            subType: 'auth-block',
-            trackId: shadowUser.trackId,
-            deviceId,
-            deviceInstallId,
-            deviceName,
-            deviceInfo: clientDevice
-          }
-        ).catch(() => {});
+        logRefusal('Login Blocked (Dev)', `Dev login blocked: User "${shadowUser.username}" has status "${devShadowStatus}"`, { subType: 'auth-block' });
       });
       return res.status(403).json({
         error: `Account is ${devShadowStatus}. Please unlock or activate this account in Control Panel before signing in.`,
@@ -1952,26 +1866,7 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
       const isStudentsDisabled = String(pageStudents).toLowerCase() === 'disabled' || String(pageStudents).toLowerCase() === 'hidden' || pageStudents === false;
       if (isStudentsDisabled) {
         setImmediate(() => {
-          logAction(
-            shadowUser.trackId || shadowUser._id,
-            shadowUser.username,
-            role,
-            'Student Login Blocked (Paused)',
-            `Dev student login blocked: Students portal disabled by administrator [Device: ${deviceName} (${deviceId || 'N/A'})]`,
-            'security',
-            'warning',
-            clientDetails.ip,
-            '',
-            {
-              module: 'student',
-              subType: 'auth-block',
-              trackId: shadowUser.trackId,
-              deviceId,
-              deviceInstallId,
-              deviceName,
-              deviceInfo: clientDevice
-            }
-          ).catch(() => {});
+          logRefusal('Student Login Blocked (Paused)', `Dev student login blocked: Students portal disabled by administrator`, { module: 'student', subType: 'auth-block' });
         });
         return res.status(403).json({
           error: 'Students Login are paused temporary.',
@@ -1988,26 +1883,7 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
       const isTeachersDisabled = String(pageTeachers).toLowerCase() === 'disabled' || String(pageTeachers).toLowerCase() === 'hidden' || pageTeachers === false;
       if (isTeachersDisabled) {
         setImmediate(() => {
-          logAction(
-            shadowUser.trackId || shadowUser._id,
-            shadowUser.username,
-            role,
-            'Teacher Login Blocked (Disabled)',
-            `Dev teacher login blocked: Teacher portal disabled by administrator [Device: ${deviceName} (${deviceId || 'N/A'})]`,
-            'security',
-            'warning',
-            clientDetails.ip,
-            '',
-            {
-              module: 'teacher',
-              subType: 'auth-block',
-              trackId: shadowUser.trackId,
-              deviceId,
-              deviceInstallId,
-              deviceName,
-              deviceInfo: clientDevice
-            }
-          ).catch(() => {});
+          logRefusal('Teacher Login Blocked (Disabled)', `Dev teacher login blocked: Teacher portal disabled by administrator`, { module: 'teacher', subType: 'auth-block' });
         });
         return res.status(403).json({
           error: 'Teacher Portal is currently disabled by administrator.',
@@ -2022,25 +1898,7 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
     const sessionClass = role === 'student' ? 'student' : 'staff';
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
-    const token = jwt.sign(
-      {
-        _id: shadowUser._id,
-        roleId: userDoc._id,
-        name: userDoc.fullName || userDoc.name || '',
-        username: userDoc.username,
-        role: role,
-        trackId: userDoc.trackId || shadowUser.trackId,
-        dept: userDoc.department || userDoc.deptName || '',
-        empId: userDoc.employeeNo || '',
-        desig: userDoc.designation || '',
-        regNo: userDoc.registerNo || '',
-        sessionId,
-        sessionClass,
-        av: access.version
-      },
-      cfg.JWT_SECRET,
-      { expiresIn: cfg.JWT_EXPIRES_IN || '24h' }
-    );
+    const token = signToken(shadowUser, userDoc, { role, sessionId, sessionClass, access });
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
 
     const rawLoc = req.body.location;
@@ -2072,23 +1930,7 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
       deviceId,
       deviceName,
       deviceInstallId,
-      deviceInfo: {
-        installId: deviceInstallId,
-        deviceId: deviceId,
-        deviceName: deviceName,
-        deviceType: clientDevice.deviceType || clientDetails.deviceType,
-        browser: clientDevice.browser || clientDetails.browser,
-        os: clientDevice.os || clientDetails.os,
-        platform: clientDevice.platform || clientDetails.os,
-        screen: clientDevice.screen || null,
-        pixelRatio: clientDevice.pixelRatio || null,
-        language: clientDevice.language || null,
-        timezone: clientDevice.timezone || null,
-        touchSupport: clientDevice.touchSupport !== undefined ? clientDevice.touchSupport : null,
-        hardwareConcurrency: clientDevice.hardwareConcurrency || null,
-        brand: clientDevice.brand || null,
-        model: clientDevice.model || null
-      },
+      deviceInfo: sessionDevice(clientDevice, clientDetails, { deviceInstallId, deviceId, deviceName }),
       identityType: 'human',
       location: devCoords,
       authToken: tokenHash,
@@ -2099,7 +1941,21 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
     };
 
     // Parallel session write
+    const devSessionLimitMode = normalizeSessionLimit(settingsMap?.security?.maxActiveSessionsPerUser);
+    const devEnforceLimitPromise = (devSessionLimitMode === '1' || devSessionLimitMode === '2')
+      ? enforceActiveSessionLimit({
+          M,
+          trackId: shadowUser.trackId,
+          newSessionId: sessionId,
+          newDeviceInfo: historyObj.deviceInfo,
+          newUserAgent: clientDetails.userAgent,
+          limitMode: devSessionLimitMode,
+          now: new Date()
+        }).catch(e => console.error('[dev-login sessionLimit]', e.message))
+      : Promise.resolve();
+
     await Promise.all([
+      devEnforceLimitPromise,
       M.LoginSession.create({
         trackId: shadowUser.trackId,
         username: shadowUser.username,
@@ -2157,7 +2013,7 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
       role === 'admin' ||
       role === 'sudo'
     );
-    const bypassSelector = isPageStateHidden(pages, 'pageSelector') || (!isAnyAdmin && pages.pageSelector === 'disabled');
+    const bypassSelector = isPortalHidden(pages, 'pageSelector') || (!isAnyAdmin && pages.pageSelector === 'disabled');
     const finalLanding = resolveSafeLanding({
       isAnyAdmin,
       isBootstrapPending: false,
@@ -2168,23 +2024,7 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
       userDoc
     });
 
-    const specialsArr = Array.isArray(userDoc.specials) ? userDoc.specials : [];
-    const isHod = access.flags.isHod;
-    const isPrincipal = access.flags.isPrincipal;
-    const ttSpecial = specialsArr.find(s => s.option === 'isTimeTableCoordinator');
-    const isTimeTableCoordinator = role === 'teacher' ? !!ttSpecial : false;
-    let TTdeptName = '';
-    if (ttSpecial) {
-      if (typeof ttSpecial.value === 'string' && ttSpecial.value.trim() && ttSpecial.value !== 'true') {
-        TTdeptName = ttSpecial.value.trim();
-      } else if (typeof ttSpecial.key === 'string' && ttSpecial.key.trim() && !ttSpecial.key.startsWith('isTimeTableCoordinator') && ttSpecial.key !== 'true') {
-        TTdeptName = ttSpecial.key.trim();
-      } else {
-        TTdeptName = (userDoc.department || userDoc.deptName || '').trim();
-      }
-    }
-
-    res.json({
+        res.json({
       ok: true,
       token,
       sessionId,
@@ -2217,11 +2057,7 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
         pages: access.pages || {},
         adminFlag: access.adminFlag,
         access: access.access,
-        isHod,
-        isPrincipal,
-        isTimeTableCoordinator,
-        TTdeptName,
-        specials: specialsArr,
+        ...rolesHeld(userDoc, access, role),
         preferences: userDoc.preferences || {},
       }
     });
@@ -2303,6 +2139,7 @@ router.post('/logout', authMiddleware, validate(S['POST /logout']), async (req, 
     setImmediate(() => {
       const u = req.user;
       if (u) {
+        securityEvents.record('logout', { user: { trackId: u.trackId, username: u.username, name: u.fullName || u.name, role: u.role }, sessionId, reason: method, client: getClientDetails(req) });
         const roleName = u.role === 'student' ? 'Student' : (['admin', 'sudo'].includes(u.role) ? 'Admin' : 'Teacher');
         logAction(
           u.trackId || u._id,
@@ -2620,6 +2457,17 @@ router.get('/access', authMiddleware, validate(S['GET /access']), asyncHandler(a
         console.warn('[GET /api/auth/access] timetable share check failed:', ttErr.message);
       }
     }
+    // Acting HOD: the controller API already accepts them through middleware/scope.js, so let them open its page too.
+    if (pages && !pages.controller && req.user && req.user.role === 'teacher') {
+      try {
+        const acting = await findActingHodRole(req.user.trackId);
+        if (acting) {
+          pages.controller = { module: '*', actions: ['view', 'edit', 'export'], scope: 'department', dept: acting.key, allowedTabs: ['*'], via: 'acting-hod' };
+        }
+      } catch (actingErr) {
+        console.warn('[GET /api/auth/access] acting HOD check failed:', actingErr.message);
+      }
+    }
     // Bulk imports: class advisors in a department where "Class advisors can use Bulk imports" is on,
     // and staff an import is shared with, may open the page. Every bulk route still checks the
     // action on the server (services/bulk/access.js requireBulk + loadBatch).
@@ -2719,15 +2567,6 @@ router.post('/ping', authMiddleware, validate(S['POST /ping']), async (req, res)
   });
 });
 
-function escapeEmailHtml(str) {
-  return String(str || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
 function dispatchPasswordChangedEmail({ user, settingsMap, ip } = {}) {
   try {
     if (!user) return false;
@@ -2747,42 +2586,8 @@ function dispatchPasswordChangedEmail({ user, settingsMap, ip } = {}) {
       dateStyle: 'medium',
       timeStyle: 'short'
     });
-    const subject = `${instName} – Password Changed Confirmation`;
-    const text = [
-      `Hello ${displayName},`,
-      '',
-      `The password for your Muster account (@${user.username}) was successfully updated on ${changedAtStr} IST.`,
-      ip ? `Request IP: ${ip}` : '',
-      '',
-      'You can now sign in with your new password.',
-      'If you did not perform this change, please contact your administrator immediately.'
-    ].filter(Boolean).join('\n');
-
-    const html = `
-<!DOCTYPE html>
-<html>
-<head><meta charset="utf-8"></head>
-<body style="font-family:'Segoe UI',Arial,sans-serif;background:#f4f7f4;margin:0;padding:24px;color:#1a2e1a;">
-  <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:14px;border:1px solid #a5d6a7;overflow:hidden;">
-    <div style="background:linear-gradient(135deg,#1b5e20,#2e7d32);color:#ffffff;padding:22px 24px;">
-      <h2 style="margin:0;font-size:18px;font-weight:700;">Password Changed Successfully</h2>
-      <p style="margin:4px 0 0;font-size:12.5px;opacity:0.9;">${escapeEmailHtml(instName)} &middot; Muster Security</p>
-    </div>
-    <div style="padding:24px;">
-      <p style="margin:0 0 12px;font-size:14px;">Hello <strong>${escapeEmailHtml(displayName)}</strong>,</p>
-      <p style="margin:0 0 16px;font-size:13.5px;line-height:1.6;color:#385a38;">
-        Your Muster account password for <strong>@${escapeEmailHtml(user.username)}</strong> was changed on <strong>${escapeEmailHtml(changedAtStr)} IST</strong>.
-      </p>
-      ${ip ? `<p style="margin:0 0 16px;font-size:12px;color:#5a7a5a;">Request IP: <code>${escapeEmailHtml(ip)}</code></p>` : ''}
-      <div style="background:#e8f5e9;border:1px solid #a5d6a7;border-radius:10px;padding:12px 14px;font-size:12.5px;color:#1b5e20;">
-        Please sign in again using your new password. If you did not make this change, contact your administrator immediately.
-      </div>
-    </div>
-  </div>
-</body>
-</html>`.trim();
-
-    sendGenericMail({ to: toEmail, subject, text, html }).catch(err => {
+    const mail = mailFormats.passwordChanged({ name: displayName, username: user.username, when: `${changedAtStr} IST`, ip, institution: instName });
+    sendGenericMail({ to: toEmail, ...mail }).catch(err => {
       console.warn('[Auth] Password change confirmation email failed:', err.message);
     });
     return true;
@@ -2837,7 +2642,9 @@ async function performPasswordUpdate({
   invalidateUserStatusCache(roleDoc.trackId);
 
   const emailDispatched = dispatchPasswordChangedEmail({ user: roleDoc, settingsMap, ip });
+  await securityNotices.passwordChanged({ trackId: roleDoc.trackId, role: role || roleDoc.role }, { emailed: Boolean(emailDispatched) });
 
+  securityEvents.record('password_changed', { user: { trackId: roleDoc.trackId, username: roleDoc.username, name: roleDoc.fullName, role: role || roleDoc.role }, sessionId, client: { ip } });
   await logAction(
     roleDoc.trackId || userId,
     roleDoc.fullName || roleDoc.name || roleDoc.username,
@@ -2951,52 +2758,6 @@ router.post('/change-password', authMiddleware, validate(S['POST /change-passwor
   } catch (err) { res.status(500).json({ error: 'Password updation failed.' }); }
 });
 
-// POST /api/auth/report-unknown - Report suspicious login and terminate sessions
-router.post('/report-unknown', authMiddleware, validate(S['POST /report-unknown']), authLimiter, async (req, res) => {
-  try {
-    const { sessionId } = req.body;
-
-    await logAction(
-      req.user.trackId || req.user._id,
-      req.user.name || req.user.username,
-      req.user.role,
-      'Unknown Login Reported',
-      sessionId ? `Session ${sessionId} reported as suspicious` : 'Unknown session reported',
-      'security',
-      'warning',
-      req.ip,
-      sessionId || req.user.sessionId,
-      { module: 'system', subType: 'security', trackId: req.user.trackId }
-    );
-
-    // Flag account as requiring mandatory password change without discarding credentials (Checklist S16)
-    const model = getRoleModel(req.user.role);
-    const userDoc = await model.findOne({ username: req.user.username });
-    if (userDoc) {
-      userDoc.mustChangePassword = true;
-      await userDoc.save();
-    }
-
-    // Terminate all active user sessions (S7.2: LoginSession + LoginHistory)
-    const now = new Date();
-    await Promise.all([
-      M.LoginSession.updateMany(
-        { trackId: req.user.trackId, active: true },
-        { $set: { active: false, logoutAt: now, logoutMethod: "forced" } }
-      ),
-      M.LoginHistory.updateOne(
-        { trackId: req.user.trackId },
-        { $set: { "history.$[].active": false, "history.$[].current": "Logged Out", "history.$[].logoutMethod": "forced", "history.$[].logoutTime": now } }
-      ),
-      M.User.updateOne({ trackId: req.user.trackId }, { $set: { online: false } })
-    ]);
-
-    res.json({ message: 'Account secured. All sessions terminated. Please login again.' });
-  } catch (err) {
-    res.status(500).json({ error: 'Failed to process report.' });
-  }
-});
-
 router.post('/verify-password', authMiddleware, validate(S['POST /verify-password']), authLimiter, async (req, res) => {
   try {
     const { password } = req.body;
@@ -3016,6 +2777,13 @@ router.post('/verify-password', authMiddleware, validate(S['POST /verify-passwor
     res.json({ verified: true });
   } catch (err) { res.status(500).json({ verified: false, error: 'Password verification failed.' }); }
 });
+
+// The password again before a restore or a role change (middleware/confirmPassword.js)
+router.post('/confirm-password', authMiddleware, validate(S['POST /confirm-password']), asyncHandler(async (req, res) => {
+  const out = await passwordCheck.check(req.user, req.body.password, req.body.use, req.ip);
+  if (out.error) return res.status(out.status).json({ error: out.error, code: out.code });
+  return res.json({ ok: true, data: { confirmId: out.id } });
+}));
 
 router.get('/check', authMiddleware, validate(S['GET /check']), async (req, res) => {
   try {

@@ -12,8 +12,8 @@
 
 'use strict';
 
-const mongoose = require('mongoose');
 const M = require('../models');
+const { isModelQueryable, safeExec } = require('../utils/dbQuery');
 const { sendNotice } = require('./notify/legacy');
 const { getCoordinator } = require('../utils/departmentCoordinator');
 const { sendGenericMail } = require('../utils/mailer');
@@ -21,21 +21,6 @@ const { logAction } = require('../utils/logAction');
 const { emitAccessRevoked } = require('./timetable.socket');
 const TTBlocks = require('../utils/spanBlocks');
 const ttRulebook = require('./ttRulebook');
-
-function isModelQueryable(model, method = 'findOne') {
-  if (!model || typeof model[method] !== 'function') return false;
-  if (mongoose.connection && mongoose.connection.readyState === 1) return true;
-  return Object.prototype.hasOwnProperty.call(model, method) ||
-    (mongoose.Model && model[method] !== mongoose.Model[method]);
-}
-
-async function safeExec(q) {
-  if (!q) return null;
-  let res = q;
-  if (typeof res.lean === 'function') res = res.lean();
-  if (res && typeof res.exec === 'function') return res.exec();
-  return res;
-}
 
 function buildSubjectIndex(subjects = []) {
   const map = new Map();
@@ -265,8 +250,7 @@ async function syncSupportingDeptShares(workspaceId, opts = {}) {
         Promise.race([
           sendGenericMail({
             to: recipientEmail,
-            subject: `[Muster] Timetable Workspace Shared — ${ws.name || ws.trackId}`,
-            text: `Hello ${resolvedUserName},\n\nSubjects belonging to ${resolvedDeptName} have been placed in "${ws.name || ws.trackId}". An automatic Edit share (restricted to your department's subjects) has been granted.\n\nLink: /timetable/hub`
+            ...require('./mail/formats').serviceShare({ name: resolvedUserName, department: resolvedDeptName, workspace: ws.name || ws.trackId })
           }),
           new Promise((_, rej) => setTimeout(() => rej(new Error('Share mail timeout')), 5000))
         ]).catch(() => {});

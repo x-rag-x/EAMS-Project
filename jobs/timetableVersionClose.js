@@ -10,6 +10,7 @@
 
 const mongoose = require('mongoose');
 const M = require('../models');
+const jobTimer = require('../utils/jobTimer');
 
 const DEFAULT_RETENTION_DAYS = 20;
 let _legacyBucketMigrated = false;
@@ -116,39 +117,16 @@ async function runJob() {
   }
 }
 
-let ttVersionInterval = null;
-
-function startJob(intervalMs = 5 * 60 * 1000) {
-  if (ttVersionInterval) return;
-  if (mongoose.connection && mongoose.connection.readyState === 1) {
-    runJob().catch(err => {
-      console.warn('[Timetable Version Close Initial Run Error]:', err.message);
-    });
-  }
-  ttVersionInterval = setInterval(() => {
-    if (mongoose.connection && mongoose.connection.readyState === 1) {
-      runJob().catch(err => {
-        console.warn('[Timetable Version Close Periodic Error]:', err.message);
-      });
-    }
-  }, intervalMs);
-  if (ttVersionInterval.unref) ttVersionInterval.unref();
-}
-
-function stopJob() {
-  if (ttVersionInterval) {
-    clearInterval(ttVersionInterval);
-    ttVersionInterval = null;
-  }
-}
+const timer = jobTimer(phase => {
+  runJob().catch(err => console.warn(`[Timetable Version Close ${phase} Error]:`, err.message));
+}, 5 * 60 * 1000, { needsDb: true, runAtStart: true });
 
 module.exports = {
   closeExpiredDraftVersions,
   pruneOldDraftOps,
   pruneExpiredDraftVersions,
   runJob,
-  startJob,
-  stopJob
+  ...timer
 };
 
 if (require.main === module) {

@@ -4,7 +4,7 @@ const router = express.Router();
 const { registerParamChecks } = require('../middleware/paramChecks');
 registerParamChecks(router);
 const M = require('../models');
-const { authMiddleware, requirePage, scopeFilter, assertInScope } = require('../middleware/auth');
+const { authMiddleware, requirePage, assertInScope } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/subjects.schema');
 const { isSudo } = require('../utils/access');
@@ -296,20 +296,16 @@ function requireSubjectAccess(action = 'view') {
   };
 }
 
-router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res, next) => {
-  try {
-    const filter = {};
-    if (req.query.deptId) filter.deptId = sanitizeToString(req.query.deptId);
-    if (req.query.regulation) filter.regulation = sanitizeToString(req.query.regulation);
-    const subjects = await M.Subject.find(filter)
-      .populate('labComponentId', 'name courseCode code shortForm shortName subjectCode type credits slotsTarget blockLength isBlend')
-      .populate('theoryComponentId', 'name courseCode code shortForm shortName subjectCode type credits slotsTarget blockLength isBlend')
-      .sort({ name: 1 })
-      .lean();
-    res.json(subjects);
-  } catch (err) {
-    return next(err);
-  }
+router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res) => {
+  const filter = {};
+  if (req.query.deptId) filter.deptId = sanitizeToString(req.query.deptId);
+  if (req.query.regulation) filter.regulation = sanitizeToString(req.query.regulation);
+  const subjects = await M.Subject.find(filter)
+    .populate('labComponentId', 'name courseCode code shortForm shortName subjectCode type credits slotsTarget blockLength isBlend')
+    .populate('theoryComponentId', 'name courseCode code shortForm shortName subjectCode type credits slotsTarget blockLength isBlend')
+    .sort({ name: 1 })
+    .lean();
+  res.json(subjects);
 }));
 
 router.post('/', authMiddleware, requireSubjectAccess('create'), validate(S['POST /']), asyncHandler(async (req, res, next) => {
@@ -527,49 +523,47 @@ router.put('/:id', authMiddleware, requireSubjectAccess('edit'), validate(S['PUT
   }
 }));
 
-router.delete('/:id', authMiddleware, requireSubjectAccess('delete'), validate(S['DELETE /:id']), asyncHandler(async (req, res, next) => {
-  try {
-    const subj = await M.Subject.findById(req.params.id).lean();
-    if (subj) {
-      if (!assertInScope(req, subj.deptId)) {
-        return res.status(403).json({ error: 'Access denied: subject is outside your department scope' });
-      }
-      if (subj.labComponentId) {
-        await M.Subject.findByIdAndUpdate(subj.labComponentId, { theoryComponentId: null, isBlend: false }).catch(() => {});
-      }
-      if (subj.theoryComponentId) {
-        await M.Subject.findByIdAndUpdate(subj.theoryComponentId, { labComponentId: null, isBlend: false }).catch(() => {});
-      }
-      await M.UndoLog.create({
-        collectionName: 'subjects', label: `Subject: ${subj.name} (${subj.code || ''})`,
-        snapshot: subj, deletedBy: req.user.name, expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
-      });
-      const deletedSubj = await M.Subject.findByIdAndDelete(req.params.id);
-      if (deletedSubj !== null) {
-        await Promise.resolve(countService.modifyCount && countService.modifyCount('subjects', -1)).catch(() => {});
-      }
+router.delete('/:id', authMiddleware, requireSubjectAccess('delete'), validate(S['DELETE /:id']), asyncHandler(async (req, res) => {
+  const subj = await M.Subject.findById(req.params.id).lean();
+  if (subj) {
+    if (!assertInScope(req, subj.deptId)) {
+      return res.status(403).json({ error: 'Access denied: subject is outside your department scope' });
     }
-    const logModule = req.access?.pages?.timetable && !req.access?.pages?.admin ? 'timetable' : 'admin';
-    await logAction(
-      req.user.trackId || req.user._id,
-      req.user.name,
-      req.user.role,
-      'Subject Deleted',
-      subj?.name || '',
-      'data',
-      'warning',
-      req.ip,
-      req.user.sessionId,
-      {
-        module: logModule,
-        subType: 'entry-delete',
-        trackId: req.user.trackId,
-        actingWithAdminRights: req.user.actingWithAdminRights || Boolean(req.access?.pages?.timetable),
-        changes: { before: subj, after: null }
-      }
-    );
-    res.json({ deleted: true });
-  } catch (err) { return next(err); }
+    if (subj.labComponentId) {
+      await M.Subject.findByIdAndUpdate(subj.labComponentId, { theoryComponentId: null, isBlend: false }).catch(() => {});
+    }
+    if (subj.theoryComponentId) {
+      await M.Subject.findByIdAndUpdate(subj.theoryComponentId, { labComponentId: null, isBlend: false }).catch(() => {});
+    }
+    await M.UndoLog.create({
+      collectionName: 'subjects', label: `Subject: ${subj.name} (${subj.code || ''})`,
+      snapshot: subj, deletedBy: req.user.name, expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
+    });
+    const deletedSubj = await M.Subject.findByIdAndDelete(req.params.id);
+    if (deletedSubj !== null) {
+      await Promise.resolve(countService.modifyCount && countService.modifyCount('subjects', -1)).catch(() => {});
+    }
+  }
+  const logModule = req.access?.pages?.timetable && !req.access?.pages?.admin ? 'timetable' : 'admin';
+  await logAction(
+    req.user.trackId || req.user._id,
+    req.user.name,
+    req.user.role,
+    'Subject Deleted',
+    subj?.name || '',
+    'data',
+    'warning',
+    req.ip,
+    req.user.sessionId,
+    {
+      module: logModule,
+      subType: 'entry-delete',
+      trackId: req.user.trackId,
+      actingWithAdminRights: req.user.actingWithAdminRights || Boolean(req.access?.pages?.timetable),
+      changes: { before: subj, after: null }
+    }
+  );
+  res.json({ deleted: true });
 }));
 
 module.exports = router;

@@ -5,20 +5,24 @@ const { registerParamChecks } = require('../middleware/paramChecks');
 registerParamChecks(router);
 const mongoose = require('mongoose');
 const M = require('../models');
-const { sendNotice, sendNotices } = require('../services/notify/legacy');
+const { sendNotice, sendNotices, settle } = require('../services/notify/legacy');
+const requestNotices = require('../services/notify/requests');
 const { authMiddleware } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/controller.schema');
 const { controllerAuth } = require('../middleware/hodAuth');
 const { scopeMiddleware } = require('../middleware/scope');
 const { buildControllerCapabilities, requireCan } = require('../middleware/controllerCapabilities');
-const { hasInstitutionReach } = require('../utils/access');
+const { hasInstitutionReach, isSudoAdmin } = require('../utils/access');
 const { controllerNoticeLimiter } = require('../utils/rateLimiters');
 const { logAction } = require('../utils/logAction');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { getLiveBoardSnapshot, getDayMatrixSnapshot } = require('../utils/liveBoard');
+const { dashboardCockpit } = require('./timetable.routes');
 const { createStreamTicket, consumeStreamTicket, registerClient, broadcastSSE } = require('../utils/eventBus');
 const { generateDailyClassSessions } = require('../jobs/dayStart');
+const sessionChange = require('../services/sessionChange.service');
+const deptHolidays = require('../services/deptHolidays');
 const { getSettings, invalidateSettingsCache } = require('../utils/settingsCache');
 const { resolveBroadcastCategory, getBroadcastCategoryLabel, resolveBroadcastMeta } = require('../utils/broadcastCategory');
 const { broadcastBoardBroadcast } = require('../services/board.socket');
@@ -86,7 +90,11 @@ const { todayIST } = require('../utils/institutionTime');
 const { buildSearch, escapeRegex } = require('../utils/search');
 const ttAccess = require('../services/ttAccess');
 const commitApproval = require('../services/commitApproval');
-const { getTimetable } = require('../services/timetableEffective');
+const unavailable = require('../services/unavailableSlots');
+const { getTimetable, getEffective } = require('../services/timetableEffective');
+const { releaseSubstitutionsFromMatrices } = require('../services/substitutionSyncService');
+const { findFreeTeachersByClock } = require('../services/freeTeachersClock');
+const { buildAttendanceBoard } = require('../services/attendanceBoard');
 const { isFacultyLeaveOwner, canHodActOnFacultyLeave, cancelLeaveOverridesAndActing } = require('../utils/leaveAuth');
 
 // GET /api/controller/stream — Browser EventSource stream (authenticated via one-time ticket)
@@ -98,7 +106,8 @@ router.get('/stream', validate(S['GET /stream']), async (req, res) => {
   }
 
   res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
+  // no-transform keeps compression() off this response; it would hold every event back in its buffer.
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
   res.setHeader('X-Accel-Buffering', 'no');
   if (typeof res.flushHeaders === 'function') res.flushHeaders();
@@ -144,6 +153,21 @@ router.get('/board', validate(S['GET /board']), scopeMiddleware, controllerAuth,
     return res.status(500).json({ error: 'Failed to generate Live Board snapshot' });
   }
 });
+
+// GET /api/controller/day-dashboard — today's timetable dashboard, limited to the departments this person controls
+router.get('/day-dashboard', validate(S['GET /day-dashboard']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
+  const { isPrincipalUser, deptFiltered, deptCodes } = req.scope;
+  if (isPrincipalUser && !deptFiltered) {
+    req.cockpitScope = { deptIds: null, logFilter: null };
+  } else {
+    const { ids } = await getScopedDeptSets(req);
+    req.cockpitScope = {
+      deptIds: [...ids],
+      logFilter: { $or: [{ 'details.deptCode': { $in: deptCodes } }, { 'opts.deptCode': { $in: deptCodes } }, { trackId: req.user.trackId }] }
+    };
+  }
+  return dashboardCockpit(req, res, next);
+}));
 
 // GET /api/controller/day-matrix — Day matrix view (sections × today's periods)
 router.get('/day-matrix', validate(S['GET /day-matrix']), scopeMiddleware, controllerAuth, async (req, res) => {
@@ -291,6 +315,52 @@ router.post('/alerts/:id/resolve', validate(S['POST /alerts/:id/resolve']), scop
 // ── C4. Class Live View & Drawer Endpoints ─
 
 // GET /api/controller/class/:classId/live — Detailed Live View Drawer / Full Page
+// POST /api/controller/alerts/bulk — Bulk acknowledge, resolve, or snooze alerts (strict fail-closed scope)
+router.post('/alerts/bulk', validate(S['POST /alerts/bulk']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
+  try {
+    const { ids, action, minutes } = req.body;
+    const candidates = await M.Alert.find({ _id: { $in: ids } }).select('_id deptCode status').lean();
+    const scopedIds = candidates.filter(a => isAlertInScope(a, req)).map(a => a._id);
+    if (!scopedIds.length) {
+      return res.status(403).json({ error: 'No matching alerts within your authorized scope.' });
+    }
+    const now = new Date();
+    const update = {};
+    if (action === 'ack') {
+      update.status = 'acknowledged';
+      update.acknowledgedBy = {
+        trackId: req.user.trackId || String(req.user._id || ''),
+        name: req.user.fullName || req.user.name || 'Controller',
+        at: now
+      };
+    } else if (action === 'resolve') {
+      update.status = 'resolved';
+      update.resolvedAt = now;
+    } else if (action === 'snooze') {
+      const mins = Math.min(1440, Math.max(1, Number(minutes) || 60));
+      update.status = 'snoozed';
+      update.snoozedUntil = new Date(now.getTime() + mins * 60000);
+    }
+    const result = await M.Alert.updateMany({ _id: { $in: scopedIds } }, { $set: update });
+    await logAction(
+      req.user.trackId || req.user._id,
+      req.user.fullName || req.user.name || 'Controller',
+      req.user.role || 'teacher',
+      `Alerts Bulk ${action.toUpperCase()}`,
+      `Bulk ${action} applied to ${result.modifiedCount || 0} alert(s)`,
+      'controller',
+      'info',
+      req.ip,
+      req.user.sessionId,
+      { module: 'controller', subType: `alert-bulk-${action}`, count: result.modifiedCount || 0 }
+    );
+    return res.json({ ok: true, action, matched: result.matchedCount || 0, modified: result.modifiedCount || 0 });
+  } catch (err) {
+    console.error('[Controller Alerts Bulk Error]:', err);
+    return next(err);
+  }
+}));
+
 router.get('/class/:classId/live', validate(S['GET /class/:classId/live']), scopeMiddleware, controllerAuth, async (req, res) => {
   try {
     const classIdParam = req.params.classId;
@@ -326,7 +396,7 @@ router.get('/class/:classId/live', validate(S['GET /class/:classId/live']), scop
       const sMins = timeToMinutes(s.start);
       const eMins = timeToMinutes(s.end);
       return nowMins >= sMins && nowMins <= eMins;
-    }) || todaySessions[0] || null;
+    }) || todaySessions.filter(s => timeToMinutes(s.start) <= nowMins).pop() || todaySessions[0] || null; // in a break: the period just over
 
     // Fetch enrolled students
     const students = await M.Student.find({
@@ -460,7 +530,7 @@ router.get('/class/:classId/live', validate(S['GET /class/:classId/live']), scop
         registerNo: s.registerNo || '—',
         email: s.email || '',
         phone: s.phone || '',
-        overallPct: s.attendancePercentage || 100,
+        overallPct: s.attendancePercentage ?? null,
         status,
         reason,
         smartTag,
@@ -475,9 +545,10 @@ router.get('/class/:classId/live', validate(S['GET /class/:classId/live']), scop
       return (order[a.status] || 9) - (order[b.status] || 9);
     });
 
-    // Presence Matrix across P1..P8
+    // Presence Matrix across all periods today (include P9+ when present)
+    const maxPeriod = Math.max(8, ...todaySessions.map(s => Number(s.periodNumber) || 0));
     const matrix = [];
-    for (let p = 1; p <= 8; p++) {
+    for (let p = 1; p <= maxPeriod; p++) {
       const sess = todaySessions.find(s => Number(s.periodNumber) === p);
       let pPres = 0;
       let pAbs = 0;
@@ -495,11 +566,19 @@ router.get('/class/:classId/live', validate(S['GET /class/:classId/live']), scop
         }
       }
 
+      const subjName = sess?.subjectName || '';
+      const slotType = String(sess?.slotType || '').toLowerCase();
       matrix.push({
         periodNumber: p,
         hasSession: !!sess,
-        subjectName: sess?.subjectName || '',
+        subjectName: subjName,
         teacherName: sess?.actualTeacher?.name || sess?.scheduledTeacher?.name || '',
+        room: sess?.room || '',
+        start: sess?.start || '',
+        end: sess?.end || '',
+        slotType,
+        span: Math.max(1, Number(sess?.span || 1)),
+        isLab: slotType === 'lab' || /\blab\b|-l$/i.test(subjName.trim()),
         present: pPres,
         od: pOD,
         leave: pLeave,
@@ -558,7 +637,7 @@ router.get('/class/:classId/live', validate(S['GET /class/:classId/live']), scop
 });
 
 // POST /api/controller/sessions/:id/nudge — Nudge faculty for overdue or upcoming attendance
-router.post('/sessions/:id/nudge', controllerNoticeLimiter, validate(S['POST /sessions/:id/nudge']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
+router.post('/sessions/:id/nudge', controllerNoticeLimiter, validate(S['POST /sessions/:id/nudge']), scopeMiddleware, controllerAuth, requireCan('nudgeTeacher'), asyncHandler(async (req, res, next) => {
   try {
     const session = await M.ClassSession.findById(req.params.id);
     if (!session) return res.status(404).json({ error: 'Class session not found' });
@@ -605,8 +684,24 @@ router.post('/sessions/:id/nudge', controllerNoticeLimiter, validate(S['POST /se
   }
 }));
 
+/** Who is making the change, for the override, the session note and the notice. */
+function changeActor(req) {
+  const ctx = req.controllerContext || {};
+  return {
+    trackId: req.user.trackId || '',
+    name: req.user.fullName || req.user.name || ctx.name || 'Controller',
+    role: ctx.role === 'principal' ? 'principal' : (isSudoAdmin(req.user) ? 'admin' : 'hod')
+  };
+}
+
+/** Send every changed period to the open screens. Returns the one the caller asked about. */
+function sendSessionUpdates(rows, session) {
+  rows.forEach(row => broadcastSSE('session.update', row, row.deptCode));
+  return rows.find(row => String(row._id) === String(session._id)) || rows[0];
+}
+
 // POST /api/controller/sessions/:id/substitute — Assign substitute faculty to session
-router.post('/sessions/:id/substitute', validate(S['POST /sessions/:id/substitute']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
+router.post('/sessions/:id/substitute', validate(S['POST /sessions/:id/substitute']), scopeMiddleware, controllerAuth, requireCan('assignSubstitute'), asyncHandler(async (req, res, next) => {
   try {
     const session = await M.ClassSession.findById(req.params.id);
     if (!session) return res.status(404).json({ error: 'Class session not found' });
@@ -628,23 +723,8 @@ router.post('/sessions/:id/substitute', validate(S['POST /sessions/:id/substitut
       return res.status(404).json({ error: 'Substitute faculty not found' });
     }
 
-    const previousTeacher = session.actualTeacher || session.scheduledTeacher;
-
-    session.actualTeacher = {
-      trackId: subTeacher.trackId,
-      name: subTeacher.fullName || subTeacher.name
-    };
-    session.source = 'substitution';
-    if (!Array.isArray(session.notes)) session.notes = [];
-    session.notes.push({
-      by: req.user.trackId,
-      text: `Substitute assigned: ${subTeacher.fullName || subTeacher.name} (replacing ${previousTeacher?.name || 'original faculty'}). Reason: ${reason}`,
-      at: new Date()
-    });
-    session.updatedAt = new Date();
-    await session.save();
-
-    broadcastSSE('session.update', session, session.deptCode);
+    const { rows, previous } = await sessionChange.assignSubstitute(session, subTeacher, { actor: changeActor(req), reason });
+    const updated = sendSessionUpdates(rows, session);
 
     await logAction({
       req,
@@ -653,8 +733,8 @@ router.post('/sessions/:id/substitute', validate(S['POST /sessions/:id/substitut
       details: {
         sessionId: session._id,
         periodNumber: session.periodNumber,
-        originalTeacher: previousTeacher,
-        substituteTeacher: session.actualTeacher,
+        originalTeacher: previous,
+        substituteTeacher: updated.actualTeacher,
         reason
       }
     });
@@ -662,16 +742,16 @@ router.post('/sessions/:id/substitute', validate(S['POST /sessions/:id/substitut
     return res.json({
       ok: true,
       message: `Successfully assigned ${subTeacher.fullName || subTeacher.name} as substitute`,
-      session
+      session: updated
     });
   } catch (err) {
-    console.error('[Assign Substitute Error]:', err);
+    if (!err.expose) console.error('[Assign Substitute Error]:', err);
     return next(err);
   }
 }));
 
 // POST /api/controller/sessions/:id/cancel — Cancel period session for today
-router.post('/sessions/:id/cancel', validate(S['POST /sessions/:id/cancel']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
+router.post('/sessions/:id/cancel', validate(S['POST /sessions/:id/cancel']), scopeMiddleware, controllerAuth, requireCan('cancelPeriod'), asyncHandler(async (req, res, next) => {
   try {
     const session = await M.ClassSession.findById(req.params.id);
     if (!session) return res.status(404).json({ error: 'Class session not found' });
@@ -686,17 +766,8 @@ router.post('/sessions/:id/cancel', validate(S['POST /sessions/:id/cancel']), sc
       return res.status(400).json({ error: 'Cancellation reason is required' });
     }
 
-    session.status = 'cancelled';
-    if (!Array.isArray(session.notes)) session.notes = [];
-    session.notes.push({
-      by: req.user.trackId,
-      text: `Session cancelled by controller. Reason: ${reason}`,
-      at: new Date()
-    });
-    session.updatedAt = new Date();
-    await session.save();
-
-    broadcastSSE('session.update', session, session.deptCode);
+    const { rows } = await sessionChange.cancelSession(session, { actor: changeActor(req), reason });
+    const updated = sendSessionUpdates(rows, session);
 
     await logAction({
       req,
@@ -711,17 +782,17 @@ router.post('/sessions/:id/cancel', validate(S['POST /sessions/:id/cancel']), sc
 
     return res.json({
       ok: true,
-      message: `Period ${session.periodNumber} for ${session.className} cancelled`,
-      session
+      message: `${sessionChange.periodText(rows).replace(/^p/, 'P')} for ${session.className} cancelled`,
+      session: updated
     });
   } catch (err) {
-    console.error('[Cancel Session Error]:', err);
+    if (!err.expose) console.error('[Cancel Session Error]:', err);
     return next(err);
   }
 }));
 
 // POST /api/controller/sessions/:id/room — Move classroom for today's session
-router.post('/sessions/:id/room', validate(S['POST /sessions/:id/room']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
+router.post('/sessions/:id/room', validate(S['POST /sessions/:id/room']), scopeMiddleware, controllerAuth, requireCan('moveRoom'), asyncHandler(async (req, res, next) => {
   try {
     const session = await M.ClassSession.findById(req.params.id);
     if (!session) return res.status(404).json({ error: 'Class session not found' });
@@ -731,25 +802,15 @@ router.post('/sessions/:id/room', validate(S['POST /sessions/:id/room']), scopeM
       return res.status(403).json({ error: 'Access denied: Session outside your department' });
     }
 
-    const newRoom = sanitizeToString(req.body.room);
+    const wantedRoom = sanitizeToString(req.body.room);
     const reason = sanitizeToString(req.body.reason) || 'Operational room change';
 
-    if (!newRoom) {
+    if (!wantedRoom) {
       return res.status(400).json({ error: 'New room identifier is required' });
     }
 
-    const prevRoom = session.room;
-    session.room = newRoom;
-    if (!Array.isArray(session.notes)) session.notes = [];
-    session.notes.push({
-      by: req.user.trackId,
-      text: `Room changed from ${prevRoom || '—'} to ${newRoom}. Reason: ${reason}`,
-      at: new Date()
-    });
-    session.updatedAt = new Date();
-    await session.save();
-
-    broadcastSSE('session.update', session, session.deptCode);
+    const { rows, previousRoom, newRoom } = await sessionChange.moveRoom(session, wantedRoom, { actor: changeActor(req), reason });
+    const updated = sendSessionUpdates(rows, session);
 
     await logAction({
       req,
@@ -757,7 +818,7 @@ router.post('/sessions/:id/room', validate(S['POST /sessions/:id/room']), scopeM
       target: session.className,
       details: {
         sessionId: session._id,
-        prevRoom,
+        prevRoom: previousRoom,
         newRoom,
         reason
       }
@@ -766,10 +827,10 @@ router.post('/sessions/:id/room', validate(S['POST /sessions/:id/room']), scopeM
     return res.json({
       ok: true,
       message: `Classroom moved to ${newRoom}`,
-      session
+      session: updated
     });
   } catch (err) {
-    console.error('[Move Room Error]:', err);
+    if (!err.expose) console.error('[Move Room Error]:', err);
     return next(err);
   }
 }));
@@ -1072,7 +1133,7 @@ router.get('/init', validate(S['GET /init']), scopeMiddleware, controllerAuth, a
       M.Department.find({}).select('name code trackId threeLetterCode number hodName').lean()
     ]);
 
-    const capabilities = buildControllerCapabilities(req.scope, ctx);
+    const capabilities = buildControllerCapabilities(req.scope, ctx, req.controllerRights);
 
     res.json({
       context: ctx,
@@ -1473,7 +1534,11 @@ router.post('/leaves/approve', validate(S['POST /leaves/approve']), scopeMiddlew
         }
 
         // Security check for HOD
-        if (ctx.role === 'hod' && String(leave.deptId) !== String(ctx.deptId)) {
+        const allowedDeptIds = new Set([String(ctx.deptId || ''), ...((req.scope?.deptIds || []).map(String))].filter(Boolean));
+        const allowedDeptCodes = new Set((req.scope?.deptCodes || []).map(c => String(c).toUpperCase()));
+        const leaveDeptMatch = allowedDeptIds.has(String(leave.deptId || '')) ||
+          (leave.deptCode && allowedDeptCodes.has(String(leave.deptCode).toUpperCase()));
+        if (ctx.role === 'hod' && !allowedDeptCodes.has('ALL') && !leaveDeptMatch) {
           if (ids.length === 1) return res.status(403).json({ error: 'Access denied: Leave request belongs to another department' });
           continue;
         }
@@ -1497,6 +1562,7 @@ router.post('/leaves/approve', validate(S['POST /leaves/approve']), scopeMiddlew
         leave.reviewRemarks = remarks || 'Approved';
 
         await leave.save();
+        await settle({ kind: ['leaveReview', 'studentLeave'], id: leave._id });
         updatedCount++;
 
         // Notify Student
@@ -1548,6 +1614,7 @@ router.post('/leaves/approve', validate(S['POST /leaves/approve']), scopeMiddlew
           tLeave.principalStatus = 'Pending';
           tLeave.status = 'pending_principal';
           await tLeave.save();
+          await requestNotices.facultyLeaveSubmitted(tLeave); // closes the HOD's notice and asks the Principal
           updatedCount++;
         } else if (ctx.role === 'principal') {
           if (!['pending_principal', 'pending_hod', 'Pending', 'pending'].includes(tLeave.status)) {
@@ -1561,6 +1628,7 @@ router.post('/leaves/approve', validate(S['POST /leaves/approve']), scopeMiddlew
           tLeave.principalRemarks = remarks || 'Approved by Principal';
           tLeave.status = 'Approved';
           await tLeave.save();
+          await requestNotices.facultyLeaveClosed(tLeave);
           updatedCount++;
 
           if (Array.isArray(tLeave.substitutions) && tLeave.substitutions.length > 0) {
@@ -1653,7 +1721,7 @@ router.post('/leaves/approve', validate(S['POST /leaves/approve']), scopeMiddlew
           toTeacherTrackId: tLeave.teacherTrackId,
           toTeacherName: tLeave.teacherName,
           time: new Date()
-        }, { reason: 'own_request' }).catch(err => console.warn('[notify] failed', 'leave-approval', err.name));
+        }, { reason: 'own_request', params: { status: tLeave.status === 'Approved' ? 'approved' : 'endorsed by your HOD' } }).catch(err => console.warn('[notify] failed', 'leave-approval', err.name));
       }
     }
 
@@ -1696,7 +1764,11 @@ router.post('/leaves/reject', validate(S['POST /leaves/reject']), scopeMiddlewar
           if (ids.length === 1) return res.status(404).json({ error: 'Leave request not found' });
           continue;
         }
-        if (ctx.role === 'hod' && String(leave.deptId) !== String(ctx.deptId)) {
+        const allowedDeptIds = new Set([String(ctx.deptId || ''), ...((req.scope?.deptIds || []).map(String))].filter(Boolean));
+        const allowedDeptCodes = new Set((req.scope?.deptCodes || []).map(c => String(c).toUpperCase()));
+        const leaveDeptMatch = allowedDeptIds.has(String(leave.deptId || '')) ||
+          (leave.deptCode && allowedDeptCodes.has(String(leave.deptCode).toUpperCase()));
+        if (ctx.role === 'hod' && !allowedDeptCodes.has('ALL') && !leaveDeptMatch) {
           if (ids.length === 1) return res.status(403).json({ error: 'Access denied: Leave request belongs to another department' });
           continue;
         }
@@ -1718,6 +1790,7 @@ router.post('/leaves/reject', validate(S['POST /leaves/reject']), scopeMiddlewar
         leave.reviewRemarks = remarks || 'Rejected';
 
         await leave.save();
+        await settle({ kind: ['leaveReview', 'studentLeave'], id: leave._id });
         updatedCount++;
 
         // Notify Student
@@ -1774,6 +1847,8 @@ router.post('/leaves/reject', validate(S['POST /leaves/reject']), scopeMiddlewar
         }
         tLeave.status = 'Rejected';
         await tLeave.save();
+        await releaseSubstitutionsFromMatrices({ leaveReq: tLeave, actor: req.user });
+        await requestNotices.facultyLeaveClosed(tLeave, { off: true });
         updatedCount++;
 
         // Notify Teacher
@@ -2218,7 +2293,7 @@ router.get('/students/:trackId/record', validate(S['GET /students/:trackId/recor
 });
 
 // POST /api/controller/students/warning-letter — Generate official attendance warning letter payload
-router.post('/students/warning-letter', validate(S['POST /students/warning-letter']), scopeMiddleware, controllerAuth, async (req, res) => {
+router.post('/students/warning-letter', validate(S['POST /students/warning-letter']), scopeMiddleware, controllerAuth, requireCan('warnStudents'), async (req, res) => {
   try {
     const studentTrackId = sanitizeToString(req.body.studentTrackId);
     const customNote = sanitizeToString(req.body.customNote) || '';
@@ -2311,7 +2386,7 @@ router.post('/students/warning-letter', validate(S['POST /students/warning-lette
 });
 
 // GET /api/controller/export/defaulters.csv — Stream CSV export of defaulters
-router.get('/export/defaulters.csv', validate(S['GET /export/defaulters.csv']), scopeMiddleware, controllerAuth, async (req, res) => {
+router.get('/export/defaulters.csv', validate(S['GET /export/defaulters.csv']), scopeMiddleware, controllerAuth, requireCan('export'), async (req, res) => {
   try {
     const { minThreshold } = await getControllerAttendancePolicy();
 
@@ -2421,6 +2496,13 @@ router.get('/records', validate(S['GET /records']), scopeMiddleware, controllerA
     }).sort({ 'periods.markedAt': -1 }).lean();
 
     const periodRecords = [];
+    const allPeriods = attDocs.flatMap(doc => doc.periods || []);
+    const [subjectDocs, teacherDocs] = await Promise.all([
+      M.Subject.find({ trackId: { $in: [...new Set(allPeriods.map(p => p.subjectTrackId).filter(Boolean))] } }).select('trackId name').lean(),
+      M.Teacher.find({ trackId: { $in: [...new Set(allPeriods.map(p => p.markedBy).filter(Boolean))] } }).select('trackId fullName').lean()
+    ]);
+    const subjectNames = Object.fromEntries(subjectDocs.map(d => [d.trackId, d.name]));
+    const teacherNames = Object.fromEntries(teacherDocs.map(d => [d.trackId, d.fullName]));
 
     attDocs.forEach(doc => {
       const cls = classMap[doc.classId];
@@ -2442,7 +2524,9 @@ router.get('/records', validate(S['GET /records']), scopeMiddleware, controllerA
           section: cls?.section || '—',
           periodNumbers: p.periodNumbers || [],
           subjectTrackId: p.subjectTrackId || '—',
+          subjectName: subjectNames[p.subjectTrackId] || '',
           markedBy: p.markedBy || '—',
+          markedByName: teacherNames[p.markedBy] || '',
           markedAt: p.markedAt,
           topic: p.topic || '—',
           notes: p.notes || '—',
@@ -2488,16 +2572,27 @@ router.get('/defaulters', validate(S['GET /defaulters']), scopeMiddleware, contr
       .lean();
 
     const trackIds = students.map(s => s.trackId).filter(Boolean);
-    const studentAttRecords = await M.StudentAttendance.find({
-      studentTrackId: { $in: trackIds }
-    }).lean();
+    const [studentAttRecords, adjMap] = await Promise.all([
+      M.StudentAttendance.find({ studentTrackId: { $in: trackIds } }).lean(),
+      loadAdjustmentSummaryMap(trackIds)
+    ]);
 
     const attMap = {};
     studentAttRecords.forEach(rec => {
       const totalHeld = (rec.records || []).reduce((s, r) => s + (r.classesHeld || 0), 0);
       const totalAtt = (rec.records || []).reduce((s, r) => s + (r.classesAttended || 0), 0);
-      const pct = totalHeld > 0 ? calculateAttendancePct(totalAtt, totalHeld) : 0;
-      attMap[rec.studentTrackId] = { totalHeld, totalAtt, pct };
+      const rawPct = totalHeld > 0 ? calculateAttendancePct(totalAtt, totalHeld) : 0;
+      const adj = adjMap.get(rec.studentTrackId) || { totalDelta: 0, manualDelta: 0, manualCount: 0 };
+      const pct = Math.round(Math.min(100, Math.max(0, rawPct + adj.totalDelta)) * 10) / 10;
+      attMap[rec.studentTrackId] = {
+        totalHeld,
+        totalAtt,
+        rawPct,
+        pct,
+        adjustmentPct: Math.round(adj.totalDelta * 10) / 10,
+        manualAdjustmentPct: Math.round(adj.manualDelta * 10) / 10,
+        manualAdjustmentCount: adj.manualCount
+      };
     });
 
     const allDefaulters = [];
@@ -2529,6 +2624,10 @@ router.get('/defaulters', validate(S['GET /defaulters']), scopeMiddleware, contr
           deptName: s.department || s.deptName || '—',
           classesHeld: att.totalHeld,
           classesAttended: att.totalAtt,
+          rawPct: att.rawPct,
+          adjustmentPct: att.adjustmentPct,
+          manualAdjustmentPct: att.manualAdjustmentPct,
+          manualAdjustmentCount: att.manualAdjustmentCount,
           pct: att.pct,
           threshold: minThreshold,
           band,
@@ -2563,7 +2662,7 @@ router.get('/defaulters', validate(S['GET /defaulters']), scopeMiddleware, contr
 }));
 
 // POST /api/controller/defaulters/meet — Bulk "Meet Me" Notice Action
-router.post('/defaulters/meet', controllerNoticeLimiter, validate(S['POST /defaulters/meet']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
+router.post('/defaulters/meet', controllerNoticeLimiter, validate(S['POST /defaulters/meet']), scopeMiddleware, controllerAuth, requireCan('warnStudents'), asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const { studentTrackIds, message, customNote } = req.body;
@@ -2822,10 +2921,13 @@ router.get('/reports/weekly', validate(S['GET /reports/weekly']), scopeMiddlewar
     }
 
     const query = { date: { $in: weekDates } };
-    if (!isPrincipal && deptCodes.length) {
+    if ((!isPrincipal || req.scope.deptFiltered) && deptCodes.length) {
       query.deptCode = { $in: deptCodes };
     } else if (req.query.deptCode) {
       query.deptCode = String(req.query.deptCode).toUpperCase();
+    } else if (req.query.deptId && mongoose.isValidObjectId(req.query.deptId)) {
+      const dDoc = await M.Department.findById(req.query.deptId).select('code').lean();
+      if (dDoc && dDoc.code) query.deptCode = String(dDoc.code).toUpperCase();
     }
 
     const sessions = await M.ClassSession.find(query).lean();
@@ -2890,6 +2992,24 @@ router.get('/reports/weekly', validate(S['GET /reports/weekly']), scopeMiddlewar
     console.error('[Controller Weekly Report Error]:', err);
     return next(err);
   }
+}));
+
+// GET /api/controller/attendance/board — Attendance summary: one row per class, one square per period, day or week
+router.get('/attendance/board', validate(S['GET /attendance/board']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res) => {
+  const wholeCollege = req.controllerContext.role === 'principal' && !req.scope.deptFiltered;
+  const [{ minThreshold, condonationMin }, scope] = await Promise.all([
+    getControllerAttendancePolicy(),
+    wholeCollege ? null : getScopedDeptSets(req)
+  ]);
+  const today = getTodayIST();
+  const board = await buildAttendanceBoard({
+    range: sanitizeToString(req.query.range) || 'weekly',
+    date: sanitizeToString(req.query.date) || today,
+    classId: sanitizeToString(req.query.classId),
+    scope, today, nowHM: getCurrentTimeHM()
+  });
+  if (!board) return res.status(404).json({ error: 'Class not found.' });
+  res.json({ ok: true, data: { ...board, minimum: minThreshold, condonationMin } });
 }));
 
 // GET /api/controller/attendance/overview — Headline KPI, Delta, SVG Trend Series & Class Rankings
@@ -2960,7 +3080,7 @@ router.get('/attendance/overview', validate(S['GET /attendance/overview']), scop
     }
 
     const queryScope = {};
-    if (!isPrincipal && deptCodes.length) {
+    if ((!isPrincipal || req.scope.deptFiltered) && deptCodes.length) {
       queryScope.deptCode = { $in: deptCodes };
     } else if (req.query.deptCode) {
       queryScope.deptCode = String(req.query.deptCode).toUpperCase();
@@ -3006,7 +3126,7 @@ router.get('/attendance/overview', validate(S['GET /attendance/overview']), scop
 
           const cKey = s.className || s.classId || 'Class';
           if (!classStats[cKey]) {
-            classStats[cKey] = { name: cKey, dept: s.deptCode || '', present: 0, roster: 0, held: 0 };
+            classStats[cKey] = { classId: s.classId || null, name: cKey, dept: s.deptCode || '', present: 0, roster: 0, held: 0 };
           }
           classStats[cKey].held++;
           classStats[cKey].present += p;
@@ -3084,7 +3204,7 @@ router.get('/staff/compliance', validate(S['GET /staff/compliance']), scopeMiddl
     const sessionQuery = {
       date: { $gte: startDateStr, $lte: todayStr }
     };
-    if (!isPrincipal && deptCodes.length) {
+    if ((!isPrincipal || req.scope.deptFiltered) && deptCodes.length) {
       sessionQuery.deptCode = { $in: deptCodes };
     } else if (req.query.deptCode) {
       sessionQuery.deptCode = String(req.query.deptCode).toUpperCase();
@@ -3096,11 +3216,12 @@ router.get('/staff/compliance', validate(S['GET /staff/compliance']), scopeMiddl
     const teacherMap = {};
     sessions.forEach(s => {
       if (s.status === 'cancelled') return;
-      const tKey = s.teacherTrackId || s.teacherName || 'Unknown Faculty';
+      const who = s.actualTeacher?.trackId ? s.actualTeacher : (s.scheduledTeacher || {});
+      const tKey = who.trackId || who.name || 'No teacher';
       if (!teacherMap[tKey]) {
         teacherMap[tKey] = {
-          teacherTrackId: s.teacherTrackId || '',
-          teacherName: s.teacherName || tKey,
+          teacherTrackId: who.trackId || '',
+          teacherName: who.name || tKey,
           deptCode: s.deptCode || '',
           totalSessions: 0,
           onTimeSessions: 0,
@@ -3119,7 +3240,7 @@ router.get('/staff/compliance', validate(S['GET /staff/compliance']), scopeMiddl
 
     const complianceList = Object.values(teacherMap).map(t => {
       const marked = t.onTimeSessions + t.lateSessions;
-      t.punctualityRate = marked > 0 ? Math.round((t.onTimeSessions / marked) * 100) : 100;
+      t.punctualityRate = marked > 0 ? Math.round((t.onTimeSessions / marked) * 100) : null; // null: nothing marked yet
       return t;
     }).sort((a, b) => b.totalSessions - a.totalSessions);
 
@@ -3181,9 +3302,9 @@ router.get('/search', validate(S['GET /search']), scopeMiddleware, controllerAut
     };
     const teacherQuery = {
       $or: [
-        { name: regex },
+        { fullName: regex },
         { username: regex },
-        { employeeId: regex }
+        { employeeNo: regex }
       ]
     };
     const classQuery = {
@@ -3193,15 +3314,21 @@ router.get('/search', validate(S['GET /search']), scopeMiddleware, controllerAut
       ]
     };
 
-    if (!isPrincipal && deptCodes.length) {
-      studentQuery.department = { $in: deptCodes };
-      teacherQuery.deptCode = { $in: deptCodes };
+    if ((!isPrincipal || req.scope.deptFiltered) && deptCodes.length) {
+      // Records carry the department as an id, a code or its full name
+      const depts = await M.Department.find({ code: { $in: deptCodes } }).select('_id name').lean();
+      const inDept = [
+        { deptId: { $in: depts.map(d => d._id) } },
+        { department: { $in: [...deptCodes, ...depts.map(d => d.name).filter(Boolean)] } }
+      ];
+      studentQuery.$and = [{ $or: inDept }];
+      teacherQuery.$and = [{ $or: [{ deptCode: { $in: deptCodes } }, ...inDept] }];
       classQuery.deptCode = { $in: deptCodes };
     }
 
     const [students, teachers, classes] = await Promise.all([
       M.Student.find(studentQuery).select('trackId fullName registerNo class department').limit(8).lean(),
-      M.Teacher.find(teacherQuery).select('trackId name employeeId designation deptCode department').limit(8).lean(),
+      M.Teacher.find(teacherQuery).select('trackId fullName employeeNo designation deptCode department').limit(8).lean(),
       M.Class.find(classQuery).select('name code department deptCode').limit(8).lean()
     ]);
 
@@ -3224,7 +3351,7 @@ router.get('/search', validate(S['GET /search']), scopeMiddleware, controllerAut
       results.push({
         type: 'faculty',
         id: t.trackId || t._id,
-        title: t.name,
+        title: t.fullName,
         sub: (t.designation || 'Faculty') + ' · ' + (t.deptCode || t.department || 'Department'),
         icon: 'teacher',
         targetPage: 'staff',
@@ -3238,7 +3365,7 @@ router.get('/search', validate(S['GET /search']), scopeMiddleware, controllerAut
         type: 'class',
         id: c._id,
         title: c.name,
-        sub: (c.code || '') + ' · ' + (c.deptCode || c.department || 'Class'),
+        sub: [c.code, c.deptCode || c.department].filter(Boolean).join(' · ') || 'Class',
         icon: 'chalkboard',
         targetPage: 'timetable',
         targetTab: 'view'
@@ -3253,7 +3380,7 @@ router.get('/search', validate(S['GET /search']), scopeMiddleware, controllerAut
 }));
 
 // POST /api/controller/broadcast — Dispatch tagged announcement (HOD dept-scoped / Principal college-wide)
-router.post('/broadcast', controllerNoticeLimiter, validate(S['POST /broadcast']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
+router.post('/broadcast', controllerNoticeLimiter, validate(S['POST /broadcast']), scopeMiddleware, controllerAuth, requireCan('broadcast'), asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const { message, category, level, emergency = false, statusTier, endsAt = null, targetRoles, popupDurationSec } = req.body;
@@ -3510,147 +3637,6 @@ router.get('/calendar', validate(S['GET /calendar']), scopeMiddleware, controlle
   }
 }));
 
-// GET /api/controller/timetable — Class timetable master viewer (read-only)
-router.get('/timetable', validate(S['GET /timetable']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
-  try {
-    const ctx = req.controllerContext;
-    const isHod = ctx.role === 'hod';
-    const deptId = isHod ? ctx.deptId : (sanitizeToString(req.query.deptId) || null);
-    const classId = sanitizeToString(req.query.classId) || null;
-
-    if (isHod && (!deptId || !mongoose.isValidObjectId(deptId))) {
-      return res.json([]);
-    }
-
-    const validDeptId = deptId && mongoose.isValidObjectId(deptId) ? deptId : null;
-    const validClassId = classId && mongoose.isValidObjectId(classId) ? classId : null;
-
-    let deptClasses = [];
-    let deptClassIds = [];
-    if (validDeptId) {
-      deptClasses = await M.Class.find({ deptId: validDeptId }).select('_id name deptId deptName').lean();
-      deptClassIds = deptClasses.map(c => c._id);
-    }
-
-    let targetClassList = [];
-    if (validClassId) {
-      const clsQuery = { _id: validClassId };
-      if (validDeptId) clsQuery.deptId = validDeptId;
-      targetClassList = await M.Class.find(clsQuery).select('_id name deptId deptName').lean();
-    } else if (validDeptId) {
-      targetClassList = deptClasses.length ? deptClasses : await M.Class.find({ deptId: validDeptId }).select('_id name deptId deptName').lean();
-    } else {
-      targetClassList = await M.Class.find({}).select('_id name deptId deptName').lean();
-    }
-
-    const resolvedDocs = await Promise.all(
-      targetClassList.map(async c => {
-        const tt = await getTimetable(c._id, req.query.date || null);
-        if (!tt || !tt.slots || Object.keys(tt.slots).length === 0) return null;
-        return {
-          classId: c._id,
-          className: tt.className || c.name,
-          deptId: tt.deptId || c.deptId,
-          deptName: tt.deptName || c.deptName,
-          slots: tt.slots,
-          headTrackId: tt.headTrackId,
-          headSeq: tt.headSeq,
-          headVersion: tt.headVersion,
-          notice: tt.notice
-        };
-      })
-    );
-    let timetables = resolvedDocs.filter(Boolean);
-
-    if (!timetables || timetables.length === 0) {
-      let tQuery = {};
-      if (validClassId) {
-        if (validDeptId && !deptClassIds.some(id => String(id) === String(validClassId))) {
-          return res.json([]);
-        }
-        tQuery.classId = validClassId;
-      } else if (validDeptId) {
-        tQuery.classId = { $in: deptClassIds };
-      }
-      const rawSlots = await M.Timetable.find(tQuery).lean();
-      const groupedByClass = {};
-      rawSlots.forEach(s => {
-        const cId = s.classId ? s.classId.toString() : 'unknown';
-        if (!groupedByClass[cId]) {
-          groupedByClass[cId] = {
-            classId: s.classId,
-            className: s.className || 'Class',
-            schedule: { monday: [], tuesday: [], wednesday: [], thursday: [], friday: [], saturday: [] }
-          };
-        }
-        const dayMap = { mon: 'monday', tue: 'tuesday', wed: 'wednesday', thu: 'thursday', fri: 'friday', sat: 'saturday' };
-        const dayKey = dayMap[(s.day || '').toLowerCase().slice(0, 3)] || (s.day || '').toLowerCase();
-        if (groupedByClass[cId].schedule[dayKey]) {
-          groupedByClass[cId].schedule[dayKey].push({
-            subject: s.subjectName,
-            subjectCode: s.subjectName,
-            teacherName: s.teacherName
-          });
-        }
-      });
-      timetables = Object.values(groupedByClass);
-    } else {
-      const classMetaById = new Map(deptClasses.map(c => [String(c._id), c]));
-      const missingIds = [...new Set(
-        timetables
-          .filter(st => st.classId && (!st.deptId || !st.deptName || !st.className) && !classMetaById.has(String(st.classId)))
-          .map(st => st.classId)
-      )];
-      if (missingIds.length) {
-        const extraClasses = await M.Class.find({ _id: { $in: missingIds } }).select('_id name deptId deptName').lean();
-        for (const c of extraClasses) classMetaById.set(String(c._id), c);
-      }
-
-      timetables = timetables.map(st => {
-        const clsMeta = st.classId ? classMetaById.get(String(st.classId)) : null;
-        const schedule = { monday: [], tuesday: [], wednesday: [], thursday: [], friday: [], saturday: [] };
-        const slots = st.slots || {};
-        const days = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-
-        days.forEach(day => {
-          for (let p = 1; p <= 9; p++) {
-            const capitalizedDay = day.charAt(0).toUpperCase() + day.slice(1);
-            const slotData = slots[`${capitalizedDay}_${p}`] ||
-                             slots[`${capitalizedDay}-${p}`] ||
-                             slots[`${day}_${p}`] ||
-                             slots[`${day}-${p}`] ||
-                             slots[`${day.slice(0, 3)}_${p}`] ||
-                             slots[`${day.slice(0, 3)}-${p}`];
-            if (slotData) {
-              schedule[day].push({
-                periodNumber: p,
-                subject: slotData.subject || slotData.subjectName || slotData.code || slotData.subjectCode,
-                subjectCode: slotData.subjectCode || slotData.code || slotData.subject,
-                teacherName: slotData.staff || slotData.teacherName || slotData.faculty || slotData.teacher,
-                room: slotData.room || slotData.hallNo || '',
-                span: slotData.span || 1
-              });
-            }
-          }
-        });
-
-        return {
-          ...st,
-          className: st.className || clsMeta?.name || 'Class',
-          deptId: st.deptId || clsMeta?.deptId,
-          deptName: st.deptName || clsMeta?.deptName || st.department || '',
-          schedule
-        };
-      });
-    }
-
-    res.json(timetables);
-  } catch (err) {
-    console.error('[Controller Timetable Error]:', err);
-    return next(err);
-  }
-}));
-
 // GET /api/controller/workload - Faculty Workload & Schedule slot source & metrics
 router.get('/workload', validate(S['GET /workload']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
@@ -3740,28 +3726,69 @@ router.get('/workload', validate(S['GET /workload']), scopeMiddleware, controlle
   }
 }));
 
+const INBOX_PAGE_SIZE = 30;
+const INBOX_ESCALATION_MS = 48 * 60 * 60 * 1000;
+
+/**
+ * Department filters for the inbox and its history. A HOD is always held to their own department; a
+ * Principal may narrow to one with ?deptId=. An unknown department matches nothing rather than everything.
+ */
+async function resolveInboxScope(req) {
+  const ctx = req.controllerContext;
+  const isPrincipal = ctx.role === 'principal';
+  if (!isPrincipal) {
+    return {
+      isPrincipal,
+      byCode: { deptCode: { $in: (req.scope.deptCodes || []).filter(Boolean) } },
+      byId: { deptId: ctx.deptId }
+    };
+  }
+  const wanted = sanitizeToString(req.query.deptId);
+  if (!wanted || wanted === 'all') return { isPrincipal, byCode: {}, byId: {} };
+  const dept = mongoose.isValidObjectId(wanted)
+    ? await M.Department.findById(wanted).select('_id code').lean()
+    : null;
+  return {
+    isPrincipal,
+    byCode: { deptCode: { $in: dept ? [String(dept.code || '').toUpperCase()] : [] } },
+    byId: { deptId: { $in: dept ? [dept._id] : [] } }
+  };
+}
+
 // GET /api/controller/inbox — Approvals Inbox
 router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
-    const isPrincipal = ctx.role === 'principal';
-    const deptCodes = req.scope.deptCodes || [];
-    const deptFilter = isPrincipal || !deptCodes.length ? {} : { deptCode: { $in: deptCodes } };
-    const deptIdFilter = isPrincipal || !ctx.deptId ? {} : { deptId: ctx.deptId };
+    const { isPrincipal, byCode: deptFilter, byId: deptIdFilter } = await resolveInboxScope(req);
 
     const items = [];
     const now = Date.now();
-    const FORTY_EIGHT_HOURS = 48 * 60 * 60 * 1000;
+    const FORTY_EIGHT_HOURS = INBOX_ESCALATION_MS;
+    const escalationCutoff = new Date(now - FORTY_EIGHT_HOURS);
+
+    // The list shows the oldest INBOX_PAGE_SIZE of each type; the counts cover every waiting item.
+    const counts = { urgent: 0, escalations: 0 };
+    const countType = async (type, Model, query, { escalates = false, urgentWhen = null } = {}) => {
+      const [total, escalated, urgent] = await Promise.all([
+        Model.countDocuments(query),
+        escalates && isPrincipal ? Model.countDocuments({ $and: [query, { createdAt: { $lt: escalationCutoff } }] }) : 0,
+        urgentWhen ? Model.countDocuments({ $and: [query, urgentWhen] }) : 0
+      ]);
+      counts[type] = total;
+      counts.escalations += escalated;
+      counts.urgent += urgent;
+    };
 
     // Faculty Leaves awaiting approval
     const flQuery = isPrincipal
-      ? { status: { $in: ['pending_principal', 'Pending'] }, principalStatus: { $ne: 'Approved' } }
+      ? { status: { $in: ['pending_principal', 'Pending'] }, principalStatus: { $ne: 'Approved' }, ...deptIdFilter }
       : { status: { $in: ['pending_hod', 'Pending'] }, hodStatus: { $ne: 'Permitted' }, ...deptIdFilter };
 
     const facultyLeaves = await M.TeacherLeaveRequest.find(flQuery)
       .sort({ createdAt: 1 })
-      .limit(30)
+      .limit(INBOX_PAGE_SIZE)
       .lean();
+    await countType('faculty_leave', M.TeacherLeaveRequest, flQuery, { escalates: true, urgentWhen: { isEmergency: true } });
 
     facultyLeaves.forEach(fl => {
       const age = now - new Date(fl.createdAt).getTime();
@@ -3793,18 +3820,18 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
     });
 
     // Student Leaves awaiting approval
-    const slFilter = { status: 'Pending' };
-    if (!isPrincipal && ctx.deptId) {
-      slFilter.deptId = ctx.deptId;
+    const slFilter = { status: 'Pending', ...deptIdFilter };
+    if (!isPrincipal) {
       slFilter.$or = [{ hodStatus: 'Pending' }, { advisorStatus: 'Approved', hodStatus: { $in: ['Pending', 'N/A'] } }];
-    } else if (isPrincipal) {
+    } else {
       slFilter.escalationLevel = 'principal';
     }
 
     const studentLeaves = await M.LeaveRequest.find(slFilter)
       .sort({ createdAt: 1 })
-      .limit(30)
+      .limit(INBOX_PAGE_SIZE)
       .lean();
+    await countType('student_leave', M.LeaveRequest, slFilter, { escalates: true, urgentWhen: { isEmergency: true } });
 
     // Student OD Requests awaiting HOD / Principal stage
     const odStage = isPrincipal ? 'principal' : 'hod';
@@ -3816,8 +3843,9 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
 
     const odRequests = await M.ODRequest.find(odQuery)
       .sort({ createdAt: 1 })
-      .limit(30)
+      .limit(INBOX_PAGE_SIZE)
       .lean();
+    await countType('student_od', M.ODRequest, odQuery, { escalates: true });
 
     // Batch-fetch student summaries (attendance % + recent Leave & OD history) for pending student leaves & ODs
     const uniqueStudentTrackIds = Array.from(new Set(
@@ -3897,13 +3925,13 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
     });
 
     // Evidence Overdue ODs
-    const overdueODs = await M.ODRequest.find({
-      status: 'evidence_overdue',
-      ...deptFilter
-    })
+    const overdueQuery = { status: 'evidence_overdue', ...deptFilter };
+    const overdueODs = await M.ODRequest.find(overdueQuery)
       .sort({ updatedAt: 1 })
-      .limit(20)
+      .limit(INBOX_PAGE_SIZE)
       .lean();
+    await countType('evidence_overdue', M.ODRequest, overdueQuery);
+    counts.urgent += counts.evidence_overdue;
 
     overdueODs.forEach(od => {
       items.push({
@@ -3930,16 +3958,15 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
     // Attendance Unlock Requests (Alerts)
     const alertQuery = {
       status: 'open',
-      type: { $in: ['unlock_request', 'attendance_unlock', 'attendance_correction'] }
+      type: { $in: ['unlock_request', 'attendance_unlock', 'attendance_correction'] },
+      ...deptFilter
     };
-    if (!isPrincipal && deptCodes.length) {
-      alertQuery.deptCode = { $in: deptCodes };
-    }
 
     const unlockAlerts = await M.Alert.find(alertQuery)
       .sort({ createdAt: 1 })
-      .limit(20)
+      .limit(INBOX_PAGE_SIZE)
       .lean();
+    await countType('attendance_unlock', M.Alert, alertQuery);
 
     unlockAlerts.forEach(a => {
       items.push({
@@ -3961,16 +3988,77 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
       });
     });
 
+    // Retroactive OD / medical credit claims. One decision each, by the HOD or the Principal.
+    const retroQuery = { status: 'pending', ...deptFilter };
+    const retroClaims = await M.OdRetroClaim.find(retroQuery).sort({ createdAt: 1 }).limit(INBOX_PAGE_SIZE).lean();
+    await countType('retro_claim', M.OdRetroClaim, retroQuery, { escalates: true });
+
+    retroClaims.forEach(rc => {
+      const people = rc.students?.length || 0;
+      const own = Boolean(ctx.isActing) && rc.submittedBy?.trackId === req.user.trackId;
+      items.push({
+        id: rc.claimId,
+        type: 'retro_claim',
+        title: `${rc.claimType === 'MEDICAL' ? 'Medical' : 'OD'} credit: ${rc.title}`,
+        subtitle: `${people} student${people === 1 ? '' : 's'} · ${rc.startDate}${rc.endDate !== rc.startDate ? ' to ' + rc.endDate : ''}`,
+        badge: rc.claimType === 'MEDICAL' ? 'Medical credit' : 'OD credit',
+        badgeClass: 'primary',
+        createdAt: rc.createdAt,
+        requester: rc.submittedBy?.name || 'Advisor',
+        department: rc.deptCode || '',
+        readOnly: own,
+        isUrgent: false,
+        isOverdue: false,
+        isEscalated: isPrincipal && (now - new Date(rc.createdAt).getTime() > FORTY_EIGHT_HOURS),
+        context: {
+          className: rc.className || '',
+          organizer: rc.organizerOrDoctor || '',
+          remarks: rc.remarks || '',
+          startDate: rc.startDate,
+          endDate: rc.endDate,
+          periodNumbers: rc.periodNumbers || [],
+          students: (rc.students || []).slice(0, 60).map(s => ({ name: s.studentName || '', registerNo: s.registerNo || '' })),
+          studentCount: people
+        },
+        actions: own ? [] : ['approve', 'reject']
+      });
+    });
+
+    // Semester subject sets: the HOD approves, then the set can be locked. The Principal has no stage.
+    if (!isPrincipal) {
+      const setQuery = { status: 'Submitted', ...deptIdFilter };
+      const subjectSets = await M.SemesterSubjectSet.find(setQuery).sort({ updatedAt: 1 }).limit(INBOX_PAGE_SIZE).lean();
+      await countType('subject_set', M.SemesterSubjectSet, setQuery);
+      subjectSets.forEach(set => {
+        const sent = [...(set.approvalLog || [])].reverse().find(l => l && l.action === 'Submitted');
+        const count = set.subjects?.length || 0;
+        items.push({
+          id: set._id,
+          type: 'subject_set',
+          title: `Subject set: Year ${set.year}, Semester ${set.semester}`,
+          subtitle: `Batch ${set.batch} · ${count} subject${count === 1 ? '' : 's'}`,
+          badge: 'Subject set',
+          badgeClass: 'primary',
+          createdAt: sent?.at || set.updatedAt || set.createdAt,
+          requester: sent?.by || set.createdBy || 'Coordinator',
+          department: set.deptName || '',
+          isUrgent: false,
+          isOverdue: false,
+          isEscalated: false,
+          context: { batch: set.batch, year: set.year, semester: set.semester, regulation: set.regulation || '', subjectCount: count, classCount: set.classIds?.length || 0 },
+          actions: ['approve']
+        });
+      });
+    }
+
     // Unresolved Substitutions
-    const unresolvedSessions = await M.ClassSession.find({
-      date: getTodayIST(),
-      flags: 'unresolved_sub',
-      status: 'scheduled',
-      ...deptFilter
-    })
+    const unresolvedQuery = { date: getTodayIST(), flags: 'unresolved_sub', status: 'scheduled', ...deptFilter };
+    const unresolvedSessions = await M.ClassSession.find(unresolvedQuery)
       .sort({ periodNumber: 1 })
-      .limit(20)
+      .limit(INBOX_PAGE_SIZE)
       .lean();
+    await countType('unresolved_substitution', M.ClassSession, unresolvedQuery);
+    counts.urgent += counts.unresolved_substitution;
 
     unresolvedSessions.forEach(s => {
       items.push({
@@ -3995,12 +4083,13 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
       });
     });
 
-    // Sub-Admin Role Access Requests
-    const arFilter = { status: isPrincipal ? 'pending_principal' : 'pending_hod' };
-    if (!isPrincipal && ctx.deptId) {
-      arFilter.deptId = ctx.deptId;
+    // Sub-Admin Role Access Requests: the HOD endorses, then a Sudo admin confirms. The Principal has no stage.
+    let accessReqs = [];
+    if (!isPrincipal) {
+      const arFilter = { status: 'pending_hod', ...deptIdFilter };
+      accessReqs = await M.AccessRequest.find(arFilter).sort({ createdAt: 1 }).limit(INBOX_PAGE_SIZE).lean();
+      await countType('role_access', M.AccessRequest, arFilter);
     }
-    const accessReqs = await M.AccessRequest.find(arFilter).sort({ createdAt: 1 }).limit(20).lean();
     accessReqs.forEach(ar => {
       items.push({
         id: ar.requestId || ar._id,
@@ -4022,6 +4111,13 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
         actions: ['approve', 'reject']
       });
     });
+
+    // Unavailable scheduling slots (STF-18): one item per teacher
+    const slotFilter = await unavailable.approverFilter({ isPrincipal, deptId: ctx.deptId, userTrackId: req.user.trackId });
+    const slotTeachers = await M.Teacher.find(slotFilter)
+      .select('trackId fullName deptCode department unavailableSlots updatedAt').limit(INBOX_PAGE_SIZE).lean();
+    await countType('unavailable_slots', M.Teacher, slotFilter);
+    slotTeachers.forEach(t => items.push(unavailable.inboxItem(t)));
 
     // Timetable commits waiting for this signed-in HOD's approval (legacy TimetableVersion queue retired)
     const caller = ttAccess.isModelQueryable(M.Teacher, 'findById') || ttAccess.isModelQueryable(M.RoleAssignment, 'find')
@@ -4102,6 +4198,8 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
       }
     }
 
+    counts.timetable_verification = items.filter(i => i.type === 'timetable_verification').length;
+
     // Priority Sorting (Urgent & Overdue first, then by createdAt)
     const sortOrder = req.query.sort === 'newest' ? 'newest' : 'oldest';
     items.sort((a, b) => {
@@ -4115,9 +4213,16 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
       return sortOrder === 'newest' ? tB - tA : tA - tB;
     });
 
+    const totalCount = Object.keys(counts)
+      .filter(k => k !== 'urgent' && k !== 'escalations')
+      .reduce((sum, k) => sum + counts[k], 0);
+    counts.all = totalCount;
+
     res.json({
       ok: true,
-      totalCount: items.length,
+      totalCount,
+      counts,
+      shownCount: items.length,
       items
     });
   } catch (err) {
@@ -4126,14 +4231,29 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
   }
 }));
 
+// POST /api/controller/unavailable-slots/:trackId/decide — STF-18: approve or decline a teacher's slots
+router.post('/unavailable-slots/:trackId/decide', validate(S['POST /unavailable-slots/:trackId/decide']), scopeMiddleware, controllerAuth, requireCan('decideUnavailableSlots'), asyncHandler(async (req, res) => {
+  const ctx = req.controllerContext;
+  const filter = await unavailable.approverFilter({ isPrincipal: ctx.role === 'principal', deptId: ctx.deptId, userTrackId: req.user.trackId });
+  const teacher = await M.Teacher.findOne({ $and: [filter, { trackId: req.params.trackId }] })
+    .select('trackId fullName deptId unavailableSlots').lean();
+  if (!teacher) return res.status(404).json({ error: 'No waiting request from this teacher in your department' });
+  const approve = req.body.decision === 'approve';
+  const note = req.body.note || '';
+  const { decided } = await unavailable.decide(teacher, { approve, slotIds: req.body.slotIds, note, by: req.user.fullName || req.user.name || 'HOD' });
+  if (!decided.length) return res.status(409).json({ error: 'These slots were already decided' });
+  await logAction({
+    req, action: approve ? 'Approved Unavailable Slots' : 'Declined Unavailable Slots', category: 'timetable', severity: 'info',
+    details: `${teacher.fullName} (${teacher.trackId}): ${unavailable.describe(decided)}${note ? ` | ${note}` : ''}`,
+    module: 'Timetable', subType: 'unavailable_slots'
+  });
+  res.json({ ok: true, message: approve ? 'Slots approved' : 'Slots declined', data: { count: decided.length } });
+}));
+
 // GET /api/controller/inbox/history — History of all inbox approvals/decisions for HoD / Principal
 router.get('/inbox/history', validate(S['GET /inbox/history']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
-    const ctx = req.controllerContext;
-    const isPrincipal = ctx.role === 'principal';
-    const deptCodes = req.scope.deptCodes || [];
-    const deptFilter = isPrincipal || !deptCodes.length ? {} : { deptCode: { $in: deptCodes } };
-    const deptIdFilter = isPrincipal || !ctx.deptId ? {} : { deptId: ctx.deptId };
+    const { isPrincipal, byCode: deptFilter, byId: deptIdFilter } = await resolveInboxScope(req);
     const typeFilter = sanitizeToString(req.query.type) || 'all';
     const decisionFilter = sanitizeToString(req.query.decision) || 'all';
     const limit = Math.min(Number(req.query.limit) || 120, 300);
@@ -4229,7 +4349,7 @@ router.get('/inbox/history', validate(S['GET /inbox/history']), scopeMiddleware,
     // 3. Faculty Leave Approvals / Decisions
     if (typeFilter === 'all' || typeFilter === 'faculty_leave') {
       const flHistQuery = isPrincipal
-        ? { $or: [{ status: { $in: ['Approved', 'Rejected', 'Returned'] } }, { principalStatus: { $in: ['Approved', 'Rejected', 'Returned'] } }] }
+        ? { ...deptIdFilter, $or: [{ status: { $in: ['Approved', 'Rejected', 'Returned'] } }, { principalStatus: { $in: ['Approved', 'Rejected', 'Returned'] } }] }
         : { ...deptIdFilter, $or: [{ status: { $in: ['Approved', 'Rejected', 'Returned', 'pending_principal'] } }, { hodStatus: { $in: ['Permitted', 'Approved', 'Rejected', 'Returned'] } }] };
       const decidedFLs = await M.TeacherLeaveRequest.find(flHistQuery).sort({ updatedAt: -1 }).limit(perQueryLimit).lean();
       decidedFLs.forEach(fl => {
@@ -4267,9 +4387,9 @@ router.get('/inbox/history', validate(S['GET /inbox/history']), scopeMiddleware,
     if (typeFilter === 'all' || typeFilter === 'attendance_unlock') {
       const unlockHistQuery = {
         type: { $in: ['unlock_request', 'attendance_unlock', 'attendance_correction'] },
-        status: { $in: ['resolved', 'closed', 'approved', 'rejected', 'dismissed'] }
+        status: { $in: ['resolved', 'closed', 'approved', 'rejected', 'dismissed'] },
+        ...deptFilter
       };
-      if (!isPrincipal && deptCodes.length) unlockHistQuery.deptCode = { $in: deptCodes };
       const decidedUnlocks = await M.Alert.find(unlockHistQuery).sort({ updatedAt: -1 }).limit(perQueryLimit).lean();
       decidedUnlocks.forEach(a => {
         const st = String(a.status || '').toLowerCase();
@@ -4293,16 +4413,66 @@ router.get('/inbox/history', validate(S['GET /inbox/history']), scopeMiddleware,
       });
     }
 
+    // Retroactive credit claims
+    if (typeFilter === 'all' || typeFilter === 'retro_claim') {
+      const decidedClaims = await M.OdRetroClaim.find({ status: { $in: ['approved', 'rejected'] }, ...deptFilter })
+        .sort({ updatedAt: -1 }).limit(perQueryLimit).lean();
+      decidedClaims.forEach(rc => {
+        historyItems.push({
+          id: rc.claimId,
+          type: 'retro_claim',
+          badge: rc.claimType === 'MEDICAL' ? 'Medical credit' : 'OD credit',
+          title: `${rc.claimType === 'MEDICAL' ? 'Medical' : 'OD'} credit: ${rc.title}`,
+          subtitle: `${rc.students?.length || 0} student(s) · ${rc.startDate} to ${rc.endDate}`,
+          requester: rc.submittedBy?.name || 'Advisor',
+          department: rc.deptCode || '',
+          decision: rc.status,
+          statusLabel: rc.status === 'approved' ? 'Approved' : 'Rejected',
+          decidedBy: rc.reviewedBy?.name || 'HoD',
+          decidedAt: rc.reviewedBy?.at || rc.updatedAt,
+          createdAt: rc.createdAt,
+          remarks: rc.reviewedBy?.remarks || '',
+          context: { className: rc.className || '', periodsConverted: rc.creditSummary?.periodsConverted || 0 }
+        });
+      });
+    }
+
+    // Semester subject sets
+    if (typeFilter === 'all' || typeFilter === 'subject_set') {
+      const approvedSets = await M.SemesterSubjectSet.find({ status: { $in: ['HOD_Approved', 'Locked'] }, ...deptIdFilter })
+        .sort({ updatedAt: -1 }).limit(perQueryLimit).lean();
+      approvedSets.forEach(set => {
+        const entry = [...(set.approvalLog || [])].reverse().find(l => l && l.action === 'HOD_Approved');
+        if (!entry) return;
+        historyItems.push({
+          id: set._id,
+          type: 'subject_set',
+          badge: 'Subject set',
+          title: `Subject set: Year ${set.year}, Semester ${set.semester}`,
+          subtitle: `Batch ${set.batch} · ${set.subjects?.length || 0} subject(s)`,
+          requester: set.createdBy || 'Coordinator',
+          department: set.deptName || '',
+          decision: 'approved',
+          statusLabel: set.status === 'Locked' ? 'Approved, locked' : 'Approved',
+          decidedBy: entry.by || 'HoD',
+          decidedAt: entry.at || set.updatedAt,
+          createdAt: set.createdAt,
+          remarks: entry.comment || '',
+          context: {}
+        });
+      });
+    }
+
     // 5. Sub-Admin Role Access Decisions
     if (typeFilter === 'all' || typeFilter === 'role_access') {
       const arHistQuery = {
         ...deptIdFilter,
-        status: { $in: ['approved', 'denied', 'rejected', 'pending_principal'] }
+        'hodApproval.status': { $in: ['approved', 'denied'] }
       };
       const decidedARs = await M.AccessRequest.find(arHistQuery).sort({ updatedAt: -1 }).limit(perQueryLimit).lean();
       decidedARs.forEach(ar => {
-        const st = String(ar.status || '').toLowerCase();
-        const decision = (st === 'approved' || st === 'pending_principal') ? 'approved' : 'rejected';
+        const hodStep = ar.hodApproval || {};
+        const decision = hodStep.status === 'approved' ? 'approved' : 'rejected';
         historyItems.push({
           id: ar.requestId || ar._id,
           type: 'role_access',
@@ -4312,15 +4482,44 @@ router.get('/inbox/history', validate(S['GET /inbox/history']), scopeMiddleware,
           requester: ar.forTeacherName || 'Faculty',
           department: ar.deptName || '',
           decision,
-          statusLabel: st === 'pending_principal' ? 'Endorsed (HoD)' : (decision === 'approved' ? 'Approved' : 'Denied'),
-          decidedBy: ar.hodApprovedBy?.name || ar.reviewedBy?.name || (isPrincipal ? 'Principal' : 'HoD'),
-          decidedAt: ar.hodApprovedAt || ar.updatedAt || ar.createdAt,
+          statusLabel: decision === 'approved' ? 'Endorsed (HoD)' : 'Denied',
+          decidedBy: hodStep.decidedBy?.name || 'HoD',
+          decidedAt: hodStep.decidedAt || ar.updatedAt || ar.createdAt,
           createdAt: ar.createdAt,
-          remarks: ar.hodRemarks || ar.denialReason || '',
+          remarks: hodStep.decisionNote || '',
           context: {
             modules: (ar.grants || []).map(g => `${g.page} (${(g.actions || []).join(', ')})`).join(', '),
             reason: ar.reason || ''
           }
+        });
+      });
+    }
+
+    // 6. Unavailable slots already decided
+    if (typeFilter === 'all' || typeFilter === 'unavailable_slots') {
+      const decidedTeachers = await M.Teacher.find({ ...deptIdFilter, 'unavailableSlots.decidedAt': { $ne: null } })
+        .select('trackId fullName deptCode department unavailableSlots').limit(perQueryLimit).lean();
+      decidedTeachers.forEach(t => {
+        ['approved', 'declined'].forEach(status => {
+          const slots = t.unavailableSlots.filter(s => s.status === status && s.decidedAt);
+          if (!slots.length) return;
+          const last = slots.reduce((a, b) => (new Date(a.decidedAt) > new Date(b.decidedAt) ? a : b));
+          historyItems.push({
+            id: `${t.trackId}:${status}`,
+            type: 'unavailable_slots',
+            badge: 'Unavailable slots',
+            title: `Unavailable slots: ${t.fullName}`,
+            subtitle: unavailable.describe(slots),
+            requester: t.fullName,
+            department: t.deptCode || t.department || '',
+            decision: status === 'approved' ? 'approved' : 'rejected',
+            statusLabel: status === 'approved' ? 'Approved' : 'Declined',
+            decidedBy: last.approvedBy || 'HOD',
+            decidedAt: last.decidedAt,
+            createdAt: last.requestedAt || last.decidedAt,
+            remarks: last.note || '',
+            context: {}
+          });
         });
       });
     }
@@ -4338,7 +4537,8 @@ router.get('/inbox/history', validate(S['GET /inbox/history']), scopeMiddleware,
       student_leave: finalItems.filter(i => i.type === 'student_leave').length,
       faculty_leave: finalItems.filter(i => i.type === 'faculty_leave').length,
       attendance_unlock: finalItems.filter(i => i.type === 'attendance_unlock').length,
-      role_access: finalItems.filter(i => i.type === 'role_access').length
+      role_access: finalItems.filter(i => i.type === 'role_access').length,
+      unavailable_slots: finalItems.filter(i => i.type === 'unavailable_slots').length
     };
 
     return res.json({
@@ -4363,7 +4563,7 @@ router.get('/reports/daily', validate(S['GET /reports/daily']), scopeMiddleware,
     
     // Scoping
     const query = { date: targetDate };
-    if (!isPrincipal && deptCodes.length) {
+    if ((!isPrincipal || req.scope.deptFiltered) && deptCodes.length) {
       query.deptCode = { $in: deptCodes };
     } else if (req.query.deptCode) {
       query.deptCode = String(req.query.deptCode).toUpperCase();
@@ -4524,7 +4724,7 @@ router.get('/reports/punctuality', validate(S['GET /reports/punctuality']), scop
     const deptCodes = req.scope.deptCodes || [];
 
     const query = {};
-    if (!isPrincipal && deptCodes.length) {
+    if ((!isPrincipal || req.scope.deptFiltered) && deptCodes.length) {
       query.deptCode = { $in: deptCodes };
     } else if (req.query.deptCode) {
       query.deptCode = String(req.query.deptCode).toUpperCase();
@@ -4627,7 +4827,7 @@ router.get('/reports/heatmap', validate(S['GET /reports/heatmap']), scopeMiddlew
     const deptCodes = req.scope.deptCodes || [];
 
     const query = {};
-    if (!isPrincipal && deptCodes.length) {
+    if ((!isPrincipal || req.scope.deptFiltered) && deptCodes.length) {
       query.deptCode = { $in: deptCodes };
     } else if (req.query.deptCode) {
       query.deptCode = String(req.query.deptCode).toUpperCase();
@@ -4682,7 +4882,7 @@ router.get('/reports/subjects', validate(S['GET /reports/subjects']), scopeMiddl
     const deptCodes = req.scope.deptCodes || [];
 
     const query = {};
-    if (!isPrincipal && deptCodes.length) {
+    if ((!isPrincipal || req.scope.deptFiltered) && deptCodes.length) {
       query.deptCode = { $in: deptCodes };
     } else if (req.query.deptCode) {
       query.deptCode = String(req.query.deptCode).toUpperCase();
@@ -4700,6 +4900,7 @@ router.get('/reports/subjects', validate(S['GET /reports/subjects']), scopeMiddl
           name,
           deptCode: s.deptCode,
           classesConducted: 0,
+          onTimeCount: 0,
           presentSum: 0,
           rosterSum: 0,
           teacherName: s.actualTeacher?.name || s.scheduledTeacher?.name || '—'
@@ -4707,6 +4908,7 @@ router.get('/reports/subjects', validate(S['GET /reports/subjects']), scopeMiddl
       }
       if (s.attendance && s.attendance.savedAt) {
         subjMap[code].classesConducted++;
+        if (s.attendance.onTime === true) subjMap[code].onTimeCount++;
         subjMap[code].presentSum += (s.attendance.present || 0);
         subjMap[code].rosterSum += (s.attendance.total || 0);
       }
@@ -4714,11 +4916,13 @@ router.get('/reports/subjects', validate(S['GET /reports/subjects']), scopeMiddl
 
     const subjects = Object.values(subjMap).map(s => {
       const avgAttendance = s.rosterSum > 0 ? Math.round((s.presentSum / s.rosterSum) * 100) : 0;
+      const onTimeRate = s.classesConducted > 0 ? Math.round((s.onTimeCount / s.classesConducted) * 100) : null;
       return {
         code: s.code,
         name: s.name,
         deptCode: s.deptCode,
         classesConducted: s.classesConducted,
+        onTimeRate,
         teacherName: s.teacherName,
         avgAttendance
       };
@@ -4734,7 +4938,7 @@ router.get('/reports/subjects', validate(S['GET /reports/subjects']), scopeMiddl
 }));
 
 // GET /api/controller/reports/export/:kind — Export Reports to CSV
-router.get('/reports/export/:kind', validate(S['GET /reports/export/:kind']), scopeMiddleware, controllerAuth, async (req, res) => {
+router.get('/reports/export/:kind', validate(S['GET /reports/export/:kind']), scopeMiddleware, controllerAuth, requireCan('export'), async (req, res) => {
   try {
     const kind = req.params.kind;
     const today = getTodayIST();
@@ -4827,11 +5031,53 @@ router.get('/reports/export/:kind', validate(S['GET /reports/export/:kind']), sc
   }
 });
 
+// GET /api/controller/calendar/dept-holidays — Coming department holidays the caller can see
+router.get('/calendar/dept-holidays', validate(S['GET /calendar/dept-holidays']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res) => {
+  const codes = req.scope.deptCodes.map(c => String(c).toUpperCase());
+  const data = await M.DeptHoliday.find({
+    date: { $gte: getTodayIST() },
+    ...(codes.includes('ALL') ? {} : { deptCode: { $in: codes } })
+  }).sort({ date: 1, deptCode: 1 }).limit(200).lean();
+  res.json({ ok: true, message: 'Department holidays', data });
+}));
+
+// DELETE /api/controller/calendar/dept-holidays/:id — Remove a department holiday; its classes run again
+router.delete('/calendar/dept-holidays/:id', validate(S['DELETE /calendar/dept-holidays/:id']), scopeMiddleware, controllerAuth, requireCan('declareHoliday'), asyncHandler(async (req, res) => {
+  const codes = req.scope.deptCodes.map(c => String(c).toUpperCase());
+  const row = await M.DeptHoliday.findById(req.params.id).lean();
+  if (!row) return res.status(404).json({ error: 'Department holiday not found' });
+  if (!codes.includes('ALL') && !codes.includes(row.deptCode)) {
+    return res.status(403).json({ error: 'Access denied: Cannot change the holiday of another department' });
+  }
+  if (row.date < getTodayIST()) return res.status(400).json({ error: 'A past holiday cannot be removed' });
+
+  await deptHolidays.remove(row._id);
+  const collegeDay = await M.CalendarDay.findOne({ date: new Date(`${row.date}T00:00:00.000Z`) }).lean();
+  const isCollegeOff = ((collegeDay && collegeDay.details) || []).some(d => ['holiday', 'leave', 'vacation'].includes(d.dayType));
+  if (!isCollegeOff) {
+    const classes = { date: row.date, deptCode: row.deptCode };
+    await deptHolidays.clearFromSessions(classes);
+    // A single class may still have its own day off for that date, so the sessions are worked out again
+    if (await M.ClassSession.exists(classes)) await generateDailyClassSessions(row.date, { deptCodes: [row.deptCode] });
+  }
+  await logAction({
+    req,
+    action: 'REMOVE_DEPT_HOLIDAY',
+    target: row.deptCode,
+    details: `Removed ${row.dayType} of ${row.deptCode} on ${row.date}: ${row.comments}`,
+    category: 'academic',
+    severity: 'warning',
+    module: 'controller'
+  });
+  broadcastSSE('calendar:holiday', { date: row.date, removed: true, scoped: 'department', deptCodes: [row.deptCode] });
+  res.json({ ok: true, message: `Removed the ${row.deptCode} holiday on ${row.date}` });
+}));
+
 // POST /api/controller/calendar/holiday — Declare Holiday / Half-Day
-router.post('/calendar/holiday', validate(S['POST /calendar/holiday']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
+router.post('/calendar/holiday', validate(S['POST /calendar/holiday']), scopeMiddleware, controllerAuth, requireCan('declareHoliday'), asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
-    const { date, type, comments, scope, deptCode } = req.body;
+    const { date, type, comments, deptCode } = req.body;
 
     if (!date) {
       return res.status(400).json({ error: 'Date is required to declare holiday' });
@@ -4857,7 +5103,14 @@ router.post('/calendar/holiday', validate(S['POST /calendar/holiday']), scopeMid
     let calDay = null;
     let prevCalSnapshot = null;
 
-    if (isInstitutionAdmin) {
+    // One department (chosen by the Principal, or the HOD's own) is kept apart from the college calendar
+    const isCollegeWide = isInstitutionAdmin && !requestedDept;
+    const targetDepts = isCollegeWide ? ['ALL'] : (requestedDept ? [requestedDept] : req.scope.deptCodes);
+    if (requestedDept && !(await M.Department.exists({ code: new RegExp(`^${requestedDept.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }))) {
+      return res.status(404).json({ error: `Department ${requestedDept} was not found` });
+    }
+
+    if (isCollegeWide) {
       calDay = await CalendarModel.findOne({ date: targetDate });
       if (calDay) {
         prevCalSnapshot = typeof calDay.toObject === 'function' ? calDay.toObject() : { ...calDay };
@@ -4895,30 +5148,25 @@ router.post('/calendar/holiday', validate(S['POST /calendar/holiday']), scopeMid
       await calDay.save();
     }
 
-    // Update ClassSession records on this date (strictly scoped for HODs; B6)
-    const sessionFilter = { date };
-    if (!isInstitutionAdmin) {
-      sessionFilter.deptCode = { $in: req.scope.deptCodes };
-    } else if (requestedDept) {
-      sessionFilter.deptCode = requestedDept;
+    if (!isCollegeWide) {
+      await deptHolidays.declare({
+        date,
+        deptCodes: targetDepts,
+        dayType,
+        comments: comments || `${dayType} declared by ${ctx.name}`,
+        by: { trackId: ctx.trackId, name: ctx.name }
+      });
     }
 
-    await M.ClassSession.updateMany(
-      sessionFilter,
-      {
-        $set: {
-          status: dayType === 'half-day' ? 'scheduled' : 'holiday',
-          flags: [`calendar_${dayType}`]
-        }
-      }
-    );
+    // Classes already created for this date (strictly scoped for HODs; B6)
+    await deptHolidays.applyToSessions({ date, ...(isCollegeWide ? {} : { deptCode: { $in: targetDepts } }) }, dayType);
 
     await logAction(
       ctx.trackId,
       ctx.name,
       ctx.role === 'principal' ? 'admin' : 'teacher',
       'Declared Academic Event',
-      `${dayType.toUpperCase()} on ${date}${!isInstitutionAdmin ? ` (Dept: ${req.scope.deptCodes.join(',')})` : ''}: ${comments || 'No comments'}`,
+      `${dayType.toUpperCase()} on ${date}${isCollegeWide ? '' : ` (Dept: ${targetDepts.join(',')})`}: ${comments || 'No comments'}`,
       'academic',
       'warning',
       req.ip,
@@ -4928,7 +5176,7 @@ router.post('/calendar/holiday', validate(S['POST /calendar/holiday']), scopeMid
         subType: 'calendar-holiday',
         date,
         dayType,
-        deptCode: !isInstitutionAdmin ? (req.scope.deptCodes[0] || ctx.deptCode || '') : (requestedDept || 'ALL'),
+        deptCode: targetDepts[0] || ctx.deptCode || '',
         before: prevCalSnapshot ? { details: prevCalSnapshot.details } : null
       }
     );
@@ -4938,14 +5186,14 @@ router.post('/calendar/holiday', validate(S['POST /calendar/holiday']), scopeMid
       dayType,
       comments,
       by: ctx.name,
-      scoped: !isInstitutionAdmin ? 'department' : 'institution',
-      deptCodes: !isInstitutionAdmin ? req.scope.deptCodes : (requestedDept ? [requestedDept] : ['ALL'])
+      scoped: isCollegeWide ? 'institution' : 'department',
+      deptCodes: targetDepts
     });
 
     res.json({
       ok: true,
-      message: `Successfully declared ${dayType} for ${date}`,
-      scoped: isInstitutionAdmin ? 'institution' : 'department',
+      message: `Successfully declared ${dayType} for ${date}${isCollegeWide ? '' : ` (${targetDepts.join(', ')})`}`,
+      scoped: isCollegeWide ? 'institution' : 'department',
       calendarDay: calDay
     });
   } catch (err) {
@@ -4955,7 +5203,7 @@ router.post('/calendar/holiday', validate(S['POST /calendar/holiday']), scopeMid
 }));
 
 // POST /api/controller/attendance/extend-lock — Extend Attendance Marking Lock Window
-router.post('/attendance/extend-lock', validate(S['POST /attendance/extend-lock']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
+router.post('/attendance/extend-lock', validate(S['POST /attendance/extend-lock']), scopeMiddleware, controllerAuth, requireCan('extendLock'), asyncHandler(async (req, res, next) => {
   try {
     const ctx = req.controllerContext;
     const { date, minutes, reason } = req.body;
@@ -5017,7 +5265,7 @@ router.get('/audit', validate(S['GET /audit']), scopeMiddleware, controllerAuth,
 
     const filter = {};
     const scopedDeptCodes = Array.isArray(req.scope?.deptCodes) ? req.scope.deptCodes : [];
-    const scopeClauses = (!isPrincipal && !scopedDeptCodes.includes('ALL'))
+    const scopeClauses = ((!isPrincipal || req.scope?.deptFiltered) && !scopedDeptCodes.includes('ALL'))
       ? [
           { 'details.deptCode': { $in: scopedDeptCodes } },
           { 'opts.deptCode': { $in: scopedDeptCodes } },
@@ -5030,6 +5278,17 @@ router.get('/audit', validate(S['GET /audit']), scopeMiddleware, controllerAuth,
     }
     if (req.query.module) {
       filter.module = req.query.module;
+    }
+    if (req.query.actor) {
+      const aStr = sanitizeToString(req.query.actor);
+      if (aStr) {
+        filter.userName = { $regex: aStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
+      }
+    }
+    if (req.query.from || req.query.to) {
+      filter.createdAt = {};
+      if (req.query.from) filter.createdAt.$gte = new Date(`${req.query.from}T00:00:00+05:30`);
+      if (req.query.to) filter.createdAt.$lte = new Date(`${req.query.to}T23:59:59.999+05:30`);
     }
     let searchClauses = null;
     if (req.query.search) {
@@ -5100,7 +5359,7 @@ router.get('/audit', validate(S['GET /audit']), scopeMiddleware, controllerAuth,
 }));
 
 // ─── LIVE CAMPUS PULSE WIDGET (FREE ROOMS, FREE FACULTY, UNMARKED CLASSES NOW) ──
-router.get('/campus-pulse', authMiddleware, controllerAuth, validate(S['GET /campus-pulse']), asyncHandler(async (req, res, next) => {
+router.get('/campus-pulse', validate(S['GET /campus-pulse']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res, next) => {
   try {
     const { nowParts } = require('../utils/institutionTime');
     const parts = await nowParts();
@@ -5121,11 +5380,14 @@ router.get('/campus-pulse', authMiddleware, controllerAuth, validate(S['GET /cam
         [5, '13:30', '14:25'], [6, '14:25', '15:20'], [7, '15:20', '16:15'], [8, '16:15', '17:10']
       ];
       const found = defaultSlots.find(s => hhmm >= s[1] && hhmm <= s[2]);
-      currentPeriod = found ? found[0] : 1;
+      currentPeriod = found ? found[0] : 0;
     }
+    const periodStatus = currentPeriod > 0 ? 'in_session' : 'off_hours';
 
     const deptFilter = {};
-    const effDept = req.query.deptId || (!hasInstitutionReach(req.user) && req.user.deptId ? String(req.user.deptId) : '');
+    const ctx = req.controllerContext;
+    const isPrincipal = ctx && ctx.role === 'principal';
+    const effDept = req.query.deptId || (!isPrincipal && ctx && ctx.deptId ? String(ctx.deptId) : (!hasInstitutionReach(req.user) && req.user.deptId ? String(req.user.deptId) : ''));
     if (effDept && mongoose.isValidObjectId(effDept)) deptFilter.deptId = effDept;
 
     const [rooms, teachers, classes, timetables, sessionsToday] = await Promise.all([
@@ -5204,7 +5466,8 @@ router.get('/campus-pulse', authMiddleware, controllerAuth, validate(S['GET /cam
       date: dateStr,
       weekday,
       hhmm,
-      currentPeriod,
+      currentPeriod: currentPeriod || null,
+      periodStatus,
       freeRoomsCount: freeRooms.length,
       freeRooms,
       freeTeachersCount: freeTeachers.length,
@@ -5218,16 +5481,320 @@ router.get('/campus-pulse', authMiddleware, controllerAuth, validate(S['GET /cam
   }
 }));
 
+// ─── SHARED HELPERS FOR ATTENDANCE ADJUSTMENTS (NON-DESTRUCTIVE) ───
+async function loadAdjustmentSummaryMap(trackIds) {
+  const map = new Map();
+  if (!Array.isArray(trackIds) || !trackIds.length || !M.AttendanceAdjustment) return map;
+  const docs = await M.AttendanceAdjustment.find({ studentTrackId: { $in: trackIds } })
+    .select('studentTrackId deltaPct kind')
+    .lean();
+  for (const d of docs || []) {
+    const tid = d.studentTrackId;
+    if (!tid) continue;
+    let cur = map.get(tid);
+    if (!cur) {
+      cur = { totalDelta: 0, manualDelta: 0, manualCount: 0 };
+      map.set(tid, cur);
+    }
+    const delta = Number(d.deltaPct) || 0;
+    cur.totalDelta += delta;
+    if (d.kind === 'ADMIN_MANUAL') {
+      cur.manualDelta += delta;
+      cur.manualCount += 1;
+    }
+  }
+  return map;
+}
+
+function assertCanAdjustAttendance(req, res) {
+  if (req.scope?.isActingHod) {
+    res.status(403).json({ error: 'Only the department’s own HOD or the Principal can adjust attendance percentages.' });
+    return false;
+  }
+  const role = req.controllerContext?.role;
+  const allowed = role === 'hod' || role === 'principal' || isSudoAdmin(req.user) || hasInstitutionReach(req.user);
+  if (!allowed) {
+    res.status(403).json({ error: 'Only an HOD or the Principal can adjust attendance percentages.' });
+    return false;
+  }
+  return true;
+}
+
+async function resolveScopedStudentsOrDeny(req, res, studentTrackIds, selectFields) {
+  const students = await M.Student.find({ trackId: { $in: studentTrackIds } })
+    .select(selectFields || '_id trackId registerNo fullName classId deptId deptCode department deptName class section sem semester academicYear')
+    .lean();
+  if (!students.length) {
+    res.status(404).json({ error: 'No matching students found.' });
+    return null;
+  }
+  const scopeSets = await getScopedDeptSets(req);
+  const classIds = Array.from(new Set(students.map(s => s.classId).filter(Boolean).map(String)));
+  const clsList = classIds.length ? await M.Class.find({ _id: { $in: classIds } }).lean() : [];
+  const clsMap = new Map(clsList.map(c => [String(c._id), c]));
+  if (scopeSets) {
+    const outOfScope = students.find(st => !isEntityInDeptScope(st, st.classId ? clsMap.get(String(st.classId)) : null, scopeSets));
+    if (outOfScope) {
+      res.status(403).json({ error: 'Access denied: One or more selected students belong to another department.' });
+      return null;
+    }
+  }
+  return { students, clsMap };
+}
+
+// POST /api/controller/defaulters/adjust — Non-destructive AttendanceAdjustment (reset to target % or +/- delta %)
+router.post('/defaulters/adjust', controllerNoticeLimiter, validate(S['POST /defaulters/adjust']), scopeMiddleware, controllerAuth, requireCan('adjustAttendance'), asyncHandler(async (req, res) => {
+  if (!assertCanAdjustAttendance(req, res)) return;
+  const { studentTrackIds, mode, targetPct, deltaPct, reason } = req.body;
+  const scoped = await resolveScopedStudentsOrDeny(req, res, studentTrackIds);
+  if (!scoped) return;
+  const { students, clsMap } = scoped;
+
+  const trackIds = students.map(s => s.trackId).filter(Boolean);
+  const [attDocs, adjMap] = await Promise.all([
+    M.StudentAttendance.find({ studentTrackId: { $in: trackIds } }).lean(),
+    loadAdjustmentSummaryMap(trackIds)
+  ]);
+  const attMap = new Map(attDocs.map(a => [a.studentTrackId, a]));
+
+  const actorName = req.user.fullName || req.user.name || 'HOD';
+  const toCreate = [];
+  const results = [];
+  let skippedCount = 0;
+
+  for (const st of students) {
+    const att = attMap.get(st.trackId);
+    const records = (att && Array.isArray(att.records)) ? att.records : [];
+    const totalHeld = records.reduce((sum, r) => sum + (r.classesHeld || 0), 0);
+    const totalAtt = records.reduce((sum, r) => sum + (r.classesAttended || 0), 0);
+    if (!totalHeld) {
+      skippedCount++;
+      results.push({ studentTrackId: st.trackId, skipped: true, why: 'No classes held' });
+      continue;
+    }
+
+    const rawPct = calculateAttendancePct(totalAtt, totalHeld);
+    const existingDelta = (adjMap.get(st.trackId)?.totalDelta) || 0;
+    const currentPct = Math.round(Math.min(100, Math.max(0, rawPct + existingDelta)) * 10) / 10;
+    const desiredPct = mode === 'target'
+      ? Math.min(100, Math.max(0, Number(targetPct)))
+      : Math.min(100, Math.max(0, currentPct + Number(deltaPct)));
+    const neededDelta = Math.round((desiredPct - currentPct) * 10) / 10;
+
+    if (Math.abs(neededDelta) < 0.05) {
+      skippedCount++;
+      results.push({ studentTrackId: st.trackId, skipped: true, why: 'Already at target', currentPct });
+      continue;
+    }
+
+    const cls = st.classId ? clsMap.get(String(st.classId)) : null;
+    const lastRec = records.length ? records[records.length - 1] : null;
+    const semester = Number(cls?.sem || st.sem || st.semester || lastRec?.sem || 1) || 1;
+    const academicYear = String(cls?.batch || st.academicYear || '').trim();
+
+    toCreate.push({
+      studentId: st._id,
+      studentTrackId: st.trackId,
+      semester,
+      academicYear,
+      deltaPct: neededDelta,
+      kind: 'ADMIN_MANUAL',
+      reason,
+      appliedBy: actorName,
+      appliedAt: new Date()
+    });
+    results.push({
+      studentTrackId: st.trackId,
+      rawPct,
+      previousPct: currentPct,
+      deltaPct: neededDelta,
+      newPct: Math.round(Math.min(100, Math.max(0, currentPct + neededDelta)) * 10) / 10
+    });
+  }
+
+  if (toCreate.length) {
+    await M.AttendanceAdjustment.insertMany(toCreate, { ordered: true });
+  }
+
+  const label = mode === 'target' ? `reset to ${targetPct}%` : `adjusted by ${deltaPct > 0 ? '+' : ''}${deltaPct}%`;
+  await logAction(
+    req.user.trackId || req.user._id,
+    actorName,
+    req.controllerContext?.role || req.user.role || 'hod',
+    'Attendance Shortage Adjusted',
+    `Bulk attendance ${label} for ${toCreate.length} student(s)${skippedCount ? ` (${skippedCount} skipped)` : ''}. Reason: ${reason}`,
+    'attendance',
+    'warning',
+    req.ip,
+    req.user.sessionId,
+    { module: 'controller', mode, targetPct: mode === 'target' ? Number(targetPct) : null, deltaPct: mode === 'delta' ? Number(deltaPct) : null, updatedCount: toCreate.length, skippedCount, studentTrackIds: toCreate.map(d => d.studentTrackId) }
+  );
+
+  return res.json({
+    ok: true,
+    message: toCreate.length
+      ? `Attendance ${label} for ${toCreate.length} student(s)${skippedCount ? ` (${skippedCount} already met or skipped)` : ''}.`
+      : 'No adjustments needed — selected students already match that percentage or have no classes held.',
+    data: { updatedCount: toCreate.length, skippedCount, results }
+  });
+}));
+
+// POST /api/controller/defaulters/revert-adjustments — Remove manual ADMIN_MANUAL adjustments for selected students
+router.post('/defaulters/revert-adjustments', controllerNoticeLimiter, validate(S['POST /defaulters/revert-adjustments']), scopeMiddleware, controllerAuth, requireCan('adjustAttendance'), asyncHandler(async (req, res) => {
+  if (!assertCanAdjustAttendance(req, res)) return;
+  const { studentTrackIds, reason } = req.body;
+  const scoped = await resolveScopedStudentsOrDeny(req, res, studentTrackIds, '_id trackId classId deptId deptCode department deptName');
+  if (!scoped) return;
+  const allowedTrackIds = scoped.students.map(s => s.trackId).filter(Boolean);
+
+  const actorName = req.user.fullName || req.user.name || 'HOD';
+  const existing = await M.AttendanceAdjustment.find({
+    studentTrackId: { $in: allowedTrackIds },
+    kind: 'ADMIN_MANUAL'
+  }).select('_id studentTrackId deltaPct').lean();
+
+  if (!existing.length) {
+    return res.json({
+      ok: true,
+      message: 'No manual attendance adjustments found for the selected student(s).',
+      data: { revertedCount: 0, studentsAffected: 0 }
+    });
+  }
+
+  const affectedSet = new Set(existing.map(e => e.studentTrackId));
+  await M.AttendanceAdjustment.deleteMany({ _id: { $in: existing.map(e => e._id) }, kind: 'ADMIN_MANUAL' });
+
+  await logAction(
+    req.user.trackId || req.user._id,
+    actorName,
+    req.controllerContext?.role || req.user.role || 'hod',
+    'Manual Attendance Adjustments Reverted',
+    `Reverted ${existing.length} manual attendance adjustment(s) across ${affectedSet.size} student(s). Reason: ${reason}`,
+    'attendance',
+    'warning',
+    req.ip,
+    req.user.sessionId,
+    { module: 'controller', revertedCount: existing.length, studentsAffected: affectedSet.size, studentTrackIds: Array.from(affectedSet) }
+  );
+
+  return res.json({
+    ok: true,
+    message: `Reverted ${existing.length} manual adjustment(s) for ${affectedSet.size} student(s).`,
+    data: { revertedCount: existing.length, studentsAffected: affectedSet.size }
+  });
+}));
+
+// POST /api/controller/defaulters/notify-advisors — Notify each class advisor about their selected shortage students
+router.post('/defaulters/notify-advisors', controllerNoticeLimiter, validate(S['POST /defaulters/notify-advisors']), scopeMiddleware, controllerAuth, requireCan('warnStudents'), asyncHandler(async (req, res) => {
+  const { studentTrackIds, customNote = '' } = req.body;
+  const scoped = await resolveScopedStudentsOrDeny(req, res, studentTrackIds);
+  if (!scoped) return;
+  const { students, clsMap } = scoped;
+
+  const trackIds = students.map(s => s.trackId).filter(Boolean);
+  const [attDocs, adjMap] = await Promise.all([
+    M.StudentAttendance.find({ studentTrackId: { $in: trackIds } }).lean(),
+    loadAdjustmentSummaryMap(trackIds)
+  ]);
+  const attMap = new Map(attDocs.map(a => [a.studentTrackId, a]));
+
+  const byAdvisor = new Map();
+  let missingAdvisorCount = 0;
+  for (const st of students) {
+    const cls = st.classId ? clsMap.get(String(st.classId)) : null;
+    const advTrackId = cls?.advisorTeacherTrackId || '';
+    if (!advTrackId) {
+      missingAdvisorCount++;
+      continue;
+    }
+    const att = attMap.get(st.trackId);
+    const held = (att?.records || []).reduce((sum, r) => sum + (r.classesHeld || 0), 0);
+    const attended = (att?.records || []).reduce((sum, r) => sum + (r.classesAttended || 0), 0);
+    const rawPct = held > 0 ? calculateAttendancePct(attended, held) : 0;
+    const delta = adjMap.get(st.trackId)?.totalDelta || 0;
+    const effPct = Math.round(Math.min(100, Math.max(0, rawPct + delta)) * 10) / 10;
+    if (!byAdvisor.has(advTrackId)) byAdvisor.set(advTrackId, []);
+    byAdvisor.get(advTrackId).push({
+      name: st.fullName || 'Student',
+      regNo: st.registerNo || '—',
+      className: st.class || cls?.name || '—',
+      pct: effPct
+    });
+  }
+
+  const actorName = req.user.fullName || req.user.name || 'HOD';
+  const roleLabel = req.controllerContext?.role === 'principal' ? 'Principal' : 'HOD';
+  let advisorsNotified = 0;
+  let studentsCovered = 0;
+
+  for (const [advTrackId, list] of byAdvisor.entries()) {
+    const advTeacher = await M.Teacher.findOne({ trackId: advTrackId }).select('_id trackId fullName').lean();
+    if (!advTeacher) {
+      missingAdvisorCount += list.length;
+      continue;
+    }
+    const summaryLines = list.slice(0, 12).map(x => `${x.name} (${x.regNo}) – ${x.pct}%`).join(', ');
+    const moreText = list.length > 12 ? ` and ${list.length - 12} more` : '';
+    const msg = `${roleLabel} Action Required: ${list.length} student(s) in your advised class need attendance follow-up: ${summaryLines}${moreText}.` +
+      (customNote ? ` Note: ${customNote}` : '');
+
+    await sendNotice('att.alert', {
+      type: 'attendance-alert',
+      from: `${actorName} (${roleLabel})`,
+      fromRole: req.controllerContext?.role === 'principal' ? 'admin' : 'teacher',
+      message: msg,
+      priority: 'High',
+      toTeacherId: advTeacher._id,
+      toTeacherTrackId: advTeacher.trackId,
+      toTeacherName: advTeacher.fullName,
+      time: new Date()
+    }, { reason: 'class_advisor' }).catch(err => console.warn('[notify] failed', 'attendance-alert', err.name));
+
+    advisorsNotified++;
+    studentsCovered += list.length;
+  }
+
+  await logAction(
+    req.user.trackId || req.user._id,
+    actorName,
+    req.controllerContext?.role || req.user.role || 'hod',
+    'Class Advisors Notified (Shortage)',
+    `Notified ${advisorsNotified} class advisor(s) regarding ${studentsCovered} selected shortage student(s)`,
+    'attendance',
+    'info',
+    req.ip,
+    req.user.sessionId,
+    { module: 'controller', advisorsNotified, studentsCovered, missingAdvisorCount }
+  );
+
+  return res.json({
+    ok: true,
+    message: advisorsNotified
+      ? `Notified ${advisorsNotified} class advisor(s) covering ${studentsCovered} student(s).`
+      : 'No assigned class advisors found for the selected students.',
+    data: { advisorsNotified, studentsCovered, missingAdvisorCount }
+  });
+}));
+
 // ─── ONE-CLICK DEFAULTER WARNING BATCH (HOD / CLASS ADVISOR IN CONTROLLER) ───
-router.post('/defaulters/warn-batch', authMiddleware, controllerAuth, validate(S['POST /defaulters/warn-batch']), asyncHandler(async (req, res, next) => {
+router.post('/defaulters/warn-batch', controllerNoticeLimiter, validate(S['POST /defaulters/warn-batch']), scopeMiddleware, controllerAuth, requireCan('warnStudents'), asyncHandler(async (req, res, next) => {
   try {
     const { studentTrackIds, threshold = 75, customNote = '', sendEmail = true } = req.body;
     const minReq = Number(threshold) || 75;
     const actorName = req.user.fullName || req.user.name || 'HOD / Advisor';
 
     const query = { trackId: { $in: studentTrackIds } };
-    if (!hasInstitutionReach(req.user) && req.user.deptId) {
-      query.deptId = req.user.deptId;
+    const ctx = req.controllerContext;
+    const isPrincipal = ctx && ctx.role === 'principal';
+    if (!isPrincipal) {
+      const scopedDeptIds = Array.from(new Set([ctx && ctx.deptId, ...((req.scope?.deptIds || []))].filter(Boolean)));
+      if (scopedDeptIds.length > 1) {
+        query.deptId = { $in: scopedDeptIds };
+      } else if (scopedDeptIds.length === 1) {
+        query.deptId = scopedDeptIds[0];
+      } else if (!hasInstitutionReach(req.user) && req.user.deptId) {
+        query.deptId = req.user.deptId;
+      }
     }
 
     const students = await M.Student.find(query).select('_id trackId registerNo fullName email deptId deptName className section').lean();
@@ -5239,7 +5806,6 @@ router.post('/defaulters/warn-batch', authMiddleware, controllerAuth, validate(S
     const attDocs = await M.StudentAttendance.find({ studentTrackId: { $in: trackIds } }).lean();
     const attMap = new Map(attDocs.map(a => [a.studentTrackId, a]));
 
-    const { sendNotice } = require('../services/notify/legacy');
     const mailer = require('../utils/mailer');
     let sentCount = 0;
     let emailCount = 0;
@@ -5258,7 +5824,7 @@ router.post('/defaulters/warn-batch', authMiddleware, controllerAuth, validate(S
         (need > 0 ? ` You must attend the next ${need} consecutive class${need === 1 ? '' : 'es'} to recover eligibility.` : '') +
         (customNote ? ` Note from ${actorName}: ${customNote}` : '');
 
-      await sendNotice('att.warning', {
+      const told = await sendNotice('att.low', {
         type: 'attendance-warning',
         from: actorName,
         fromRole: req.user.role || 'hod',
@@ -5266,21 +5832,15 @@ router.post('/defaulters/warn-batch', authMiddleware, controllerAuth, validate(S
         message: msg,
         priority: 'High',
         time: new Date()
-      }, { reason: 'defaulter_warning' }).catch(() => {});
-      sentCount++;
+      }, { reason: 'low_attendance', email: false }); // the warning email below is this module's own
+      if (told.recipients) sentCount++;
 
       if (sendEmail && s.email && typeof mailer.sendGenericMail === 'function') {
         try {
           const mailRes = await mailer.sendGenericMail({
             to: s.email,
-            subject: `Muster Attendance Shortage Warning (${pct}%)`,
-            eventKey: 'notifyOnAbsence',
-            text: `Dear ${s.fullName || 'Student'},
-
-${msg}
-
-Regards,
-${actorName}`
+            ...require('../services/mail/formats').attendanceWarning({ name: s.fullName, percent: pct, attended, held, needed: minReq, classes: need, note: customNote, from: actorName }),
+            eventKey: 'notifyOnAbsence'
           });
           if (mailRes && mailRes.sent && !mailRes.disabled && !mailRes.simulated) {
             emailCount++;
@@ -5312,6 +5872,742 @@ ${actorName}`
     console.error('[Defaulter Warn Batch Error]:', err);
     return next(err);
   }
+}));
+
+
+// GET /api/controller/free-rooms — Ranked available classrooms/halls for instant room recovery
+router.get('/free-rooms', validate(S['GET /free-rooms']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res) => {
+  const dateStr = sanitizeToString(req.query.date) || getTodayIST();
+  const periodNumber = Number(req.query.period) || 1;
+  const span = Math.max(1, Math.min(4, Number(req.query.span) || 1));
+  const minCapacity = Number(req.query.minCapacity) || 0;
+  const roomType = String(sanitizeToString(req.query.roomType) || '').toLowerCase();
+  const excludeRoom = String(sanitizeToString(req.query.excludeRoom) || '').toLowerCase();
+
+  const [allRooms, daySessions] = await Promise.all([
+    M.Room ? M.Room.find({}).select('hallNo name capacity type buildingName floor status').lean() : [],
+    M.ClassSession.find({ date: dateStr, status: { $ne: 'cancelled' } }).select('room periodNumber span').lean()
+  ]);
+
+  const busyRooms = new Set();
+  for (const sess of daySessions) {
+    if (!sess.room) continue;
+    const sP = Number(sess.periodNumber);
+    const sSpan = Math.max(1, Number(sess.span || 1));
+    const overlaps = (sP < periodNumber + span) && (periodNumber < sP + sSpan);
+    if (overlaps) busyRooms.add(String(sess.room).trim().toLowerCase());
+  }
+
+  const blockedStatuses = new Set([
+    'maintenance', 'closed', 'unavailable', 'blocked',
+    'under maintenance', 'temporarily unavailable', 'inactive', 'reserved'
+  ]);
+  const candidates = [];
+
+  for (const r of allRooms || []) {
+    const label = String(r.hallNo || r.name || '').trim();
+    if (!label) continue;
+    const key = label.toLowerCase();
+    if (excludeRoom && key === excludeRoom) continue;
+    if (busyRooms.has(key)) continue;
+    const st = String(r.status || 'Available').trim().toLowerCase();
+    if (blockedStatuses.has(st)) continue;
+
+    const cap = Number(r.capacity) || 0;
+    const typeStr = String(r.type || 'Classroom').trim();
+    const typeMatch = roomType ? typeStr.toLowerCase().includes(roomType) : false;
+    const capOk = !minCapacity || cap >= minCapacity;
+
+    let score = 100;
+    if (typeMatch) score += 30;
+    if (capOk) score += 20;
+    else score -= 25;
+    if (cap > 0 && minCapacity > 0 && cap >= minCapacity) {
+      score -= Math.min(15, Math.floor((cap - minCapacity) / 20)); // Prefer closest fit
+    }
+
+    candidates.push({
+      room: label,
+      type: typeStr,
+      capacity: cap,
+      building: r.buildingName || '',
+      floor: r.floor != null ? String(r.floor) : '',
+      status: r.status || 'Available',
+      capOk,
+      typeMatch,
+      score
+    });
+  }
+
+  candidates.sort((a, b) => (b.score - a.score) || a.room.localeCompare(b.room));
+
+  return res.json({
+    ok: true,
+    date: dateStr,
+    periodNumber,
+    count: candidates.length,
+    rooms: candidates.slice(0, 40)
+  });
+}));
+
+// GET /api/controller/exam-eligibility — Exam cutoff bands + pending OD/Medical retro claim rescue simulation
+router.get('/exam-eligibility', validate(S['GET /exam-eligibility']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res) => {
+  const classId = sanitizeToString(req.query.classId) || null;
+  const bandFilter = sanitizeToString(req.query.band) || 'all';
+  const search = String(sanitizeToString(req.query.search) || '').toLowerCase();
+
+  const policySnap = await getControllerAttendancePolicy();
+  const cutoff = Number(req.query.cutoff) || policySnap.minThreshold || 75;
+  const condonationMin = req.query.condonationMin != null && req.query.condonationMin !== ''
+    ? Number(req.query.condonationMin)
+    : (policySnap.condonationMin || 65);
+
+  const studentQuery = {};
+  if (classId) studentQuery.classId = classId;
+  const isAll = !req.scope?.deptFiltered && Boolean(req.scope?.isPrincipalUser || req.scope?.asRole === 'principal' || (Array.isArray(req.scope?.deptCodes) && req.scope.deptCodes.includes('ALL')));
+  if (!isAll) {
+    const depts = await M.Department.find({ code: { $in: req.scope.deptCodes } }).select('_id').lean();
+    studentQuery.deptId = { $in: depts.map(d => d._id) };
+  }
+
+  const students = await M.Student.find(studentQuery)
+    .select('trackId fullName registerNo classId deptId department deptName class section')
+    .lean();
+
+  const trackIds = students.map(s => s.trackId).filter(Boolean);
+  const [attRecords, adjMap, pendingClaims] = await Promise.all([
+    M.StudentAttendance.find({ studentTrackId: { $in: trackIds } }).lean(),
+    loadAdjustmentSummaryMap(trackIds),
+    M.OdRetroClaim
+      ? M.OdRetroClaim.find({
+          status: 'pending',
+          'students.studentTrackId': { $in: trackIds }
+        }).select('claimId claimType title dates periodNumbers students').lean()
+      : []
+  ]);
+
+  const attMap = {};
+  for (const rec of attRecords) {
+    const totalHeld = (rec.records || []).reduce((s, r) => s + (r.classesHeld || 0), 0);
+    const totalAtt = (rec.records || []).reduce((s, r) => s + (r.classesAttended || 0), 0);
+    const rawPct = totalHeld > 0 ? calculateAttendancePct(totalAtt, totalHeld) : 0;
+    const adj = adjMap.get(rec.studentTrackId) || { totalDelta: 0, manualDelta: 0, manualCount: 0 };
+    const pct = Math.round(Math.min(100, Math.max(0, rawPct + adj.totalDelta)) * 10) / 10;
+    attMap[rec.studentTrackId] = { totalHeld, totalAtt, rawPct, pct, adjustmentPct: Math.round(adj.totalDelta * 10) / 10, manualAdjustmentCount: adj.manualCount };
+  }
+
+  const retroMap = {};
+  for (const cl of pendingClaims || []) {
+    const numDays = Math.max(1, Array.isArray(cl.dates) && cl.dates.length ? cl.dates.length : 1);
+    const periodsPerDay = Array.isArray(cl.periodNumbers) && cl.periodNumbers.length ? cl.periodNumbers.length : 6;
+    const estPeriods = numDays * periodsPerDay;
+    for (const st of cl.students || []) {
+      const tid = st.studentTrackId;
+      if (!tid) continue;
+      if (!retroMap[tid]) retroMap[tid] = { count: 0, estPeriods: 0, claimIds: [] };
+      retroMap[tid].count += 1;
+      retroMap[tid].estPeriods += estPeriods;
+      if (cl.claimId) retroMap[tid].claimIds.push(cl.claimId);
+    }
+  }
+
+  let eligibleCount = 0;
+  let condonationCount = 0;
+  let detainedCount = 0;
+  let retroRescueCount = 0;
+  const rows = [];
+
+  for (const s of students) {
+    const att = attMap[s.trackId];
+    if (!att || att.totalHeld === 0) continue;
+
+    let band = 'eligible';
+    if (att.pct < condonationMin) {
+      band = 'detained';
+      detainedCount++;
+    } else if (att.pct < cutoff) {
+      band = 'condonation';
+      condonationCount++;
+    } else {
+      eligibleCount++;
+    }
+
+    const math = att.pct < cutoff
+      ? calculateClassesNeeded({ currentPresent: att.totalAtt, currentTotal: att.totalHeld, targetPct: cutoff })
+      : { classesNeeded: 0, canReach: true, message: 'Eligible' };
+
+    const retro = retroMap[s.trackId] || { count: 0, estPeriods: 0, claimIds: [] };
+    const projectedAtt = Math.min(att.totalHeld, att.totalAtt + retro.estPeriods);
+    const projectedPct = att.totalHeld > 0 ? calculateAttendancePct(projectedAtt, att.totalHeld) : att.pct;
+    const retroClearsThreshold = att.pct < cutoff && retro.count > 0 && projectedPct >= cutoff;
+    if (retroClearsThreshold) retroRescueCount++;
+
+    rows.push({
+      studentTrackId: s.trackId,
+      name: s.fullName || '—',
+      regNo: s.registerNo || '—',
+      className: s.class || '—',
+      classId: s.classId || '',
+      section: s.section || '',
+      deptName: s.department || s.deptName || '—',
+      classesHeld: att.totalHeld,
+      classesAttended: att.totalAtt,
+      rawPct: att.rawPct,
+      adjustmentPct: att.adjustmentPct,
+      manualAdjustmentCount: att.manualAdjustmentCount,
+      pct: att.pct,
+      band,
+      classesNeeded: math.classesNeeded || 0,
+      canReach: math.canReach !== false,
+      pendingRetroCount: retro.count,
+      pendingRetroPeriods: retro.estPeriods,
+      pendingClaimIds: retro.claimIds.slice(0, 3),
+      projectedPct,
+      retroClearsThreshold
+    });
+  }
+
+  let filtered = rows;
+  if (bandFilter === 'rescue') {
+    filtered = filtered.filter(r => r.retroClearsThreshold);
+  } else if (bandFilter && bandFilter !== 'all') {
+    filtered = filtered.filter(r => r.band === bandFilter);
+  }
+  if (search) {
+    filtered = filtered.filter(r =>
+      r.name.toLowerCase().includes(search) ||
+      r.regNo.toLowerCase().includes(search) ||
+      r.className.toLowerCase().includes(search)
+    );
+  }
+
+  filtered.sort((a, b) => a.pct - b.pct);
+
+  return res.json({
+    ok: true,
+    cutoff,
+    condonationMin,
+    summary: {
+      totalStudents: rows.length,
+      eligibleCount,
+      condonationCount,
+      detainedCount,
+      retroRescueCount
+    },
+    count: filtered.length,
+    students: filtered.slice(0, 500)
+  });
+}));
+
+// GET /api/controller/timetable-overview — Read-only Timetable Commit Gate & MxM Conflict Radar overview
+router.get('/timetable-overview', validate(S['GET /timetable-overview']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res) => {
+  const now = new Date();
+  const safeQuery = async (fn, fallback) => {
+    try { return await fn(); } catch (_) { return fallback; }
+  };
+
+  // A commit belongs to every department listed in its approvals.
+  const ttDeptId = req.controllerContext.role === 'principal'
+    ? (sanitizeToString(req.query.deptId) || null)
+    : req.controllerContext.deptId;
+  const commitDept = ttDeptId && ttDeptId !== 'all' ? { 'approvals.deptId': ttDeptId } : {};
+
+  const [pendingCommits, upcomingCommits, activeWorkspaces, hallClashCount] = await Promise.all([
+    M.TimetableCommit
+      ? safeQuery(() => M.TimetableCommit.find({
+          ...commitDept,
+          committedAt: null,
+          'approver.at': null
+        }).sort({ createdAt: -1 }).limit(10).select('trackId type workspaceName classNames message author goLiveAt effectiveDateKey createdAt').lean(), [])
+      : [],
+    M.TimetableCommit
+      ? safeQuery(() => M.TimetableCommit.find({
+          ...commitDept,
+          $or: [
+            { goLiveAt: { $gt: now } },
+            { 'viewRun.status': 'scheduled' }
+          ]
+        }).sort({ goLiveAt: 1 }).limit(5).select('trackId workspaceName classNames message goLiveAt effectiveDateKey viewRun.status').lean(), [])
+      : [],
+    M.TimetableWorkspace
+      ? safeQuery(() => M.TimetableWorkspace.countDocuments({
+          status: 'open'
+        }), 0)
+      : 0,
+    M.HallShift
+      ? safeQuery(() => M.HallShift.countDocuments({
+          status: 'pending'
+        }), 0)
+      : 0
+  ]);
+
+  const nextGoLive = upcomingCommits.find(c => c.goLiveAt) || null;
+  let nextGoLiveHours = null;
+  if (nextGoLive && nextGoLive.goLiveAt) {
+    nextGoLiveHours = Math.max(0, Math.round(((new Date(nextGoLive.goLiveAt).getTime() - now.getTime()) / 3600000) * 10) / 10);
+  }
+
+  const combined = [];
+  const seen = new Set();
+  for (const c of [...pendingCommits, ...upcomingCommits]) {
+    if (!c.trackId || seen.has(c.trackId)) continue;
+    seen.add(c.trackId);
+    combined.push({
+      trackId: c.trackId,
+      workspaceName: c.workspaceName || '',
+      message: c.message || 'Timetable update',
+      classCount: Array.isArray(c.classNames) ? c.classNames.length : 0,
+      classPreview: Array.isArray(c.classNames) ? c.classNames.slice(0, 3).join(', ') : '',
+      authorName: c.author?.name || '',
+      goLiveAt: c.goLiveAt || null,
+      effectiveDateKey: c.effectiveDateKey || '',
+      isPendingApproval: !c.committedAt && !(c.approver && c.approver.at)
+    });
+  }
+
+  return res.json({
+    ok: true,
+    pendingCommitCount: pendingCommits.length,
+    upcomingGoLiveCount: upcomingCommits.length,
+    activeWorkspaceCount: activeWorkspaces,
+    hallClashCount,
+    nextGoLiveAt: nextGoLive ? nextGoLive.goLiveAt : null,
+    nextGoLiveHours,
+    commits: combined.slice(0, 5)
+  });
+}));
+
+
+// GET /api/controller/delegation-overview — Active ActingRoles, Responsibilities & pending AccessRequests
+router.get('/delegation-overview', validate(S['GET /delegation-overview']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res) => {
+  const isAll = !req.scope?.deptFiltered && Boolean(req.scope?.isPrincipalUser || req.scope?.asRole === 'principal' || (Array.isArray(req.scope?.deptCodes) && req.scope.deptCodes.includes('ALL')));
+  const todayStr = getTodayIST();
+  const in48hDate = new Date(Date.now() + 48 * 3600 * 1000);
+  const in48hStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(in48hDate);
+
+  const safeQ = async (fn, fb) => { try { return await fn(); } catch (_) { return fb; } };
+
+  let scopedDeptIds = [];
+  if (!isAll) {
+    const depts = await safeQ(() => M.Department.find({ code: { $in: req.scope.deptCodes } }).select('_id').lean(), []);
+    scopedDeptIds = depts.map(d => d._id);
+  }
+
+  const actingFilter = { status: { $in: ['active', 'pending'] } };
+  if (!isAll) {
+    actingFilter.$or = [
+      { role: 'hod', key: { $in: req.scope.deptCodes } },
+      { role: 'advisor' }
+    ];
+  }
+
+  const respFilter = isAll ? {} : { $or: [{ scope: 'institute' }, { deptId: { $in: scopedDeptIds } }] };
+  const accessFilter = isAll
+    ? { status: { $in: ['pending', 'pending_hod', 'pending_sudo'] } }
+    : { status: { $in: ['pending', 'pending_hod', 'pending_sudo'] }, deptId: { $in: scopedDeptIds } };
+
+  const [actingRoles, responsibilities, pendingAccess] = await Promise.all([
+    M.ActingRole ? safeQ(() => M.ActingRole.find(actingFilter).sort({ to: 1 }).limit(30).lean(), []) : [],
+    M.Responsibility ? safeQ(() => M.Responsibility.find(respFilter).select('name scope deptName workloadPeriodsPerWeek assignedTeachers').lean(), []) : [],
+    M.AccessRequest ? safeQ(() => M.AccessRequest.find(accessFilter).sort({ createdAt: -1 }).limit(20).select('requestId forTeacherName forTeacherTrackId status grants createdAt').lean(), []) : []
+  ]);
+
+  const holderIds = [...new Set(actingRoles.map(a => a.holderTrackId).filter(Boolean))];
+  const holderTeachers = holderIds.length
+    ? await safeQ(() => M.Teacher.find({ trackId: { $in: holderIds } }).select('trackId fullName deptCode department').lean(), [])
+    : [];
+  const holderMap = {};
+  for (const t of holderTeachers) holderMap[t.trackId] = t;
+
+  const delegations = actingRoles
+    .filter(a => {
+      if (isAll) return true;
+      if (a.role === 'hod') return req.scope.deptCodes.includes(String(a.key || '').toUpperCase());
+      const ht = holderMap[a.holderTrackId];
+      return Boolean(ht && req.scope.deptCodes.includes(String(ht.deptCode || '').toUpperCase()));
+    })
+    .map(a => {
+      const ht = holderMap[a.holderTrackId];
+      const expiringSoon = Boolean(a.to && a.to >= todayStr && a.to <= in48hStr);
+      return {
+        id: String(a._id),
+        role: a.role,
+        key: a.key,
+        holderTrackId: a.holderTrackId,
+        holderName: (ht && ht.fullName) || a.holderTrackId,
+        holderDept: (ht && (ht.deptCode || ht.department)) || '',
+        from: a.from,
+        to: a.to,
+        status: a.status,
+        expiringSoon
+      };
+    });
+
+  const expiringSoonCount = delegations.filter(d => d.expiringSoon).length;
+  const respHoldersCount = responsibilities.reduce((sum, r) => sum + (Array.isArray(r.assignedTeachers) ? r.assignedTeachers.length : 0), 0);
+
+  return res.json({
+    ok: true,
+    activeDelegationsCount: delegations.length,
+    expiringSoonCount,
+    responsibilityCount: responsibilities.length,
+    responsibilityHoldersCount: respHoldersCount,
+    pendingAccessCount: pendingAccess.length,
+    delegations: delegations.slice(0, 12),
+    pendingAccess: pendingAccess.slice(0, 6).map(p => ({
+      requestId: p.requestId,
+      teacherName: p.forTeacherName,
+      teacherTrackId: p.forTeacherTrackId,
+      grantCount: Array.isArray(p.grants) ? p.grants.length : 0,
+      pages: Array.isArray(p.grants) ? p.grants.map(g => g.page).slice(0, 3) : []
+    }))
+  });
+}));
+
+// GET /api/controller/department-scorecard — Side-by-side Department Health Scorecard
+router.get('/department-scorecard', validate(S['GET /department-scorecard']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res) => {
+  const isAll = !req.scope?.deptFiltered && Boolean(req.scope?.isPrincipalUser || req.scope?.asRole === 'principal' || (Array.isArray(req.scope?.deptCodes) && req.scope.deptCodes.includes('ALL')));
+  const todayStr = getTodayIST();
+  const policySnap = await getControllerAttendancePolicy();
+  const minThreshold = policySnap.minThreshold || 75;
+
+  const deptQuery = isAll ? {} : { code: { $in: req.scope.deptCodes } };
+  const depts = await M.Department.find(deptQuery).select('_id code name').sort({ code: 1 }).lean();
+  if (!depts.length) {
+    return res.json({ ok: true, date: todayStr, threshold: minThreshold, departments: [] });
+  }
+
+  const deptCodes = depts.map(d => String(d.code || '').toUpperCase());
+  const deptIds = depts.map(d => d._id);
+
+  const [todaySessions, students, pendingStuLeaves, pendingTeaLeaves, pendingRetro] = await Promise.all([
+    M.ClassSession.find({ date: todayStr, deptCode: { $in: deptCodes }, status: { $ne: 'cancelled' } })
+      .select('deptCode status attendance flags')
+      .lean(),
+    M.Student.find({ deptId: { $in: deptIds } }).select('trackId deptId').lean(),
+    M.StudentLeaveRequest
+      ? M.StudentLeaveRequest.find({ status: 'Pending' }).select('deptId').lean().catch(() => [])
+      : [],
+    M.TeacherLeaveRequest
+      ? M.TeacherLeaveRequest.find({ status: { $in: ['Pending', 'pending_hod', 'pending_principal'] } }).select('deptCode deptId').lean().catch(() => [])
+      : [],
+    M.OdRetroClaim
+      ? M.OdRetroClaim.find({ status: 'pending', deptCode: { $in: deptCodes } }).select('deptCode').lean().catch(() => [])
+      : []
+  ]);
+
+  const studentTrackIds = students.map(s => s.trackId).filter(Boolean);
+  const attRecords = studentTrackIds.length
+    ? await M.StudentAttendance.find({ studentTrackId: { $in: studentTrackIds } }).select('studentTrackId records').lean()
+    : [];
+
+  const stuDeptByTrack = {};
+  const deptIdToCode = {};
+  for (const d of depts) deptIdToCode[String(d._id)] = String(d.code || '').toUpperCase();
+  for (const s of students) {
+    if (s.trackId && s.deptId) stuDeptByTrack[s.trackId] = deptIdToCode[String(s.deptId)] || '';
+  }
+
+  const cardMap = {};
+  for (const d of depts) {
+    const code = String(d.code || '').toUpperCase();
+    cardMap[code] = {
+      deptId: String(d._id),
+      deptCode: code,
+      deptName: d.name || code,
+      sessionsToday: 0,
+      markedToday: 0,
+      onTimeCount: 0,
+      presentSum: 0,
+      totalSum: 0,
+      uncoveredSubs: 0,
+      pendingApprovals: 0,
+      defaulterCount: 0,
+      studentCount: 0
+    };
+  }
+
+  for (const s of students) {
+    const code = deptIdToCode[String(s.deptId)];
+    if (code && cardMap[code]) cardMap[code].studentCount++;
+  }
+
+  for (const sess of todaySessions) {
+    const code = String(sess.deptCode || '').toUpperCase();
+    const row = cardMap[code];
+    if (!row) continue;
+    row.sessionsToday++;
+    if (Array.isArray(sess.flags) && sess.flags.includes('unresolved_sub')) row.uncoveredSubs++;
+    const att = sess.attendance || {};
+    if (att.savedAt) {
+      row.markedToday++;
+      const total = Number(att.total || 0);
+      if (total > 0) {
+        row.presentSum += Number(att.present || 0);
+        row.totalSum += total;
+      }
+      if (att.onTime === true) row.onTimeCount++;
+    }
+  }
+
+  for (const lv of pendingStuLeaves || []) {
+    const code = String(deptIdToCode[String(lv.deptId)] || '').toUpperCase();
+    if (code && cardMap[code]) cardMap[code].pendingApprovals++;
+  }
+  for (const lv of pendingTeaLeaves || []) {
+    const code = String(lv.deptCode || deptIdToCode[String(lv.deptId)] || '').toUpperCase();
+    if (code && cardMap[code]) cardMap[code].pendingApprovals++;
+  }
+  for (const rc of pendingRetro || []) {
+    const code = String(rc.deptCode || '').toUpperCase();
+    if (code && cardMap[code]) cardMap[code].pendingApprovals++;
+  }
+
+  for (const rec of attRecords) {
+    const code = stuDeptByTrack[rec.studentTrackId];
+    if (!code || !cardMap[code]) continue;
+    const held = (rec.records || []).reduce((sum, x) => sum + (x.classesHeld || 0), 0);
+    const att = (rec.records || []).reduce((sum, x) => sum + (x.classesAttended || 0), 0);
+    if (held > 0 && calculateAttendancePct(att, held) < minThreshold) {
+      cardMap[code].defaulterCount++;
+    }
+  }
+
+  const departments = Object.values(cardMap).map(c => ({
+    deptId: c.deptId,
+    deptCode: c.deptCode,
+    deptName: c.deptName,
+    studentCount: c.studentCount,
+    sessionsToday: c.sessionsToday,
+    todayAttendancePct: c.totalSum > 0 ? Math.round((c.presentSum / c.totalSum) * 1000) / 10 : null,
+    onTimeMarkingPct: c.markedToday > 0 ? Math.round((c.onTimeCount / c.markedToday) * 100) : null,
+    pendingApprovals: c.pendingApprovals,
+    uncoveredSubs: c.uncoveredSubs,
+    defaulterCount: c.defaulterCount
+  }));
+
+  return res.json({
+    ok: true,
+    date: todayStr,
+    threshold: minThreshold,
+    departments
+  });
+}));
+
+// GET /api/controller/staff/management — Scoped department teachers with workload overrides & remaining leaves
+router.get('/staff/management', validate(S['GET /staff/management']), scopeMiddleware, controllerAuth, asyncHandler(async (req, res) => {
+  const { calculateFacultyLeaveBalance } = require('../utils/leaveBalance');
+  const isAll = !req.scope?.deptFiltered && Boolean(req.scope?.isPrincipalUser || req.scope?.asRole === 'principal' || (Array.isArray(req.scope?.deptCodes) && req.scope.deptCodes.includes('ALL')));
+  const reqDept = String(sanitizeToString(req.query.deptCode) || '').toUpperCase();
+  const search = String(sanitizeToString(req.query.search) || '').toLowerCase();
+
+  let allowedCodes = isAll ? null : req.scope.deptCodes.map(c => String(c).toUpperCase());
+  if (reqDept) {
+    if (!isAll && !allowedCodes.includes(reqDept)) {
+      return res.status(403).json({ error: 'Access denied: Department outside your scope' });
+    }
+    allowedCodes = [reqDept];
+  }
+
+  let deptCodeById = {};
+  const teacherQuery = {};
+  if (allowedCodes) {
+    const depts = await M.Department.find({ code: { $in: allowedCodes } }).select('_id code name').lean();
+    for (const d of depts) {
+      if (d._id && d.code) deptCodeById[String(d._id)] = String(d.code).toUpperCase();
+    }
+    const deptIds = depts.map(d => d._id);
+    const deptNames = depts.map(d => d.name).filter(Boolean);
+    teacherQuery.$or = [
+      { deptCode: { $in: allowedCodes } },
+      { deptId: { $in: deptIds } },
+      ...(deptNames.length ? [{ department: { $in: deptNames } }] : [])
+    ];
+  }
+
+  const [teachers, policies, allDepts] = await Promise.all([
+    M.Teacher.find(teacherQuery)
+      .select('trackId fullName employeeNo designation department deptCode deptId email workloadOverride leaveBalanceOverride')
+      .sort({ deptCode: 1, fullName: 1 })
+      .lean(),
+    M.WorkloadPolicy ? M.WorkloadPolicy.find({}).lean().catch(() => []) : [],
+    allowedCodes ? Promise.resolve(null) : M.Department.find({}).select('_id code').lean().catch(() => [])
+  ]);
+  if (Array.isArray(allDepts)) {
+    for (const d of allDepts) {
+      if (d._id && d.code) deptCodeById[String(d._id)] = String(d.code).toUpperCase();
+    }
+  }
+
+  const policyByDeptId = {};
+  for (const p of policies || []) {
+    if (p.deptId) policyByDeptId[String(p.deptId)] = p.designationRules || [];
+  }
+
+  let list = teachers;
+  if (search) {
+    list = list.filter(t =>
+      String(t.fullName || '').toLowerCase().includes(search) ||
+      String(t.trackId || '').toLowerCase().includes(search) ||
+      String(t.employeeNo || '').toLowerCase().includes(search) ||
+      String(t.designation || '').toLowerCase().includes(search) ||
+      String(t.deptCode || t.department || '').toLowerCase().includes(search)
+    );
+  }
+
+  // Hours in the live timetable, across every department, counted by the rulebook (services/workload.js).
+  // A failure here leaves the hours blank instead of hiding the whole staff list.
+  let loadByTrackId = new Map();
+  try {
+    const load = await findFreeTeachersByClock({
+      env: 'production', date: getTodayIST(), teacherFilter: { trackId: { $in: list.slice(0, 200).map(t => t.trackId) } }
+    }, { loadSlotSource: () => getEffective({ env: 'production' }) }); // the standing week, not one date with its substitutes
+    loadByTrackId = new Map(load.teachers.map(t => [t.trackId, t.workload]));
+  } catch (err) {
+    console.error('[Staff Management Workload Error]:', err.message);
+  }
+
+  const staff = await Promise.all(list.slice(0, 200).map(async t => {
+    const dCode = String(t.deptCode || (t.deptId && deptCodeById[String(t.deptId)]) || t.department || '').toUpperCase();
+    let bal = null;
+    try {
+      bal = await calculateFacultyLeaveBalance({ teacherTrackId: t.trackId, deptCode: dCode });
+    } catch (_) {
+      bal = null;
+    }
+
+    const rules = t.deptId ? (policyByDeptId[String(t.deptId)] || []) : [];
+    const desigKey = String(t.designation || '').trim().toLowerCase();
+    const rule = rules.find(x => String(x.designation || '').trim().toLowerCase() === desigKey) || null;
+
+    const wlOv = t.workloadOverride || {};
+    const lbOv = t.leaveBalanceOverride || {};
+    const hasLeaveOverride = lbOv.casualLeave != null || lbOv.medicalLeave != null || lbOv.earnedLeave != null || lbOv.remainingLeaves != null;
+    const hasWorkloadOverride = wlOv.minPerWeek != null || wlOv.maxPerWeek != null || wlOv.maxPerDay != null || wlOv.maxInRow != null || wlOv.floorLoad != null;
+
+    return {
+      trackId: t.trackId,
+      fullName: t.fullName || 'Faculty',
+      employeeNo: t.employeeNo || '',
+      designation: t.designation || 'Faculty',
+      deptCode: dCode,
+      department: t.department || dCode,
+      workloadOverride: {
+        minPerWeek: wlOv.minPerWeek ?? null,
+        maxPerWeek: wlOv.maxPerWeek ?? null,
+        maxPerDay: wlOv.maxPerDay ?? null,
+        maxInRow: wlOv.maxInRow ?? null,
+        floorLoad: wlOv.floorLoad ?? null
+      },
+      policyWorkload: {
+        minPerWeek: rule ? rule.minPerWeek : 18,
+        maxPerWeek: rule ? rule.maxPerWeek : 24,
+        maxPerDay: rule ? rule.maxPerDay : 5,
+        maxInRow: rule ? rule.maxInRow : 3,
+        floorLoad: rule ? rule.floorLoad : 10
+      },
+      hasWorkloadOverride,
+      weeklyHours: loadByTrackId.has(t.trackId) ? loadByTrackId.get(t.trackId) : null,
+      leaveBalance: {
+        takenDays: bal ? ['casualLeave', 'medicalLeave', 'earnedLeave'].reduce((n, k) => n + (bal.balances[k]?.used || 0), 0) : null,
+        waitingDays: bal ? ['casualLeave', 'medicalLeave', 'earnedLeave'].reduce((n, k) => n + (bal.balances[k]?.pending || 0), 0) : null,
+        remainingLeaves: bal ? bal.remainingLeaves : (lbOv.remainingLeaves ?? 15),
+        annualLeaveQuota: bal ? bal.annualLeaveQuota : 15,
+        casualLeave: bal && bal.balances && bal.balances.casualLeave ? bal.balances.casualLeave.available : (lbOv.casualLeave ?? 12),
+        medicalLeave: bal && bal.balances && bal.balances.medicalLeave ? bal.balances.medicalLeave.available : (lbOv.medicalLeave ?? 10),
+        earnedLeave: bal && bal.balances && bal.balances.earnedLeave ? bal.balances.earnedLeave.available : (lbOv.earnedLeave ?? 15)
+      },
+      leaveBalanceOverride: {
+        casualLeave: lbOv.casualLeave ?? null,
+        medicalLeave: lbOv.medicalLeave ?? null,
+        earnedLeave: lbOv.earnedLeave ?? null,
+        remainingLeaves: lbOv.remainingLeaves ?? null
+      },
+      hasLeaveOverride
+    };
+  }));
+
+  return res.json({ ok: true, count: staff.length, staff });
+}));
+
+// PATCH /api/controller/staff/:trackId/management — Edit scoped teacher workload & remaining leaves
+router.patch('/staff/:trackId/management', validate(S['PATCH /staff/:trackId/management']), scopeMiddleware, controllerAuth, requireCan('editStaffLimits'), asyncHandler(async (req, res) => {
+  const trackId = sanitizeToString(req.params.trackId);
+  const teacher = await M.Teacher.findOne({ trackId });
+  if (!teacher) return res.status(404).json({ error: 'Faculty member not found' });
+
+  // Fail-closed department scope verification
+  const isAll = !req.scope?.deptFiltered && Boolean(req.scope?.isPrincipalUser || req.scope?.asRole === 'principal' || (Array.isArray(req.scope?.deptCodes) && req.scope.deptCodes.includes('ALL')));
+  if (!isAll) {
+    const allowed = req.scope.deptCodes.map(c => String(c).toUpperCase());
+    let teacherDeptCode = String(teacher.deptCode || '').toUpperCase();
+    if (!teacherDeptCode && teacher.deptId) {
+      const deptDoc = await M.Department.findById(teacher.deptId).select('code').lean();
+      if (deptDoc && deptDoc.code) teacherDeptCode = String(deptDoc.code).toUpperCase();
+    }
+    if (!teacherDeptCode || !allowed.includes(teacherDeptCode)) {
+      return res.status(403).json({ error: 'Access denied: Faculty member is outside your assigned department scope' });
+    }
+  }
+
+  const body = req.body || {};
+  const changes = {};
+
+  if (body.workloadOverride && typeof body.workloadOverride === 'object') {
+    const wl = body.workloadOverride;
+    const minW = wl.minPerWeek !== undefined ? wl.minPerWeek : (teacher.workloadOverride?.minPerWeek ?? null);
+    const maxW = wl.maxPerWeek !== undefined ? wl.maxPerWeek : (teacher.workloadOverride?.maxPerWeek ?? null);
+    if (minW != null && maxW != null && Number(minW) > Number(maxW)) {
+      return res.status(400).json({ error: 'Minimum weekly workload cannot exceed maximum weekly workload' });
+    }
+    if (!teacher.workloadOverride) teacher.workloadOverride = {};
+    ['minPerWeek', 'maxPerWeek', 'maxPerDay', 'maxInRow', 'floorLoad'].forEach(k => {
+      if (wl[k] !== undefined) teacher.workloadOverride[k] = wl[k];
+    });
+    changes.workloadOverride = teacher.workloadOverride;
+  }
+
+  if (body.leaveBalanceOverride && typeof body.leaveBalanceOverride === 'object') {
+    const lb = body.leaveBalanceOverride;
+    if (!teacher.leaveBalanceOverride) teacher.leaveBalanceOverride = {};
+    let touched = false;
+    ['casualLeave', 'medicalLeave', 'earnedLeave', 'remainingLeaves'].forEach(k => {
+      if (lb[k] !== undefined) {
+        teacher.leaveBalanceOverride[k] = lb[k];
+        touched = true;
+      }
+    });
+    if (touched) {
+      const hasAny = ['casualLeave', 'medicalLeave', 'earnedLeave', 'remainingLeaves']
+        .some(k => teacher.leaveBalanceOverride[k] != null);
+      teacher.leaveBalanceOverride.updatedBy = hasAny ? (req.user.trackId || req.user.username || 'controller') : '';
+      teacher.leaveBalanceOverride.updatedAt = hasAny ? new Date() : null;
+      changes.leaveBalanceOverride = teacher.leaveBalanceOverride;
+    }
+  }
+
+  await teacher.save();
+
+  await logAction(
+    req.user.trackId || req.user._id,
+    req.user.fullName || req.user.name || req.user.username || 'Controller',
+    req.user.role || 'teacher',
+    'UPDATE_TEACHER_MANAGEMENT',
+    `Updated workload/leave settings for ${teacher.fullName} (${teacher.trackId})`,
+    'controller',
+    'info',
+    req.ip,
+    req.user.sessionId,
+    { req, module: 'controller', subType: 'teacher-management', changes: { trackId: teacher.trackId, deptCode: teacher.deptCode || '', after: changes } }
+  );
+
+  return res.json({
+    ok: true,
+    message: `Updated workload and leave settings for ${teacher.fullName}`,
+    trackId: teacher.trackId,
+    workloadOverride: teacher.workloadOverride,
+    leaveBalanceOverride: teacher.leaveBalanceOverride
+  });
 }));
 
 module.exports = router;

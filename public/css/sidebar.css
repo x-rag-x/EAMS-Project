@@ -83,14 +83,15 @@
 .msb .msb-brand {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  height: 44px;
-  transition: height 520ms var(--ease);
+  align-items: flex-start; /* one left edge for the logo, the headings and the icons */
+  height: 46px;
+  padding-left: 12px;
+  transition: height 520ms var(--ease), padding 520ms var(--ease), margin 520ms var(--ease);
   animation: msb-rise 560ms var(--ease) backwards;
 }
 .msb .msb-brand-row { display: flex; align-items: center; height: 28px; color: var(--msb-primary); }
-.msb .msb-logo { display: block; flex: none; width: 34px; height: 27px; }
+.msb .msb-logo { display: block; flex: none; width: 34px; height: 27px; transform: translateY(9px); transition: transform 520ms var(--ease); } /* centred on the two lines beside it */
+.msb .wm-head-row .msb-brand { padding-left: 0; }
 .msb .msb-logo--maint { display: none; width: 29px; height: 29px; border-radius: 7px; object-fit: cover; flex: none; }
 html.muster-maint-on .msb svg.msb-logo { display: none; }
 html.muster-maint-on .msb .msb-logo--maint { display: block; }
@@ -108,15 +109,15 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
 }
 .msb .msb-sub {
   display: block;
-  max-width: 100%;
+  max-width: calc(100% - 42px);
+  margin-left: 42px; /* under the wordmark: logo 34px + 8px */
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
-  line-height: 14px;
-  letter-spacing: .06em;
+  line-height: 17px;
+  letter-spacing: 0;
   text-transform: none;
   color: var(--msb-on-var);
   transition: opacity 240ms ease 150ms;
@@ -237,40 +238,35 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   display: flex;
   flex: none;
   align-items: center;
-  height: 26px;
-  margin: 16px 0 4px;
-  padding: 0;
+  gap: 10px;
+  height: 24px;
+  margin: 10px 0 2px;
+  padding: 0 12px;
   transition: height 520ms var(--ease), margin 520ms var(--ease);
 }
-.msb .msb-sec.msb-sec--first { margin-top: 4px; }
+.msb .msb-sec.msb-sec--first { margin-top: 2px; }
 .msb .msb-sec.msb-sec--empty { display: none !important; }
 .msb .msb-sec-text {
-  padding-left: 8px;
   overflow: hidden;
   white-space: nowrap;
-  font-size: 10.5px;
+  text-overflow: ellipsis;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: .09em;
-  text-transform: uppercase;
-  color: var(--msb-on-var);
+  line-height: 18px;
+  color: var(--msb-primary);
   transition: opacity 240ms ease 140ms;
 }
-.msb .msb-sec-line {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 0;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--msb-line);
-  transform: translate(-50%, -50%);
-  transition: width 520ms var(--ease);
-}
+.msb .msb-sec-line { display: none; } /* headings are text only, no line */
+/* the section you are in */
+.msb .msb-sec:has(+ .msb-group .msb-on) .msb-sec-text { color: var(--msb-on-sec); font-weight: 700; }
 
 /* a section header that folds its group */
-.msb .msb-sec--toggle { cursor: pointer; border-radius: 8px; }
+.msb .msb-sec--toggle { cursor: pointer; border-radius: 12px; }
+.msb .msb-sec--toggle:hover { background: var(--msb-hover); }
 .msb .msb-sec--toggle:focus-visible { outline: 2px solid var(--msb-primary); outline-offset: 2px; }
-.msb .msb-sec-chev { display: inline-flex; margin-left: auto; padding-right: 8px; color: var(--msb-on-var); transition: transform .2s ease, opacity 200ms ease; }
+.msb .msb-sec-chev { display: inline-flex; box-sizing: content-box; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; margin-left: auto; color: var(--msb-on-var); transition: transform .2s ease, opacity 200ms ease; }
+
+.msb .msb-sec--toggle[aria-expanded="false"] .msb-sec-chev { transform: rotate(-90deg); }
 
 /* small "opens elsewhere" mark on a drawer item */
 .msb .msb-ext { position: absolute; right: 12px; top: 50%; z-index: 1; display: inline-flex; color: var(--msb-on-var); opacity: .75; transform: translateY(-50%); transition: opacity 220ms ease 160ms; }
@@ -854,7 +850,8 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
     box-shadow: inset -1px 0 0 transparent;
   }
   html.msb-collapsed .msb.sb .msb-head { padding: 8px 12px 0; }
-  html.msb-collapsed .msb.sb .msb-brand { height: 28px; }
+  html.msb-collapsed .msb.sb .msb-brand { height: 28px; padding-left: 0; margin-left: -2px; } /* the 34px logo centred in the 30px left for it */
+  html.msb-collapsed .msb.sb .msb-logo { transform: none; }
   html.msb-collapsed .msb.sb .msb-wordmark { width: 0; opacity: 0; transition: width 520ms var(--ease), opacity 100ms ease; }
   html.msb-collapsed .msb.sb .msb-sub { height: 0; opacity: 0; transition: opacity 100ms ease; }
   html.msb-collapsed .msb.sb .msb-mode { height: 0; margin-top: 0; margin-left: calc(50% - 13px); overflow: hidden; }
@@ -870,7 +867,7 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   html.msb-collapsed .msb.sb .msb-track::before { top: 0; opacity: 1; transition: opacity 320ms ease 140ms; }
   /* the rail is icons only: no divider lines, a section break is just the normal gap between icons */
   html.msb-collapsed .msb.sb .msb-sec,
-  html.msb-collapsed .msb.sb .msb-sec.msb-sec--first { height: var(--msb-gap, 2px); margin: 0; overflow: hidden; }
+  html.msb-collapsed .msb.sb .msb-sec.msb-sec--first { height: var(--msb-gap, 2px); margin: 0; padding: 0; overflow: hidden; }
   html.msb-collapsed .msb.sb .msb-sec-line { display: none; }
   html.msb-collapsed .msb.sb .msb-sec-text { opacity: 0; transition: opacity 100ms ease; }
   html.msb-collapsed .msb.sb .msb-group { gap: var(--msb-gap, 2px); }

@@ -5,7 +5,8 @@ const { registerParamChecks } = require('../middleware/paramChecks');
 registerParamChecks(router);
 const mongoose = require('mongoose');
 const M = require('../models');
-const { sendNotice } = require('../services/notify/legacy');
+const { sendNotice, settle } = require('../services/notify/legacy');
+const requestNotices = require('../services/notify/requests');
 const { authMiddleware } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/leave.schema');
@@ -15,21 +16,27 @@ const { getDatesInRange } = require('../utils/dateRange');
 const { logAction } = require('../utils/logAction');
 const { sanitizeToString, escapeRegex } = require('../utils/sanitizeQuery');
 const { checkModuleGuard } = require('../middleware/portalGuard');
-const { getSettings } = require('../utils/settingsCache');
+const { getSettings, getSetting } = require('../utils/settingsCache');
+const controllerRights = require('../services/controllerRights');
 const {
   getTeacherIdentity,
   resolveTeacherRange,
   getTimingSets,
   sessionOfPeriod,
+  hasOwnSaturday,
   buildOverrideSlot
 } = require('../utils/teacherSchedule');
+const { resolveSaturdayWeekday } = require('../utils/timetableResolver');
 const { getNextRequestId } = require('../utils/requestIds');
+const { classOf, advisorOf } = require('../utils/studentAdvisor');
 const { calculateFacultyLeaveBalance, calculateLOPSplit } = require('../utils/leaveBalance');
 const { syncActingRoles } = require('../jobs/actingRoles');
 const { todayInInstitutionTz } = require('../utils/institutionTime');
 const { buildLeaveTracker } = require('../utils/requestTracker');
 const { getStudentRequestSummary } = require('../utils/studentRequestSummary');
 const { getTimetable, getBatchTimetables } = require('../services/timetableEffective');
+const { releaseSubstitutionsFromMatrices } = require('../services/substitutionSyncService');
+const { coverCounts } = require('../services/coverDuties');
 
 router.use(authMiddleware);
 const staffLeaveGuard = checkModuleGuard('modelStaffLeave', 'Faculty Leave');
@@ -51,6 +58,125 @@ const SUDO_TEACHER_QUERY = {
     }
   ]
 };
+
+const nameOf = person => person.fullName || person.name;
+const leaveIdOf = leaveReq => leaveReq.requestId || String(leaveReq._id);
+
+// A notice that cannot be sent never fails the action.
+const tell = (kind, body, opts) => sendNotice(kind, { ...body, time: new Date() }, opts)
+  .catch(err => console.warn('[notify] failed', body.type, err.name));
+const logLeave = (req, name, role, severity, action, details, opts) =>
+  logAction(req.user.trackId || req.user._id, name, role, action, details, 'attendance', severity, req.ip, req.user.sessionId, opts);
+
+const facultyLeaveById = (id, more = {}) => M.TeacherLeaveRequest.findOne({
+  $or: [{ _id: mongoose.isValidObjectId(id) ? id : undefined }, { requestId: id }],
+  ...more
+});
+
+const addHistory = (req, leaveReq, action, actorRole, comment) => leaveReq.history.push({
+  action,
+  actorId: req.user.trackId || String(req.user._id),
+  actorName: nameOf(req.user),
+  actorRole,
+  at: new Date(),
+  comment
+});
+
+/** The request an HOD may act on right now. Null when the refusal has already been sent. */
+async function leaveForHod(req, res, verb) {
+  const refuse = (status, error) => { res.status(status).json({ error }); return null; };
+  const leaveReq = await facultyLeaveById(req.params.id);
+  if (!leaveReq) return refuse(404, 'Leave request not found');
+  const hodCheck = canHodActOnFacultyLeave(req.user, leaveReq);
+  if (!hodCheck.allowed) return refuse(403, hodCheck.error);
+  if (!['pending_hod', 'Pending'].includes(leaveReq.status)) return refuse(400, `Cannot ${verb} request in status: ${leaveReq.status}`);
+  return leaveReq;
+}
+
+const studentOf = user => M.Student.findOne({
+  $or: [
+    { _id: mongoose.isValidObjectId(user._id) ? user._id : undefined },
+    { trackId: user.trackId },
+    { username: user.username },
+    { registerNo: user.registerNo }
+  ]
+}).lean();
+
+/** The principal's sign-in account; the Sudo Admin's when no principal is set. */
+async function findPrincipalUser() {
+  const principal = await M.Teacher.findOne({ 'specials.option': 'isPrincipal' }).lean() || await M.Teacher.findOne(SUDO_TEACHER_QUERY).lean();
+  return principal ? M.User.findOne({ $or: [{ trackId: principal.trackId }, { username: principal.username }] }).lean() : null;
+}
+
+function deptFiltersOf(teacher) {
+  const filters = [];
+  if (teacher.deptId) filters.push({ deptId: teacher.deptId });
+  if (teacher.deptCode) filters.push({ deptCode: teacher.deptCode });
+  if (teacher.department) filters.push({ department: new RegExp('^' + escapeRegex(teacher.department.trim()) + '$', 'i') });
+  return filters;
+}
+
+/** Splits the requested days into covered leave and loss of pay, from the balance of that leave type (LD6). */
+async function splitLeaveDays(teacherTrackId, deptCode, leaveType, requestedDays) {
+  const { balances } = await calculateFacultyLeaveBalance({ teacherTrackId, deptCode });
+  const type = String(leaveType).toLowerCase();
+  let availableBalance = 0;
+  if (type.includes('casual') || type === 'cl') availableBalance = balances.casualLeave.available;
+  else if (type.includes('med') || type === 'ml') availableBalance = balances.medicalLeave.available;
+  else if (type.includes('earned') || type === 'el') availableBalance = balances.earnedLeave.available;
+  return calculateLOPSplit({ leaveType, requestedDays, availableBalance });
+}
+const breakdownOf = ({ leaveType, requestedDays, available, coveredByLeave, lopDays }) => ({ leaveType, requestedDays, available, coveredByLeave, lopDays });
+
+const appointActing = (leaveReq, role, key, holderTrackId) => M.ActingRole.create({
+  role,
+  key,
+  holderTrackId,
+  appointedBy: leaveReq.teacherTrackId,
+  from: leaveReq.fromDate,
+  to: leaveReq.toDate,
+  sourceLeaveId: leaveIdOf(leaveReq),
+  status: 'pending'
+});
+const cancelActingRoles = leaveReq => M.ActingRole.updateMany({ sourceLeaveId: leaveIdOf(leaveReq) }, { $set: { status: 'cancelled' } });
+
+/** Confirms the substitutes and writes their timetable overrides. Returns how many were written. */
+async function confirmSubstitutes(leaveReq, { title, sourceType, approvedBy, assignedBy, acceptedOnly = false }) {
+  let written = 0;
+  for (const sub of leaveReq.substitutions || []) {
+    if (!sub.substituteTeacherTrackId || (acceptedOnly && sub.status !== 'accepted')) continue;
+    sub.status = 'confirmed';
+    if (!sub.date) continue;
+
+    const slot = { classId: sub.classId, date: new Date(String(sub.date).slice(0, 10) + 'T00:00:00.000Z') };
+    const period = Number(sub.periodNumber);
+    const subject = sub.subjectName, room = sub.hallNo;
+    await M.Override.findOneAndUpdate(
+      { ...slot, $or: [{ period }, { periodNumber: period }] },
+      {
+        ...slot,
+        period,
+        periodNumber: period,
+        type: 'substitute',
+        originalSlot: buildOverrideSlot({ teacher: leaveReq.teacherName, teacherTrackId: leaveReq.teacherTrackId, teacherId: leaveReq.teacherId, subject, room }),
+        newSlot: buildOverrideSlot({ teacher: sub.substituteTeacherName, teacherTrackId: sub.substituteTeacherTrackId, teacherId: sub.substituteTeacherId, subject, room }),
+        reason: `${title}: ${leaveReq.teacherName} on ${leaveReq.fromDate}–${leaveReq.toDate}`,
+        approvedBy,
+        requestId: leaveIdOf(leaveReq),
+        source: { type: sourceType, requestId: leaveIdOf(leaveReq) },
+        status: 'confirmed',
+        assignedBy,
+        ...(acceptedOnly && {
+          originalTeacher: { trackId: leaveReq.teacherTrackId, name: leaveReq.teacherName },
+          substituteTeacher: { trackId: sub.substituteTeacherTrackId, name: sub.substituteTeacherName }
+        })
+      },
+      { upsert: true, returnDocument: 'after' }
+    );
+    written++;
+  }
+  return written;
+}
 
 async function canViewStudentLeave(req, leaveReq) {
   const u = req.user;
@@ -108,88 +234,36 @@ async function canViewStudentLeave(req, leaveReq) {
 }
 
 // GET /api/leave/advisor-info — Get logged-in student's Class Advisor
-router.get('/advisor-info', authMiddleware, studentLeaveGuard, validate(S['GET /advisor-info']), asyncHandler(async (req, res, next) => {
-  try {
-    if (req.user.role !== 'student') {
-      return res.status(403).json({ error: 'Students only' });
-    }
-
-    let student = await M.Student.findOne({
-      $or: [
-        { _id: mongoose.isValidObjectId(req.user._id) ? req.user._id : undefined },
-        { trackId: req.user.trackId },
-        { username: req.user.username },
-        { registerNo: req.user.registerNo }
-      ].filter(Boolean)
-    }).lean();
-
-    if (!student) return res.status(404).json({ error: 'Student not found' });
-
-    let cls = null;
-    if (student.classId) {
-      if (mongoose.isValidObjectId(student.classId)) {
-        cls = await M.Class.findById(student.classId).lean();
-      }
-      if (!cls) {
-        cls = await M.Class.findOne({ trackId: student.classId }).lean();
-      }
-    }
-    if (!cls && student.class) {
-      cls = await M.Class.findOne({
-        $or: [
-          { name: student.class },
-          { trackId: student.class }
-        ]
-      }).lean();
-    }
-
-    let advisor = null;
-    if (cls && cls.advisorTeacherId) {
-      if (mongoose.isValidObjectId(cls.advisorTeacherId)) {
-        advisor = await M.Teacher.findById(cls.advisorTeacherId, '-password').lean();
-      }
-      if (!advisor) {
-        advisor = await M.Teacher.findOne({ trackId: cls.advisorTeacherId }, '-password').lean();
-      }
-    }
-    if (!advisor && cls?.advisorTeacherTrackId) {
-      advisor = await M.Teacher.findOne({ trackId: cls.advisorTeacherTrackId }, '-password').lean();
-    }
-
-    // Fallback: search teacher specials if Class.advisorTeacherId not yet populated
-    if (!advisor && cls) {
-      advisor = await M.Teacher.findOne({
-        'specials.option': 'isClassAdvisor',
-        $or: [
-          { 'specials.key': cls.name },
-          { 'specials.key': cls.trackId },
-          { 'specials.value': cls.name },
-          { 'specials.value': cls.trackId },
-          { 'specials.value': true, 'specials.key': cls.name }
-        ]
-      }, '-password').lean();
-    }
-
-    let advisorPayload = null;
-    if (advisor) {
-      advisorPayload = {
-        _id: advisor._id,
-        name: advisor.fullName,
-        trackId: advisor.trackId,
-        dept: advisor.department,
-        designation: advisor.designation || 'Class Advisor',
-        email: advisor.email
-      };
-    }
-
-    res.json({
-      className: cls?.name || student.class || '—',
-      classId: cls?._id || student.classId,
-      advisor: advisorPayload
-    });
-  } catch (err) {
-    return next(err);
+router.get('/advisor-info', authMiddleware, studentLeaveGuard, validate(S['GET /advisor-info']), asyncHandler(async (req, res) => {
+  if (req.user.role !== 'student') {
+    return res.status(403).json({ error: 'Students only' });
   }
+
+  const student = await studentOf(req.user);
+
+  if (!student) return res.status(404).json({ error: 'Student not found' });
+
+  const cls = await classOf(student);
+
+  const advisor = await advisorOf(cls, '-password');
+
+  let advisorPayload = null;
+  if (advisor) {
+    advisorPayload = {
+      _id: advisor._id,
+      name: advisor.fullName,
+      trackId: advisor.trackId,
+      dept: advisor.department,
+      designation: advisor.designation || 'Class Advisor',
+      email: advisor.email
+    };
+  }
+
+  res.json({
+    className: cls?.name || student.class || '—',
+    classId: cls?._id || student.classId,
+    advisor: advisorPayload
+  });
 }));
 
 // POST /api/leave/apply — Student submits leave or permission
@@ -231,35 +305,12 @@ router.post('/apply', authMiddleware, studentLeaveGuard, validate(S['POST /apply
     }
 
     // Resolve Student
-    let student = await M.Student.findOne({
-      $or: [
-        { _id: mongoose.isValidObjectId(req.user._id) ? req.user._id : undefined },
-        { trackId: req.user.trackId },
-        { username: req.user.username },
-        { registerNo: req.user.registerNo }
-      ].filter(Boolean)
-    }).lean();
+    const student = await studentOf(req.user);
 
     if (!student) return res.status(404).json({ error: 'Student record not found' });
 
     // Resolve Class
-    let cls = null;
-    if (student.classId) {
-      if (mongoose.isValidObjectId(student.classId)) {
-        cls = await M.Class.findById(student.classId).lean();
-      }
-      if (!cls) {
-        cls = await M.Class.findOne({ trackId: student.classId }).lean();
-      }
-    }
-    if (!cls && student.class) {
-      cls = await M.Class.findOne({
-        $or: [
-          { name: student.class },
-          { trackId: student.class }
-        ]
-      }).lean();
-    }
+    const cls = await classOf(student);
 
     const className = cls?.name || student.class || 'Unknown Class';
     const classId = cls?._id || student.classId;
@@ -267,30 +318,7 @@ router.post('/apply', authMiddleware, studentLeaveGuard, validate(S['POST /apply
     const deptName = cls?.deptName || student.department || '';
 
     // Resolve Class Advisor
-    let advisor = null;
-    if (cls?.advisorTeacherId) {
-      if (mongoose.isValidObjectId(cls.advisorTeacherId)) {
-        advisor = await M.Teacher.findById(cls.advisorTeacherId).lean();
-      }
-      if (!advisor) {
-        advisor = await M.Teacher.findOne({ trackId: cls.advisorTeacherId }).lean();
-      }
-    }
-    if (!advisor && cls?.advisorTeacherTrackId) {
-      advisor = await M.Teacher.findOne({ trackId: cls.advisorTeacherTrackId }).lean();
-    }
-    if (!advisor && cls) {
-      advisor = await M.Teacher.findOne({
-        'specials.option': 'isClassAdvisor',
-        $or: [
-          { 'specials.key': cls.name },
-          { 'specials.key': cls.trackId },
-          { 'specials.value': cls.name },
-          { 'specials.value': cls.trackId },
-          { 'specials.value': true, 'specials.key': cls.name }
-        ]
-      }).lean();
-    }
+    const advisor = await advisorOf(cls);
 
     if (!advisor) {
       return res.status(400).json({
@@ -380,267 +408,225 @@ router.post('/apply', authMiddleware, studentLeaveGuard, validate(S['POST /apply
 }));
 
 // GET /api/leave/my-requests — Get all applications by logged-in student
-router.get('/my-requests', authMiddleware, studentLeaveGuard, validate(S['GET /my-requests']), asyncHandler(async (req, res, next) => {
-  try {
-    if (req.user.role !== 'student') {
-      return res.status(403).json({ error: 'Students only' });
-    }
-
-    const studentIdentifiers = [req.user.trackId, String(req.user._id), req.user.username].filter(Boolean);
-    const requests = await M.LeaveRequest.find({
-      $or: [
-        { studentId: mongoose.isValidObjectId(req.user._id) ? req.user._id : undefined },
-        { studentTrackId: { $in: studentIdentifiers } }
-      ].filter(Boolean)
-    }).sort({ createdAt: -1 }).lean();
-
-    // Add tracker to each request
-    const requestsWithTracker = requests.map(request => ({
-      ...request,
-      tracker: buildLeaveTracker(request)
-    }));
-
-    res.json(requestsWithTracker);
-  } catch (err) {
-    return next(err);
+router.get('/my-requests', authMiddleware, studentLeaveGuard, validate(S['GET /my-requests']), asyncHandler(async (req, res) => {
+  if (req.user.role !== 'student') {
+    return res.status(403).json({ error: 'Students only' });
   }
+
+  const studentIdentifiers = [req.user.trackId, String(req.user._id), req.user.username].filter(Boolean);
+  const requests = await M.LeaveRequest.find({
+    $or: [
+      { studentId: mongoose.isValidObjectId(req.user._id) ? req.user._id : undefined },
+      { studentTrackId: { $in: studentIdentifiers } }
+    ].filter(Boolean)
+  }).sort({ createdAt: -1 }).lean();
+
+  // Add tracker to each request
+  const requestsWithTracker = requests.map(request => ({
+    ...request,
+    tracker: buildLeaveTracker(request)
+  }));
+
+  res.json(requestsWithTracker);
 }));
 
 // PUT /api/leave/cancel/:id — Student cancels a pending request
-router.put('/cancel/:id', authMiddleware, studentLeaveGuard, validate(S['PUT /cancel/:id']), asyncHandler(async (req, res, next) => {
-  try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: 'Invalid leave request ID format' });
-    }
-    const leaveReq = await M.LeaveRequest.findById(req.params.id);
-    if (!leaveReq) return res.status(404).json({ error: 'Leave request not found' });
-
-    if (String(leaveReq.studentId) !== String(req.user._id) && leaveReq.studentTrackId !== req.user.trackId) {
-      return res.status(403).json({ error: 'Unauthorized to cancel this request' });
-    }
-
-    if (leaveReq.status !== 'Pending') {
-      return res.status(400).json({ error: 'Only pending requests can be cancelled' });
-    }
-
-    leaveReq.status = 'Cancelled';
-    await leaveReq.save();
-
-    // Ensure notification is completely removed from teacher ID
-    await M.Notification.deleteMany({
-      $or: [
-        ...(leaveReq.notificationId ? [{ _id: leaveReq.notificationId }] : []),
-        { leaveRequestId: leaveReq._id, type: 'leave-request' }
-      ]
-    });
-
-    await logAction(
-      req.user.trackId || req.user._id,
-      req.user.name,
-      'student',
-      'Leave Cancelled',
-      `Cancelled leave request for ${leaveReq.fromDate}`,
-      'attendance',
-      'info',
-      req.ip,
-      req.user.sessionId,
-      {
-        module: 'student',
-        subType: 'leave',
-        trackId: req.user.trackId
-      }
-    );
-
-    res.json({ success: true, leaveRequest: leaveReq });
-  } catch (err) {
-    return next(err);
+router.put('/cancel/:id', authMiddleware, studentLeaveGuard, validate(S['PUT /cancel/:id']), asyncHandler(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({ error: 'Invalid leave request ID format' });
   }
+  const leaveReq = await M.LeaveRequest.findById(req.params.id);
+  if (!leaveReq) return res.status(404).json({ error: 'Leave request not found' });
+
+  if (String(leaveReq.studentId) !== String(req.user._id) && leaveReq.studentTrackId !== req.user.trackId) {
+    return res.status(403).json({ error: 'Unauthorized to cancel this request' });
+  }
+
+  if (leaveReq.status !== 'Pending') {
+    return res.status(400).json({ error: 'Only pending requests can be cancelled' });
+  }
+
+  leaveReq.status = 'Cancelled';
+  await leaveReq.save();
+
+  // The advisor no longer has anything to answer
+  await settle({ kind: 'leaveReview', id: leaveReq._id, archive: true });
+
+  await logLeave(req, req.user.name, 'student', 'info', 'Leave Cancelled', `Cancelled leave request for ${leaveReq.fromDate}`, {
+    module: 'student',
+    subType: 'leave',
+    trackId: req.user.trackId
+  });
+
+  res.json({ success: true, leaveRequest: leaveReq });
 }));
 
 // GET /api/leave/advisor-requests — Get requests assigned to teacher with KPI stats & filters
-router.get('/advisor-requests', authMiddleware, studentLeaveGuard, validate(S['GET /advisor-requests']), asyncHandler(async (req, res, next) => {
-  try {
-    if (req.user.role !== 'teacher' && req.user.role !== 'admin') {
-      return res.status(403).json({ error: 'Teachers only' });
-    }
-
-    const baseFilter = {};
-    if (req.user.role === 'teacher') {
-      const teacher = await M.Teacher.findById(req.user._id).lean();
-      const specials = teacher?.specials || [];
-      const hasSpecialAdvisor = specials.some(s => s.option === 'isClassAdvisor');
-      const hasClassAdvised = await M.Class.exists({
-        $or: [
-          { advisorTeacherId: req.user._id },
-          { advisorTeacherTrackId: req.user.trackId },
-          { advisorTeacherTrackId: teacher?.trackId }
-        ]
-      });
-
-      const advisedClasses = await M.Class.find({
-        $or: [
-          { advisorTeacherId: req.user._id },
-          { advisorTeacherTrackId: req.user.trackId },
-          { advisorTeacherTrackId: teacher?.trackId }
-        ].filter(Boolean)
-      }).select('_id').lean();
-      const advisedClassIds = advisedClasses.map(c => c._id);
-
-      const teacherOr = [
-        { advisorId: req.user._id },
-        req.user.trackId ? { advisorTrackId: req.user.trackId } : null,
-        teacher?.trackId ? { advisorTrackId: teacher.trackId } : null,
-        req.user.name ? { reviewedBy: req.user.name } : null,
-        teacher?.name ? { reviewedBy: teacher.name } : null,
-        advisedClassIds.length ? { classId: { $in: advisedClassIds } } : null
-      ].filter(Boolean);
-
-      baseFilter.$or = teacherOr.length ? teacherOr : [{ _id: null }];
-    }
-
-    const statusParam = sanitizeToString(req.query.status);
-    if (statusParam && statusParam !== 'all') {
-      baseFilter.status = statusParam;
-    } else {
-      baseFilter.status = { $nin: ['Cancelled', 'cancelled'] };
-    }
-
-    // Retrieve all non-cancelled requests for calculating KPI stats
-    const allRequests = await M.LeaveRequest.find(baseFilter).sort({ createdAt: -1 }).lean();
-
-    const activeRequests = allRequests.filter(r => r.status !== 'Cancelled' && r.status !== 'cancelled');
-
-    const stats = {
-      total: activeRequests.length,
-      approved: allRequests.filter(r => r.status === 'Approved').length,
-      rejected: allRequests.filter(r => r.status === 'Rejected').length,
-      pending: allRequests.filter(r => r.status === 'Pending').length,
-      cancelled: allRequests.filter(r => r.status === 'Cancelled' || r.status === 'cancelled').length,
-      onDutyCount: activeRequests.filter(r => r.category === 'Permission' || (r.slot && r.slot !== 'Full Day')).length,
-      totalApprovedDays: allRequests
-        .filter(r => r.status === 'Approved')
-        .reduce((sum, r) => sum + (r.daysCount || (r.category === 'Permission' ? 0.5 : 1)), 0)
-    };
-
-    // Filter by criteria
-    let filtered = allRequests;
-    const fromDate = sanitizeToString(req.query.from);
-    const toDate = sanitizeToString(req.query.to);
-    const category = sanitizeToString(req.query.category);
-    const search = (sanitizeToString(req.query.search) || '').toLowerCase();
-
-    if (fromDate) {
-      filtered = filtered.filter(r => r.toDate >= fromDate);
-    }
-    if (toDate) {
-      filtered = filtered.filter(r => r.fromDate <= toDate);
-    }
-    if (category) {
-      filtered = filtered.filter(r => r.category === category);
-    }
-    if (statusParam && statusParam !== 'all') {
-      filtered = filtered.filter(r => r.status === statusParam);
-    } else {
-      filtered = filtered.filter(r => r.status !== 'Cancelled' && r.status !== 'cancelled');
-    }
-    if (search) {
-      filtered = filtered.filter(r =>
-        (r.studentName && r.studentName.toLowerCase().includes(search)) ||
-        (r.studentRegNo && r.studentRegNo.toLowerCase().includes(search)) ||
-        (r.className && r.className.toLowerCase().includes(search))
-      );
-    }
-
-    res.json({
-      requests: filtered,
-      stats: stats
-    });
-  } catch (err) {
-    return next(err);
+router.get('/advisor-requests', authMiddleware, studentLeaveGuard, validate(S['GET /advisor-requests']), asyncHandler(async (req, res) => {
+  if (req.user.role !== 'teacher' && req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Teachers only' });
   }
+
+  const baseFilter = {};
+  if (req.user.role === 'teacher') {
+    const teacher = await M.Teacher.findById(req.user._id).lean();
+    const advisedClasses = await M.Class.find({
+      $or: [
+        { advisorTeacherId: req.user._id },
+        { advisorTeacherTrackId: req.user.trackId },
+        { advisorTeacherTrackId: teacher?.trackId }
+      ].filter(Boolean)
+    }).select('_id').lean();
+    const advisedClassIds = advisedClasses.map(c => c._id);
+
+    const teacherOr = [
+      { advisorId: req.user._id },
+      req.user.trackId ? { advisorTrackId: req.user.trackId } : null,
+      teacher?.trackId ? { advisorTrackId: teacher.trackId } : null,
+      req.user.name ? { reviewedBy: req.user.name } : null,
+      teacher?.name ? { reviewedBy: teacher.name } : null,
+      advisedClassIds.length ? { classId: { $in: advisedClassIds } } : null
+    ].filter(Boolean);
+
+    baseFilter.$or = teacherOr.length ? teacherOr : [{ _id: null }];
+  }
+
+  const statusParam = sanitizeToString(req.query.status);
+  if (statusParam && statusParam !== 'all') {
+    baseFilter.status = statusParam;
+  } else {
+    baseFilter.status = { $nin: ['Cancelled', 'cancelled'] };
+  }
+
+  // Retrieve all non-cancelled requests for calculating KPI stats
+  const allRequests = await M.LeaveRequest.find(baseFilter).sort({ createdAt: -1 }).lean();
+
+  const activeRequests = allRequests.filter(r => r.status !== 'Cancelled' && r.status !== 'cancelled');
+
+  const stats = {
+    total: activeRequests.length,
+    approved: allRequests.filter(r => r.status === 'Approved').length,
+    rejected: allRequests.filter(r => r.status === 'Rejected').length,
+    pending: allRequests.filter(r => r.status === 'Pending').length,
+    cancelled: allRequests.filter(r => r.status === 'Cancelled' || r.status === 'cancelled').length,
+    onDutyCount: activeRequests.filter(r => r.category === 'Permission' || (r.slot && r.slot !== 'Full Day')).length,
+    totalApprovedDays: allRequests
+      .filter(r => r.status === 'Approved')
+      .reduce((sum, r) => sum + (r.daysCount || (r.category === 'Permission' ? 0.5 : 1)), 0)
+  };
+
+  // Filter by criteria
+  let filtered = allRequests;
+  const fromDate = sanitizeToString(req.query.from);
+  const toDate = sanitizeToString(req.query.to);
+  const category = sanitizeToString(req.query.category);
+  const search = (sanitizeToString(req.query.search) || '').toLowerCase();
+
+  if (fromDate) {
+    filtered = filtered.filter(r => r.toDate >= fromDate);
+  }
+  if (toDate) {
+    filtered = filtered.filter(r => r.fromDate <= toDate);
+  }
+  if (category) {
+    filtered = filtered.filter(r => r.category === category);
+  }
+  if (statusParam && statusParam !== 'all') {
+    filtered = filtered.filter(r => r.status === statusParam);
+  } else {
+    filtered = filtered.filter(r => r.status !== 'Cancelled' && r.status !== 'cancelled');
+  }
+  if (search) {
+    filtered = filtered.filter(r =>
+      (r.studentName && r.studentName.toLowerCase().includes(search)) ||
+      (r.studentRegNo && r.studentRegNo.toLowerCase().includes(search)) ||
+      (r.className && r.className.toLowerCase().includes(search))
+    );
+  }
+
+  res.json({
+    requests: filtered,
+    stats: stats
+  });
 }));
 
 // GET /api/leave/detail/:id — Get details + Student's real-time Attendance % and past leaves
-router.get('/detail/:id', authMiddleware, studentLeaveGuard, validate(S['GET /detail/:id']), asyncHandler(async (req, res, next) => {
-  try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: 'Invalid leave request ID format' });
-    }
-    const leaveReq = await M.LeaveRequest.findById(req.params.id).lean();
-    if (!leaveReq) return res.status(404).json({ error: 'Leave request not found' });
+router.get('/detail/:id', authMiddleware, studentLeaveGuard, validate(S['GET /detail/:id']), asyncHandler(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({ error: 'Invalid leave request ID format' });
+  }
+  const leaveReq = await M.LeaveRequest.findById(req.params.id).lean();
+  if (!leaveReq) return res.status(404).json({ error: 'Leave request not found' });
 
-    if (!(await canViewStudentLeave(req, leaveReq))) {
-      return res.status(403).json({ error: 'Access denied: You are not authorized to view this leave request' });
-    }
+  if (!(await canViewStudentLeave(req, leaveReq))) {
+    return res.status(403).json({ error: 'Access denied: You are not authorized to view this leave request' });
+  }
 
-    // Calculate student attendance percentage
-    const studentTrackId = leaveReq.studentTrackId;
-    const studentId = String(leaveReq.studentId);
-    const identifiers = [studentTrackId, studentId, leaveReq.studentRegNo].filter(Boolean);
+  // Calculate student attendance percentage
+  const studentTrackId = leaveReq.studentTrackId;
+  const studentId = String(leaveReq.studentId);
+  const identifiers = [studentTrackId, studentId, leaveReq.studentRegNo].filter(Boolean);
 
-    // Query ClassAttendance for periods records matching this student
-    const attDocs = await M.ClassAttendance.find({
-      'periods.records.studentTrackId': { $in: identifiers }
-    }).lean();
+  // Query ClassAttendance for periods records matching this student
+  const attDocs = await M.ClassAttendance.find({
+    'periods.records.studentTrackId': { $in: identifiers }
+  }).lean();
 
-    let totalClasses = 0;
-    let attendedClasses = 0;
+  let totalClasses = 0;
+  let attendedClasses = 0;
 
-    for (const doc of attDocs) {
-      for (const period of doc.periods || []) {
-        const myRecord = (period.records || []).find(r => identifiers.includes(r.studentTrackId));
-        if (myRecord) {
-          totalClasses++;
-          if (myRecord.status === 'P') attendedClasses++;
-        }
+  for (const doc of attDocs) {
+    for (const period of doc.periods || []) {
+      const myRecord = (period.records || []).find(r => identifiers.includes(r.studentTrackId));
+      if (myRecord) {
+        totalClasses++;
+        if (myRecord.status === 'P') attendedClasses++;
       }
     }
-
-    const overallPercentage = totalClasses > 0 ? Math.round((attendedClasses / totalClasses) * 100) : 100;
-
-    // Count past approved leaves and permissions for this student
-    const [pastLeaves, pastPermissions] = await Promise.all([
-      M.LeaveRequest.find({
-        studentTrackId: { $in: identifiers },
-        status: 'Approved',
-        category: 'Leave',
-        _id: { $ne: leaveReq._id }
-      }).lean(),
-      M.LeaveRequest.find({
-        studentTrackId: { $in: identifiers },
-        status: 'Approved',
-        category: 'Permission',
-        _id: { $ne: leaveReq._id }
-      }).lean()
-    ]);
-
-    const pastLeaveDays = pastLeaves.reduce((acc, r) => acc + (r.daysCount || 1), 0);
-    const pastPermissionDays = pastPermissions.reduce((acc, r) => acc + (r.daysCount || 0.5), 0);
-
-    const tracker = buildLeaveTracker(leaveReq);
-    const summary = await getStudentRequestSummary(leaveReq.studentTrackId);
-
-    res.json({
-      leaveRequest: leaveReq,
-      tracker,
-      studentStats: {
-        totalClasses,
-        attendedClasses,
-        overallPercentage,
-        pastLeaveDays,
-        pastPermissionDays,
-        pastApprovedLeavesCount: pastLeaves.length,
-        pastApprovedPermissionsCount: pastPermissions.length
-      },
-      studentTotals: {
-        leavesTaken: summary.leavesTaken,
-        odTaken: summary.odTaken
-      },
-      studentHistory: summary.history
-    });
-  } catch (err) {
-    return next(err);
   }
+
+  const overallPercentage = totalClasses > 0 ? Math.round((attendedClasses / totalClasses) * 100) : 100;
+
+  // Count past approved leaves and permissions for this student
+  const [pastLeaves, pastPermissions] = await Promise.all([
+    M.LeaveRequest.find({
+      studentTrackId: { $in: identifiers },
+      status: 'Approved',
+      category: 'Leave',
+      _id: { $ne: leaveReq._id }
+    }).lean(),
+    M.LeaveRequest.find({
+      studentTrackId: { $in: identifiers },
+      status: 'Approved',
+      category: 'Permission',
+      _id: { $ne: leaveReq._id }
+    }).lean()
+  ]);
+
+  const pastLeaveDays = pastLeaves.reduce((acc, r) => acc + (r.daysCount || 1), 0);
+  const pastPermissionDays = pastPermissions.reduce((acc, r) => acc + (r.daysCount || 0.5), 0);
+
+  const tracker = buildLeaveTracker(leaveReq);
+  const summary = await getStudentRequestSummary(leaveReq.studentTrackId);
+
+  res.json({
+    leaveRequest: leaveReq,
+    tracker,
+    studentStats: {
+      totalClasses,
+      attendedClasses,
+      overallPercentage,
+      pastLeaveDays,
+      pastPermissionDays,
+      pastApprovedLeavesCount: pastLeaves.length,
+      pastApprovedPermissionsCount: pastPermissions.length
+    },
+    studentTotals: {
+      leavesTaken: summary.leavesTaken,
+      odTaken: summary.odTaken
+    },
+    studentHistory: summary.history
+  });
 }));
 
 // PUT /api/leave/review/:id — Teacher approves or rejects leave request
@@ -713,17 +699,10 @@ router.put('/review/:id', authMiddleware, studentLeaveGuard, validate(S['PUT /re
     leaveReq.reviewRemarks = (remarks || '').trim();
     await leaveReq.save();
 
-    // Mark teacher's incoming notification as Solved
-    if (leaveReq.notificationId) {
-      await M.Notification.findByIdAndUpdate(leaveReq.notificationId, {
-        status: 'Solved',
-        read: true,
-        solvedAt: new Date()
-      });
-    }
+    await settle({ kind: 'leaveReview', id: leaveReq._id });
 
     // Send Notification to the Student
-    const reviewerName = req.user.fullName || req.user.name;
+    const reviewerName = nameOf(req.user);
     const studentNotifMsg = `Leave Permission ${action}: Your ${leaveReq.category} query for ${leaveReq.fromDate}${leaveReq.toDate !== leaveReq.fromDate ? ' to ' + leaveReq.toDate : ''} (${leaveReq.slot}) has been ${action} by ${reviewerName}.${remarks ? ' Note: ' + remarks : ''}`;
 
     await sendNotice('leave.decided', {
@@ -738,26 +717,15 @@ router.put('/review/:id', authMiddleware, studentLeaveGuard, validate(S['PUT /re
       priority: action === 'Approved' ? 'Normal' : 'High',
       status: 'Solved',
       time: new Date()
-    }, { reason: 'own_request' });
+    }, { reason: 'own_request', params: { status: action.toLowerCase() } });
 
-    await logAction(
-      req.user.trackId || req.user._id,
-      reviewerName,
-      req.user.role,
-      `Leave Request ${action}`,
-      `${action} leave for ${leaveReq.studentName} (${leaveReq.fromDate})`,
-      'attendance',
-      action === 'Approved' ? 'info' : 'warning',
-      req.ip,
-      req.user.sessionId,
-      {
-        module: 'teacher',
-        subType: 'leave',
-        trackId: req.user.trackId,
-        actingWithAdminRights: req.user.actingWithAdminRights,
-        changes: { before: { status: 'Pending' }, after: { status: action, remarks: remarks || '' } }
-      }
-    );
+    await logLeave(req, reviewerName, req.user.role, action === 'Approved' ? 'info' : 'warning', `Leave Request ${action}`, `${action} leave for ${leaveReq.studentName} (${leaveReq.fromDate})`, {
+      module: 'teacher',
+      subType: 'leave',
+      trackId: req.user.trackId,
+      actingWithAdminRights: req.user.actingWithAdminRights,
+      changes: { before: { status: 'Pending' }, after: { status: action, remarks: remarks || '' } }
+    });
 
     res.json({ success: true, leaveRequest: leaveReq });
   } catch (err) {
@@ -767,214 +735,208 @@ router.put('/review/:id', authMiddleware, studentLeaveGuard, validate(S['PUT /re
 }));
 
 // GET /api/leave/approved-for-date — Query approved leaves for attendance sheet
-router.get('/approved-for-date', authMiddleware, studentLeaveGuard, validate(S['GET /approved-for-date']), asyncHandler(async (req, res, next) => {
-  try {
-    if (!req.user || req.user.role === 'student') {
-      return res.status(403).json({ error: 'Access denied: Students are not authorized to view leave records' });
-    }
-
-    const { classId, date } = req.query;
-    if (!date) return res.status(400).json({ error: 'Date is required' });
-
-    const isInstStaff = isSudoAdmin(req.user) ||
-      req.user.role === 'sudo' ||
-      req.user.role === 'principal' ||
-      req.user.isPrincipal === true;
-
-    const query = {
-      status: 'Approved',
-      dates: sanitizeToString(date)
-    };
-
-    if (classId) {
-      const clsIdStr = sanitizeToString(classId);
-      const classQuery = [{ className: clsIdStr }, { classTrackId: clsIdStr }, { trackId: clsIdStr }];
-      if (mongoose.isValidObjectId(clsIdStr)) {
-        classQuery.push({ classId: clsIdStr });
-      }
-      const clsDoc = await M.Class.findOne({
-        $or: [
-          ...(mongoose.isValidObjectId(clsIdStr) ? [{ _id: clsIdStr }] : []),
-          { trackId: clsIdStr },
-          { classTrackId: clsIdStr },
-          { name: clsIdStr }
-        ]
-      }).select('_id classTrackId trackId name deptId departmentCode deptCode advisorTeacherTrackId').lean();
-
-      if (clsDoc) {
-        if (!isInstStaff) {
-          const inSameDept = (req.user.deptId && clsDoc.deptId && String(req.user.deptId) === String(clsDoc.deptId)) ||
-            (req.user.deptCode && (clsDoc.departmentCode || clsDoc.deptCode) && String(req.user.deptCode).toUpperCase() === String(clsDoc.departmentCode || clsDoc.deptCode).toUpperCase());
-          const isAdvisor = req.user.trackId && clsDoc.advisorTeacherTrackId && String(req.user.trackId) === String(clsDoc.advisorTeacherTrackId);
-          let isAssignedTeacher = false;
-          if (!inSameDept && !isAdvisor && M.Assignment && (req.user.roleId || req.user._id || req.user.trackId)) {
-            const teacherFilter = req.user.trackId
-              ? { classId: clsDoc._id, $or: [{ teacherId: req.user.roleId || req.user._id }, { teacherTrackId: req.user.trackId }] }
-              : { classId: clsDoc._id, teacherId: req.user.roleId || req.user._id };
-            isAssignedTeacher = Boolean(await M.Assignment.exists(teacherFilter));
-          }
-          if (!inSameDept && !isAdvisor && !isAssignedTeacher) {
-            return res.status(403).json({ error: 'Access denied: Class is outside your department or teaching scope' });
-          }
-        }
-        classQuery.push({ classId: String(clsDoc._id) });
-        if (clsDoc.trackId) classQuery.push({ classTrackId: clsDoc.trackId });
-        if (clsDoc.name) classQuery.push({ className: clsDoc.name });
-      } else if (!isInstStaff) {
-        return res.status(403).json({ error: 'Access denied: Unrecognized class outside scope' });
-      }
-      query.$or = classQuery;
-    } else if (!isInstStaff) {
-      // Non-institution staff without explicit classId are restricted to classes in their department
-      const clsScope = {};
-      if (req.user.deptId) clsScope.deptId = req.user.deptId;
-      else if (req.user.deptCode) clsScope.departmentCode = req.user.deptCode;
-      else return res.status(403).json({ error: 'Access denied: classId or department scope required' });
-      const scopedClasses = await M.Class.find(clsScope).select('_id trackId name').lean();
-      const ids = scopedClasses.map(c => String(c._id));
-      const names = scopedClasses.map(c => c.name).filter(Boolean);
-      const tids = scopedClasses.map(c => c.trackId).filter(Boolean);
-      query.$or = [
-        { classId: { $in: ids.length ? ids : ['__none__'] } },
-        ...(names.length ? [{ className: { $in: names } }] : []),
-        ...(tids.length ? [{ classTrackId: { $in: tids } }] : [])
-      ];
-    }
-
-    const approvedLeaves = await M.LeaveRequest.find(query).lean();
-    const list = approvedLeaves.map(l => ({
-      _id: l._id,
-      studentId: l.studentId,
-      studentTrackId: l.studentTrackId,
-      studentName: l.studentName,
-      studentRegNo: l.studentRegNo,
-      category: l.category,
-      leaveType: l.leaveType,
-      slot: l.slot,
-      periods: l.periods || [],
-      fromDate: l.fromDate,
-      toDate: l.toDate
-    }));
-
-    res.json(list);
-  } catch (err) {
-    return next(err);
+router.get('/approved-for-date', authMiddleware, studentLeaveGuard, validate(S['GET /approved-for-date']), asyncHandler(async (req, res) => {
+  if (!req.user || req.user.role === 'student') {
+    return res.status(403).json({ error: 'Access denied: Students are not authorized to view leave records' });
   }
+
+  const { classId, date } = req.query;
+  if (!date) return res.status(400).json({ error: 'Date is required' });
+
+  const isInstStaff = isSudoAdmin(req.user) ||
+    req.user.role === 'sudo' ||
+    req.user.role === 'principal' ||
+    req.user.isPrincipal === true;
+
+  const query = {
+    status: 'Approved',
+    dates: sanitizeToString(date)
+  };
+
+  if (classId) {
+    const clsIdStr = sanitizeToString(classId);
+    const classQuery = [{ className: clsIdStr }, { classTrackId: clsIdStr }, { trackId: clsIdStr }];
+    if (mongoose.isValidObjectId(clsIdStr)) {
+      classQuery.push({ classId: clsIdStr });
+    }
+    const clsDoc = await M.Class.findOne({
+      $or: [
+        ...(mongoose.isValidObjectId(clsIdStr) ? [{ _id: clsIdStr }] : []),
+        { trackId: clsIdStr },
+        { classTrackId: clsIdStr },
+        { name: clsIdStr }
+      ]
+    }).select('_id classTrackId trackId name deptId departmentCode deptCode advisorTeacherTrackId').lean();
+
+    if (clsDoc) {
+      if (!isInstStaff) {
+        const inSameDept = (req.user.deptId && clsDoc.deptId && String(req.user.deptId) === String(clsDoc.deptId)) ||
+          (req.user.deptCode && (clsDoc.departmentCode || clsDoc.deptCode) && String(req.user.deptCode).toUpperCase() === String(clsDoc.departmentCode || clsDoc.deptCode).toUpperCase());
+        const isAdvisor = req.user.trackId && clsDoc.advisorTeacherTrackId && String(req.user.trackId) === String(clsDoc.advisorTeacherTrackId);
+        let isAssignedTeacher = false;
+        if (!inSameDept && !isAdvisor && M.Assignment && (req.user.roleId || req.user._id || req.user.trackId)) {
+          const teacherFilter = req.user.trackId
+            ? { classId: clsDoc._id, $or: [{ teacherId: req.user.roleId || req.user._id }, { teacherTrackId: req.user.trackId }] }
+            : { classId: clsDoc._id, teacherId: req.user.roleId || req.user._id };
+          isAssignedTeacher = Boolean(await M.Assignment.exists(teacherFilter));
+        }
+        if (!inSameDept && !isAdvisor && !isAssignedTeacher) {
+          return res.status(403).json({ error: 'Access denied: Class is outside your department or teaching scope' });
+        }
+      }
+      classQuery.push({ classId: String(clsDoc._id) });
+      if (clsDoc.trackId) classQuery.push({ classTrackId: clsDoc.trackId });
+      if (clsDoc.name) classQuery.push({ className: clsDoc.name });
+    } else if (!isInstStaff) {
+      return res.status(403).json({ error: 'Access denied: Unrecognized class outside scope' });
+    }
+    query.$or = classQuery;
+  } else if (!isInstStaff) {
+    // Non-institution staff without explicit classId are restricted to classes in their department
+    const clsScope = {};
+    if (req.user.deptId) clsScope.deptId = req.user.deptId;
+    else if (req.user.deptCode) clsScope.departmentCode = req.user.deptCode;
+    else return res.status(403).json({ error: 'Access denied: classId or department scope required' });
+    const scopedClasses = await M.Class.find(clsScope).select('_id trackId name').lean();
+    const ids = scopedClasses.map(c => String(c._id));
+    const names = scopedClasses.map(c => c.name).filter(Boolean);
+    const tids = scopedClasses.map(c => c.trackId).filter(Boolean);
+    query.$or = [
+      { classId: { $in: ids.length ? ids : ['__none__'] } },
+      ...(names.length ? [{ className: { $in: names } }] : []),
+      ...(tids.length ? [{ classTrackId: { $in: tids } }] : [])
+    ];
+  }
+
+  const approvedLeaves = await M.LeaveRequest.find(query).lean();
+  const list = approvedLeaves.map(l => ({
+    _id: l._id,
+    studentId: l.studentId,
+    studentTrackId: l.studentTrackId,
+    studentName: l.studentName,
+    studentRegNo: l.studentRegNo,
+    category: l.category,
+    leaveType: l.leaveType,
+    slot: l.slot,
+    periods: l.periods || [],
+    fromDate: l.fromDate,
+    toDate: l.toDate
+  }));
+
+  res.json(list);
 }));
 
 // ─
 // PLAN 4 (FEATURE 6): TEACHER LEAVE & SUBSTITUTION INTEGRATION
 // ─
 
-const DAY_ABBR_MAP_LEAVE = {
-  0: 'Sun', 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat'
-};
-const DAY_FULL_MAP_LEAVE = {
-  0: 'Sunday', 1: 'Monday', 2: 'Tuesday', 3: 'Wednesday', 4: 'Thursday', 5: 'Friday', 6: 'Saturday'
-};
+
+// Not every way of ending a leave marks its substitutes as released
+const ENDED_LEAVE = ['draft', 'rejected', 'withdrawn', 'cancelled', 'returned', 'Rejected', 'Cancelled', 'Returned'];
 
 // GET /api/leave/substitutes/available — Find available faculty for a given date and period
-router.get('/substitutes/available', authMiddleware, staffLeaveGuard, validate(S['GET /substitutes/available']), asyncHandler(async (req, res, next) => {
-  try {
-    if (!req.user || req.user.role === 'student') {
-      return res.status(403).json({ error: 'Access denied: Staff authorization required' });
-    }
-    const dateStr = sanitizeToString(req.query.date) || await todayInInstitutionTz();
-    const periodNum = parseInt(req.query.periodNumber || req.query.period, 10);
-    if (!periodNum || isNaN(periodNum)) {
-      return res.status(400).json({ error: 'Valid periodNumber is required' });
-    }
-
-    const dateObj = new Date(dateStr + 'T00:00:00.000Z');
-    const daysOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-    const dayName = isNaN(dateObj.getTime()) ? 'Monday' : daysOfWeek[dateObj.getUTCDay()];
-
-    const callerTrackId = req.user?.trackId || '';
-    const teacherFilter = { status: { $ne: 'Inactive' } };
-    if (callerTrackId) {
-      teacherFilter.trackId = { $ne: callerTrackId };
-    }
-
-    const teachers = await M.Teacher.find(teacherFilter)
-      .select('_id trackId fullName department deptCode deptId')
-      .lean();
-
-    const leaves = await M.TeacherLeaveRequest.find({
-      status: 'Approved',
-      $or: [
-        { dates: dateStr },
-        { fromDate: { $lte: dateStr }, toDate: { $gte: dateStr } }
-      ]
-    }).select('teacherTrackId teacherId').lean();
-
-    const onLeaveSet = new Set();
-    leaves.forEach(l => {
-      if (l.teacherTrackId) onLeaveSet.add(l.teacherTrackId);
-      if (l.teacherId) onLeaveSet.add(String(l.teacherId));
-    });
-
-    const classes = M.Class && typeof M.Class.find === 'function' ? await M.Class.find({}).select('_id').lean() : [];
-    const [resolvedTts, overrides] = await Promise.all([
-      typeof getBatchTimetables === 'function' ? getBatchTimetables(classes.map(c => c._id), dateStr) : Promise.all(classes.map(c => getTimetable(c._id, dateStr))),
-      M.Override.find({ date: dateStr }).lean()
-    ]);
-
-    const busyTeacherTrackIds = new Set();
-    const dailyWorkload = new Map();
-
-    function trackSlot(teacherId, trackId, slotPeriod, slotDay) {
-      const key = trackId || (teacherId ? String(teacherId) : null);
-      if (!key) return;
-      if (slotDay === dayName) {
-        dailyWorkload.set(key, (dailyWorkload.get(key) || 0) + 1);
-        if (Number(slotPeriod) === periodNum) {
-          busyTeacherTrackIds.add(key);
-        }
-      }
-    }
-
-    const resolvedList = Array.isArray(resolvedTts) ? resolvedTts : Object.values(resolvedTts || {});
-    resolvedList.forEach(st => {
-      const slots = st?.slots || {};
-      Object.values(slots).forEach(slot => {
-        if (!slot) return;
-        const sDay = slot.day || '';
-        if (sDay === dayName) {
-          trackSlot(slot.teacherId, slot.teacherTrackId, slot.periodNumber || slot.period, sDay);
-        }
-      });
-    });
-
-    overrides.forEach(ov => {
-      if (Number(ov.period) === periodNum) {
-        if (ov.type === 'substitute' && ov.substituteTeacher?.trackId) {
-          busyTeacherTrackIds.add(ov.substituteTeacher.trackId);
-        }
-      }
-    });
-
-    const availableTeachers = teachers
-      .filter(t => !onLeaveSet.has(t.trackId) && !busyTeacherTrackIds.has(t.trackId))
-      .map(t => ({
-        _id: t._id,
-        trackId: t.trackId,
-        name: t.fullName,
-        fullName: t.fullName,
-        deptCode: t.deptCode || '',
-        department: t.department || '',
-        workloadToday: dailyWorkload.get(t.trackId) || 0
-      }));
-
-    return res.json({
-      ok: true,
-      date: dateStr,
-      periodNumber: periodNum,
-      count: availableTeachers.length,
-      availableTeachers
-    });
-  } catch (err) {
-    return next(err);
+router.get('/substitutes/available', authMiddleware, staffLeaveGuard, validate(S['GET /substitutes/available']), asyncHandler(async (req, res) => {
+  if (!req.user || req.user.role === 'student') {
+    return res.status(403).json({ error: 'Access denied: Staff authorization required' });
   }
+  const dateStr = sanitizeToString(req.query.date) || await todayInInstitutionTz();
+  const periodNum = parseInt(req.query.periodNumber || req.query.period, 10);
+  if (!periodNum || isNaN(periodNum)) {
+    return res.status(400).json({ error: 'Valid periodNumber is required' });
+  }
+
+  const dateObj = new Date(dateStr + 'T00:00:00.000Z');
+  const daysOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const dayName = isNaN(dateObj.getTime()) ? 'Monday' : daysOfWeek[dateObj.getUTCDay()];
+
+  const callerTrackId = req.user?.trackId || '';
+  const teacherFilter = { status: { $ne: 'Inactive' } };
+  if (callerTrackId) {
+    teacherFilter.trackId = { $ne: callerTrackId };
+  }
+
+  const teachers = await M.Teacher.find(teacherFilter)
+    .select('_id trackId fullName department deptCode deptId')
+    .lean();
+
+  const leaves = await M.TeacherLeaveRequest.find({
+    status: { $in: ['Approved', 'approved'] },
+    $or: [
+      { dates: dateStr },
+      { fromDate: { $lte: dateStr }, toDate: { $gte: dateStr } }
+    ]
+  }).select('teacherTrackId teacherId coverage periods').lean();
+
+  const onLeaveSet = new Set();
+  leaves.forEach(l => {
+    // Away for single periods only: free in the others
+    if (l.coverage === 'periods' && l.periods?.length && !l.periods.includes(periodNum)) return;
+    if (l.teacherTrackId) onLeaveSet.add(l.teacherTrackId);
+    if (l.teacherId) onLeaveSet.add(String(l.teacherId));
+  });
+
+  const classes = M.Class && typeof M.Class.find === 'function' ? await M.Class.find({}).select('_id').lean() : [];
+  const [resolvedTts, overrides, promised, followedDay, covers] = await Promise.all([
+    typeof getBatchTimetables === 'function' ? getBatchTimetables(classes.map(c => c._id), dateStr) : Promise.all(classes.map(c => getTimetable(c._id, dateStr))),
+    M.Override.find({ date: dateStr, status: { $nin: ['released', 'cancelled'] } }).lean(),
+    // Said yes to another class that day; there is no override until that leave is approved
+    M.TeacherLeaveRequest.find({ status: { $nin: ENDED_LEAVE }, substitutions: { $elemMatch: { date: dateStr, status: { $in: ['accepted', 'confirmed'] } } } }).select('substitutions').lean(),
+    dayName === 'Saturday' ? resolveSaturdayWeekday(dateStr, await M.CalendarDay.findOne({ date: dateObj }).lean()).catch(() => null) : null,
+    coverCounts(dateStr)
+  ]);
+
+  const busyTeacherTrackIds = new Set();
+  const dailyWorkload = new Map();
+
+  const spans = new Map(); // `${classId}_${period}` -> length of the class that starts there: a double is one entry
+  const inPeriod = (start, span) => periodNum >= Number(start) && periodNum < Number(start) + (Number(span) || 1);
+  const takes = (trackId, classId, period) => {
+    if (trackId && inPeriod(period, spans.get(`${classId}_${period}`))) busyTeacherTrackIds.add(trackId);
+  };
+
+  const resolvedList = Array.isArray(resolvedTts) ? resolvedTts.map((st, i) => [String(classes[i]?._id), st]) : Object.entries(resolvedTts || {});
+  resolvedList.forEach(([classId, st]) => {
+    const slots = st?.slots || {};
+    // A working Saturday runs one weekday's timetable, unless the class has its own Saturday column (SAT-1, SAT-2)
+    const day = followedDay && !hasOwnSaturday(slots) ? followedDay : dayName;
+    Object.values(slots).forEach(slot => {
+      if (!slot || slot.isSpanContinuation || Number(slot.spanIndex) > 0 || String(slot.day || '').slice(0, 3) !== String(day).slice(0, 3)) return;
+      const period = slot.periodNumber || slot.period;
+      spans.set(`${classId}_${period}`, slot.span || slot.duration);
+      const key = slot.teacherTrackId || (slot.teacherId ? String(slot.teacherId) : null);
+      if (!key) return;
+      dailyWorkload.set(key, (dailyWorkload.get(key) || 0) + 1);
+      if (inPeriod(period, slot.span || slot.duration)) busyTeacherTrackIds.add(key);
+    });
+  });
+
+  overrides.forEach(ov => {
+    if (ov.type === 'substitute') takes(ov.substituteTeacher?.trackId || ov.newSlot?.teacherTrackId, ov.classId, ov.period);
+  });
+  promised.forEach(l => l.substitutions.forEach(s => {
+    if (s.date === dateStr && ['accepted', 'confirmed'].includes(s.status)) takes(s.substituteTeacherTrackId, s.classId, s.periodNumber);
+  }));
+
+  const availableTeachers = teachers
+    .filter(t => !onLeaveSet.has(t.trackId) && !busyTeacherTrackIds.has(t.trackId))
+    .map(t => ({
+      _id: t._id,
+      trackId: t.trackId,
+      name: t.fullName,
+      fullName: t.fullName,
+      deptCode: t.deptCode || '',
+      department: t.department || '',
+      workloadToday: dailyWorkload.get(t.trackId) || 0,
+      covers: covers.get(t.trackId) || 0
+    }));
+
+  return res.json({
+    ok: true,
+    date: dateStr,
+    periodNumber: periodNum,
+    count: availableTeachers.length,
+    availableTeachers
+  });
 }));
 
 // GET /api/leave/affected-slots — Auto-fetch scheduled slots requiring substitutes for date range
@@ -1122,13 +1084,21 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
     } catch (rangeErr) {
       return res.status(rangeErr.status || 400).json({ error: rangeErr.message });
     }
-    const daysCount = slot === 'FN' || slot === 'AN' || category === 'Permission' ? (0.5 * dates.length) : dates.length;
-    const normCovEarly = slot === 'FN' ? 'fn' : (slot === 'AN' ? 'an' : (slot === 'Custom Hours' || slot === 'periods' ? 'periods' : 'full_day'));
+    const normCoverage = slot === 'FN' ? 'fn' : (slot === 'AN' ? 'an' : (slot === 'Custom Hours' || slot === 'periods' ? 'periods' : 'full_day'));
+    const byPeriod = normCoverage === 'periods';
+    // Single periods: the listed ones, else those the substitutes are asked for. They use up no leave days (LD7).
+    const listed = Array.isArray(req.body.periods) && req.body.periods.length ? req.body.periods : (substitutions || []).map(s => s.periodNumber);
+    const periods = byPeriod ? [...new Set(listed.map(Number))].sort((a, b) => a - b) : [];
+    if (byPeriod && !isDraftMode && !periods.length) {
+      return res.status(400).json({ error: 'Choose the periods this request is for.' });
+    }
+    const storedSlot = byPeriod ? 'Custom Hours' : (slot || 'Full Day');
+    const daysCount = byPeriod ? 0 : (slot === 'FN' || slot === 'AN' || category === 'Permission' ? (0.5 * dates.length) : dates.length);
 
     const settingsMap = await getSettings(['teachers', 'substitution']);
     const teacherCfg = settingsMap?.teachers || {};
     const subCfg = settingsMap?.substitution || {};
-    if (normCovEarly === 'periods' && teacherCfg.allowPeriodLeave === false) {
+    if (byPeriod && teacherCfg.allowPeriodLeave === false) {
       return res.status(400).json({ error: 'Period-wise / custom-hour faculty leave is disabled by institutional policy.' });
     }
     const maxCons = Number(teacherCfg.maxConsecutiveLeaveDays ?? 3);
@@ -1210,7 +1180,8 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
         const idnCheck = await getTeacherIdentity(req.user);
         if (idnCheck) {
           const schedCheck = await resolveTeacherRange(idnCheck, fromDate, effectiveEndDate);
-          const hasOwnedScheduled = schedCheck.some(d => (d.slots || []).some(s => s.role === 'owner' && s.status === 'scheduled'));
+          const inRequest = (s) => !byPeriod || (Array.isArray(s.periods) && s.periods.length ? s.periods : [s.periodNumber]).some(p => periods.includes(Number(p)));
+          const hasOwnedScheduled = schedCheck.some(d => (d.slots || []).some(s => s.role === 'owner' && s.status === 'scheduled' && inRequest(s)));
           if (hasOwnedScheduled) {
             return res.status(400).json({ error: 'Period substitutions are required for scheduled classes during your leave.' });
           }
@@ -1253,26 +1224,18 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
       initialPrincipalStatus = 'Pending';
     }
 
-    const normCoverage = slot === 'FN' ? 'fn' : (slot === 'AN' ? 'an' : (slot === 'Custom Hours' || slot === 'periods' ? 'periods' : 'full_day'));
-
     let leaveReq = null;
     if (draftId) {
-      leaveReq = await M.TeacherLeaveRequest.findOne({
-        $or: [
-          { _id: mongoose.isValidObjectId(draftId) ? draftId : undefined },
-          { requestId: draftId }
-        ].filter(Boolean),
-        teacherTrackId: teacher.trackId,
-        status: 'draft'
-      });
+      leaveReq = await facultyLeaveById(draftId, { teacherTrackId: teacher.trackId, status: 'draft' });
     }
 
     if (leaveReq) {
       // Update existing draft document
       leaveReq.category = category || 'Leave';
       leaveReq.leaveType = leaveType || 'Casual Leave';
-      leaveReq.slot = slot || 'Full Day';
+      leaveReq.slot = storedSlot;
       leaveReq.coverage = normCoverage;
+      leaveReq.periods = periods;
       leaveReq.fromDate = fromDate;
       leaveReq.toDate = effectiveEndDate;
       leaveReq.dates = dates;
@@ -1293,15 +1256,16 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
         requestId,
         teacherId: teacher._id,
         teacherTrackId: teacher.trackId,
-        teacherName: teacher.fullName || teacher.name,
+        teacherName: nameOf(teacher),
         employeeNo: teacher.employeeNo || '',
         deptId: teacher.deptId,
         deptCode: teacher.deptCode || '',
         deptName: teacher.department || '',
         category: category || 'Leave',
         leaveType: leaveType || 'Casual Leave',
-        slot: slot || 'Full Day',
+        slot: storedSlot,
         coverage: normCoverage,
+        periods,
         fromDate,
         toDate: effectiveEndDate,
         dates,
@@ -1319,23 +1283,12 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
     }
 
     if (isDraftMode) {
-      await logAction(
-        req.user.trackId || req.user._id,
-        teacher.fullName || teacher.name,
-        'teacher',
-        'Teacher Leave Draft Saved',
-        `Saved draft for ${leaveReq.category} [${leaveReq.requestId}] from ${fromDate} to ${effectiveEndDate}`,
-        'attendance',
-        'info',
-        req.ip,
-        req.user.sessionId,
-        {
-          module: 'teacher',
-          subType: 'leave-draft',
-          leaveRequestId: leaveReq._id,
-          requestId: leaveReq.requestId
-        }
-      );
+      await logLeave(req, nameOf(teacher), 'teacher', 'info', 'Teacher Leave Draft Saved', `Saved draft for ${leaveReq.category} [${leaveReq.requestId}] from ${fromDate} to ${effectiveEndDate}`, {
+        module: 'teacher',
+        subType: 'leave-draft',
+        leaveRequestId: leaveReq._id,
+        requestId: leaveReq.requestId
+      });
 
       return res.status(200).json({
         success: true,
@@ -1349,36 +1302,21 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
 
     // Regular submission — Notify approver
     if (isHod) {
-      let principalTeacher = await M.Teacher.findOne({
-        'specials.option': 'isPrincipal'
-      }).lean();
-      if (!principalTeacher) {
-        principalTeacher = await M.Teacher.findOne(SUDO_TEACHER_QUERY).lean();
-      }
-      let principalUser = null;
-      if (principalTeacher) {
-        principalUser = await M.User.findOne({
-          $or: [{ trackId: principalTeacher.trackId }, { username: principalTeacher.username }]
-        }).lean();
-      }
+      const principalUser = await findPrincipalUser();
       if (principalUser) {
-        await sendNotice('leave.requested', {
+        await tell('leave.requested', {
           type: 'leave-request',
           leaveRequestId: leaveReq._id,
-          from: teacher.fullName || teacher.name,
+          from: nameOf(teacher),
           fromRole: 'hod',
           toUserId: principalUser._id,
           message: `HOD ${teacher.fullName} submitted a leave request [${leaveReq.requestId}] (${fromDate} to ${effectiveEndDate}) awaiting your final approval.`,
-          priority: isEmergency ? 'High' : 'Normal',
-          time: new Date()
-        }, { reason: 'chosen', subject: { kind: 'facultyLeavePrincipal', id: leaveReq._id } }).catch(err => console.warn('[notify] failed', 'leave-request', err.name));
+          priority: isEmergency ? 'High' : 'Normal'
+        }, { reason: 'chosen', subject: { kind: 'facultyLeavePrincipal', id: leaveReq._id } });
       }
     } else {
       // Notify HOD
-      const deptFilters = [];
-      if (teacher.deptId) deptFilters.push({ deptId: teacher.deptId });
-      if (teacher.deptCode) deptFilters.push({ deptCode: teacher.deptCode });
-      if (teacher.department) deptFilters.push({ department: new RegExp('^' + escapeRegex(teacher.department.trim()) + '$', 'i') });
+      const deptFilters = deptFiltersOf(teacher);
       let hodTeacher = null;
       if (deptFilters.length > 0) {
         hodTeacher = await M.Teacher.findOne({
@@ -1389,55 +1327,29 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
 
       if (hodTeacher) {
         const msgPrefix = isEmergency ? 'EMERGENCY Leave: ' : '';
-        await sendNotice('leave.requested', {
+        await tell('leave.requested', {
           type: 'leave-request',
           leaveRequestId: leaveReq._id,
-          from: teacher.fullName || teacher.name,
+          from: nameOf(teacher),
           fromRole: 'teacher',
           toTeacherId: hodTeacher._id,
           toTeacherTrackId: hodTeacher.trackId,
-          toTeacherName: hodTeacher.fullName || hodTeacher.name,
+          toTeacherName: nameOf(hodTeacher),
           message: `${msgPrefix}${teacher.fullName} submitted a ${leaveReq.category} request [${leaveReq.requestId}] (${fromDate} to ${effectiveEndDate}) with ${validSubs.length} substitutions.`,
-          priority: isEmergency ? 'High' : 'Normal',
-          time: new Date()
-        }, { reason: 'hod_of', subject: { kind: 'facultyLeaveHod', id: leaveReq._id } }).catch(err => console.warn('[notify] failed', 'leave-request', err.name));
+          priority: isEmergency ? 'High' : 'Normal'
+        }, { reason: 'hod_of', subject: { kind: 'facultyLeaveHod', id: leaveReq._id } });
       }
     }
 
-    // Notify each substitute requested
-    for (const sub of validSubs) {
-      if (sub.substituteTeacherTrackId) {
-        await sendNotice('sub.requested', {
-          type: 'substitution-request',
-          leaveRequestId: leaveReq._id,
-          from: teacher.fullName || teacher.name,
-          fromRole: 'teacher',
-          toTeacherTrackId: sub.substituteTeacherTrackId,
-          message: `${teacher.fullName} requested you as substitute on ${sub.date} (Period ${sub.periodNumber}, ${sub.className}).`,
-          priority: isEmergency ? 'High' : 'Normal',
-          time: new Date()
-        }, { reason: 'chosen', subject: { kind: 'substitution', id: leaveReq._id } }).catch(err => console.warn('[notify] failed', 'substitution-request', err.name));
-      }
-    }
+    await requestNotices.askSubstitutes(leaveReq);
 
-    await logAction(
-      req.user.trackId || req.user._id,
-      teacher.fullName || teacher.name,
-      'teacher',
-      'Teacher Leave Applied',
-      `Applied for ${leaveReq.category} [${leaveReq.requestId}] from ${fromDate} to ${effectiveEndDate} with ${validSubs.length} substitutions`,
-      'attendance',
-      'info',
-      req.ip,
-      req.user.sessionId,
-      {
-        module: 'teacher',
-        subType: 'leave-apply',
-        leaveRequestId: leaveReq._id,
-        requestId: leaveReq.requestId,
-        substitutionsCount: validSubs.length
-      }
-    );
+    await logLeave(req, nameOf(teacher), 'teacher', 'info', 'Teacher Leave Applied', `Applied for ${leaveReq.category} [${leaveReq.requestId}] from ${fromDate} to ${effectiveEndDate} with ${validSubs.length} substitutions`, {
+      module: 'teacher',
+      subType: 'leave-apply',
+      leaveRequestId: leaveReq._id,
+      requestId: leaveReq.requestId,
+      substitutionsCount: validSubs.length
+    });
 
     res.status(201).json({
       success: true,
@@ -1454,77 +1366,55 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
 }));
 
 // GET /api/leave/teacher/my-requests or /faculty/my-requests — Teacher's own leave requests
-router.get(['/teacher/my-requests', '/faculty/my-requests'], authMiddleware, staffLeaveGuard, validate(S['GET /teacher/my-requests']), asyncHandler(async (req, res, next) => {
-  try {
-    if (req.user.role !== 'teacher' && req.user.role !== 'admin') {
-      return res.status(403).json({ error: 'Teachers only' });
-    }
-
-    const teacher = await M.Teacher.findOne({
-      $or: [
-        { _id: mongoose.isValidObjectId(req.user._id) ? req.user._id : undefined },
-        { trackId: req.user.trackId },
-        { username: req.user.username }
-      ].filter(Boolean)
-    }).lean();
-
-    const filter = {
-      $or: [
-        { teacherId: teacher?._id || req.user._id },
-        { teacherTrackId: teacher?.trackId || req.user.trackId }
-      ]
-    };
-
-    const requests = await M.TeacherLeaveRequest.find(filter)
-      .sort({ createdAt: -1 })
-      .lean();
-
-    res.json(requests);
-  } catch (err) {
-    return next(err);
+router.get(['/teacher/my-requests', '/faculty/my-requests'], authMiddleware, staffLeaveGuard, validate(S['GET /teacher/my-requests']), asyncHandler(async (req, res) => {
+  if (req.user.role !== 'teacher' && req.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Teachers only' });
   }
+
+  const teacher = await M.Teacher.findOne({
+    $or: [
+      { _id: mongoose.isValidObjectId(req.user._id) ? req.user._id : undefined },
+      { trackId: req.user.trackId },
+      { username: req.user.username }
+    ].filter(Boolean)
+  }).lean();
+
+  const filter = {
+    $or: [
+      { teacherId: teacher?._id || req.user._id },
+      { teacherTrackId: teacher?.trackId || req.user.trackId }
+    ]
+  };
+
+  const requests = await M.TeacherLeaveRequest.find(filter)
+    .sort({ createdAt: -1 })
+    .lean();
+
+  res.json(requests);
 }));
 
 // PUT /api/leave/teacher/cancel/:id — Teacher cancels a pending request
 // PUT /api/leave/teacher/cancel/:id — Teacher cancels pending or draft faculty leave
-router.put('/teacher/cancel/:id', authMiddleware, staffLeaveGuard, validate(S['PUT /teacher/cancel/:id']), asyncHandler(async (req, res, next) => {
-  try {
-    const leaveReq = await M.TeacherLeaveRequest.findOne({
-      $or: [
-        { _id: mongoose.isValidObjectId(req.params.id) ? req.params.id : undefined },
-        { requestId: req.params.id }
-      ].filter(Boolean)
-    });
-    if (!leaveReq) return res.status(404).json({ error: 'Request not found' });
+router.put('/teacher/cancel/:id', authMiddleware, staffLeaveGuard, validate(S['PUT /teacher/cancel/:id']), asyncHandler(async (req, res) => {
+  const leaveReq = await facultyLeaveById(req.params.id);
+  if (!leaveReq) return res.status(404).json({ error: 'Request not found' });
 
-    if (String(leaveReq.teacherId) !== String(req.user._id) && leaveReq.teacherTrackId !== req.user.trackId && !isSudoAdmin(req.user)) {
-      return res.status(403).json({ error: 'Unauthorized to cancel this request' });
-    }
-
-    if (!['Pending', 'pending_hod', 'pending_principal', 'draft'].includes(leaveReq.status)) {
-      return res.status(400).json({ error: 'Only pending or draft requests can be cancelled' });
-    }
-
-    leaveReq.status = 'Cancelled';
-    await leaveReq.save();
-
-    await logAction(
-      req.user.trackId || req.user._id,
-      req.user.name,
-      'teacher',
-      'Teacher Leave Cancelled',
-      `Cancelled leave request for ${leaveReq.fromDate}`,
-      'attendance',
-      'info',
-      req.ip,
-      req.user.sessionId,
-      { module: 'teacher', subType: 'leave-cancel' }
-    );
-
-    res.json({ success: true, leaveRequest: leaveReq });
-  } catch (err) {
-    return next(err);
+  if (String(leaveReq.teacherId) !== String(req.user._id) && leaveReq.teacherTrackId !== req.user.trackId && !isSudoAdmin(req.user)) {
+    return res.status(403).json({ error: 'Unauthorized to cancel this request' });
   }
+
+  if (!['Pending', 'pending_hod', 'pending_principal', 'draft'].includes(leaveReq.status)) {
+    return res.status(400).json({ error: 'Only pending or draft requests can be cancelled' });
+  }
+
+  leaveReq.status = 'Cancelled';
+  await leaveReq.save();
+  await releaseSubstitutionsFromMatrices({ leaveReq, actor: req.user });
+  await requestNotices.facultyLeaveClosed(leaveReq, { archive: true, off: true });
+
+  await logLeave(req, req.user.name, 'teacher', 'info', 'Teacher Leave Cancelled', `Cancelled leave request for ${leaveReq.fromDate}`, { module: 'teacher', subType: 'leave-cancel' });
+
+  res.json({ success: true, leaveRequest: leaveReq });
 }));
 
 // ─
@@ -1533,51 +1423,47 @@ router.put('/teacher/cancel/:id', authMiddleware, staffLeaveGuard, validate(S['P
 // ─
 
 // GET /api/leave/policy — Get department leave policy
-router.get('/policy', authMiddleware, staffLeaveGuard, validate(S['GET /policy']), asyncHandler(async (req, res, next) => {
-  try {
-    const deptCode = sanitizeToString(req.query.deptCode || req.query.dept);
-    const isPrincipal = isSudoAdmin(req.user) || req.user.isPrincipal;
-    if (isPrincipal && !deptCode) {
-      const policies = await M.FacultyLeavePolicy.find({}).lean();
-      return res.json({ ok: true, policies });
-    }
-    const targetDept = deptCode || req.user.deptCode;
-    const settingsMap = await getSettings(['teachers']);
-    const teacherDefaults = settingsMap?.teachers || {};
-
-    let policy = await M.FacultyLeavePolicy.findOne({ deptCode: String(targetDept || '').toUpperCase() }).lean();
-    if (!policy) {
-      policy = {
-        deptCode: String(targetDept || '').toUpperCase(),
-        annualLeaveQuota: teacherDefaults.annualLeaveQuota !== undefined ? Number(teacherDefaults.annualLeaveQuota) : 15,
-        allowances: {
-          casualLeave: teacherDefaults.casualLeaveAllowance !== undefined ? Number(teacherDefaults.casualLeaveAllowance) : 12,
-          medicalLeave: teacherDefaults.medicalLeaveAllowance !== undefined ? Number(teacherDefaults.medicalLeaveAllowance) : 10,
-          earnedLeave: teacherDefaults.earnedLeaveAllowance !== undefined ? Number(teacherDefaults.earnedLeaveAllowance) : 15
-        },
-        carryForwardEarned: teacherDefaults.carryForward !== undefined ? Boolean(teacherDefaults.carryForward) : true,
-        medicalDocThresholdDays: teacherDefaults.medicalDocThresholdDays !== undefined ? Number(teacherDefaults.medicalDocThresholdDays) : 3,
-        maxConsecutiveLeaveDays: teacherDefaults.maxConsecutiveLeaveDays !== undefined ? Number(teacherDefaults.maxConsecutiveLeaveDays) : 3,
-        requireSubstitution: teacherDefaults.requireSubstitution !== undefined ? Boolean(teacherDefaults.requireSubstitution) : true,
-        allowPeriodLeave: teacherDefaults.allowPeriodLeave !== undefined ? Boolean(teacherDefaults.allowPeriodLeave) : true,
-        autoEscalatePrincipal: teacherDefaults.autoEscalatePrincipal !== undefined ? Boolean(teacherDefaults.autoEscalatePrincipal) : false,
-        revision: 1,
-        isDefault: true
-      };
-    } else {
-      // Ensure defaults for any missing fields in existing record
-      if (policy.annualLeaveQuota === undefined) policy.annualLeaveQuota = teacherDefaults.annualLeaveQuota ?? 15;
-      if (policy.maxConsecutiveLeaveDays === undefined) policy.maxConsecutiveLeaveDays = teacherDefaults.maxConsecutiveLeaveDays ?? 3;
-      if (policy.requireSubstitution === undefined) policy.requireSubstitution = teacherDefaults.requireSubstitution ?? true;
-      if (policy.allowPeriodLeave === undefined) policy.allowPeriodLeave = teacherDefaults.allowPeriodLeave ?? true;
-      if (policy.autoEscalatePrincipal === undefined) policy.autoEscalatePrincipal = teacherDefaults.autoEscalatePrincipal ?? false;
-      if (policy.carryForwardEarned === undefined) policy.carryForwardEarned = teacherDefaults.carryForward ?? true;
-      if (policy.medicalDocThresholdDays === undefined) policy.medicalDocThresholdDays = teacherDefaults.medicalDocThresholdDays ?? 3;
-    }
-    res.json({ ok: true, policy, defaults: teacherDefaults });
-  } catch (err) {
-    return next(err);
+router.get('/policy', authMiddleware, staffLeaveGuard, validate(S['GET /policy']), asyncHandler(async (req, res) => {
+  const deptCode = sanitizeToString(req.query.deptCode || req.query.dept);
+  const isPrincipal = isSudoAdmin(req.user) || req.user.isPrincipal;
+  if (isPrincipal && !deptCode) {
+    const policies = await M.FacultyLeavePolicy.find({}).lean();
+    return res.json({ ok: true, policies });
   }
+  const targetDept = deptCode || req.user.deptCode;
+  const settingsMap = await getSettings(['teachers']);
+  const teacherDefaults = settingsMap?.teachers || {};
+
+  let policy = await M.FacultyLeavePolicy.findOne({ deptCode: String(targetDept || '').toUpperCase() }).lean();
+  if (!policy) {
+    policy = {
+      deptCode: String(targetDept || '').toUpperCase(),
+      annualLeaveQuota: teacherDefaults.annualLeaveQuota !== undefined ? Number(teacherDefaults.annualLeaveQuota) : 15,
+      allowances: {
+        casualLeave: teacherDefaults.casualLeaveAllowance !== undefined ? Number(teacherDefaults.casualLeaveAllowance) : 12,
+        medicalLeave: teacherDefaults.medicalLeaveAllowance !== undefined ? Number(teacherDefaults.medicalLeaveAllowance) : 10,
+        earnedLeave: teacherDefaults.earnedLeaveAllowance !== undefined ? Number(teacherDefaults.earnedLeaveAllowance) : 15
+      },
+      carryForwardEarned: teacherDefaults.carryForward !== undefined ? Boolean(teacherDefaults.carryForward) : true,
+      medicalDocThresholdDays: teacherDefaults.medicalDocThresholdDays !== undefined ? Number(teacherDefaults.medicalDocThresholdDays) : 3,
+      maxConsecutiveLeaveDays: teacherDefaults.maxConsecutiveLeaveDays !== undefined ? Number(teacherDefaults.maxConsecutiveLeaveDays) : 3,
+      requireSubstitution: teacherDefaults.requireSubstitution !== undefined ? Boolean(teacherDefaults.requireSubstitution) : true,
+      allowPeriodLeave: teacherDefaults.allowPeriodLeave !== undefined ? Boolean(teacherDefaults.allowPeriodLeave) : true,
+      autoEscalatePrincipal: teacherDefaults.autoEscalatePrincipal !== undefined ? Boolean(teacherDefaults.autoEscalatePrincipal) : false,
+      revision: 1,
+      isDefault: true
+    };
+  } else {
+    // Ensure defaults for any missing fields in existing record
+    if (policy.annualLeaveQuota === undefined) policy.annualLeaveQuota = teacherDefaults.annualLeaveQuota ?? 15;
+    if (policy.maxConsecutiveLeaveDays === undefined) policy.maxConsecutiveLeaveDays = teacherDefaults.maxConsecutiveLeaveDays ?? 3;
+    if (policy.requireSubstitution === undefined) policy.requireSubstitution = teacherDefaults.requireSubstitution ?? true;
+    if (policy.allowPeriodLeave === undefined) policy.allowPeriodLeave = teacherDefaults.allowPeriodLeave ?? true;
+    if (policy.autoEscalatePrincipal === undefined) policy.autoEscalatePrincipal = teacherDefaults.autoEscalatePrincipal ?? false;
+    if (policy.carryForwardEarned === undefined) policy.carryForwardEarned = teacherDefaults.carryForward ?? true;
+    if (policy.medicalDocThresholdDays === undefined) policy.medicalDocThresholdDays = teacherDefaults.medicalDocThresholdDays ?? 3;
+  }
+  res.json({ ok: true, policy, defaults: teacherDefaults });
 }));
 
 // PUT /api/leave/policy — HOD modifies department leave policy (creates new revision)
@@ -1621,6 +1507,10 @@ router.put('/policy', authMiddleware, staffLeaveGuard, validate(S['PUT /policy']
     if (!isHodForDept) {
       return res.status(403).json({ error: `Only the HOD of ${cleanDept} or Admin can modify policy` });
     }
+    // The Sudo Admin can take this right away from HODs (Controller, Management, Rights)
+    if (!isSudoAdmin(req.user) && !req.user.isPrincipal && !controllerRights.resolve('hod', await getSetting('controllerRights')).setDeptLeavePolicy) {
+      return res.status(403).json({ error: 'The Sudo Admin has turned off changing the leave policy for HODs' });
+    }
 
     const settingsMap = await getSettings(['teachers']);
     const teacherDefaults = settingsMap?.teachers || {};
@@ -1648,7 +1538,7 @@ router.put('/policy', authMiddleware, staffLeaveGuard, validate(S['PUT /policy']
         revision: 1,
         revisedBy: {
           trackId: req.user.trackId || String(req.user._id),
-          name: req.user.fullName || req.user.name,
+          name: nameOf(req.user),
           role: isSudoAdmin(req.user) ? 'admin' : (req.user.isPrincipal ? 'principal' : 'hod')
         },
         history: []
@@ -1684,7 +1574,7 @@ router.put('/policy', authMiddleware, staffLeaveGuard, validate(S['PUT /policy']
       if (autoEscalatePrincipal !== undefined) policy.autoEscalatePrincipal = Boolean(autoEscalatePrincipal);
       policy.revisedBy = {
         trackId: req.user.trackId || String(req.user._id),
-        name: req.user.fullName || req.user.name,
+        name: nameOf(req.user),
         role: isSudoAdmin(req.user) ? 'admin' : (req.user.isPrincipal ? 'principal' : 'hod')
       };
       policy.revisedAt = new Date();
@@ -1692,18 +1582,7 @@ router.put('/policy', authMiddleware, staffLeaveGuard, validate(S['PUT /policy']
 
     await policy.save();
 
-    await logAction(
-      req.user.trackId || req.user._id,
-      req.user.fullName || req.user.name,
-      'controller',
-      'Leave Policy Updated',
-      `Updated department leave policy for ${cleanDept} (Revision ${policy.revision})`,
-      'attendance',
-      'info',
-      req.ip,
-      req.user.sessionId,
-      { deptCode: cleanDept, revision: policy.revision }
-    );
+    await logLeave(req, nameOf(req.user), 'controller', 'info', 'Leave Policy Updated', `Updated department leave policy for ${cleanDept} (Revision ${policy.revision})`, { deptCode: cleanDept, revision: policy.revision });
 
     res.json({ ok: true, message: 'Department leave policy updated successfully', policy });
   } catch (err) {
@@ -1840,26 +1719,7 @@ async function handleApplyFacultyLeave(req, res, next) {
     }
 
     // Balance check & automatic LOP split calculation (LD6)
-    const balanceInfo = await calculateFacultyLeaveBalance({
-      teacherTrackId: teacher.trackId,
-      deptCode: teacher.deptCode || teacher.department
-    });
-
-    let availableBalance = 0;
-    const normType = String(leaveType).toLowerCase();
-    if (normType.includes('casual') || normType === 'cl') {
-      availableBalance = balanceInfo.balances.casualLeave.available;
-    } else if (normType.includes('med') || normType === 'ml') {
-      availableBalance = balanceInfo.balances.medicalLeave.available;
-    } else if (normType.includes('earned') || normType === 'el') {
-      availableBalance = balanceInfo.balances.earnedLeave.available;
-    }
-
-    const lopSplit = calculateLOPSplit({
-      leaveType,
-      requestedDays: daysCount,
-      availableBalance
-    });
+    const lopSplit = await splitLeaveDays(teacher.trackId, teacher.deptCode || teacher.department, leaveType, daysCount);
 
     // Check Class Advisor appointment requirement (LD16)
     const classAdvisorOf = await M.Class.findOne({
@@ -1890,7 +1750,7 @@ async function handleApplyFacultyLeave(req, res, next) {
       let advName = actingAdvisor?.teacherName || actingAdvisor?.name || req.body.actingAdvisorName;
       if (!advName) {
         const found = await M.Teacher.findOne({ trackId: advisorTrackId }).lean();
-        if (found) advName = found.fullName || found.name;
+        if (found) advName = nameOf(found);
       }
       finalActingAdvisor = {
         classId: actingAdvisor?.classId || classAdvisorOf?._id || null,
@@ -1905,7 +1765,7 @@ async function handleApplyFacultyLeave(req, res, next) {
       let hName = actingHod?.teacherName || actingHod?.name || req.body.actingHodName;
       if (!hName) {
         const found = await M.Teacher.findOne({ trackId: hodTrackId }).lean();
-        if (found) hName = found.fullName || found.name;
+        if (found) hName = nameOf(found);
       }
       finalActingHod = {
         deptCode: teacher.deptCode || '',
@@ -1949,7 +1809,7 @@ async function handleApplyFacultyLeave(req, res, next) {
       requestId,
       teacherId: teacher._id,
       teacherTrackId: teacher.trackId,
-      teacherName: teacher.fullName || teacher.name,
+      teacherName: nameOf(teacher),
       employeeNo: teacher.employeeNo || '',
       deptId: teacher.deptId,
       deptCode: teacher.deptCode || '',
@@ -1963,13 +1823,7 @@ async function handleApplyFacultyLeave(req, res, next) {
       toDate: effectiveToDate,
       dates,
       daysCount,
-      balanceBreakdown: {
-        leaveType: lopSplit.leaveType,
-        requestedDays: lopSplit.requestedDays,
-        available: lopSplit.available,
-        coveredByLeave: lopSplit.coveredByLeave,
-        lopDays: lopSplit.lopDays
-      },
+      balanceBreakdown: breakdownOf(lopSplit),
       reason: (reason || (isDraft ? 'Draft' : '')).trim(),
       isEmergency: Boolean(isEmergency),
       actingAdvisor: finalActingAdvisor,
@@ -1989,7 +1843,7 @@ async function handleApplyFacultyLeave(req, res, next) {
       history: [{
         action: isDraft ? 'draft_created' : 'applied',
         actorId: teacher.trackId,
-        actorName: teacher.fullName || teacher.name,
+        actorName: nameOf(teacher),
         actorRole: 'teacher',
         at: new Date(),
         comment: isDraft ? 'Saved leave application draft' : `Submitted leave application (${lopSplit.splitDescription})`
@@ -2000,74 +1854,45 @@ async function handleApplyFacultyLeave(req, res, next) {
     if (!isDraft) {
       if (initialStatus === 'pending_principal') {
         // Notify Principal (isPrincipal special, fallback to Sudo Admin)
-        let principalTeacher = await M.Teacher.findOne({
-          'specials.option': 'isPrincipal'
-        }).lean();
-        if (!principalTeacher) {
-          principalTeacher = await M.Teacher.findOne(SUDO_TEACHER_QUERY).lean();
-        }
-        let principalUser = null;
-        if (principalTeacher) {
-          principalUser = await M.User.findOne({
-            $or: [{ trackId: principalTeacher.trackId }, { username: principalTeacher.username }]
-          }).lean();
-        }
+        const principalUser = await findPrincipalUser();
         if (principalUser) {
-          await sendNotice('leave.requested', {
+          await tell('leave.requested', {
             type: 'leave-request',
-            from: teacher.fullName || teacher.name,
+            from: nameOf(teacher),
             fromRole: 'hod',
             toUserId: principalUser._id,
             message: `HOD ${teacher.fullName} submitted a leave request (${fromDate} to ${effectiveToDate}) awaiting your final approval.`,
-            priority: isEmergency ? 'High' : 'Normal',
-            time: new Date()
-          }, { reason: 'chosen', subject: { kind: 'facultyLeavePrincipal', id: leaveReq._id } }).catch(err => console.warn('[notify] failed', 'leave-request', err.name));
+            priority: isEmergency ? 'High' : 'Normal'
+          }, { reason: 'chosen', subject: { kind: 'facultyLeavePrincipal', id: leaveReq._id } });
         }
       } else {
         // Notify HOD (T11 lookup)
-        const deptFilters = [];
-        if (teacher.deptId) deptFilters.push({ deptId: teacher.deptId });
-        if (teacher.deptCode) deptFilters.push({ deptCode: teacher.deptCode });
-        if (teacher.department) deptFilters.push({ department: new RegExp('^' + escapeRegex(teacher.department.trim()) + '$', 'i') });
+        const deptFilters = deptFiltersOf(teacher);
         const hodTeacher = await M.Teacher.findOne({
           'specials.option': { $in: ['isHod', 'isHOD'] },
           $or: deptFilters
         }).lean();
 
         if (hodTeacher) {
-          await sendNotice('leave.requested', {
+          await tell('leave.requested', {
             type: 'leave-request',
-            from: teacher.fullName || teacher.name,
+            from: nameOf(teacher),
             fromRole: 'teacher',
             toTeacherId: hodTeacher._id,
             toTeacherTrackId: hodTeacher.trackId,
-            toTeacherName: hodTeacher.fullName || hodTeacher.name,
+            toTeacherName: nameOf(hodTeacher),
             message: `${teacher.fullName} submitted a leave request (${fromDate} to ${effectiveToDate}) with ${formattedSubs.length} substitutions.`,
-            priority: isEmergency ? 'High' : 'Normal',
-            time: new Date()
-          }, { reason: 'hod_of', subject: { kind: 'facultyLeaveHod', id: leaveReq._id } }).catch(err => console.warn('[notify] failed', 'leave-request', err.name));
+            priority: isEmergency ? 'High' : 'Normal'
+          }, { reason: 'hod_of', subject: { kind: 'facultyLeaveHod', id: leaveReq._id } });
         }
       }
 
-      // Notify each substitute requested
-      for (const sub of formattedSubs) {
-        if (sub.substituteTeacherTrackId) {
-          await sendNotice('sub.requested', {
-            type: 'substitution-request',
-            from: teacher.fullName || teacher.name,
-            fromRole: 'teacher',
-            toTeacherTrackId: sub.substituteTeacherTrackId,
-            message: `${teacher.fullName} requested you as substitute on ${sub.date} (Period ${sub.periodNumber}, ${sub.className}).`,
-            priority: isEmergency ? 'High' : 'Normal',
-            time: new Date()
-          }, { reason: 'chosen', subject: { kind: 'substitution', id: leaveReq._id } }).catch(err => console.warn('[notify] failed', 'substitution-request', err.name));
-        }
-      }
+      await requestNotices.askSubstitutes(leaveReq);
     }
 
     await logAction(
       teacher.trackId || teacher._id,
-      teacher.fullName || teacher.name,
+      nameOf(teacher),
       'teacher',
       isDraft ? 'Faculty Leave Draft Saved' : 'Faculty Leave Applied',
       `${isDraft ? 'Saved draft' : 'Applied'} for ${leaveType} from ${fromDate} to ${effectiveToDate}`,
@@ -2090,76 +1915,58 @@ router.post('/faculty', authMiddleware, staffLeaveGuard, validate(S['POST /facul
 }));
 
 // GET /api/leave/faculty/pending — Get faculty leaves pending review for HOD or Principal
-router.get('/faculty/pending', authMiddleware, staffLeaveGuard, validate(S['GET /faculty/pending']), asyncHandler(async (req, res, next) => {
-  try {
-    const isPrincipal = isSudoAdmin(req.user) || req.user.isPrincipal;
-    const filter = {};
+router.get('/faculty/pending', authMiddleware, staffLeaveGuard, validate(S['GET /faculty/pending']), asyncHandler(async (req, res) => {
+  const isPrincipal = isSudoAdmin(req.user) || req.user.isPrincipal;
+  const filter = {};
 
-    if (isPrincipal) {
-      filter.status = { $in: ['pending_principal', 'Pending'] };
-      if (req.query.deptCode) {
-        filter.deptCode = String(req.query.deptCode).toUpperCase();
-      }
-    } else if (req.user.isHod) {
-      filter.status = { $in: ['pending_hod', 'Pending'] };
-      filter.escalationLevel = 'hod';
-      if (req.user.deptCode) {
-        filter.deptCode = String(req.user.deptCode).toUpperCase();
-      }
-    } else {
-      return res.status(403).json({ error: 'HOD or Principal privileges required' });
+  if (isPrincipal) {
+    filter.status = { $in: ['pending_principal', 'Pending'] };
+    if (req.query.deptCode) {
+      filter.deptCode = String(req.query.deptCode).toUpperCase();
     }
-
-    const pendingRequests = await M.TeacherLeaveRequest.find(filter)
-      .sort({ isEmergency: -1, createdAt: -1 })
-      .lean();
-
-    res.json({ ok: true, requests: pendingRequests });
-  } catch (err) {
-    return next(err);
+  } else if (req.user.isHod) {
+    filter.status = { $in: ['pending_hod', 'Pending'] };
+    filter.escalationLevel = 'hod';
+    if (req.user.deptCode) {
+      filter.deptCode = String(req.user.deptCode).toUpperCase();
+    }
+  } else {
+    return res.status(403).json({ error: 'HOD or Principal privileges required' });
   }
+
+  const pendingRequests = await M.TeacherLeaveRequest.find(filter)
+    .sort({ isEmergency: -1, createdAt: -1 })
+    .lean();
+
+  res.json({ ok: true, requests: pendingRequests });
 }));
 
 // GET /api/leave/faculty/:id — Get details of a single faculty leave request
-router.get('/faculty/:id', authMiddleware, staffLeaveGuard, validate(S['GET /faculty/:id']), asyncHandler(async (req, res, next) => {
-  try {
-    const leaveReq = await M.TeacherLeaveRequest.findOne({
-      $or: [
-        { _id: mongoose.isValidObjectId(req.params.id) ? req.params.id : undefined },
-        { requestId: req.params.id }
-      ].filter(Boolean)
-    }).lean();
+router.get('/faculty/:id', authMiddleware, staffLeaveGuard, validate(S['GET /faculty/:id']), asyncHandler(async (req, res) => {
+  const leaveReq = await facultyLeaveById(req.params.id).lean();
 
-    if (!leaveReq) {
-      return res.status(404).json({ error: 'Faculty leave request not found' });
-    }
-
-    const canView =
-      isFacultyLeaveOwner(req.user, leaveReq) ||
-      isSudoAdmin(req.user) ||
-      req.user.isPrincipal ||
-      req.user.role === 'principal' ||
-      req.user.role === 'sudo' ||
-      ((req.user.isHod || req.user.role === 'hod') && matchesUserDept(req.user, leaveReq));
-    if (!canView) {
-      return res.status(403).json({ error: 'Access denied: You are not authorized to view this faculty leave request' });
-    }
-
-    res.json({ ok: true, leaveRequest: leaveReq });
-  } catch (err) {
-    return next(err);
+  if (!leaveReq) {
+    return res.status(404).json({ error: 'Faculty leave request not found' });
   }
+
+  const canView =
+    isFacultyLeaveOwner(req.user, leaveReq) ||
+    isSudoAdmin(req.user) ||
+    req.user.isPrincipal ||
+    req.user.role === 'principal' ||
+    req.user.role === 'sudo' ||
+    ((req.user.isHod || req.user.role === 'hod') && matchesUserDept(req.user, leaveReq));
+  if (!canView) {
+    return res.status(403).json({ error: 'Access denied: You are not authorized to view this faculty leave request' });
+  }
+
+  res.json({ ok: true, leaveRequest: leaveReq });
 }));
 
 // PUT /api/leave/faculty/:id — Update draft or returned faculty leave request
 router.put('/faculty/:id', authMiddleware, staffLeaveGuard, validate(S['PUT /faculty/:id']), asyncHandler(async (req, res, next) => {
   try {
-    const leaveReq = await M.TeacherLeaveRequest.findOne({
-      $or: [
-        { _id: mongoose.isValidObjectId(req.params.id) ? req.params.id : undefined },
-        { requestId: req.params.id }
-      ].filter(Boolean)
-    });
+    const leaveReq = await facultyLeaveById(req.params.id);
 
     if (!leaveReq) return res.status(404).json({ error: 'Leave request not found' });
     if (!isFacultyLeaveOwner(req.user, leaveReq) && !isSudoAdmin(req.user)) {
@@ -2202,42 +2009,15 @@ router.put('/faculty/:id', authMiddleware, staffLeaveGuard, validate(S['PUT /fac
     leaveReq.daysCount = daysCount;
 
     // Recalculate balanceBreakdown
-    const balanceInfo = await calculateFacultyLeaveBalance({
-      teacherTrackId: leaveReq.teacherTrackId,
-      deptCode: leaveReq.deptCode
-    });
-    let availableBalance = 0;
-    const normType = String(leaveReq.leaveType).toLowerCase();
-    if (normType.includes('casual') || normType === 'cl') availableBalance = balanceInfo.balances.casualLeave.available;
-    else if (normType.includes('med') || normType === 'ml') availableBalance = balanceInfo.balances.medicalLeave.available;
-    else if (normType.includes('earned') || normType === 'el') availableBalance = balanceInfo.balances.earnedLeave.available;
-
-    const lopSplit = calculateLOPSplit({
-      leaveType: leaveReq.leaveType,
-      requestedDays: daysCount,
-      availableBalance
-    });
-    leaveReq.balanceBreakdown = {
-      leaveType: lopSplit.leaveType,
-      requestedDays: lopSplit.requestedDays,
-      available: lopSplit.available,
-      coveredByLeave: lopSplit.coveredByLeave,
-      lopDays: lopSplit.lopDays
-    };
+    const lopSplit = await splitLeaveDays(leaveReq.teacherTrackId, leaveReq.deptCode, leaveReq.leaveType, daysCount);
+    leaveReq.balanceBreakdown = breakdownOf(lopSplit);
 
     if (actingAdvisor !== undefined) leaveReq.actingAdvisor = actingAdvisor;
     if (actingHod !== undefined) leaveReq.actingHod = actingHod;
     if (document !== undefined) leaveReq.document = document;
     if (substitutions !== undefined) leaveReq.substitutions = substitutions;
 
-    leaveReq.history.push({
-      action: 'draft_updated',
-      actorId: req.user.trackId || String(req.user._id),
-      actorName: req.user.fullName || req.user.name,
-      actorRole: 'teacher',
-      at: new Date(),
-      comment: 'Updated draft details'
-    });
+    addHistory(req, leaveReq, 'draft_updated', 'teacher', 'Updated draft details');
 
     await leaveReq.save();
     res.json({ ok: true, message: 'Draft updated successfully', leaveRequest: leaveReq, lopSplit });
@@ -2248,285 +2028,162 @@ router.put('/faculty/:id', authMiddleware, staffLeaveGuard, validate(S['PUT /fac
 }));
 
 // POST /api/leave/faculty/:id/submit — Submit draft leave request
-router.post('/faculty/:id/submit', authMiddleware, staffLeaveGuard, validate(S['POST /faculty/:id/submit']), asyncHandler(async (req, res, next) => {
-  try {
-    const leaveReq = await M.TeacherLeaveRequest.findOne({
-      $or: [
-        { _id: mongoose.isValidObjectId(req.params.id) ? req.params.id : undefined },
-        { requestId: req.params.id }
-      ].filter(Boolean)
-    });
+router.post('/faculty/:id/submit', authMiddleware, staffLeaveGuard, validate(S['POST /faculty/:id/submit']), asyncHandler(async (req, res) => {
+  const leaveReq = await facultyLeaveById(req.params.id);
 
-    if (!leaveReq) return res.status(404).json({ error: 'Leave request not found' });
-    if (!isFacultyLeaveOwner(req.user, leaveReq) && !isSudoAdmin(req.user)) {
-      return res.status(403).json({ error: 'Unauthorized to submit this request' });
-    }
-    if (!['draft', 'returned'].includes(leaveReq.status)) {
-      return res.status(400).json({ error: `Cannot submit request in status: ${leaveReq.status}` });
-    }
-
-    const isHod = req.user.isHod || (Array.isArray(req.user.specials) && req.user.specials.some(s => s.option === 'isHod'));
-    leaveReq.status = isHod ? 'pending_principal' : 'pending_hod';
-    leaveReq.escalationLevel = isHod ? 'principal' : 'hod';
-
-    leaveReq.history.push({
-      action: 'submitted',
-      actorId: req.user.trackId || String(req.user._id),
-      actorName: req.user.fullName || req.user.name,
-      actorRole: 'teacher',
-      at: new Date(),
-      comment: 'Submitted leave request'
-    });
-
-    await leaveReq.save();
-    res.json({ ok: true, message: 'Leave request submitted successfully', leaveRequest: leaveReq });
-  } catch (err) {
-    return next(err);
+  if (!leaveReq) return res.status(404).json({ error: 'Leave request not found' });
+  if (!isFacultyLeaveOwner(req.user, leaveReq) && !isSudoAdmin(req.user)) {
+    return res.status(403).json({ error: 'Unauthorized to submit this request' });
   }
+  if (!['draft', 'returned'].includes(leaveReq.status)) {
+    return res.status(400).json({ error: `Cannot submit request in status: ${leaveReq.status}` });
+  }
+
+  const isHod = req.user.isHod || (Array.isArray(req.user.specials) && req.user.specials.some(s => s.option === 'isHod'));
+  leaveReq.status = isHod ? 'pending_principal' : 'pending_hod';
+  leaveReq.escalationLevel = isHod ? 'principal' : 'hod';
+
+  addHistory(req, leaveReq, 'submitted', 'teacher', 'Submitted leave request');
+
+  await leaveReq.save();
+  await requestNotices.facultyLeaveSubmitted(leaveReq);
+  await requestNotices.askSubstitutes(leaveReq);
+  res.json({ ok: true, message: 'Leave request submitted successfully', leaveRequest: leaveReq });
 }));
 
 // POST /api/leave/faculty/:id/withdraw — Withdraw/cancel faculty leave
-router.post('/faculty/:id/withdraw', authMiddleware, staffLeaveGuard, validate(S['POST /faculty/:id/withdraw']), asyncHandler(async (req, res, next) => {
-  try {
-    const leaveReq = await M.TeacherLeaveRequest.findOne({
-      $or: [
-        { _id: mongoose.isValidObjectId(req.params.id) ? req.params.id : undefined },
-        { requestId: req.params.id }
-      ].filter(Boolean)
-    });
+router.post('/faculty/:id/withdraw', authMiddleware, staffLeaveGuard, validate(S['POST /faculty/:id/withdraw']), asyncHandler(async (req, res) => {
+  const leaveReq = await facultyLeaveById(req.params.id);
 
-    if (!leaveReq) return res.status(404).json({ error: 'Leave request not found' });
-    if (!isFacultyLeaveOwner(req.user, leaveReq) && !isSudoAdmin(req.user)) {
-      return res.status(403).json({ error: 'Unauthorized to withdraw this request' });
-    }
-
-    leaveReq.status = 'withdrawn';
-    // Release any substitutions
-    for (const sub of (leaveReq.substitutions || [])) {
-      sub.status = 'released';
-    }
-
-    // Cancel acting roles if created
-    await M.ActingRole.updateMany(
-      { sourceLeaveId: leaveReq.requestId || String(leaveReq._id) },
-      { $set: { status: 'cancelled' } }
-    );
-
-    leaveReq.history.push({
-      action: 'withdrawn',
-      actorId: req.user.trackId || String(req.user._id),
-      actorName: req.user.fullName || req.user.name,
-      actorRole: 'teacher',
-      at: new Date(),
-      comment: 'Withdrawn by applicant'
-    });
-
-    await leaveReq.save();
-    res.json({ ok: true, message: 'Leave request withdrawn', leaveRequest: leaveReq });
-  } catch (err) {
-    return next(err);
+  if (!leaveReq) return res.status(404).json({ error: 'Leave request not found' });
+  if (!isFacultyLeaveOwner(req.user, leaveReq) && !isSudoAdmin(req.user)) {
+    return res.status(403).json({ error: 'Unauthorized to withdraw this request' });
   }
+
+  leaveReq.status = 'withdrawn';
+  // Release any substitutions
+  for (const sub of leaveReq.substitutions || []) sub.status = 'released';
+
+  // Cancel acting roles if created
+  await cancelActingRoles(leaveReq);
+
+  addHistory(req, leaveReq, 'withdrawn', 'teacher', 'Withdrawn by applicant');
+
+  await leaveReq.save();
+  await releaseSubstitutionsFromMatrices({ leaveReq, actor: req.user });
+  await requestNotices.facultyLeaveClosed(leaveReq, { archive: true, off: true });
+  res.json({ ok: true, message: 'Leave request withdrawn', leaveRequest: leaveReq });
 }));
 
 // POST /api/leave/faculty/:id/hod-permit — HOD permits / recommends faculty leave to Principal
 // POST /api/leave/faculty/:id/hod-permit — Forward leave to Principal
-router.post('/faculty/:id/hod-permit', authMiddleware, staffLeaveGuard, validate(S['POST /faculty/:id/hod-permit']), asyncHandler(async (req, res, next) => {
-  try {
-    if (!req.user.isHod && req.user.role !== 'hod' && !isSudoAdmin(req.user)) {
-      return res.status(403).json({ error: 'HOD or Sudo Admin authorization required' });
-    }
-
-    const leaveReq = await M.TeacherLeaveRequest.findOne({
-      $or: [
-        { _id: mongoose.isValidObjectId(req.params.id) ? req.params.id : undefined },
-        { requestId: req.params.id }
-      ].filter(Boolean)
-    });
-
-    if (!leaveReq) return res.status(404).json({ error: 'Leave request not found' });
-
-    const hodCheck = canHodActOnFacultyLeave(req.user, leaveReq);
-    if (!hodCheck.allowed) {
-      return res.status(403).json({ error: hodCheck.error });
-    }
-
-    if (!['pending_hod', 'Pending'].includes(leaveReq.status)) {
-      return res.status(400).json({ error: `Cannot permit request in status: ${leaveReq.status}` });
-    }
-
-    const comment = sanitizeToString(req.body.comment || req.body.remarks || 'Permitted by HOD');
-    leaveReq.status = 'pending_principal';
-    leaveReq.escalationLevel = 'principal';
-    leaveReq.hodStatus = 'Permitted';
-    leaveReq.hodReviewedBy = req.user.fullName || req.user.name;
-    leaveReq.hodReviewedAt = new Date();
-    leaveReq.hodRemarks = comment;
-
-    leaveReq.history.push({
-      action: 'hod_permitted',
-      actorId: req.user.trackId || String(req.user._id),
-      actorName: req.user.fullName || req.user.name,
-      actorRole: 'hod',
-      at: new Date(),
-      comment
-    });
-
-    await leaveReq.save();
-
-    // Notify Principal
-    await sendNotice('leave.requested', {
-      type: 'leave-request',
-      from: req.user.fullName || req.user.name,
-      fromRole: 'hod',
-      message: `HOD endorsed faculty leave for ${leaveReq.teacherName} (${leaveReq.fromDate} to ${leaveReq.toDate}). Awaiting your final approval.`,
-      priority: leaveReq.isEmergency ? 'High' : 'Normal',
-      time: new Date()
-    }, { reason: 'chosen', to: [require('../services/notify/audience').principals()], subject: { kind: 'facultyLeavePrincipal', id: leaveReq._id } }).catch(err => console.warn('[notify] failed', 'leave-request', err.name));
-
-    await logAction(
-      req.user.trackId || req.user._id,
-      req.user.fullName || req.user.name,
-      'hod',
-      'Faculty Leave Permitted',
-      `Permitted leave for ${leaveReq.teacherName} (${leaveReq.fromDate} to ${leaveReq.toDate})`,
-      'attendance',
-      'info',
-      req.ip,
-      req.user.sessionId,
-      { requestId: leaveReq.requestId, teacherTrackId: leaveReq.teacherTrackId }
-    );
-
-    res.json({ ok: true, message: 'Leave permitted and forwarded to Principal', leaveRequest: leaveReq });
-  } catch (err) {
-    return next(err);
+router.post('/faculty/:id/hod-permit', authMiddleware, staffLeaveGuard, validate(S['POST /faculty/:id/hod-permit']), asyncHandler(async (req, res) => {
+  if (!req.user.isHod && req.user.role !== 'hod' && !isSudoAdmin(req.user)) {
+    return res.status(403).json({ error: 'HOD or Sudo Admin authorization required' });
   }
+
+  const leaveReq = await leaveForHod(req, res, 'permit');
+  if (!leaveReq) return;
+
+  const comment = sanitizeToString(req.body.comment || req.body.remarks || 'Permitted by HOD');
+  leaveReq.status = 'pending_principal';
+  leaveReq.escalationLevel = 'principal';
+  leaveReq.hodStatus = 'Permitted';
+  leaveReq.hodReviewedBy = nameOf(req.user);
+  leaveReq.hodReviewedAt = new Date();
+  leaveReq.hodRemarks = comment;
+
+  addHistory(req, leaveReq, 'hod_permitted', 'hod', comment);
+
+  await leaveReq.save();
+  await settle({ kind: 'facultyLeaveHod', id: leaveReq._id });
+
+  // Notify Principal
+  await tell('leave.requested', {
+    type: 'leave-request',
+    from: nameOf(req.user),
+    fromRole: 'hod',
+    message: `HOD endorsed faculty leave for ${leaveReq.teacherName} (${leaveReq.fromDate} to ${leaveReq.toDate}). Awaiting your final approval.`,
+    priority: leaveReq.isEmergency ? 'High' : 'Normal'
+  }, { reason: 'chosen', params: { name: leaveReq.teacherName }, to: [require('../services/notify/audience').principals()], subject: { kind: 'facultyLeavePrincipal', id: leaveReq._id } });
+
+  await logLeave(req, nameOf(req.user), 'hod', 'info', 'Faculty Leave Permitted', `Permitted leave for ${leaveReq.teacherName} (${leaveReq.fromDate} to ${leaveReq.toDate})`, { requestId: leaveReq.requestId, teacherTrackId: leaveReq.teacherTrackId });
+
+  res.json({ ok: true, message: 'Leave permitted and forwarded to Principal', leaveRequest: leaveReq });
 }));
 
 // POST /api/leave/faculty/:id/hod-reject — HOD rejects faculty leave
-router.post('/faculty/:id/hod-reject', authMiddleware, staffLeaveGuard, validate(S['POST /faculty/:id/hod-reject']), asyncHandler(async (req, res, next) => {
-  try {
-    if (!req.user.isHod && req.user.role !== 'hod' && !isSudoAdmin(req.user)) {
-      return res.status(403).json({ error: 'HOD or Sudo Admin authorization required' });
-    }
-
-    const reason = sanitizeToString(req.body.reason || req.body.remarks);
-    if (!reason || !reason.trim()) {
-      return res.status(400).json({ error: 'Rejection reason is required' });
-    }
-
-    const leaveReq = await M.TeacherLeaveRequest.findOne({
-      $or: [
-        { _id: mongoose.isValidObjectId(req.params.id) ? req.params.id : undefined },
-        { requestId: req.params.id }
-      ].filter(Boolean)
-    });
-
-    if (!leaveReq) return res.status(404).json({ error: 'Leave request not found' });
-
-    const hodCheck = canHodActOnFacultyLeave(req.user, leaveReq);
-    if (!hodCheck.allowed) {
-      return res.status(403).json({ error: hodCheck.error });
-    }
-
-    if (!['pending_hod', 'Pending'].includes(leaveReq.status)) {
-      return res.status(400).json({ error: 'Cannot review request in status: ' + leaveReq.status });
-    }
-
-    leaveReq.status = 'rejected';
-    leaveReq.hodStatus = 'Rejected';
-    leaveReq.hodReviewedBy = req.user.fullName || req.user.name;
-    leaveReq.hodReviewedAt = new Date();
-    leaveReq.hodRemarks = reason.trim();
-
-    // Release substitutions
-    for (const sub of (leaveReq.substitutions || [])) {
-      sub.status = 'released';
-    }
-
-    leaveReq.history.push({
-      action: 'hod_rejected',
-      actorId: req.user.trackId || String(req.user._id),
-      actorName: req.user.fullName || req.user.name,
-      actorRole: 'hod',
-      at: new Date(),
-      comment: reason.trim()
-    });
-
-    await leaveReq.save();
-
-    // Notify teacher
-    await sendNotice('leave.decided', {
-      type: 'leave-rejection',
-      from: req.user.fullName || req.user.name,
-      fromRole: 'hod',
-      toTeacherTrackId: leaveReq.teacherTrackId,
-      message: `Your leave request (${leaveReq.fromDate} to ${leaveReq.toDate}) was rejected by HOD: "${reason.trim()}".`,
-      priority: 'High',
-      time: new Date()
-    }, { reason: 'own_request', params: { status: 'rejected' } }).catch(err => console.warn('[notify] failed', 'leave-rejection', err.name));
-
-    res.json({ ok: true, message: 'Leave rejected by HOD', leaveRequest: leaveReq });
-  } catch (err) {
-    return next(err);
+router.post('/faculty/:id/hod-reject', authMiddleware, staffLeaveGuard, validate(S['POST /faculty/:id/hod-reject']), asyncHandler(async (req, res) => {
+  if (!req.user.isHod && req.user.role !== 'hod' && !isSudoAdmin(req.user)) {
+    return res.status(403).json({ error: 'HOD or Sudo Admin authorization required' });
   }
+
+  const reason = sanitizeToString(req.body.reason || req.body.remarks);
+  if (!reason || !reason.trim()) {
+    return res.status(400).json({ error: 'Rejection reason is required' });
+  }
+
+  const leaveReq = await leaveForHod(req, res, 'review');
+  if (!leaveReq) return;
+
+  leaveReq.status = 'rejected';
+  leaveReq.hodStatus = 'Rejected';
+  leaveReq.hodReviewedBy = nameOf(req.user);
+  leaveReq.hodReviewedAt = new Date();
+  leaveReq.hodRemarks = reason.trim();
+
+  // Release substitutions
+  for (const sub of leaveReq.substitutions || []) sub.status = 'released';
+
+  addHistory(req, leaveReq, 'hod_rejected', 'hod', reason.trim());
+
+  await leaveReq.save();
+  await releaseSubstitutionsFromMatrices({ leaveReq, actor: req.user });
+  await requestNotices.facultyLeaveClosed(leaveReq, { off: true });
+
+  // Notify teacher
+  await tell('leave.decided', {
+    type: 'leave-rejection',
+    from: nameOf(req.user),
+    fromRole: 'hod',
+    toTeacherTrackId: leaveReq.teacherTrackId,
+    message: `Your leave request (${leaveReq.fromDate} to ${leaveReq.toDate}) was rejected by HOD: "${reason.trim()}".`,
+    priority: 'High'
+  }, { reason: 'own_request', params: { status: 'rejected' } });
+
+  res.json({ ok: true, message: 'Leave rejected by HOD', leaveRequest: leaveReq });
 }));
 
 // POST /api/leave/faculty/:id/hod-return — HOD returns faculty leave for correction
-router.post('/faculty/:id/hod-return', authMiddleware, staffLeaveGuard, validate(S['POST /faculty/:id/hod-return']), asyncHandler(async (req, res, next) => {
-  try {
-    if (!req.user.isHod && req.user.role !== 'hod' && !isSudoAdmin(req.user)) {
-      return res.status(403).json({ error: 'HOD or Sudo Admin authorization required' });
-    }
-
-    const note = sanitizeToString(req.body.note || req.body.remarks || 'Returned for correction');
-    const leaveReq = await M.TeacherLeaveRequest.findOne({
-      $or: [
-        { _id: mongoose.isValidObjectId(req.params.id) ? req.params.id : undefined },
-        { requestId: req.params.id }
-      ].filter(Boolean)
-    });
-
-    if (!leaveReq) return res.status(404).json({ error: 'Leave request not found' });
-
-    const hodCheck = canHodActOnFacultyLeave(req.user, leaveReq);
-    if (!hodCheck.allowed) {
-      return res.status(403).json({ error: hodCheck.error });
-    }
-
-    if (!['pending_hod', 'Pending'].includes(leaveReq.status)) {
-      return res.status(400).json({ error: 'Cannot return request in status: ' + leaveReq.status });
-    }
-
-    leaveReq.status = 'returned';
-    leaveReq.hodStatus = 'Returned';
-    leaveReq.hodRemarks = note;
-
-    leaveReq.history.push({
-      action: 'hod_returned',
-      actorId: req.user.trackId || String(req.user._id),
-      actorName: req.user.fullName || req.user.name,
-      actorRole: 'hod',
-      at: new Date(),
-      comment: note
-    });
-
-    await leaveReq.save();
-
-    // Notify teacher
-    await sendNotice('leave.returned', {
-      type: 'leave-returned',
-      from: req.user.fullName || req.user.name,
-      fromRole: 'hod',
-      toTeacherTrackId: leaveReq.teacherTrackId,
-      message: `Your leave request (${leaveReq.fromDate} to ${leaveReq.toDate}) was returned for correction: "${note}".`,
-      priority: 'Normal',
-      time: new Date()
-    }, { reason: 'own_request' }).catch(err => console.warn('[notify] failed', 'leave-returned', err.name));
-
-    res.json({ ok: true, message: 'Leave request returned for correction', leaveRequest: leaveReq });
-  } catch (err) {
-    return next(err);
+router.post('/faculty/:id/hod-return', authMiddleware, staffLeaveGuard, validate(S['POST /faculty/:id/hod-return']), asyncHandler(async (req, res) => {
+  if (!req.user.isHod && req.user.role !== 'hod' && !isSudoAdmin(req.user)) {
+    return res.status(403).json({ error: 'HOD or Sudo Admin authorization required' });
   }
+
+  const note = sanitizeToString(req.body.note || req.body.remarks || 'Returned for correction');
+  const leaveReq = await leaveForHod(req, res, 'return');
+  if (!leaveReq) return;
+
+  leaveReq.status = 'returned';
+  leaveReq.hodStatus = 'Returned';
+  leaveReq.hodRemarks = note;
+
+  addHistory(req, leaveReq, 'hod_returned', 'hod', note);
+
+  await leaveReq.save();
+  await requestNotices.facultyLeaveClosed(leaveReq);
+
+  // Notify teacher
+  await tell('leave.returned', {
+    type: 'leave-returned',
+    from: nameOf(req.user),
+    fromRole: 'hod',
+    toTeacherTrackId: leaveReq.teacherTrackId,
+    message: `Your leave request (${leaveReq.fromDate} to ${leaveReq.toDate}) was returned for correction: "${note}".`,
+    priority: 'Normal'
+  }, { reason: 'own_request' });
+
+  res.json({ ok: true, message: 'Leave request returned for correction', leaveRequest: leaveReq });
 }));
 
 // POST /api/leave/faculty/:id/principal-approve — Principal final approval (LD9: Overrides written & roles activated only now)
@@ -2538,12 +2195,7 @@ router.post('/faculty/:id/principal-approve', authMiddleware, staffLeaveGuard, v
       return res.status(403).json({ error: 'Principal or Admin authorization required' });
     }
 
-    const leaveReq = await M.TeacherLeaveRequest.findOne({
-      $or: [
-        { _id: mongoose.isValidObjectId(req.params.id) ? req.params.id : undefined },
-        { requestId: req.params.id }
-      ].filter(Boolean)
-    });
+    const leaveReq = await facultyLeaveById(req.params.id);
 
     if (!leaveReq) return res.status(404).json({ error: 'Leave request not found' });
 
@@ -2556,156 +2208,62 @@ router.post('/faculty/:id/principal-approve', authMiddleware, staffLeaveGuard, v
 
     leaveReq.status = 'approved';
     leaveReq.principalStatus = 'Approved';
-    leaveReq.principalReviewedBy = req.user.fullName || req.user.name;
+    leaveReq.principalReviewedBy = nameOf(req.user);
     leaveReq.principalReviewedAt = new Date();
     leaveReq.principalRemarks = sanitizeToString(req.body.remarks || 'Approved by Principal');
 
     // Confirm only accepted substitutions and write Override documents (A2)
-    let overridesCreated = 0;
-    for (const sub of (leaveReq.substitutions || [])) {
-      if (!sub.substituteTeacherTrackId || sub.status !== 'accepted') continue;
-      sub.status = 'confirmed';
-
-      const subDateStr = sub.date ? String(sub.date).slice(0, 10) : '';
-      if (!subDateStr) continue;
-      const subUtcDate = new Date(subDateStr + 'T00:00:00.000Z');
-      const periodNum = Number(sub.periodNumber);
-
-      const originalSlot = buildOverrideSlot({
-        teacher: leaveReq.teacherName,
-        teacherTrackId: leaveReq.teacherTrackId,
-        teacherId: leaveReq.teacherId,
-        subject: sub.subjectName,
-        room: sub.hallNo
-      });
-      const newSlot = buildOverrideSlot({
-        teacher: sub.substituteTeacherName,
-        teacherTrackId: sub.substituteTeacherTrackId,
-        teacherId: sub.substituteTeacherId,
-        subject: sub.subjectName,
-        room: sub.hallNo
-      });
-
-      await M.Override.findOneAndUpdate(
-        {
-          classId: sub.classId,
-          date: subUtcDate,
-          $or: [{ period: periodNum }, { periodNumber: periodNum }]
-        },
-        {
-          classId: sub.classId,
-          date: subUtcDate,
-          period: periodNum,
-          periodNumber: periodNum,
-          type: 'substitute',
-          originalSlot,
-          newSlot,
-          reason: `Faculty Leave Substitution: ${leaveReq.teacherName} on ${leaveReq.fromDate}–${leaveReq.toDate}`,
-          approvedBy: req.user.fullName || req.user.name,
-          requestId: leaveReq.requestId || String(leaveReq._id),
-          source: {
-            type: leaveReq.isEmergency ? 'EMERGENCY' : 'FACULTY_LEAVE',
-            requestId: leaveReq.requestId || String(leaveReq._id)
-          },
-          status: 'confirmed',
-          assignedBy: {
-            trackId: req.user.trackId || String(req.user._id),
-            role: 'principal'
-          },
-          originalTeacher: {
-            trackId: leaveReq.teacherTrackId,
-            name: leaveReq.teacherName
-          },
-          substituteTeacher: {
-            trackId: sub.substituteTeacherTrackId,
-            name: sub.substituteTeacherName
-          }
-        },
-        { upsert: true, returnDocument: 'after' }
-      );
-      overridesCreated++;
-    }
+    const overridesCreated = await confirmSubstitutes(leaveReq, {
+      title: 'Faculty Leave Substitution',
+      sourceType: leaveReq.isEmergency ? 'EMERGENCY' : 'FACULTY_LEAVE',
+      approvedBy: nameOf(req.user),
+      assignedBy: { trackId: req.user.trackId || String(req.user._id), role: 'principal' },
+      acceptedOnly: true
+    });
 
     // Activate Acting Roles if appointed
     if (leaveReq.actingAdvisor?.teacherTrackId) {
-      await M.ActingRole.create({
-        role: 'advisor',
-        key: String(leaveReq.actingAdvisor.classId || ''),
-        holderTrackId: leaveReq.actingAdvisor.teacherTrackId,
-        appointedBy: leaveReq.teacherTrackId,
-        from: leaveReq.fromDate,
-        to: leaveReq.toDate,
-        sourceLeaveId: leaveReq.requestId || String(leaveReq._id),
-        status: 'pending'
-      });
+      await appointActing(leaveReq, 'advisor', String(leaveReq.actingAdvisor.classId || ''), leaveReq.actingAdvisor.teacherTrackId);
     }
 
     if (leaveReq.actingHod?.teacherTrackId) {
-      await M.ActingRole.create({
-        role: 'hod',
-        key: String(leaveReq.actingHod.deptCode || leaveReq.deptCode || '').toUpperCase(),
-        holderTrackId: leaveReq.actingHod.teacherTrackId,
-        appointedBy: leaveReq.teacherTrackId,
-        from: leaveReq.fromDate,
-        to: leaveReq.toDate,
-        sourceLeaveId: leaveReq.requestId || String(leaveReq._id),
-        status: 'pending'
-      });
+      await appointActing(leaveReq, 'hod', String(leaveReq.actingHod.deptCode || leaveReq.deptCode || '').toUpperCase(), leaveReq.actingHod.teacherTrackId);
     }
 
     // Sync acting roles immediately for today's active date
     await syncActingRoles();
 
-    leaveReq.history.push({
-      action: 'principal_approved',
-      actorId: req.user.trackId || String(req.user._id),
-      actorName: req.user.fullName || req.user.name,
-      actorRole: 'principal',
-      at: new Date(),
-      comment: `Final approval granted. ${overridesCreated} timetable override(s) activated.`
-    });
+    addHistory(req, leaveReq, 'principal_approved', 'principal', `Final approval granted. ${overridesCreated} timetable override(s) activated.`);
 
     await leaveReq.save();
+    await requestNotices.facultyLeaveClosed(leaveReq);
 
     // Dispatch notifications
     // Notify Applicant
-    await sendNotice('leave.decided', {
+    await tell('leave.decided', {
       type: 'leave-approval',
-      from: req.user.fullName || req.user.name,
+      from: nameOf(req.user),
       fromRole: 'principal',
       toTeacherTrackId: leaveReq.teacherTrackId,
       message: `Your ${leaveReq.leaveType} (${leaveReq.fromDate} to ${leaveReq.toDate}) has been APPROVED by Principal.`,
-      priority: 'Normal',
-      time: new Date()
-    }, { reason: 'own_request', params: { status: 'approved' } }).catch(err => console.warn('[notify] failed', 'leave-approval', err.name));
+      priority: 'Normal'
+    }, { reason: 'own_request', params: { status: 'approved' } });
 
     // Notify Substitutes
     for (const sub of (leaveReq.substitutions || [])) {
       if (sub.substituteTeacherTrackId) {
-        await sendNotice('sub.confirmed', {
+        await tell('sub.confirmed', {
           type: 'substitution-confirmed',
-          from: req.user.fullName || req.user.name,
+          from: nameOf(req.user),
           fromRole: 'principal',
           toTeacherTrackId: sub.substituteTeacherTrackId,
           message: `Substitution CONFIRMED for ${leaveReq.teacherName} on ${sub.date} (Period ${sub.periodNumber}, ${sub.className}). You are authorised to take attendance.`,
-          priority: 'Normal',
-          time: new Date()
-        }, { reason: 'chosen' }).catch(err => console.warn('[notify] failed', 'substitution-confirmed', err.name));
+          priority: 'Normal'
+        }, { reason: 'chosen' });
       }
     }
 
-    await logAction(
-      req.user.trackId || req.user._id,
-      req.user.fullName || req.user.name,
-      'principal',
-      'Faculty Leave Approved',
-      `Principal approved faculty leave for ${leaveReq.teacherName} (${leaveReq.fromDate} to ${leaveReq.toDate}). ${overridesCreated} overrides written.`,
-      'attendance',
-      'info',
-      req.ip,
-      req.user.sessionId,
-      { requestId: leaveReq.requestId, overridesCreated }
-    );
+    await logLeave(req, nameOf(req.user), 'principal', 'info', 'Faculty Leave Approved', `Principal approved faculty leave for ${leaveReq.teacherName} (${leaveReq.fromDate} to ${leaveReq.toDate}). ${overridesCreated} overrides written.`, { requestId: leaveReq.requestId, overridesCreated });
 
     res.json({ ok: true, message: 'Faculty leave approved by Principal', leaveRequest: leaveReq, overridesCreated });
   } catch (err) {
@@ -2715,83 +2273,63 @@ router.post('/faculty/:id/principal-approve', authMiddleware, staffLeaveGuard, v
 }));
 
 // POST /api/leave/faculty/:id/principal-reject — Principal rejects faculty leave
-router.post('/faculty/:id/principal-reject', authMiddleware, staffLeaveGuard, validate(S['POST /faculty/:id/principal-reject']), asyncHandler(async (req, res, next) => {
-  try {
-    const isPrincipal = isSudoAdmin(req.user) || req.user.isPrincipal;
-    if (!isPrincipal) {
-      return res.status(403).json({ error: 'Principal or Admin authorization required' });
-    }
-
-    const reason = sanitizeToString(req.body.reason || req.body.remarks);
-    if (!reason || !reason.trim()) {
-      return res.status(400).json({ error: 'Rejection reason is required' });
-    }
-
-    const leaveReq = await M.TeacherLeaveRequest.findOne({
-      $or: [
-        { _id: mongoose.isValidObjectId(req.params.id) ? req.params.id : undefined },
-        { requestId: req.params.id }
-      ].filter(Boolean)
-    });
-
-    if (!leaveReq) return res.status(404).json({ error: 'Leave request not found' });
-
-    if (req.user.isHod && !req.user.isAdmin && !isSudoAdmin(req.user)) {
-      if (leaveReq.deptId && req.user.deptId && String(leaveReq.deptId) !== String(req.user.deptId)) {
-        return res.status(403).json({ error: 'Access denied: You can only review leave requests in your department' });
-      }
-      if (String(leaveReq.teacherId) === String(req.user._id) || (leaveReq.teacherTrackId && leaveReq.teacherTrackId === req.user.trackId)) {
-        return res.status(403).json({ error: 'Access denied: HODs cannot review their own leave requests' });
-      }
-    }
-
-    if (!['pending_hod', 'Pending'].includes(leaveReq.status)) {
-      return res.status(400).json({ error: 'Cannot review request in status: ' + leaveReq.status });
-    }
-
-    leaveReq.status = 'rejected';
-    leaveReq.principalStatus = 'Rejected';
-    leaveReq.principalReviewedBy = req.user.fullName || req.user.name;
-    leaveReq.principalReviewedAt = new Date();
-    leaveReq.principalRemarks = reason.trim();
-
-    // Release substitutions
-    for (const sub of (leaveReq.substitutions || [])) {
-      sub.status = 'released';
-    }
-
-    // Cancel acting roles
-    await M.ActingRole.updateMany(
-      { sourceLeaveId: leaveReq.requestId || String(leaveReq._id) },
-      { $set: { status: 'cancelled' } }
-    );
-
-    leaveReq.history.push({
-      action: 'principal_rejected',
-      actorId: req.user.trackId || String(req.user._id),
-      actorName: req.user.fullName || req.user.name,
-      actorRole: 'principal',
-      at: new Date(),
-      comment: reason.trim()
-    });
-
-    await leaveReq.save();
-
-    // Notify teacher & HOD
-    await sendNotice('leave.decided', {
-      type: 'leave-rejection',
-      from: req.user.fullName || req.user.name,
-      fromRole: 'principal',
-      toTeacherTrackId: leaveReq.teacherTrackId,
-      message: `Your leave request (${leaveReq.fromDate} to ${leaveReq.toDate}) was rejected by Principal: "${reason.trim()}".`,
-      priority: 'High',
-      time: new Date()
-    }, { reason: 'own_request', params: { status: 'rejected' } }).catch(err => console.warn('[notify] failed', 'leave-rejection', err.name));
-
-    res.json({ ok: true, message: 'Leave rejected by Principal', leaveRequest: leaveReq });
-  } catch (err) {
-    return next(err);
+router.post('/faculty/:id/principal-reject', authMiddleware, staffLeaveGuard, validate(S['POST /faculty/:id/principal-reject']), asyncHandler(async (req, res) => {
+  const isPrincipal = isSudoAdmin(req.user) || req.user.isPrincipal;
+  if (!isPrincipal) {
+    return res.status(403).json({ error: 'Principal or Admin authorization required' });
   }
+
+  const reason = sanitizeToString(req.body.reason || req.body.remarks);
+  if (!reason || !reason.trim()) {
+    return res.status(400).json({ error: 'Rejection reason is required' });
+  }
+
+  const leaveReq = await facultyLeaveById(req.params.id);
+
+  if (!leaveReq) return res.status(404).json({ error: 'Leave request not found' });
+
+  if (req.user.isHod && !req.user.isAdmin && !isSudoAdmin(req.user)) {
+    if (leaveReq.deptId && req.user.deptId && String(leaveReq.deptId) !== String(req.user.deptId)) {
+      return res.status(403).json({ error: 'Access denied: You can only review leave requests in your department' });
+    }
+    if (String(leaveReq.teacherId) === String(req.user._id) || (leaveReq.teacherTrackId && leaveReq.teacherTrackId === req.user.trackId)) {
+      return res.status(403).json({ error: 'Access denied: HODs cannot review their own leave requests' });
+    }
+  }
+
+  if (!['pending_hod', 'Pending'].includes(leaveReq.status)) {
+    return res.status(400).json({ error: 'Cannot review request in status: ' + leaveReq.status });
+  }
+
+  leaveReq.status = 'rejected';
+  leaveReq.principalStatus = 'Rejected';
+  leaveReq.principalReviewedBy = nameOf(req.user);
+  leaveReq.principalReviewedAt = new Date();
+  leaveReq.principalRemarks = reason.trim();
+
+  // Release substitutions
+  for (const sub of leaveReq.substitutions || []) sub.status = 'released';
+
+  // Cancel acting roles
+  await cancelActingRoles(leaveReq);
+
+  addHistory(req, leaveReq, 'principal_rejected', 'principal', reason.trim());
+
+  await leaveReq.save();
+  await releaseSubstitutionsFromMatrices({ leaveReq, actor: req.user });
+  await requestNotices.facultyLeaveClosed(leaveReq, { off: true });
+
+  // Notify teacher & HOD
+  await tell('leave.decided', {
+    type: 'leave-rejection',
+    from: nameOf(req.user),
+    fromRole: 'principal',
+    toTeacherTrackId: leaveReq.teacherTrackId,
+    message: `Your leave request (${leaveReq.fromDate} to ${leaveReq.toDate}) was rejected by Principal: "${reason.trim()}".`,
+    priority: 'High'
+  }, { reason: 'own_request', params: { status: 'rejected' } });
+
+  res.json({ ok: true, message: 'Leave rejected by Principal', leaveRequest: leaveReq });
 }));
 
 // POST /api/leave/faculty/emergency — Fast-track Emergency Faculty Leave
@@ -2805,261 +2343,153 @@ router.post('/faculty/emergency', authMiddleware, staffLeaveGuard, validate(S['P
 // ─
 
 // GET /api/leave/teacher/pending-hod — List teacher leave requests awaiting HOD
-router.get('/teacher/pending-hod', authMiddleware, staffLeaveGuard, validate(S['GET /teacher/pending-hod']), asyncHandler(async (req, res, next) => {
-  try {
-    if (!req.user.isHod && !req.user.isAdmin) {
-      return res.status(403).json({ error: 'HOD or Admin authorization required' });
-    }
-    const filter = { status: { $in: ['Pending', 'pending_hod'] }, escalationLevel: 'hod' };
-    if (req.user.deptId && !req.user.isAdmin) {
-      filter.deptId = req.user.deptId;
-    }
-    const requests = await M.TeacherLeaveRequest.find(filter)
-      .sort({ createdAt: -1 })
-      .lean();
-    res.json(requests);
-  } catch (err) {
-    return next(err);
+router.get('/teacher/pending-hod', authMiddleware, staffLeaveGuard, validate(S['GET /teacher/pending-hod']), asyncHandler(async (req, res) => {
+  if (!req.user.isHod && !req.user.isAdmin) {
+    return res.status(403).json({ error: 'HOD or Admin authorization required' });
   }
+  const filter = { status: { $in: ['Pending', 'pending_hod'] }, escalationLevel: 'hod' };
+  if (req.user.deptId && !req.user.isAdmin) {
+    filter.deptId = req.user.deptId;
+  }
+  const requests = await M.TeacherLeaveRequest.find(filter)
+    .sort({ createdAt: -1 })
+    .lean();
+  res.json(requests);
 }));
 
 // PUT /api/leave/teacher/:id/hod-approve — Alias to HOD permit / approve
-router.put('/teacher/:id/hod-approve', authMiddleware, staffLeaveGuard, validate(S['PUT /teacher/:id/hod-approve']), asyncHandler(async (req, res, next) => {
-  try {
-    if (!req.user.isHod && req.user.role !== 'hod' && !isSudoAdmin(req.user)) {
-      return res.status(403).json({ error: 'HOD or Sudo Admin authorization required' });
-    }
-    const leaveReq = await M.TeacherLeaveRequest.findOne({
-      $or: [
-        { _id: mongoose.isValidObjectId(req.params.id) ? req.params.id : undefined },
-        { requestId: req.params.id }
-      ].filter(Boolean)
-    });
-    if (!leaveReq) return res.status(404).json({ error: 'Leave request not found' });
-
-    const hodCheck = canHodActOnFacultyLeave(req.user, leaveReq);
-    if (!hodCheck.allowed) {
-      return res.status(403).json({ error: hodCheck.error });
-    }
-    if (!['pending_hod', 'Pending'].includes(leaveReq.status)) {
-      return res.status(400).json({ error: `Cannot approve request in status: ${leaveReq.status}` });
-    }
-
-    const reviewerName = req.user.fullName || req.user.name;
-
-    if (leaveReq.isEmergency) {
-      // Emergency leave: HOD approval is final! Overrides created immediately.
-      leaveReq.status = 'Approved';
-      leaveReq.hodStatus = 'Approved';
-      leaveReq.principalStatus = 'N/A';
-      leaveReq.escalationLevel = 'hod';
-      leaveReq.hodReviewedBy = reviewerName;
-      leaveReq.hodReviewedAt = new Date();
-
-      let overridesCreated = 0;
-      for (const sub of (leaveReq.substitutions || [])) {
-        if (!sub.substituteTeacherTrackId) continue;
-        sub.status = 'confirmed';
-
-        const subDateStr = sub.date ? String(sub.date).slice(0, 10) : '';
-        if (!subDateStr) continue;
-        const subUtcDate = new Date(subDateStr + 'T00:00:00.000Z');
-        const periodNum = Number(sub.periodNumber);
-
-        const originalSlot = buildOverrideSlot({
-          teacher: leaveReq.teacherName,
-          teacherTrackId: leaveReq.teacherTrackId,
-          teacherId: leaveReq.teacherId,
-          subject: sub.subjectName,
-          room: sub.hallNo
-        });
-        const newSlot = buildOverrideSlot({
-          teacher: sub.substituteTeacherName,
-          teacherTrackId: sub.substituteTeacherTrackId,
-          teacherId: sub.substituteTeacherId,
-          subject: sub.subjectName,
-          room: sub.hallNo
-        });
-
-        await M.Override.findOneAndUpdate(
-          {
-            classId: sub.classId,
-            date: subUtcDate,
-            $or: [{ period: periodNum }, { periodNumber: periodNum }]
-          },
-          {
-            classId: sub.classId,
-            date: subUtcDate,
-            period: periodNum,
-            periodNumber: periodNum,
-            type: 'substitute',
-            originalSlot,
-            newSlot,
-            reason: `Emergency Faculty Leave: ${leaveReq.teacherName} on ${leaveReq.fromDate}–${leaveReq.toDate}`,
-            approvedBy: reviewerName,
-            requestId: leaveReq.requestId || String(leaveReq._id),
-            source: {
-              type: 'EMERGENCY',
-              requestId: leaveReq.requestId || String(leaveReq._id)
-            },
-            status: 'confirmed',
-            assignedBy: {
-              role: 'hod',
-              trackId: req.user.trackId || String(req.user._id),
-              name: reviewerName
-            }
-          },
-          { upsert: true, returnDocument: 'after' }
-        );
-        overridesCreated++;
-      }
-
-      await leaveReq.save();
-
-      // Notify Teacher
-      await sendNotice('leave.decided', {
-        type: 'leave-status',
-        leaveRequestId: leaveReq._id,
-        from: reviewerName,
-        fromRole: 'hod',
-        toTeacherTrackId: leaveReq.teacherTrackId,
-        message: `Your emergency leave request [${leaveReq.requestId}] (${leaveReq.fromDate} to ${leaveReq.toDate}) has been APPROVED by HOD ${reviewerName}.`,
-        priority: 'High',
-        time: new Date()
-      }, { reason: 'own_request', params: { status: 'updated' } }).catch(err => console.warn('[notify] failed', 'leave-status', err.name));
-
-      return res.json({
-        success: true,
-        ok: true,
-        message: 'Emergency leave approved and timetable substitutions registered.',
-        leaveRequest: leaveReq
-      });
-    } else {
-      // Regular leave: Requires BOTH HOD AND Principal approval!
-      leaveReq.status = 'pending_principal';
-      leaveReq.escalationLevel = 'principal';
-      leaveReq.hodStatus = 'Approved';
-      leaveReq.principalStatus = 'Pending';
-      leaveReq.hodReviewedBy = reviewerName;
-      leaveReq.hodReviewedAt = new Date();
-      await leaveReq.save();
-
-      // Notify Principal
-      let principalTeacher = await M.Teacher.findOne({ 'specials.option': 'isPrincipal' }).lean();
-      if (!principalTeacher) {
-        principalTeacher = await M.Teacher.findOne(SUDO_TEACHER_QUERY).lean();
-      }
-      let principalUser = null;
-      if (principalTeacher) {
-        principalUser = await M.User.findOne({
-          $or: [{ trackId: principalTeacher.trackId }, { username: principalTeacher.username }]
-        }).lean();
-      }
-      if (principalUser) {
-        await sendNotice('leave.requested', {
-          type: 'leave-request',
-          leaveRequestId: leaveReq._id,
-          from: reviewerName,
-          fromRole: 'hod',
-          toUserId: principalUser._id,
-          message: `HOD ${reviewerName} recommended faculty leave for ${leaveReq.teacherName} [${leaveReq.requestId}] (${leaveReq.fromDate} to ${leaveReq.toDate}). Awaiting your final approval.`,
-          priority: 'Normal',
-          time: new Date()
-        }, { reason: 'chosen', subject: { kind: 'facultyLeavePrincipal', id: leaveReq._id } }).catch(err => console.warn('[notify] failed', 'leave-request', err.name));
-      }
-
-      // Notify Teacher
-      await sendNotice('leave.decided', {
-        type: 'leave-status',
-        leaveRequestId: leaveReq._id,
-        from: reviewerName,
-        fromRole: 'hod',
-        toTeacherTrackId: leaveReq.teacherTrackId,
-        message: `Your leave request [${leaveReq.requestId}] has been endorsed by HOD ${reviewerName} and forwarded to Principal for final approval.`,
-        priority: 'Normal',
-        time: new Date()
-      }, { reason: 'own_request', params: { status: 'endorsed by your HOD' } }).catch(err => console.warn('[notify] failed', 'leave-status', err.name));
-
-      return res.json({
-        success: true,
-        ok: true,
-        message: 'Leave endorsed by HOD and forwarded to Principal for final approval.',
-        leaveRequest: leaveReq
-      });
-    }
-  } catch (err) {
-    return next(err);
+router.put('/teacher/:id/hod-approve', authMiddleware, staffLeaveGuard, validate(S['PUT /teacher/:id/hod-approve']), asyncHandler(async (req, res) => {
+  if (!req.user.isHod && req.user.role !== 'hod' && !isSudoAdmin(req.user)) {
+    return res.status(403).json({ error: 'HOD or Sudo Admin authorization required' });
   }
-}));
+  const leaveReq = await leaveForHod(req, res, 'approve');
+  if (!leaveReq) return;
 
-// PUT /api/leave/teacher/:id/hod-reject — HOD rejects leave
-router.put('/teacher/:id/hod-reject', authMiddleware, staffLeaveGuard, validate(S['PUT /teacher/:id/hod-reject']), asyncHandler(async (req, res, next) => {
-  try {
-    if (!req.user.isHod && req.user.role !== 'hod' && !isSudoAdmin(req.user)) {
-      return res.status(403).json({ error: 'HOD or Sudo Admin authorization required' });
-    }
-    const leaveReq = await M.TeacherLeaveRequest.findOne({
-      $or: [
-        { _id: mongoose.isValidObjectId(req.params.id) ? req.params.id : undefined },
-        { requestId: req.params.id }
-      ].filter(Boolean)
-    });
-    if (!leaveReq) return res.status(404).json({ error: 'Leave request not found' });
+  const reviewerName = nameOf(req.user);
 
-    const hodCheck = canHodActOnFacultyLeave(req.user, leaveReq);
-    if (!hodCheck.allowed) {
-      return res.status(403).json({ error: hodCheck.error });
-    }
-    if (!['pending_hod', 'Pending'].includes(leaveReq.status)) {
-      return res.status(400).json({ error: `Cannot reject request in status: ${leaveReq.status}` });
-    }
-
-    const reviewerName = req.user.fullName || req.user.name;
-    const remarks = (req.body.remarks || '').trim();
-    leaveReq.status = 'Rejected';
-    leaveReq.hodStatus = 'Rejected';
+  if (leaveReq.isEmergency) {
+    // Emergency leave: HOD approval is final! Overrides created immediately.
+    leaveReq.status = 'Approved';
+    leaveReq.hodStatus = 'Approved';
+    leaveReq.principalStatus = 'N/A';
+    leaveReq.escalationLevel = 'hod';
     leaveReq.hodReviewedBy = reviewerName;
     leaveReq.hodReviewedAt = new Date();
-    leaveReq.hodRemarks = remarks;
+
+    await confirmSubstitutes(leaveReq, {
+      title: 'Emergency Faculty Leave',
+      sourceType: 'EMERGENCY',
+      approvedBy: reviewerName,
+      assignedBy: { role: 'hod', trackId: req.user.trackId || String(req.user._id), name: reviewerName }
+    });
+
     await leaveReq.save();
+    await requestNotices.facultyLeaveClosed(leaveReq);
 
     // Notify Teacher
-    await sendNotice('leave.decided', {
+    await tell('leave.decided', {
       type: 'leave-status',
       leaveRequestId: leaveReq._id,
       from: reviewerName,
       fromRole: 'hod',
       toTeacherTrackId: leaveReq.teacherTrackId,
-      message: `Your leave request [${leaveReq.requestId}] has been rejected by HOD ${reviewerName}.${remarks ? ' Reason: ' + remarks : ''}`,
-      priority: 'Normal',
-      time: new Date()
-    }, { reason: 'own_request', params: { status: 'rejected' } }).catch(err => console.warn('[notify] failed', 'leave-status', err.name));
+      message: `Your emergency leave request [${leaveReq.requestId}] (${leaveReq.fromDate} to ${leaveReq.toDate}) has been APPROVED by HOD ${reviewerName}.`,
+      priority: 'High'
+    }, { reason: 'own_request', params: { status: 'approved' } });
 
-    res.json({ success: true, ok: true, message: 'Leave rejected.', leaveRequest: leaveReq });
-  } catch (err) {
-    return next(err);
+    return res.json({
+      success: true,
+      ok: true,
+      message: 'Emergency leave approved and timetable substitutions registered.',
+      leaveRequest: leaveReq
+    });
+  } else {
+    // Regular leave: Requires BOTH HOD AND Principal approval!
+    leaveReq.status = 'pending_principal';
+    leaveReq.escalationLevel = 'principal';
+    leaveReq.hodStatus = 'Approved';
+    leaveReq.principalStatus = 'Pending';
+    leaveReq.hodReviewedBy = reviewerName;
+    leaveReq.hodReviewedAt = new Date();
+    await leaveReq.save();
+    await settle({ kind: ['facultyLeaveHod', 'teacherLeave'], id: leaveReq._id });
+
+    // Notify Principal
+    const principalUser = await findPrincipalUser();
+    if (principalUser) {
+      await tell('leave.requested', {
+        type: 'leave-request',
+        leaveRequestId: leaveReq._id,
+        from: reviewerName,
+        fromRole: 'hod',
+        toUserId: principalUser._id,
+        message: `HOD ${reviewerName} recommended faculty leave for ${leaveReq.teacherName} [${leaveReq.requestId}] (${leaveReq.fromDate} to ${leaveReq.toDate}). Awaiting your final approval.`,
+        priority: 'Normal'
+      }, { reason: 'chosen', params: { name: leaveReq.teacherName }, subject: { kind: 'facultyLeavePrincipal', id: leaveReq._id } });
+    }
+
+    // Notify Teacher
+    await tell('leave.decided', {
+      type: 'leave-status',
+      leaveRequestId: leaveReq._id,
+      from: reviewerName,
+      fromRole: 'hod',
+      toTeacherTrackId: leaveReq.teacherTrackId,
+      message: `Your leave request [${leaveReq.requestId}] has been endorsed by HOD ${reviewerName} and forwarded to Principal for final approval.`,
+      priority: 'Normal'
+    }, { reason: 'own_request', params: { status: 'endorsed by your HOD' } });
+
+    return res.json({
+      success: true,
+      ok: true,
+      message: 'Leave endorsed by HOD and forwarded to Principal for final approval.',
+      leaveRequest: leaveReq
+    });
   }
 }));
 
-// DELETE /api/leave/teacher/draft/:id — Teacher deletes draft
-router.delete('/teacher/draft/:id', authMiddleware, staffLeaveGuard, validate(S['DELETE /teacher/draft/:id']), asyncHandler(async (req, res, next) => {
-  try {
-    const leaveReq = await M.TeacherLeaveRequest.findOne({
-      $or: [
-        { _id: mongoose.isValidObjectId(req.params.id) ? req.params.id : undefined },
-        { requestId: req.params.id }
-      ].filter(Boolean),
-      status: 'draft'
-    });
-    if (!leaveReq) return res.status(404).json({ error: 'Draft not found' });
-    if (!isFacultyLeaveOwner(req.user, leaveReq) && !isSudoAdmin(req.user)) {
-      return res.status(403).json({ error: 'Unauthorized to delete this draft' });
-    }
-    await M.TeacherLeaveRequest.deleteOne({ _id: leaveReq._id });
-    res.json({ success: true, ok: true, message: 'Draft deleted successfully' });
-  } catch (err) {
-    return next(err);
+// PUT /api/leave/teacher/:id/hod-reject — HOD rejects leave
+router.put('/teacher/:id/hod-reject', authMiddleware, staffLeaveGuard, validate(S['PUT /teacher/:id/hod-reject']), asyncHandler(async (req, res) => {
+  if (!req.user.isHod && req.user.role !== 'hod' && !isSudoAdmin(req.user)) {
+    return res.status(403).json({ error: 'HOD or Sudo Admin authorization required' });
   }
+  const leaveReq = await leaveForHod(req, res, 'reject');
+  if (!leaveReq) return;
+
+  const reviewerName = nameOf(req.user);
+  const remarks = (req.body.remarks || '').trim();
+  leaveReq.status = 'Rejected';
+  leaveReq.hodStatus = 'Rejected';
+  leaveReq.hodReviewedBy = reviewerName;
+  leaveReq.hodReviewedAt = new Date();
+  leaveReq.hodRemarks = remarks;
+  await leaveReq.save();
+  await releaseSubstitutionsFromMatrices({ leaveReq, actor: req.user });
+  await requestNotices.facultyLeaveClosed(leaveReq, { off: true });
+
+  // Notify Teacher
+  await tell('leave.decided', {
+    type: 'leave-status',
+    leaveRequestId: leaveReq._id,
+    from: reviewerName,
+    fromRole: 'hod',
+    toTeacherTrackId: leaveReq.teacherTrackId,
+    message: `Your leave request [${leaveReq.requestId}] has been rejected by HOD ${reviewerName}.${remarks ? ' Reason: ' + remarks : ''}`,
+    priority: 'Normal'
+  }, { reason: 'own_request', params: { status: 'rejected' } });
+
+  res.json({ success: true, ok: true, message: 'Leave rejected.', leaveRequest: leaveReq });
+}));
+
+// DELETE /api/leave/teacher/draft/:id — Teacher deletes draft
+router.delete('/teacher/draft/:id', authMiddleware, staffLeaveGuard, validate(S['DELETE /teacher/draft/:id']), asyncHandler(async (req, res) => {
+  const leaveReq = await facultyLeaveById(req.params.id, { status: 'draft' });
+  if (!leaveReq) return res.status(404).json({ error: 'Draft not found' });
+  if (!isFacultyLeaveOwner(req.user, leaveReq) && !isSudoAdmin(req.user)) {
+    return res.status(403).json({ error: 'Unauthorized to delete this draft' });
+  }
+  await M.TeacherLeaveRequest.deleteOne({ _id: leaveReq._id });
+  res.json({ success: true, ok: true, message: 'Draft deleted successfully' });
 }));
 
 module.exports = router;

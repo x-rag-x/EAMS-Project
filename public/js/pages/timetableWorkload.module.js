@@ -311,11 +311,51 @@
   function renderHeaderAndTabs(ds, ctx) {
     const isScheduleTab = ctx.workloadTab === 'schedule';
     const isWorkloadTab = !isScheduleTab;
-    const exportBtnLabel = isScheduleTab ? 'Export schedule CSV' : 'Export workload CSV';
+    const exportBtnLabel = 'Export All Faculty Matrix (.xlsx)';
 
     const gliderStyle = _lastGliderRect
       ? ` style="--tt-glider-x:${_lastGliderRect.x}px;--tt-glider-w:${_lastGliderRect.w}px;"`
       : '';
+
+    const tabsHtml = `
+      <div class="wl-tabs-list tt-hub-pills has-glider" role="tablist" aria-label="Faculty workload views"${gliderStyle}>
+        <span class="tt-hub-pill-glider" aria-hidden="true"${_lastGliderRect ? ' style="opacity:1"' : ''}></span>
+        <button type="button" class="wl-tab-btn tt-hub-filter-btn ${isWorkloadTab ? 'active is-active' : ''}" id="tab-workload-fac" role="tab" aria-selected="${isWorkloadTab ? 'true' : 'false'}">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"></path></svg>
+          <span>Workload distribution</span>
+        </button>
+        <button type="button" class="wl-tab-btn tt-hub-filter-btn ${isScheduleTab ? 'active is-active' : ''}" id="tab-workload-sch" role="tab" aria-selected="${isScheduleTab ? 'true' : 'false'}">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M3 10h18M8 3v4M16 3v4"></path></svg>
+          <span>Weekly schedule</span>
+        </button>
+      </div>
+    `;
+
+    const exportBtnHtml = `
+      <button type="button" class="wl-btn wl-pill-btn" id="export-workload-btn">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M8 11l4 4 4-4M5 20h14"></path></svg>
+        <span>${esc(exportBtnLabel)}</span>
+      </button>
+    `;
+
+    if (ctx.compactHeader) {
+      const searchHtml = isWorkloadTab ? `
+        <div class="wl-search-wrap">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="M16 16l4 4"></path></svg>
+          <input type="search" class="wl-fc wl-search-fc" id="wl-search-input" aria-label="Search faculty" placeholder="Search faculty…" value="${esc(uiState.searchQuery)}" autocomplete="off" spellcheck="false">
+        </div>
+      ` : '';
+      return `
+        <div class="wl-compact-bar">
+          ${tabsHtml}
+          <div class="wl-compact-actions">
+            ${isScheduleTab ? renderFacultyDropdownOnly(ds.selectedTeacher, ds.teachers, ctx) : searchHtml}
+            ${ctx.canEditSettings ? `<button type="button" class="wl-btn wl-pill-btn" id="wl-open-rulebook-policy-btn"><span>Workload limits in Rule Book</span><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></button>` : ''}
+            ${exportBtnHtml}
+          </div>
+        </div>
+      `;
+    }
 
     return `
       <div class="tt-hub-header wl-top-header">
@@ -326,33 +366,21 @@
         <div class="wl-head-actions">
           ${isScheduleTab ? renderFacultyDropdownOnly(ds.selectedTeacher, ds.teachers, ctx) : ''}
           ${ctx.canEditSettings ? `<button type="button" class="wl-btn wl-pill-btn" id="wl-open-rulebook-policy-btn"><span>Workload limits in Rule Book</span><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></button>` : ''}
-          <button type="button" class="wl-btn wl-pill-btn" id="export-workload-btn">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M8 11l4 4 4-4M5 20h14"></path></svg>
-            <span>${esc(exportBtnLabel)}</span>
-          </button>
+          ${exportBtnHtml}
         </div>
       </div>
       ${isScheduleTab ? `
       <div class="wl-header-shell">
         <div class="wl-tabs-strip">
-          <div class="wl-tabs-list tt-hub-pills has-glider" role="tablist" aria-label="Faculty workload views"${gliderStyle}>
-            <span class="tt-hub-pill-glider" aria-hidden="true"${_lastGliderRect ? ' style="opacity:1"' : ''}></span>
-            <button type="button" class="wl-tab-btn tt-hub-filter-btn ${isWorkloadTab ? 'active is-active' : ''}" id="tab-workload-fac" role="tab" aria-selected="${isWorkloadTab ? 'true' : 'false'}">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"></path></svg>
-              <span>Workload distribution</span>
-            </button>
-            <button type="button" class="wl-tab-btn tt-hub-filter-btn ${isScheduleTab ? 'active is-active' : ''}" id="tab-workload-sch" role="tab" aria-selected="${isScheduleTab ? 'true' : 'false'}">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M3 10h18M8 3v4M16 3v4"></path></svg>
-              <span>Weekly schedule</span>
-            </button>
-          </div>
+          ${tabsHtml}
         </div>
       </div>
       ` : ''}
     `;
   }
 
-  function renderWorkloadDistributionTab(ds) {
+  function renderWorkloadDistributionTab(ds, ctx) {
+    const isCompact = Boolean(ctx && ctx.compactHeader);
     const c = ds.counts;
     const filters = [
       { id: 'all', label: 'All faculty', count: c.all, dotStyle: '' },
@@ -366,8 +394,7 @@
       ? ` style="--tt-glider-x:${_lastGliderRect.x}px;--tt-glider-w:${_lastGliderRect.w}px;"`
       : '';
 
-    const filterBarHtml = `
-      <div class="wl-filter-bar wf-toolbar" style="flex-direction:column;align-items:stretch;gap:10px;">
+    const topRowHtml = isCompact ? '' : `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;width:100%;">
           <div class="wl-tabs-list tt-hub-pills has-glider" role="tablist" aria-label="Faculty workload views"${gliderStyle}>
             <span class="tt-hub-pill-glider" aria-hidden="true"${_lastGliderRect ? ' style="opacity:1"' : ''}></span>
@@ -386,7 +413,11 @@
               <input type="search" class="wl-fc wl-search-fc" id="wl-search-input" aria-label="Search faculty" placeholder="Search faculty" value="${esc(uiState.searchQuery)}" autocomplete="off" spellcheck="false">
             </div>
           </div>
-        </div>
+        </div>`;
+
+    const filterBarHtml = `
+      <div class="wl-filter-bar wf-toolbar" style="flex-direction:column;align-items:stretch;gap:10px;">
+        ${topRowHtml}
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;width:100%;">
           <div class="wl-fchips">
             ${filters.map(f => `
@@ -429,10 +460,10 @@
       <div class="wl-card-top">
         <b>Periods a week</b>
         <span style="flex:1"></span>
-        <span class="wl-legend-item"><i style="background:#3b3770;"></i>Theory</span>
-        <span class="wl-legend-item"><i style="background:#a9a4e3;"></i>Lab</span>
-        <span class="wl-legend-item"><i style="border:2px dashed #ff6b4a;background:#fff0eb;box-sizing:border-box;"></i>Short of the minimum</span>
-        ${domPol ? `<span class="wl-legend-item"><i style="background:#e0def3;"></i>Policy range, ${domMin || 0} to ${domMax}</span>` : ''}
+        <span class="wl-legend-item"><i class="wl-sw-theory" style="background:#3b3770;"></i>Theory</span>
+        <span class="wl-legend-item"><i class="wl-sw-lab" style="background:#a9a4e3;"></i>Lab</span>
+        <span class="wl-legend-item"><i class="wl-sw-short" style="border:2px dashed #ff6b4a;background:#fff0eb;box-sizing:border-box;"></i>Short of the minimum</span>
+        ${domPol ? `<span class="wl-legend-item"><i class="wl-sw-band" style="background:#e0def3;"></i>Policy range, ${domMin || 0} to ${domMax}</span>` : ''}
       </div>
     `;
 
@@ -705,7 +736,9 @@
         <div class="panel-body">
           ${target.entries.length
             ? ctx.renderTeacherWeeklyGrid(target.entries)
-            : ctx.emptyState(`No slots scheduled for ${esc(selectedTeacher)}`, 'This faculty member has no teaching allocations in the current active dataset.')}
+            : (typeof ctx.emptyState === 'function'
+              ? ctx.emptyState(`No slots scheduled for ${esc(selectedTeacher)}`, 'This faculty member has no teaching allocations in the current active dataset.')
+              : `<div class="wl-empty-inline"><h3>No slots scheduled for ${esc(selectedTeacher)}</h3><p>This faculty member has no teaching allocations in the current active dataset.</p></div>`)}
         </div>
         <div class="wl-detail-foot">
           <div class="wl-detail-foot-box">
@@ -752,7 +785,7 @@
     }
 
     const headerHtml = renderHeaderAndTabs(ds, ctx);
-    const bodyHtml = isScheduleTab ? renderScheduleContent(ds, ctx) : renderWorkloadDistributionTab(ds);
+    const bodyHtml = isScheduleTab ? renderScheduleContent(ds, ctx) : renderWorkloadDistributionTab(ds, ctx);
 
     return `<div class="wl-shell" id="tt-wl-root">${headerHtml}<div class="wl-shell" id="tt-wl-body">${bodyHtml}</div></div>`;
   }
@@ -802,7 +835,7 @@
       body.innerHTML = renderScheduleContent(ds, _lastCtx);
     } else {
       _skipRowEntrance = false;
-      body.innerHTML = renderWorkloadDistributionTab(ds);
+      body.innerHTML = renderWorkloadDistributionTab(ds, _lastCtx);
     }
 
     if (activeId) {
@@ -907,7 +940,9 @@
       if (!target || !_lastCtx) return;
 
       if (target.id === 'tt-faculty-search-input') {
-        _lastCtx.filterFacultyDropdown(target.value, target);
+        if (typeof _lastCtx.filterFacultyDropdown === 'function') {
+          _lastCtx.filterFacultyDropdown(target.value, target);
+        }
         return;
       }
 

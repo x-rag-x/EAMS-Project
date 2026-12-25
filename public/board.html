@@ -10,11 +10,12 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,400;0,500;1,400&family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet">
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/core/escape.js"></script>
+  <script src="/js/shared/disabledTip.shared.js" defer></script>
   <script src="/js/core/toast.js?v=20261217"></script>
   <script src="/js/core/btnState.js"></script>
   <script src="/js/core/icons.js"></script>
-  <link rel="stylesheet" href="/css/base.css?v=20261217">
-  <link rel="stylesheet" href="/css/board.css">
+  <link rel="stylesheet" href="/css/base.css?v=20261223">
+  <link rel="stylesheet" href="/css/board.css?v=5.2.0">
 </head>
 <body class="muster-board-dual">
 
@@ -26,24 +27,11 @@
     <span class="aurora-grid"></span>
   </div>
 
-  <!-- ══ 1. FULLSCREEN LAUNCH OVERLAY ══ -->
-  <div class="fs-launch-overlay" id="fsLaunchOverlay" onclick="enterKioskFullscreen()">
-    <div class="fs-launch-card">
-      <div class="overlay-hero-band">
-        <div class="overlay-accent-bar"></div>
-        <div class="fs-launch-icon" aria-hidden="true">🌿</div>
-        <div class="fs-launch-kicker">Muster Autonomous Classroom</div>
-        <div class="fs-launch-title">Muster Smart Board Kiosk</div>
-      </div>
-      <div class="overlay-body-band">
-        <div class="fs-launch-sub">Touch or click anywhere on the display to launch into full-screen all-day classroom mode.</div>
-        <button type="button" class="fs-launch-btn">
-          <re-icon icon="fullscreen" size="15"></re-icon>
-          <span>Launch Fullscreen Display</span>
-        </button>
-      </div>
-    </div>
-  </div>
+  <!-- ══ 1. FULL SCREEN PROMPT (small prompt: must never cover a class, code or cast) ══ -->
+  <button type="button" class="fs-prompt" id="fsPrompt" hidden>
+    <re-icon icon="fullscreen" size="18"></re-icon>
+    <span>Tap for full screen</span>
+  </button>
 
   <!-- ══ 2. 6-DIGIT PAIRING CODE OVERLAY ══ -->
   <div class="pairing-code-overlay" id="pairingCodeOverlay" style="display:none;">
@@ -82,7 +70,7 @@
           Waiting for an administrator or faculty member to pair this screen. Once linked, the classroom timetable will appear automatically.
         </div>
         <div class="overlay-actions">
-          <button type="button" class="board-logout-btn board-logout-light" onclick="logoutBoard()">
+          <button type="button" class="board-logout-btn board-logout-light" data-act="logout">
             <re-icon icon="log-out" size="14"></re-icon>
             <span>Logout</span>
           </button>
@@ -113,11 +101,11 @@
           Once an administrator approves and assigns this screen (or enables pairing mode), it will connect automatically.
         </div>
         <div class="overlay-actions">
-          <button type="button" class="btn-out btn-green-outline" onclick="openSetupModal()">
+          <button type="button" class="btn-out btn-green-outline" data-act="setup">
             <re-icon icon="key" size="14"></re-icon>
             <span>Login with 6-Digit Code</span>
           </button>
-          <button type="button" class="board-logout-btn board-logout-light" id="awaitingLogoutBtn" onclick="logoutBoard()">
+          <button type="button" class="board-logout-btn board-logout-light" data-act="logout">
             <re-icon icon="log-out" size="14"></re-icon>
             <span>Logout</span>
           </button>
@@ -153,241 +141,105 @@
     </div>
   </div>
 
-  <!-- ══ 5. MAIN KIOSK SHELL ══ -->
-  <main class="kiosk-shell" id="kioskShell">
-
-    <!-- ── DEEP FOREST GREEN COMMAND HEADER ── -->
-    <header class="kiosk-topbar">
-      <div class="topbar-left">
-        <div class="brand-pill">
-          <span class="brand-mark" aria-hidden="true">🌿</span>
+  <!-- ══ 5. THE BOARD: Living Dual-Tone Botanical header, left dark rail, right luminous hero stage ══ -->
+  <main class="board" id="kioskShell" data-state="free" data-cast="off" data-att="off">
+    <header class="board-head">
+      <div class="bh-place">
+        <div class="brand-pill" aria-hidden="true">
+          <span class="brand-mark">🌿</span>
           <div class="brand-copy">
             <div class="brand-title">Muster</div>
             <div class="brand-campus">Smart Board Display</div>
           </div>
         </div>
-
-        <div class="topbar-divider" aria-hidden="true"></div>
-
-        <div class="location-cluster">
-          <div class="room-badge" id="roomBadge">
-            <span class="room-badge-icon"><re-icon icon="pin" size="16"></re-icon></span>
-            <div class="badge-text">
-              <div class="room-badge-name" id="roomName">Connecting Room…</div>
-              <div class="room-badge-building" id="buildingName">Resolving Location…</div>
-            </div>
-          </div>
-
-          <div class="class-badge" id="classBadge" style="display:none;">
-            <span class="class-badge-icon"><re-icon icon="users" size="16"></re-icon></span>
-            <div class="badge-text">
-              <div class="class-badge-name" id="boardClassName">--</div>
-              <div class="class-badge-sub" id="boardClassSub">Linked Class</div>
-            </div>
-          </div>
-        </div>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <span class="bh-room" id="roomName">Connecting…</span>
+        <span class="bh-class" id="boardClassName" hidden></span>
       </div>
 
-      <div class="topbar-right">
-        <div class="kiosk-clock-box">
-          <div class="clock-time-group">
-            <div class="clock-time" id="clockTime">--:--:--</div>
-            <div class="clock-ampm" id="clockAmPm">--</div>
-          </div>
-          <div class="clock-date" id="clockDate">Fetching Day &amp; Date…</div>
+      <div class="bh-side">
+        <div class="bh-time-group">
+          <time class="bh-clock"><span id="clockTime">--:--</span> <small id="clockAmPm"></small></time>
+          <span class="bh-date" id="clockDate"></span>
         </div>
-
-        <div class="topbar-divider" aria-hidden="true"></div>
-
-        <div class="topbar-controls">
-          <div class="net-pill" id="netPill" title="Press Ctrl+D for Diagnostics">
-            <div class="net-dot" id="netDot"></div>
-            <span id="netStatusText">Connecting…</span>
-          </div>
-
-          <button type="button" class="fs-toggle-btn" id="fsToggleBtn" onclick="toggleKioskFullscreen()" title="Toggle Fullscreen Mode">
-            <re-icon icon="fullscreen" size="14"></re-icon>
-            <span>Fullscreen</span>
-          </button>
-
-          <button type="button" class="board-logout-btn" id="boardLogoutBtn" onclick="logoutBoard()" title="Log out Smart Board session">
-            <re-icon icon="log-out" size="14"></re-icon>
-            <span>Logout</span>
-          </button>
-        </div>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <button type="button" class="bh-net" id="netPill" data-net="connecting" title="Connection and board settings (Ctrl+D)">
+          <span class="net-dot" aria-hidden="true"></span>
+          <span id="netStatusText">Connecting</span>
+        </button>
+        <button type="button" class="bh-icon" id="fsToggleBtn" title="Full screen" aria-label="Full screen">
+          <re-icon icon="fullscreen" size="18"></re-icon>
+        </button>
+        <button type="button" class="board-logout-btn bh-logout" data-act="logout" title="Log out Smart Board session" aria-label="Logout">
+          <re-icon icon="log-out" size="16"></re-icon>
+          <span>Logout</span>
+        </button>
       </div>
-      <span class="offline-cache-pill" id="offlineCachePill" style="display:none;">Offline · Cached</span>
     </header>
 
-    <!-- ── LIVE BROADCAST RIBBON ── -->
     <div class="kiosk-broadcast-bar" id="boardBroadcastBar" role="status" aria-live="polite" data-bc-surface="board">
       <div class="kb-left">
-        <span class="muster-bc-pill" id="boardBroadcastPill">BROADCAST</span>
-        <span class="muster-bc-status" id="boardBroadcastStatus">NORMAL</span>
+        <span class="muster-bc-pill" id="boardBroadcastPill">Notice</span>
         <span class="kb-msg" id="boardBroadcastMsg"></span>
       </div>
       <span class="muster-bc-meta" id="boardBroadcastMeta"></span>
     </div>
 
-    <!-- ── REARRANGED DUAL-TONE WORKSPACE (DARK COMMAND RAIL LEFT · LUMINOUS STAGE RIGHT) ── -->
-    <section class="kiosk-main">
+    <div class="board-main">
+      <section class="stage" id="stage" aria-live="polite">
+        <div class="hero-motion-ribbon" aria-hidden="true"></div>
+        <div class="hero-corner-orb" aria-hidden="true"></div>
+        <div class="stage-fill" id="stageFill" aria-hidden="true"></div>
 
-      <!-- LEFT COLUMN: DEEP FOREST ATTENDANCE PILLAR + LIGHT UPCOMING PREVIEW -->
-      <aside class="kiosk-side">
-
-        <!-- DEEP FOREST GREEN ATTENDANCE SUBSYSTEM CARD -->
-        <div class="attendance-card" id="attendanceCard">
-          <div class="att-card-glow" aria-hidden="true"></div>
-
-          <div class="att-card-top">
-            <div class="card-header-label card-header-light">
-              <span class="live-beacon" aria-hidden="true"></span>
-              <span>Attendance Subsystem</span>
-            </div>
-            <span class="device-chip" id="deviceTag">DEV: --</span>
-          </div>
-
-          <!-- STANDBY STATE -->
-          <div class="attendance-status-box" id="attStandbyBox">
-            <div class="status-radar">
-              <re-icon icon="radio" size="25"></re-icon>
-            </div>
-            <div class="status-headline" id="attStatusHeadline">Awaiting Teacher Verification</div>
-            <div class="status-sub" id="attStatusSub">
-              Faculty must initiate attendance verification from the Faculty Portal. The live QR &amp; BLE PIN will appear automatically on this display.
-            </div>
-          </div>
-
-          <!-- LIVE SESSION STATE -->
-          <div class="live-session-box" id="liveSessionBox" style="display:none;">
-            <div class="live-session-head">
-              <span class="live-session-pill" id="sessionModePill">LIVE ATTENDANCE</span>
-              <span class="live-session-timer" id="sessionCountdown">--s</span>
-            </div>
-            <div class="live-session-meta" id="sessionMetaText">Rotation 1</div>
-
-            <div class="session-code-wrap" id="sessionCodeWrap" style="display:none;">
-              <div class="session-code-grid" id="sessionCodeGrid"></div>
-              <div class="session-code-hint">Enter this 12-character code in Muster</div>
-            </div>
-
-            <div class="session-qr-wrap" id="sessionQrWrap" style="display:none;">
-              <div class="qr-pedestal">
-                <img id="sessionQrImg" class="session-qr-img" alt="Live Attendance QR" />
-              </div>
-              <div class="session-code-hint" id="sessionQrWindowLbl">Scan in Muster App</div>
-            </div>
-
-            <div class="session-marks-wrap" id="sessionMarksWrap">
-              <div class="session-marks-hdr">
-                <span class="sm-hdr-title"><span class="sm-live-dot"></span>Live Attendance</span>
-                <b id="sessionMarksCount">0 Marked</b>
-              </div>
-              <div class="session-progress-wrap" id="sessionProgressWrap" style="display:none;">
-                <div class="session-progress-track">
-                  <div class="session-progress-fill" id="sessionProgressFill" style="width:0%"></div>
-                </div>
-                <span class="session-progress-pct" id="sessionProgressPct">0%</span>
-              </div>
-              <ul class="session-marks-list" id="sessionMarksList"></ul>
-            </div>
-          </div>
-
-          <div class="att-card-footer">
-            <span class="plan3-tag">
-              <re-icon icon="bolt" size="13"></re-icon>
-              <span>Muster Plan 3 Attendance Ready</span>
-            </span>
-          </div>
+        <div class="stage-body">
+          <p class="st-when" id="stWhen"></p>
+          <h1 class="st-title" id="stTitle" data-size="m">Loading the timetable…</h1>
+          <p class="st-who" id="stWho"></p>
+          <p class="st-note" id="stNote" hidden></p>
         </div>
 
-        <!-- LIGHT MINT UPCOMING SESSION CARD -->
-        <div class="upcoming-card" id="upcomingCard">
-          <div class="upcoming-accent-line" aria-hidden="true"></div>
-          <div class="card-header-label">Next Timetable Slot</div>
-          <div class="upcoming-row">
-            <div class="upcoming-icon-box"><re-icon icon="timer" size="20"></re-icon></div>
-            <div class="upcoming-info">
-              <div class="upcoming-period-label" id="nextPeriodLabel">Upcoming Period --:--</div>
-              <div class="upcoming-subject" id="nextSubjectTitle">No Upcoming Session</div>
-              <div class="upcoming-teacher" id="nextFacultyName">--</div>
-            </div>
-          </div>
+        <div class="stage-foot" aria-live="off">
+          <span class="st-left" id="stLeft"></span>
+          <span class="st-soon" id="stSoon"></span>
         </div>
 
-      </aside>
-
-      <!-- RIGHT COLUMN: LUMINOUS HERO STAGE + ANIMATED PROGRESSION DOCK -->
-      <div class="kiosk-primary-col">
-
-        <!-- HERO CURRENT CLASS CARD -->
-        <article class="hero-card" id="heroCard">
-          <div class="hero-motion-ribbon" aria-hidden="true"></div>
-          <div class="hero-corner-orb" aria-hidden="true"></div>
-
-          <div class="hero-top-rail">
-            <div class="period-tag">
-              <span class="period-badge" id="periodBadge">Active Period</span>
-              <span class="period-timing" id="periodTiming">00:00 - 00:00</span>
-            </div>
-            <div class="class-tag" id="classTag">Section --</div>
+        <section class="cast" id="boardCastStage" aria-label="Material on the board" hidden>
+          <div class="cast-view" id="castView"></div>
+          <div class="cast-wait" id="castWait" role="status" hidden>
+            <p id="castWaitText"></p>
+            <progress id="castWaitBar" max="1" value="0" aria-label="How much of the file is here" hidden></progress>
           </div>
-
-          <div class="subject-box">
-            <div class="subject-kicker" id="subjectKicker">Academic Timetable Slot</div>
-            <h1 class="subject-title" id="subjectTitle">Synchronizing Timetable…</h1>
-            <div class="subject-pills">
-              <div class="subject-type-pill" id="subjectType">Course Details</div>
-            </div>
-          </div>
-
-          <!-- DEEP FOREST GREEN FACULTY BAR -->
-          <div class="sub-callout-banner" id="subCalloutBanner" style="display:none;">
-            <span class="sub-callout-icon"><re-icon icon="alert-triangle" size="16"></re-icon></span>
-            <span class="sub-callout-text" id="subCalloutText"></span>
-          </div>
-          <div class="period-progress-card" id="periodProgressCard" style="display:none;">
-            <div class="pp-top">
-              <span class="pp-label" id="periodProgressLabel">Period Progress</span>
-              <span class="pp-rem" id="periodRemainingText">-- min left</span>
-            </div>
-            <div class="pp-track"><div class="pp-fill" id="periodProgressFill" style="width:0%"></div></div>
-          </div>
-          <div class="next-up-banner" id="nextUpBanner" style="display:none;">
-            <span class="nub-pill">NEXT UP SOON</span>
-            <span class="nub-text" id="nextUpBannerText"></span>
-          </div>
-          <div class="faculty-row" id="facultyRow">
-            <div class="faculty-profile">
-              <div class="faculty-avatar" id="facultyAvatar">--</div>
-              <div class="faculty-meta">
-                <div class="faculty-name" id="facultyName">Resolving Faculty…</div>
-                <div class="faculty-title" id="facultyTitle">Department Faculty</div>
-              </div>
-            </div>
-            <div class="substitute-badge" id="substituteBadge" style="display: none;">
-              <span class="sub-arrow" aria-hidden="true">⇄</span>
-              <span>Faculty Substitution Active</span>
-            </div>
-          </div>
-        </article>
-
-        <!-- CLASS DAY SCHEDULE TIMELINE DOCK -->
-        <section class="schedule-timeline-wrap" id="scheduleTimelineWrap" style="display:none;" aria-label="Class Day Schedule">
-          <div class="schedule-timeline-header">
-            <span class="timeline-title">
-              <re-icon icon="calendar" size="14"></re-icon>
-              <span>Class Day Progression</span>
-            </span>
-            <span class="timing-set-label" id="timingSetLabel">Timing: Default</span>
-          </div>
-          <div class="schedule-timeline" id="scheduleTimeline"></div>
+          <footer class="cast-foot"><b id="castTitle"></b><span id="castMeta"></span></footer>
+          <div class="cast-blank" id="castBlank" hidden><p>Paused by the teacher</p></div>
         </section>
 
-      </div>
+        <section class="att" id="attPanel" aria-label="Attendance" hidden>
+          <div class="att-show">
+            <p class="att-how" id="attHow"></p>
+            <div class="att-code" id="attCode" hidden></div>
+            <img class="att-qr" id="attQr" alt="QR code to mark attendance" hidden>
+            <p class="att-timer" id="attTimer"></p>
+          </div>
+          <div class="att-count">
+            <p class="att-num"><b id="attMarked">0</b> <span id="attTotal"></span></p>
+            <div class="att-track" id="attTrack" aria-hidden="true"><i id="attFill"></i></div>
+            <ul class="att-names" id="attNames"></ul>
+          </div>
+        </section>
+      </section>
 
-    </section>
-
+      <aside class="rail" id="rail">
+        <section class="rail-day" id="railDay">
+          <h2><span class="live-beacon" aria-hidden="true"></span><span>Today in this room</span></h2>
+          <ol class="day-list" id="dayList"></ol>
+        </section>
+        <section class="rail-next" id="railNext" hidden>
+          <h2 id="railNextHead"></h2>
+          <p class="rail-subject" id="railNextSubject"></p>
+          <p class="rail-meta" id="railNextMeta"></p>
+        </section>
+      </aside>
+    </div>
   </main>
 
   <!-- ══ 6. REMOTE IDENTIFICATION OVERLAY ══ -->
@@ -414,13 +266,13 @@
         <div class="modal-hd-copy">
           <div class="modal-title">
             <span class="modal-title-icon"><re-icon icon="radio" size="17"></re-icon></span>
-            <span>Hardware &amp; Telemetry Diagnostics</span>
+            <span>Connection and board settings</span>
           </div>
           <div class="modal-sub">
-            Real-time WebSocket &amp; display telemetry &middot; Press <kbd>Ctrl+D</kbd> or <kbd>Esc</kbd> to toggle
+            Opens with <kbd>Ctrl+D</kbd>, closes with <kbd>Esc</kbd>
           </div>
         </div>
-        <button type="button" class="modal-close" aria-label="Close diagnostics" onclick="toggleDiagnostics(false)">
+        <button type="button" class="modal-close" aria-label="Close diagnostics" data-act="diag-close">
           <re-icon icon="x" size="18"></re-icon>
         </button>
       </div>
@@ -432,44 +284,42 @@
             <div class="diag-val" id="diagDeviceId">--</div>
           </div>
           <div class="diag-item">
-            <div class="diag-lbl">WS PROTOCOL STATE</div>
+            <div class="diag-lbl">CONNECTION</div>
             <div class="diag-val" id="diagWsState">DISCONNECTED</div>
           </div>
           <div class="diag-item">
-            <div class="diag-lbl">CURRENT IP / NETWORK</div>
+            <div class="diag-lbl">IP ADDRESS</div>
             <div class="diag-val" id="diagIp">--</div>
           </div>
           <div class="diag-item">
-            <div class="diag-lbl">DISPLAY RESOLUTION</div>
+            <div class="diag-lbl">SCREEN SIZE</div>
             <div class="diag-val" id="diagResolution">--</div>
           </div>
           <div class="diag-item">
-            <div class="diag-lbl">HEARTBEAT COUNTER</div>
-            <div class="diag-val" id="diagHeartbeats">0 sent</div>
+            <div class="diag-lbl">RESPONSE TIME</div>
+            <div class="diag-val" id="diagHeartbeats">--</div>
           </div>
           <div class="diag-item">
-            <div class="diag-lbl">KIOSK UPTIME</div>
+            <div class="diag-lbl">RUNNING FOR</div>
             <div class="diag-val" id="diagUptime">00m 00s</div>
           </div>
         </div>
 
-        <div class="diag-logs-hdr">EVENT &amp; TELEMETRY LOGS</div>
-        <div class="diag-logs" id="diagLogs">
-          <div>[SYSTEM] Diagnostics initialized. Press Ctrl+D to toggle.</div>
-        </div>
+        <div class="diag-logs-hdr">LOG</div>
+        <div class="diag-logs" id="diagLogs"></div>
 
         <div class="modal-ft">
           <div class="modal-ft-left">
-            <button type="button" class="btn-out btn-danger-outline" onclick="openSetupModal()">
+            <button type="button" class="btn-out btn-danger-outline" data-act="setup">
               <re-icon icon="settings" size="14"></re-icon>
-              <span>Re-pair Hardware</span>
+              <span>Pair again</span>
             </button>
-            <button type="button" class="btn-out btn-danger-outline" id="diagLogoutBtn" onclick="logoutBoard()">
+            <button type="button" class="btn-out btn-danger-outline" data-act="logout">
               <re-icon icon="log-out" size="14"></re-icon>
               <span>Logout</span>
             </button>
           </div>
-          <button type="button" class="btn-pri" id="diagCloseBtn">Close Diagnostics</button>
+          <button type="button" class="btn-pri" data-act="diag-close">Close</button>
         </div>
       </div>
     </div>
@@ -486,7 +336,7 @@
           </div>
           <div class="modal-sub">Enter your Device ID and 6-digit login code to reconnect this display</div>
         </div>
-        <button type="button" class="modal-close" aria-label="Close login modal" onclick="closeSetupModal()">
+        <button type="button" class="modal-close" aria-label="Close login modal" data-act="setup-close">
           <re-icon icon="x" size="18"></re-icon>
         </button>
       </div>
@@ -513,32 +363,37 @@
           <input type="hidden" id="setupApiKey" value="">
         </div>
 
-        <button type="button" class="btn-pri setup-btn-connect" id="setupConnectBtn" onclick="submitBoardSetup()">
+        <button type="button" class="btn-pri setup-btn-connect" id="setupConnectBtn" data-act="setup-submit">
           <re-icon icon="bolt" size="15"></re-icon>
           <span>Sign In &amp; Connect Classroom Display</span>
         </button>
 
         <div class="setup-footer">
           <span>Get or reset the 6-digit code in Admin Portal <re-icon icon="arrow-right" size="12"></re-icon> Rooms</span>
-          <a href="index.html" class="setup-login-link">Go to Main Login <re-icon icon="arrow-right" size="12"></re-icon></a>
+          <a href="/index.html" class="setup-login-link">Go to Main Login <re-icon icon="arrow-right" size="12"></re-icon></a>
         </div>
       </div>
     </div>
   </div>
-
-  <script src="/js/core/modal.js"></script>
-  <script src="/js/core/popup.js"></script>
-  <script src="/js/pages/board.page.js"></script>
 
   <!-- ── SCHEDULED STANDBY / DIMMING OVERLAY ── -->
   <div class="standby-overlay" id="standbyOverlay" style="display:none;" role="button" tabindex="0" aria-label="Wake classroom display">
     <div class="standby-inner">
       <div class="standby-pill">SCHEDULED STANDBY · LOW POWER</div>
       <div class="standby-clock" id="standbyClock">--:--</div>
-      <div class="standby-room" id="standbyRoom">Smart Board Kiosk</div>
+      <div class="standby-room" id="standbyRoom">Classroom board</div>
       <div class="standby-hint">Outside college display hours · Tap or click anywhere to wake for 15 minutes</div>
     </div>
   </div>
+
+  <script src="/js/core/modal.js"></script>
+  <script src="/js/core/popup.js"></script>
+  <script src="/js/shared/taLogic.shared.js?v=20261223"></script>
+  <script src="/js/shared/boardDay.shared.js?v=1.0.0"></script>
+  <script src="/js/pages/board.files.js?v=1.0.0"></script>
+  <script src="/js/pages/board.cast.js?v=2.1.0"></script>
+  <script src="/js/pages/board.stage.js?v=1.1.0"></script>
+  <script src="/js/pages/board.page.js?v=2.1.0"></script>
 
 </body>
 </html>

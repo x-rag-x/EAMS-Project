@@ -4,6 +4,8 @@ const router = express.Router();
 const { registerParamChecks } = require('../middleware/paramChecks');
 registerParamChecks(router);
 const M = require('../models');
+const notify = require('../services/notify');
+const { buildSessionClassFilter } = require('../utils/combinedClasses');
 const { authMiddleware } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/studentPortal.schema');
@@ -417,11 +419,11 @@ router.get('/pulse', authMiddleware, checkMaintenance, validate(S['GET /pulse'])
     const studentClassId = student.classId || student.class;
     const studentIdentifiers = [student.trackId, student.registerNo, String(student._id)].filter(Boolean);
 
-    // Live session
+    // Live session (primary or combined)
     let liveSessionData = { active: false };
     if (studentClassId) {
       const liveSession = await M.LiveSession.findOne({
-        classId: studentClassId,
+        ...buildSessionClassFilter(studentClassId),
         active: true,
         expiresAt: { $gt: new Date() }
       }).populate('subjectId', 'name').lean();
@@ -440,11 +442,11 @@ router.get('/pulse', authMiddleware, checkMaintenance, validate(S['GET /pulse'])
       }
     }
 
-    // Quick Pass session
+    // Quick Pass session (primary or combined)
     let quickPassData = { active: false };
     if (studentClassId) {
       const qpSession = await M.QuickPassSession.findOne({
-        classId: studentClassId,
+        ...buildSessionClassFilter(studentClassId),
         active: true
       }).populate('subjectId', 'name subjectCode').lean();
 
@@ -476,39 +478,34 @@ router.get('/pulse', authMiddleware, checkMaintenance, validate(S['GET /pulse'])
       }
     }
 
-    // Rep Share (only check if student is flagged as rep)
+    // Rep Share (also includes co-reps in reps[] and temporary substitute reps)
     let repShareData = { hasPending: false };
-    if (student.isRep) {
-      const repSession = await M.RepShareSession.findOne({
-        $or: [
-          { repStudentTrackId: student.trackId },
-          { repStudentId: student._id },
-          { repStudentId: req.user._id }
-        ],
-        status: { $in: ['pending', 'in-progress'] }
-      }).sort({ createdAt: -1 }).lean();
+    const repOr = [
+      { repStudentId: student._id },
+      { repStudentId: req.user._id },
+      { repStudentIds: student._id }
+    ];
+    if (student.trackId) {
+      repOr.push({ repStudentTrackId: student.trackId });
+      repOr.push({ 'reps.trackId': student.trackId });
+    }
+    const repSession = await M.RepShareSession.findOne({
+      $or: repOr,
+      status: { $in: ['pending', 'in-progress'] }
+    }).sort({ createdAt: -1 }).lean();
 
-      if (repSession) {
-        repShareData = {
-          hasPending: true,
-          sessionId: repSession._id,
-          session: repSession,
-          subjectName: repSession.subjectName,
-          status: repSession.status
-        };
-      }
+    if (repSession) {
+      repShareData = {
+        hasPending: true,
+        sessionId: repSession._id,
+        session: repSession,
+        subjectName: repSession.subjectName,
+        status: repSession.status
+      };
     }
 
     // Unread notifications count
-    const unreadCount = await M.Notification.countDocuments({
-      $or: [
-        { toStudentTrackId: student.trackId },
-        { toStudentId: student._id },
-        { toStudentId: req.user._id },
-        { toStudentTrackId: req.user.trackId }
-      ],
-      read: false
-    });
+    const unreadCount = await notify.unreadCount(student._id, 'Student');
 
     return res.json({
       ok: true,

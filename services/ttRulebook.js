@@ -5,8 +5,8 @@
  */
 'use strict';
 
-const mongoose = require('mongoose');
 const M = require('../models');
+const { isDbConnected, isModelOverridden, safeExec } = require('../utils/dbQuery');
 const { getSetting, invalidateSettingsCache } = require('../utils/settingsCache');
 const { logAction, getNextLogTrackId } = require('../utils/logAction');
 const TimetableRulebookShared = require('../public/js/shared/timetableRulebook.shared');
@@ -20,21 +20,6 @@ const RULEBOOK_SETTING_KEY = 'timetableRulebook';
 const RULEBOOK_SETTING_CARD = 'Timetable Rule Book';
 
 let _testOverrides = null;
-
-function isDbConnected() {
-  return Boolean(mongoose && mongoose.connection && mongoose.connection.readyState === 1);
-}
-
-function isModelOverridden(model, method) {
-  return Boolean(model && typeof model[method] === 'function' && (!mongoose.Model || model[method] !== mongoose.Model[method]));
-}
-
-async function execQuery(q) {
-  if (!q) return null;
-  if (typeof q.lean === 'function') q = q.lean();
-  if (q && typeof q.exec === 'function') return q.exec();
-  return q;
-}
 
 /**
  * Sets in-memory rule overrides strictly for isolated test environments without MongoDB.
@@ -82,7 +67,7 @@ async function getRulebookSettings(opts = {}) {
   if (isDbConnected() || isModelOverridden(M.Settings, 'findOne')) {
     try {
       if (opts && opts.bypassCache) {
-        const doc = await execQuery(M.Settings.findOne({ key: RULEBOOK_SETTING_KEY }));
+        const doc = await safeExec(M.Settings.findOne({ key: RULEBOOK_SETTING_KEY }));
         if (doc && doc.value && typeof doc.value === 'object') {
           rawDoc = doc.value;
           metaUpdatedAt = doc.updatedAt || null;
@@ -94,7 +79,7 @@ async function getRulebookSettings(opts = {}) {
           rawDoc = cachedVal;
         }
         const metaQ = M.Settings.findOne({ key: RULEBOOK_SETTING_KEY });
-        const meta = await execQuery(
+        const meta = await safeExec(
           metaQ && typeof metaQ.select === 'function' ? metaQ.select('updatedAt updatedBy') : metaQ
         ).catch(() => null);
         if (meta) {
@@ -224,7 +209,7 @@ async function saveRulebookSettings({ rules: incomingRules = {}, changedId = nul
 
   let savedDoc = null;
   if (isDbConnected() || isModelOverridden(M.Settings, 'findOneAndUpdate')) {
-    savedDoc = await execQuery(M.Settings.findOneAndUpdate(
+    savedDoc = await safeExec(M.Settings.findOneAndUpdate(
       { key: RULEBOOK_SETTING_KEY },
       {
         $set: {
@@ -348,7 +333,7 @@ async function getRulebookHistory({ page = 1, limit = 40, key, search } = {}) {
     ? findQ.sort({ timestamp: -1, createdAt: -1 }).skip(skip).limit(safeLimit)
     : findQ;
   const [items, total] = await Promise.all([
-    execQuery(chained),
+    safeExec(chained),
     typeof M.SettingHistory.countDocuments === 'function' ? M.SettingHistory.countDocuments(query) : 0
   ]);
 

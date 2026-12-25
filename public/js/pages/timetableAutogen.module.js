@@ -1,7 +1,14 @@
 /**
  * public/js/pages/timetableAutogen.module.js
- * AutoGen Studio v3 — 3-Step Flow (Set up -> Generate -> Choose), inline Rule Book,
- * Unified Runs & Kept Options view, and explicit Edge States. Zero Web Storage usage.
+ * Muster · AutoGen Studio & Run History — Weft Dual-Tone 5-Step Redesign
+ *   Step 1: Select Classes (batch picker, staged Advisors & Home Halls, Build strategy, Engine settings)
+ *   Step 2: Fix Freezed Classes (all departments grouped by batch, Faculty workload / Free room slots)
+ *   Step 3: Subjects & Rules (read-only subject set & live Rule Book)
+ *   Step 4: AutoGen (dark loom weaving progress -> Two options matrix view)
+ *   Step 5: Saving (2-pass real auto-tests, auto-fix, 1s hold, Save to workspace, direct ExcelJS .xlsx download)
+ *   History: Run history KPIs, filters, conic score rings, last-8 score chart
+ *
+ * No framework, no build step, zero Web Storage usage.
  */
 (function (root) {
   'use strict';
@@ -10,146 +17,130 @@
   var LOCKED_DEFAULTS = (Shared && Shared.LOCKED_CONDITION_IDS) || ['TIM-3', 'STF-2', 'STF-5', 'STF-8', 'HALL-2'];
   var SELECTABLE_DEFAULTS = (Shared && Shared.SELECTABLE_CONDITION_IDS) || [];
 
-  var STAGE_MAP = {
-    queued: 0,
-    snapshotting: 1,
-    fixing: 2,
-    placing: 2,
-    checking: 3,
-    reassigning: 4,
-    diversifying: 4,
-    finalizing: 5,
-    done: 6,
-    completed: 6,
-    partial: 6,
-    stopped: 6
+  var PASTEL_PALETTE = ['#d3d0ee', '#ffd9cf', '#cfe3f5', '#e4e1f6', '#d6efe2', '#fbe5c8', '#f5d6e6', '#d7ecec'];
+  var LAB_BG = '#ffcbbd';
+
+  var PHASE_LABELS = {
+    queued: 'Loading subjects and rules',
+    snapshotting: 'Accounting fixed classes',
+    fixing: 'Placing lab blocks',
+    placing: 'Placing doubles and singles',
+    checking: 'Checking teacher and hall clashes',
+    reassigning: 'Choosing teachers',
+    diversifying: 'Scoring two options',
+    finalizing: 'Finalizing options',
+    done: 'Completed',
+    stopped: 'Stopped',
+    failed: 'Failed'
   };
 
-  var PIPELINE_STAGES = ['Queued', 'Snapshot', 'Place', 'Check', 'Diversify', 'Finalize', 'Done'];
-
-  var RULE_CATS = [
-    { key: 'all', label: 'Everything' },
-    { key: 'periods', label: 'Periods and blocks' },
-    { key: 'staffing', label: 'Staff and workload' },
-    { key: 'halls', label: 'Halls and labs' },
-    { key: 'coordination', label: 'Other departments' },
-    { key: 'engine', label: 'Engine, always on' }
+  var TT_WM_PALETTE = [
+    { t: '#efecfc', b: '#7c73d1', lt: '#e5e1fa' },
+    { t: '#edf0f6', b: '#7a8ab0', lt: '#e2e7f1' },
+    { t: '#e6f5f2', b: '#3fa79a', lt: '#d9eee9' },
+    { t: '#fdedf2', b: '#d96b8f', lt: '#fae0e8' },
+    { t: '#e8f3fc', b: '#5a99d6', lt: '#dcebf9' },
+    { t: '#fcf2df', b: '#d6a449', lt: '#f8e9cb' },
+    { t: '#e9f7ed', b: '#49a868', lt: '#dcf2e2' },
+    { t: '#fdf0e6', b: '#df854b', lt: '#fae4d4' },
+    { t: '#eaeeff', b: '#6978d8', lt: '#dfe5fc' },
+    { t: '#e5f7fa', b: '#3ba3b8', lt: '#d6f0f5' },
+    { t: '#f8ecfc', b: '#b862cc', lt: '#f2dff8' },
+    { t: '#f1f8e4', b: '#7ea838', lt: '#e7f2d3' },
+    { t: '#fdeaeb', b: '#d96a6a', lt: '#fadcdc' },
+    { t: '#f7f3eb', b: '#b08b4f', lt: '#efe8da' }
   ];
-
-  var SETUP_CAT_CARDS = [
-    { key: 'periods', title: 'Periods & blocks', desc: 'Doubles, labs, lunch' },
-    { key: 'staffing', title: 'Staff & workload', desc: 'Advisors, lunch, fairness' },
-    { key: 'halls', title: 'Halls & labs', desc: 'Home hall, lab rooms' },
-    { key: 'coordination', title: 'Other departments', desc: 'Open draft clashes' }
-  ];
-
-  var THEORY_COLORS = [
-    'ags-cell-lavender',
-    'ags-cell-mint',
-    'ags-cell-periwinkle',
-    'ags-cell-peach',
-    'ags-cell-teal',
-    'ags-cell-rose',
-    'ags-cell-amber',
-    'ags-cell-sky',
-    'ags-cell-sage',
-    'ags-cell-indigo'
-  ];
-  var LAB_COLORS = ['ags-cell-lab-green', 'ags-cell-lab-teal', 'ags-cell-lab-indigo'];
 
   var _mountEl = null;
   var _pollTimer = null;
-  var _runTabTimer = null;
+  var _loomTickTimer = null;
+  var _sessionSaveTimer = null;
+  var _lastSavedSig = '';
+  var _step5Timers = [];
   var _boundEl = null;
-  var _boundTopbarEl = null;
   var _loadingBoot = false;
-  var _lastAgsGliderRect = null;
+  var _verifySeq = 0;
 
-  var _st = {
-    viewMode: 'studio',       // 'studio' | 'runs' (also accepts legacy 'drafts' | 'history')
-    step: 'setup',            // 'setup' | 'generate' | 'choose' | 'run'
-    bulkPickMode: 'best',     // 'best' | '1' | '2' | 'custom'
-    runTabState: null,        // { status: 'idle'|'running'|'done', startedAt, minDurationMs, elapsedMs, passCount, bestScore, logs, postIssues, snapshotKey }
-    wsMode: 'new',            // 'new' | 'existing'
-    workspaces: [],
-    workspaceId: '',
-    wsIsNew: false,
-    deptClassIds: [],
-    mainDrafts: [],
-    newBatch: '',
-    newName: '',
-    selectedClassIds: [],
-    primaryRoomDrafts: {},
-    savingRooms: false,
-    roomSaveError: '',
-    creating: false,
-    createError: '',
-    scope: 'batch',
-    targetClassId: '',
-    saturdayMode: 'Mode 1',
-    strategy: 'overwrite',    // 'overwrite' (Rebuild) | 'fix' (Repair)
-    staffingMode: 'keep',     // 'keep' | 'restaff'
-    conditionsCatalog: null,
-    selectedConditions: SELECTABLE_DEFAULTS.slice(),
-    timeBudget: 'auto',
-    subjectSetConfirmed: false,
-    ruleBookOpen: false,
-    ruleBookCat: 'all',
-    ruleBookFilter: 'all',    // 'all' | 'core'
-    ruleBookSearch: '',
-    ruleBookSelectedId: '',
-    testResult: null,
-    testLoading: false,
-    testError: '',
-    runId: '',
-    run: null,
-    recentRuns: [],
-    draftWorkspaces: [],
-    draftsLoading: false,
-    draftsError: '',
-    historyRuns: [],
-    historyLoading: false,
-    historyError: '',
-    historyFilterStatus: '',
-    historySearch: '',
-    runsFilter: 'all',        // 'all' | 'needs_choice' | 'saved' | 'older'
-    expandedRunIds: {},
-    runStarting: false,
-    stopPending: false,
-    concurrencyConflict: false,
-    maintenanceBlocked: false,
-    activePickClassId: '',
-    selections: {},
-    previewTab: 'selected',   // '1' | '2' | 'diff' | 'selected'
-    matrixView: null,
-    editedClasses: [],
-    validationResult: null,
-    clashPlan: null,
-    clashTestLoading: false,
-    clashApplyLoading: false,
-    confirmMixedClashes: false,
-    applying: false,
-    applyResult: null,
-    applyError: '',
-    copiedTrackId: '',
-    verifiedTargetClassIds: null,
-    verifiedReferenceClassIds: null,
-    refVerifyModal: {
-      open: false,
-      loading: false,
-      verifying: false,
-      error: '',
-      action: 'run',
-      triggerBtn: null,
-      targetClassIds: [],
-      accountedClassIds: null,
-      skippedClassIds: [],
-      expandedDepts: {},
-      workloadTab: 'faculty',
-      data: null
-    }
-  };
+  var _st = createInitialState();
 
+  function createInitialState() {
+    return {
+      viewMode: 'studio',       // 'studio' | 'runs'
+      step: 1,                  // 1..5
+      batch: '',
+      selectedClassIds: [],
+      wsMode: 'new',            // 'new' | 'existing'
+      workspaces: [],
+      workspaceId: '',
+      refWorkspaceId: '',       // read-only reference ws while wsMode === 'new' (created at Step 5 only)
+      sessionTrackId: '',       // TR-AGSN-XXXX persisted in DB + hashed sessionStorage
+      sessionHash: '',
+      runTrackId: '',
+      newName: '',
+      strategy: 'overwrite',    // 'overwrite' (New Matrix) | 'fix' (Fix Clashes)
+      staffingMode: 'keep',     // 'keep' | 'restaff'
+      saturdayMode: 'Mode 1',   // 'Mode 1' (Mon-Fri) | 'Mode 2' (Mon-Sat)
+      conditionsCatalog: null,
+      selectedConditions: SELECTABLE_DEFAULTS.slice(),
+      // Deferred workspace class meta (staged via POST /api/autogen/class-meta)
+      pendingClassMetaMap: {},  // classId -> staged meta object
+      metaDrafts: {},           // classId -> unsaved local edits before workspace exists
+      metaSaving: false,
+      metaError: '',
+      metaStatusNote: '',
+      openDdKey: '',            // '<classId>:<field>' for searchable Weft dropdown
+      ddSearch: '',
+      provisionedNewWsId: '',
+      // Step 3.5: Subject -> Teacher Assignment (shown only when staffingMode === 'keep')
+      staffAssignCi: 0,
+      staffLinkDrafts: {},      // '<classId>|<subjectId>|<part>' -> teacherId
+      staffLinkSaving: false,
+      staffLinkError: '',
+      navBusy: false,
+      navBusyDir: '',           // 'fwd' | 'back'
+      navBusyLabel: '',
+      // Step 2: Fix Freezed Classes (all departments)
+      verifyData: null,
+      verifyLoading: false,
+      verifyError: '',
+      accountedClassIds: null,  // null = default all saved Production classes
+      ftab: 'wl',               // 'wl' | 'rm'
+      // Step 4: AutoGen Run
+      runId: '',
+      run: null,
+      runStarting: false,
+      stopPending: false,
+      runError: '',
+      vo: 1,                    // viewed option: 1 | 2
+      ci: 0,                    // viewed class index
+      selections: {},           // classId -> 1 | 2
+      bulkPickMode: 'best',     // 'best' | '1' | '2' | 'custom'
+      // Step 5: Saving & 2-pass auto tests
+      s5Phase: 'idle',          // 'idle' | 'pass1' | 'autofix' | 'hold' | 'pass2' | 'done'
+      s5ActiveIdx: -1,
+      s5Tests: [],
+      s5Validation: null,
+      s5ClashFixed: false,
+      s5RepairUsed: false,
+      s5Repairing: false,
+      s5RepairError: '',
+      s5Error: '',
+      s5Applying: false,
+      s5Saved: false,
+      s5Exporting: false,
+      s5Exported: false,
+      // History
+      historyRuns: [],
+      historyLoading: false,
+      historyError: '',
+      rf: 'All',                // 'All' | 'Whole batch' | 'Fill gaps' | 'Improve' | 'Repair'
+      mainDrafts: [],
+      deptClassIds: [],
+      createError: ''
+    };
+  }
+
+  // ── Utilities ────────────────────────────────────────────────────────────────
   function esc(val) {
     if (typeof root.escapeHtml === 'function') return root.escapeHtml(val);
     if (val === null || val === undefined) return '';
@@ -164,609 +155,194 @@
   }
 
   function showMsg(msg, type) {
-    if (typeof root.showToast === 'function') {
+    if (typeof root.dbToast === 'function') {
       root.dbToast(msg, type || 'info');
+    } else if (typeof root.showToast === 'function') {
+      root.showToast(msg, type || 'info');
     }
   }
 
   function getMasterData() {
     if (typeof root.getTimetableMasterData === 'function') {
-      var fromGetter = root.getTimetableMasterData();
-      if (fromGetter && typeof fromGetter === 'object') return fromGetter;
+      var d = root.getTimetableMasterData();
+      if (d && typeof d === 'object') return d;
     }
     if (root._masterData && typeof root._masterData === 'object') return root._masterData;
     return { departments: [], classes: [], subjects: [], teachers: [], rooms: [] };
   }
 
-  function getPublicSettings() {
-    if (typeof root.getTimetablePublicSettings === 'function') {
-      return root.getTimetablePublicSettings() || null;
-    }
-    return root._publicSettings || null;
-  }
-
-  function canAccessAutogen() {
+  function getCurrentUser() {
     var st = root.state || {};
-    if (st.workspaceCapabilities && typeof st.workspaceCapabilities.canRunAutogen === 'boolean') {
-      return st.workspaceCapabilities.canRunAutogen;
-    }
-    var user = st.user || (typeof root.getUser === 'function' ? root.getUser() : null);
-    if (typeof root.isUserTTC === 'function') return Boolean(root.isUserTTC(user));
-    return Boolean(user && (user.isTimeTableCoordinator === true || user.isAdmin === true || user.role === 'admin' || user.role === 'sudo'));
+    return st.user || (typeof root.getUser === 'function' ? root.getUser() : null);
   }
 
-  function canonicalStep(raw) {
-    var s = String(raw || 'setup').toLowerCase();
-    if (s === 'autogen' || s === 'generate') return 'generate';
-    if (s === 'pick' || s === 'choose' || s === 'run') return 'choose';
-    return 'setup';
-  }
-
-  function canonicalViewMode(raw) {
-    var v = String(raw || 'studio').toLowerCase();
-    if (v === 'drafts' || v === 'history' || v === 'runs') return 'runs';
-    return 'studio';
-  }
-
-  function stepNum(step) {
-    var s = canonicalStep(step);
-    return s === 'choose' ? 3 : (s === 'generate' ? 2 : 1);
-  }
-
-  function canJumpToStep(step) {
-    var s = canonicalStep(step);
-    if (s === 'setup') return true;
-    if (s === 'generate') return Boolean(_st.runId && _st.run);
-    if (s === 'choose') return Boolean(_st.run && Array.isArray(_st.run.classResults) && _st.run.classResults.length > 0);
-    return false;
-  }
-
-  function preferredRunUrlKey(run, fallbackId) {
-    return (run && run.trackId) ? String(run.trackId) : String(fallbackId || '');
-  }
-
-  function getUrlRunId() {
-    try {
-      if (root.MusterRoute && typeof root.MusterRoute.legacyParams === 'function') {
-        var lp = root.MusterRoute.legacyParams();
-        if (lp && lp.get('runId')) return lp.get('runId') || '';
-      }
-      var sp = new URLSearchParams(root.location ? root.location.search : '');
-      return sp.get('runId') || '';
-    } catch (_) {
-      return '';
-    }
-  }
-
-  function syncRunIdToUrl(runId) {
-    try {
-      if (!root.location || !root.history || typeof root.history.replaceState !== 'function') return;
-      if (root.MusterRoute && typeof root.MusterRoute.legacyParams === 'function' && typeof root.MusterRoute.fromLegacy === 'function') {
-        var lp = root.MusterRoute.legacyParams();
-        if (runId) lp.set('runId', String(runId));
-        else lp.delete('runId');
-        var mapped = root.MusterRoute.fromLegacy('/timetable', '?' + lp.toString());
-        if (mapped) {
-          root.history.replaceState({}, '', mapped);
-          return;
-        }
-      }
-      var url = new URL(root.location.href);
-      if (runId) url.searchParams.set('runId', String(runId));
-      else url.searchParams.delete('runId');
-      var qs = url.searchParams.toString();
-      root.history.replaceState({}, '', url.pathname + (qs ? '?' + qs : ''));
-    } catch (_) {}
-  }
-
-  function activeWorkspace() {
-    return _st.workspaces.find(function (w) { return String(w._id) === String(_st.workspaceId); }) || null;
-  }
-
-  function departmentClasses() {
-    var md = getMasterData();
-    var all = Array.isArray(md.classes) ? md.classes : [];
-    if (!_st.deptClassIds.length) return all;
-    var ids = new Set(_st.deptClassIds);
-    return all.filter(function (c) { return ids.has(String(c._id || c.id)); });
-  }
-
-  function classBatchValue(c) {
-    return (c && (c.batch || c.academicYear)) ? String(c.batch || c.academicYear) : '';
+  function normalizeBatch(val) {
+    return String(val || '').replace(/[\u2012\u2013\u2014\u2015]/g, '-').trim();
   }
 
   function formatBatchRange(b) {
-    return String(b || '').replace(/-/g, ' \u2013 ');
+    var s = normalizeBatch(b);
+    var m = s.match(/^(\d{4})\s*-\s*(\d{4})$/);
+    if (m) return m[1].slice(2) + '-' + m[2].slice(2);
+    return s || 'General';
   }
 
-  function batchGroupList() {
-    var map = {};
-    departmentClasses().forEach(function (c) {
-      var b = classBatchValue(c) || 'General';
-      if (!map[b]) map[b] = { batch: b, year: c.year || '', classes: [] };
-      if (!map[b].year && c.year) map[b].year = c.year;
-      map[b].classes.push(c);
-    });
-    return Object.keys(map).sort().reverse().map(function (k) { return map[k]; });
+  function formatSubjectSetTrackId(raw) {
+    var s = String(raw || '').trim().toUpperCase();
+    if (!s) return '';
+    if (s.indexOf('TR-SBST-') === 0) return s;
+    if (s.indexOf('TR-SUBS-') === 0) return 'TR-SBST-' + s.slice(8);
+    var leg = s.match(/^TR-SET-\d+-([A-Z0-9]+)$/);
+    if (leg) return 'TR-SBST-' + leg[1];
+    if (s.indexOf('TR-SET-') === 0) return 'TR-SBST-' + s.slice(7);
+    return 'TR-SBST-' + s.replace(/^TR-/, '');
   }
 
-  function classesInScope() {
-    if (_st.wsMode === 'existing' && _st.workspaceId) {
-      var ws = activeWorkspace();
-      var all = Array.isArray(getMasterData().classes) ? getMasterData().classes : [];
-      if (ws && Array.isArray(ws.classIds) && ws.classIds.length) {
-        var wsIds = new Set(ws.classIds.map(String));
-        return all.filter(function (c) { return wsIds.has(String(c._id || c.id)); });
-      }
-      return departmentClasses();
-    }
-    if (!_st.newBatch) {
-      var groups = batchGroupList();
-      if (groups.length) _st.newBatch = groups[0].batch;
-    }
-    return departmentClasses().filter(function (c) {
-      return (classBatchValue(c) || 'General') === _st.newBatch;
-    });
+  function shortClassLabel(cls, batch) {
+    var nm = String((cls && (cls.name || cls.code)) || 'Class').trim();
+    if (/^\d{2,4}\s*-\s*\d{2,4}\b/.test(nm)) return nm;
+    var br = formatBatchRange(batch || (cls && cls.batch));
+    if (br && br !== 'General' && nm.indexOf(br) === -1) return br + ' ' + nm;
+    return nm;
   }
 
-  function selectedScopeClasses() {
-    var pool = classesInScope();
-    if (!_st.selectedClassIds.length) return pool;
-    var chosenSet = new Set(_st.selectedClassIds.map(String));
-    var matched = pool.filter(function (c) { return chosenSet.has(String(c._id || c.id)); });
-    return matched.length ? matched : pool;
+  function tileClassLabel(cls, batch) {
+    var full = shortClassLabel(cls, batch);
+    var dept = deptCodeForClass(cls);
+    var stripped = full.replace(new RegExp('\\b' + dept.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '-', 'i'), '').trim();
+    return stripped || full;
   }
 
-  function isClassChecked(c) {
-    var cid = String(c._id || c.id);
-    if (!_st.selectedClassIds.length) return true;
-    return _st.selectedClassIds.indexOf(cid) !== -1;
-  }
-
-  function ensureScopeDefaults() {
-    var pool = classesInScope();
-    if (!_st.selectedClassIds.length && pool.length) {
-      if (_st.scope === 'single_class' && _st.targetClassId) {
-        _st.selectedClassIds = [String(_st.targetClassId)];
-      } else {
-        _st.selectedClassIds = pool.map(function (c) { return String(c._id || c.id); });
-      }
-    }
-    var picked = selectedScopeClasses();
-    if (picked.length === 1 && pool.length > 1) {
-      _st.scope = 'single_class';
-      _st.targetClassId = String(picked[0]._id || picked[0].id);
-    } else if (_st.scope === 'single_class' && picked.length > 1) {
-      _st.scope = 'batch';
-    }
-  }
-
-  function suggestedWorkspaceName() {
-    var picked = selectedScopeClasses();
-    if (picked.length === 1 && picked[0]) return 'AutoGen \u00B7 ' + (picked[0].name || picked[0].code || 'Class');
-    if (_st.newBatch && _st.newBatch !== 'General') return 'AutoGen \u00B7 Batch ' + formatBatchRange(_st.newBatch);
-    return 'AutoGen Workspace';
-  }
-
-  function resolveHallLabel(c) {
-    if (!c) return '';
-    if (c.hallNo || c.homeHall) return String(c.hallNo || c.homeHall);
-    var rooms = getMasterData().rooms || [];
-    var r = rooms.find(function (rm) { return String(rm._id) === String(c.roomId || ''); });
-    return r ? (r.hallNo || r.name || '') : '';
-  }
-
-  var FALLBACK_SET_1_YEARS = { '1': 1, '1ST': 1, I: 1, FIRST: 1, '4': 1, '4TH': 1, IV: 1, FOURTH: 1 };
-  var FALLBACK_SET_2_YEARS = { '2': 1, '2ND': 1, II: 1, SECOND: 1, '3': 1, '3RD': 1, III: 1, THIRD: 1 };
-  var FALLBACK_SEM_TO_YEAR = { '1': 'I', I: 'I', '2': 'I', II: 'I', '3': 'II', III: 'II', '4': 'II', IV: 'II', '5': 'III', V: 'III', '6': 'III', VI: 'III', '7': 'IV', VII: 'IV', '8': 'IV', VIII: 'IV' };
-  var CANONICAL_TIMING_PERIODS = {
-    SET_1: [
-      { number: 1, start: '08:30', end: '09:15', isBreak: false, label: 'P1' },
-      { number: 2, start: '09:15', end: '10:00', isBreak: false, label: 'P2' },
-      { number: 0, start: '10:00', end: '10:15', isBreak: true, type: 'break', label: 'Break' },
-      { number: 3, start: '10:15', end: '11:00', isBreak: false, label: 'P3' },
-      { number: 4, start: '11:00', end: '11:45', isBreak: false, label: 'P4' },
-      { number: 5, start: '11:45', end: '12:30', isBreak: false, label: 'P5' },
-      { number: 0, start: '12:30', end: '13:15', isBreak: true, type: 'lunch', label: 'Lunch' },
-      { number: 6, start: '13:15', end: '14:00', isBreak: false, label: 'P6' },
-      { number: 7, start: '14:00', end: '14:45', isBreak: false, label: 'P7' },
-      { number: 0, start: '14:45', end: '15:00', isBreak: true, type: 'tea', label: 'Tea' },
-      { number: 8, start: '15:00', end: '15:45', isBreak: false, label: 'P8' },
-      { number: 9, start: '15:45', end: '16:30', isBreak: false, label: 'P9' }
-    ],
-    SET_2: [
-      { number: 1, start: '08:30', end: '09:15', isBreak: false, label: 'P1' },
-      { number: 2, start: '09:15', end: '10:00', isBreak: false, label: 'P2' },
-      { number: 3, start: '10:00', end: '10:45', isBreak: false, label: 'P3' },
-      { number: 0, start: '10:45', end: '11:00', isBreak: true, type: 'break', label: 'Break' },
-      { number: 4, start: '11:00', end: '11:45', isBreak: false, label: 'P4' },
-      { number: 5, start: '11:45', end: '12:30', isBreak: false, label: 'P5' },
-      { number: 6, start: '12:30', end: '13:15', isBreak: false, label: 'P6' },
-      { number: 0, start: '13:15', end: '14:00', isBreak: true, type: 'lunch', label: 'Lunch' },
-      { number: 7, start: '14:00', end: '14:45', isBreak: false, label: 'P7' },
-      { number: 8, start: '14:45', end: '15:30', isBreak: false, label: 'P8' },
-      { number: 0, start: '15:30', end: '15:45', isBreak: true, type: 'tea', label: 'Tea' },
-      { number: 9, start: '15:45', end: '16:30', isBreak: false, label: 'P9' }
-    ]
-  };
-
-  function timingSetForYearValue(year) {
-    if (root.TTTime && typeof root.TTTime.timingSetForYear === 'function') {
-      return root.TTTime.timingSetForYear(year);
-    }
-    if (year === null || year === undefined) return null;
-    var tokens = String(year).trim().toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
-    for (var i = 0; i < tokens.length; i++) {
-      if (FALLBACK_SET_1_YEARS[tokens[i]]) return 'SET_1';
-      if (FALLBACK_SET_2_YEARS[tokens[i]]) return 'SET_2';
-    }
-    return null;
-  }
-
-  function resolveYearForClass(c) {
-    if (c && c.year) return String(c.year).trim();
-    var all = getMasterData().classes || [];
-    var batch = classBatchValue(c) || _st.newBatch || (activeWorkspace() && activeWorkspace().academicYear) || '';
-    if (batch) {
-      var peer = all.find(function (x) { return x && x.year && classBatchValue(x) === batch; });
-      if (peer && peer.year) return String(peer.year).trim();
-    }
-    var semRaw = c && (c.sem || c.semester);
-    if (semRaw) {
-      var semTok = String(semRaw).replace(/\b(semester|sem)\b/gi, '').trim().toUpperCase();
-      if (FALLBACK_SEM_TO_YEAR[semTok]) return FALLBACK_SEM_TO_YEAR[semTok];
-    }
-    return '';
-  }
-
-  function resolveTimingCode(c) {
-    var yr = resolveYearForClass(c);
-    var byYear = yr ? timingSetForYearValue(yr) : null;
-    if (byYear) return byYear;
-    var explicit = (c && (c.timingSetCode || c.timingSet)) || '';
-    if (explicit) {
-      var up = String(explicit).trim().toUpperCase();
-      if (up === '2' || up === 'SET_2' || up === 'SET2') return 'SET_2';
-      if (up === '1' || up === 'SET_1' || up === 'SET1') return 'SET_1';
-    }
-    return 'SET_1';
-  }
-
-  function formatShortTime12(hhmm) {
-    var parts = String(hhmm || '').split(':');
-    var h = parseInt(parts[0], 10);
-    var m = parts[1] || '00';
-    if (isNaN(h)) return String(hhmm || '');
-    var h12 = ((h + 11) % 12) + 1;
-    return h12 + ':' + m;
-  }
-
-  function resolveTimingSchedule(c) {
-    var code = resolveTimingCode(c);
-    var sharedSet = (root.TTTime && root.TTTime.TIMING_SETS && root.TTTime.TIMING_SETS[code]) || null;
-    var rawPeriods = (sharedSet && Array.isArray(sharedSet.periods) && sharedSet.periods.length)
-      ? sharedSet.periods
-      : (CANONICAL_TIMING_PERIODS[code] || CANONICAL_TIMING_PERIODS.SET_1);
-    return {
-      code: code,
-      cols: rawPeriods.map(function (item) {
-        var num = Number(item.periodNumber !== undefined ? item.periodNumber : (item.number || 0));
-        var isBrk = Boolean(item.isBreak || item.type === 'break' || item.type === 'lunch' || item.type === 'tea' || num === 0);
-        var range = formatShortTime12(item.start) + '\u2013' + formatShortTime12(item.end);
-        if (isBrk) {
-          var brkName = item.type === 'lunch' || /lunch/i.test(item.label || '')
-            ? 'Lunch'
-            : (item.type === 'tea' || /tea/i.test(item.label || '') ? 'Tea' : 'Break');
-          return { brk: brkName, range: range };
-        }
-        return { p: num, time: formatShortTime12(item.start), range: range };
-      })
-    };
-  }
-
-  function resolveTimingLabel(c) {
-    var code = resolveTimingCode(c);
-    return code === 'SET_2' ? 'Set 2' : 'Set 1';
-  }
-
-  function isSubjectSetConfirmedForClass(c) {
-    var cid = String(c._id || c.id);
-    if (_st.testResult && Array.isArray(_st.testResult.targetClasses)) {
-      var tc = _st.testResult.targetClasses.find(function (x) { return String(x.classId) === cid; });
-      if (tc && typeof tc.subjectSetConfirmed === 'boolean') return tc.subjectSetConfirmed;
-    }
-    if (typeof c.subjectSetConfirmed === 'boolean') return c.subjectSetConfirmed;
-    return true;
-  }
-
-  // true / false once the server has reported it, null while it is still unknown (before the pre-flight test).
-  function subjectSetKnownState(c) {
-    var cid = String(c._id || c.id);
-    if (_st.testResult && Array.isArray(_st.testResult.targetClasses)) {
-      var tc = _st.testResult.targetClasses.find(function (x) { return String(x.classId) === cid; });
-      if (tc && typeof tc.subjectSetConfirmed === 'boolean') return tc.subjectSetConfirmed;
-    }
-    if (typeof c.subjectSetConfirmed === 'boolean') return c.subjectSetConfirmed;
-    return null;
-  }
-
-  function workspaceHasNonEmptyDrafts(ws) {
-    if (!ws || _st.wsIsNew) return false;
-    if (typeof ws.startedCount === 'number') return ws.startedCount > 0;
-    if (Array.isArray(ws.drafts)) return ws.drafts.some(function (d) { return d && !d.isEmpty; });
-    return _st.wsMode === 'existing' && Boolean(_st.workspaceId);
-  }
-
-  function repairAvailable() {
-    if (_st.wsMode !== 'existing' || !_st.workspaceId) return false;
-    var ws = activeWorkspace();
-    return Boolean(ws && workspaceHasNonEmptyDrafts(ws));
-  }
-
-  function normalizedPayload() {
-    ensureScopeDefaults();
-    var picked = selectedScopeClasses();
-    var explicitTargets = Array.isArray(_st.verifiedTargetClassIds) && _st.verifiedTargetClassIds.length
-      ? _st.verifiedTargetClassIds.slice()
-      : null;
-    var singleOnly = explicitTargets ? (explicitTargets.length === 1) : (_st.scope === 'single_class' || picked.length === 1);
-    var targetId = explicitTargets
-      ? (explicitTargets.length === 1 ? explicitTargets[0] : null)
-      : (singleOnly && picked[0] ? String(picked[0]._id || picked[0].id) : (_st.targetClassId || null));
-    var payload = {
-      workspaceId: _st.workspaceId,
-      scope: singleOnly ? 'single_class' : 'batch',
-      strategy: _st.strategy || 'overwrite',
-      staffingMode: _st.staffingMode || 'keep',
-      saturdayMode: _st.saturdayMode || 'Mode 1',
-      conditions: _st.selectedConditions.slice()
-    };
-    if (singleOnly && targetId) payload.targetClassId = targetId;
-    if (explicitTargets) payload.targetClassIds = explicitTargets;
-    if (Array.isArray(_st.verifiedReferenceClassIds)) payload.referenceClassIds = _st.verifiedReferenceClassIds.slice();
-    return payload;
-  }
-
-  function buildSelectionsArray() {
-    var run = _st.run;
-    if (!run || !Array.isArray(run.classResults)) return [];
-    return run.classResults.map(function (cr) {
-      var cid = String(cr.classId);
-      return { classId: cid, option: Number(_st.selections[cid] || 1) };
-    });
-  }
-
-  function formatDurationMs(ms) {
-    var totalSec = Math.max(0, Math.floor(Number(ms || 0) / 1000));
-    var m = Math.floor(totalSec / 60);
-    var s = totalSec % 60;
-    return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
-  }
-
-  function formatRelativeTime(iso) {
-    if (!iso) return '';
-    try {
-      var d = new Date(iso);
-      if (isNaN(d.getTime())) return '';
-      var now = new Date();
-      var sameDay = d.toDateString() === now.toDateString();
-      var yest = new Date(now.getTime() - 86400000).toDateString() === d.toDateString();
-      var timeStr = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase();
-      if (sameDay) return 'Today, ' + timeStr;
-      if (yest) return 'Yesterday, ' + timeStr;
-      return d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ', ' + timeStr;
-    } catch (_) {
-      return '';
-    }
-  }
-
-  function availableTheoryRooms() {
+  function deptCodeForClass(cls) {
+    if (!cls) return 'DEPT';
+    if (cls.deptCode) return String(cls.deptCode).toUpperCase();
     var md = getMasterData();
-    return (md.rooms || []).filter(function (r) {
-      return r && r.type !== 'Lab' && r.rawType !== 'Lab' && (!r.status || r.status === 'Available');
-    });
-  }
-
-  function effectivePrimaryRoomId(cls) {
-    if (!cls) return '';
-    var cid = String(cls._id || cls.id);
-    if (Object.prototype.hasOwnProperty.call(_st.primaryRoomDrafts, cid)) {
-      return String(_st.primaryRoomDrafts[cid] || '');
-    }
-    var rid = cls.roomId && (cls.roomId._id || cls.roomId);
-    if (rid) return String(rid);
-    if (cls.hallNo) {
-      var rm = (getMasterData().rooms || []).find(function (r) {
-        return String(r.hallNo || r.name || '').trim().toLowerCase() === String(cls.hallNo).trim().toLowerCase();
-      });
-      if (rm) return String(rm._id || rm.id);
-    }
-    return '';
-  }
-
-  function primaryRoomAssignmentsState() {
-    var picked = selectedScopeClasses();
-    var usage = {};
-    picked.forEach(function (c) {
-      var rid = effectivePrimaryRoomId(c);
-      if (rid) {
-        if (!usage[rid]) usage[rid] = [];
-        usage[rid].push(c.name || c.code || String(c._id || c.id));
-      }
-    });
-    var rows = picked.map(function (c) {
-      var cid = String(c._id || c.id);
-      var rid = effectivePrimaryRoomId(c);
-      var dupes = rid && usage[rid] && usage[rid].length > 1
-        ? usage[rid].filter(function (n) { return n !== (c.name || c.code || cid); })
-        : [];
-      return {
-        cid: cid,
-        className: c.name || c.code || cid,
-        roomId: rid,
-        duplicateWith: dupes,
-        missing: !rid
-      };
-    });
-    var hasDirty = Object.keys(_st.primaryRoomDrafts).length > 0;
-    var hasIssues = rows.some(function (r) { return r.missing || r.duplicateWith.length > 0; });
-    return { rows: rows, usage: usage, hasDirty: hasDirty, hasIssues: hasIssues };
-  }
-
-  function autoFillPrimaryRooms() {
-    var rooms = availableTheoryRooms();
-    var stateInfo = primaryRoomAssignmentsState();
-    var used = {};
-    stateInfo.rows.forEach(function (r) {
-      if (r.roomId && !r.duplicateWith.length) used[r.roomId] = true;
-    });
-    var seenKeep = {};
-    stateInfo.rows.forEach(function (r) {
-      if (r.roomId && !seenKeep[r.roomId]) {
-        seenKeep[r.roomId] = true;
-        used[r.roomId] = true;
-        return;
-      }
-      var free = rooms.find(function (rm) { return !used[String(rm._id || rm.id)]; });
-      if (free) {
-        var fid = String(free._id || free.id);
-        _st.primaryRoomDrafts[r.cid] = fid;
-        used[fid] = true;
-      }
-    });
-    _st.roomSaveError = '';
-    _st.testResult = null;
-    renderAndBind();
-  }
-
-  async function savePrimaryRooms(silent) {
-    if (_st.savingRooms) return false;
-    var stateInfo = primaryRoomAssignmentsState();
-    if (!stateInfo.rows.length) return false;
-    _st.savingRooms = true;
-    _st.roomSaveError = '';
-    if (!silent) renderAndBind();
-    try {
-      var wsId = await ensureWorkspaceProvisioned();
-      if (!wsId) {
-        _st.roomSaveError = _st.createError || 'Select or create a workspace first.';
-        return false;
-      }
-      var res = await apiReq('POST', '/autogen/primary-rooms', {
-        workspaceId: wsId,
-        assignments: stateInfo.rows.map(function (r) {
-          return { classId: r.cid, roomId: r.roomId || null };
-        })
-      });
-      var updated = (res && res.data && Array.isArray(res.data.updated)) ? res.data.updated : [];
-      var md = getMasterData();
-      updated.forEach(function (u) {
-        var cls = (md.classes || []).find(function (c) { return String(c._id || c.id) === String(u.classId); });
-        if (cls) {
-          cls.roomId = u.roomId || null;
-          cls.hallNo = u.hallNo || '';
-        }
-      });
-      _st.primaryRoomDrafts = {};
-      _st.testResult = null;
-      if (!silent) showMsg('Primary classrooms saved.', 'success');
-      return true;
-    } catch (err) {
-      _st.roomSaveError = (err && err.message) || 'Could not save primary classrooms.';
-      return false;
-    } finally {
-      _st.savingRooms = false;
-      renderAndBind();
-    }
+    var depts = Array.isArray(md.departments) ? md.departments : [];
+    var d = depts.find(function (x) { return String(x._id || x.id) === String(cls.deptId || ''); });
+    if (d) return String(d.code || d.shortName || d.name || 'DEPT').toUpperCase();
+    return String(cls.deptName || 'DEPT').slice(0, 6).toUpperCase();
   }
 
   function isTerminalStatus(status) {
-    return ['completed', 'partial', 'stopped', 'failed'].indexOf(String(status || '')) !== -1;
+    var s = String(status || '').toLowerCase();
+    return s === 'completed' || s === 'partial' || s === 'stopped' || s === 'failed';
   }
 
-  function stopPolling() {
-    if (_pollTimer) {
-      clearTimeout(_pollTimer);
-      _pollTimer = null;
+  function teacherInitials(rawName) {
+    var cleaned = String(rawName || '').replace(/\b(dr|mr|ms|mrs|prof|ap|asp|hod|lect)\.?\s*/gi, ' ').trim();
+    if (!cleaned) return '—';
+    var parts = cleaned.split(/\s+/).filter(Boolean);
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  }
+
+  function subjectBgColor(code, isLab) {
+    if (isLab) return LAB_BG;
+    var s = String(code || '');
+    var h = 0;
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return PASTEL_PALETTE[h % PASTEL_PALETTE.length];
+  }
+
+  function buildSubjectById(md) {
+    var map = {};
+    var list = (md && Array.isArray(md.subjects)) ? md.subjects : [];
+    list.forEach(function (s) {
+      if (!s) return;
+      var sid = String(s._id || s.id || '');
+      if (sid) map[sid] = s;
+    });
+    return map;
+  }
+
+  function ttWmBaseSubjectKey(subjectOrEntry, subjectById) {
+    var raw = '';
+    if (subjectOrEntry && typeof subjectOrEntry === 'object') {
+      var sDoc = null;
+      if (typeof root.resolveMasterSubject === 'function') {
+        try { sDoc = root.resolveMasterSubject(subjectOrEntry); } catch (_) { sDoc = null; }
+      }
+      if (!sDoc && subjectById && subjectOrEntry.subjectId) {
+        sDoc = subjectById[String(subjectOrEntry.subjectId)] || null;
+      }
+      if (sDoc) {
+        raw = String(sDoc.name || sDoc.shortName || sDoc.code || '').trim();
+        if (typeof root.formatSubjectDisplay === 'function') {
+          try { raw = root.formatSubjectDisplay(raw); } catch (_) {}
+        }
+      } else {
+        raw = String(subjectOrEntry.subject || subjectOrEntry.name || subjectOrEntry.subjectCode || subjectOrEntry.shortName || subjectOrEntry.code || '').trim();
+      }
+    } else {
+      var str = String(subjectOrEntry || '').trim();
+      var sDocStr = null;
+      if (typeof root.resolveMasterSubject === 'function') {
+        try { sDocStr = root.resolveMasterSubject(str); } catch (_) { sDocStr = null; }
+      }
+      raw = sDocStr ? String(sDocStr.name || sDocStr.shortName || sDocStr.code || '').trim() : str;
     }
+    return raw
+      .trim()
+      .toLowerCase()
+      .replace(/\s*\(lab\)\s*$/i, '')
+      .replace(/\s+lab\s*$/i, '')
+      .replace(/-l$/i, '')
+      .trim();
   }
 
-  async function apiReq(method, path, body, opts) {
-    if (typeof root.apiCall === 'function') {
-      return root.apiCall(method, path, body, opts);
+  function ttWmGetColorMap(entries, extraNames, subjectById) {
+    var keySet = new Set();
+    (entries || []).forEach(function (x) {
+      if (!x) return;
+      if (typeof x === 'object' && (x.kind === 'activity' || x.type === 'activity' || x.activityId)) return;
+      var k = ttWmBaseSubjectKey(typeof x === 'object' ? x : { subject: x }, subjectById);
+      if (k) keySet.add(k);
+    });
+    (extraNames || []).forEach(function (x) {
+      var k = ttWmBaseSubjectKey(x, subjectById);
+      if (k) keySet.add(k);
+    });
+    var keys = Array.from(keySet).sort();
+    var out = new Map();
+    keys.forEach(function (k, idx) { out.set(k, idx); });
+    return out;
+  }
+
+  function ttWmSubjectStyle(subjectOrEntry, isLab, colorMap, subjectById) {
+    var baseKey = ttWmBaseSubjectKey(subjectOrEntry, subjectById);
+    var fullKey = (subjectOrEntry && typeof subjectOrEntry === 'object'
+      ? String(subjectOrEntry.subject || subjectOrEntry.name || subjectOrEntry.subjectCode || '')
+      : String(subjectOrEntry || '')).trim().toLowerCase();
+    var idx = 0;
+    if (colorMap && colorMap.has(baseKey)) {
+      idx = colorMap.get(baseKey);
+    } else if (colorMap && colorMap.has(fullKey)) {
+      idx = colorMap.get(fullKey);
+    } else {
+      var h = 2166136261;
+      for (var i = 0; i < baseKey.length; i++) {
+        h ^= baseKey.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      idx = (h >>> 0) % TT_WM_PALETTE.length;
     }
-    throw new Error('API client unavailable');
-  }
-
-  function lookupTeacherObj(slot) {
-    var md = getMasterData();
-    return (md.teachers || []).find(function (t) { return String(t._id) === String((slot && slot.teacherId) || ''); }) || null;
-  }
-
-  function lookupTeacherName(slot) {
-    if (slot && (slot.teacherName || slot.teacher)) return String(slot.teacherName || slot.teacher);
-    var found = lookupTeacherObj(slot);
-    return found ? (found.fullName || found.name || '') : '';
-  }
-
-  function lookupRoomLabel(slot) {
-    if (slot && (slot.room || slot.hallNo || slot.hallName)) return String(slot.room || slot.hallNo || slot.hallName);
-    var md = getMasterData();
-    var found = (md.rooms || []).find(function (r) { return String(r._id) === String((slot && (slot.hallId || slot.roomId)) || ''); });
-    return found ? (found.hallNo || found.name || '') : '';
-  }
-
-  function lookupSubjectCode(slot) {
-    if (!slot) return '';
-    if (slot.subjectShortName || slot.shortName || slot.shortForm) {
-      return String(slot.subjectShortName || slot.shortName || slot.shortForm);
-    }
-    var md = getMasterData();
-    var found = (md.subjects || []).find(function (s) { return String(s._id) === String(slot.subjectId || ''); });
-    if (found && (found.shortForm || found.shortName)) return String(found.shortForm || found.shortName);
-    if (slot.subjectCode) return String(slot.subjectCode);
-    return found ? (found.code || found.courseCode || found.name || '') : (slot.subjectName || slot.subject || '');
-  }
-
-  function lookupSubjectLabel(slot) {
-    if (!slot) return '';
-    if (slot.subjectShortName || slot.shortName || slot.shortForm) {
-      return String(slot.subjectShortName || slot.shortName || slot.shortForm);
-    }
-    var md = getMasterData();
-    var found = (md.subjects || []).find(function (s) { return String(s._id) === String(slot.subjectId || ''); });
-    if (found) return found.shortForm || found.shortName || found.code || found.name || '';
-    return slot.subjectCode || slot.subjectName || slot.subject || 'Subject';
-  }
-
-  function lookupSubjectDisplay(slot) {
-    if (!slot) return '';
-    var md = getMasterData();
-    var found = (md.subjects || []).find(function (s) { return String(s._id) === String(slot.subjectId || ''); });
-    var shortForm = String(
-      slot.subjectShortName || slot.shortName || slot.shortForm ||
-      (found && (found.shortForm || found.shortName)) || ''
-    ).trim();
-    var courseCode = String(
-      (found && (found.courseCode || (found.code && found.code !== shortForm ? found.code : ''))) ||
-      slot.courseCode ||
-      (slot.subjectCode && slot.subjectCode !== shortForm ? slot.subjectCode : '') || ''
-    ).trim();
-    if (courseCode && shortForm && courseCode.toUpperCase() !== shortForm.toUpperCase()) {
-      return courseCode + ' ' + shortForm;
-    }
-    return shortForm || courseCode || String(slot.subjectCode || slot.subjectName || slot.subject || 'Subject');
+    var pal = TT_WM_PALETTE[idx % TT_WM_PALETTE.length];
+    return { t: isLab ? pal.lt : pal.t, b: pal.b };
   }
 
   function optionPlacedPeriods(opt) {
     if (!opt || !Array.isArray(opt.grid)) return 0;
-    return opt.grid.reduce(function (acc, s) { return acc + Math.max(1, Number((s && s.span) || 1)); }, 0);
+    return opt.grid.reduce(function (acc, s) {
+      return acc + Math.max(1, Number((s && (s.span || s.duration)) || 1));
+    }, 0);
   }
 
   function optionUnplacedPeriods(opt) {
-    if (!opt) return 9999;
+    if (!opt) return 0;
     if (Array.isArray(opt.unplaced) && opt.unplaced.length) {
-      return opt.unplaced.reduce(function (acc, u) { return acc + Math.max(1, Number((u && (u.shortfall || u.periods || u.count)) || 1)); }, 0);
+      return opt.unplaced.reduce(function (acc, u) {
+        return acc + Math.max(1, Number((u && (u.shortfall || u.periods || u.count)) || 1));
+      }, 0);
     }
     return Number(opt.unplacedCount || 0);
   }
@@ -805,500 +381,1037 @@
 
   function seedDefaultSelectionsFromRun(run) {
     if (!run || !Array.isArray(run.classResults)) return;
-    for (var i = 0; i < run.classResults.length; i++) {
-      var cr = run.classResults[i];
+    var hasCustom = false;
+    run.classResults.forEach(function (cr) {
       var cid = String(cr.classId);
       if (!_st.selections[cid]) {
         var defaultPick = (cr.chosenOption === 1 || cr.chosenOption === 2)
-          ? cr.chosenOption
+          ? Number(cr.chosenOption)
           : pickBestOptionForClass(cr);
         _st.selections[cid] = defaultPick;
       }
-    }
-    if (!_st.activePickClassId && run.classResults[0]) {
-      _st.activePickClassId = String(run.classResults[0].classId);
-    }
-    _st.bulkPickMode = 'best';
+      if (_st.selections[cid] !== pickBestOptionForClass(cr)) hasCustom = true;
+    });
+    if (!hasCustom) _st.bulkPickMode = 'best';
   }
 
-  // ── Rules Catalog Helpers ──────────────────────────────────────────────────────
-  function fullRuleEntries() {
-    var cat = _st.conditionsCatalog || {};
-    var locked = Array.isArray(cat.locked) && cat.locked.length
-      ? cat.locked
-      : LOCKED_DEFAULTS.map(function (id) { return { id: id, name: id, level: 'Hard', locked: true, section: 'general' }; });
-    var selectable = Array.isArray(cat.selectable) ? cat.selectable : [];
-    var invariants = Array.isArray(cat.invariants) ? cat.invariants : [];
-    var policies = Array.isArray(cat.policies) ? cat.policies : [];
+  function selectionSummaryInfo() {
+    var results = (_st.run && Array.isArray(_st.run.classResults)) ? _st.run.classResults : [];
+    if (!results.length) return { mode: 'best', label: 'Option 1', fwd: 'Continue' };
+    var picks = results.map(function (cr) {
+      return Number(_st.selections[String(cr.classId)] || pickBestOptionForClass(cr));
+    });
+    var all1 = picks.every(function (p) { return p === 1; });
+    var all2 = picks.every(function (p) { return p === 2; });
+    var allBest = results.every(function (cr, idx) { return picks[idx] === pickBestOptionForClass(cr); });
+    if (all1) return { mode: '1', label: 'Option 1 for all', fwd: 'Use Option 1' };
+    if (all2) return { mode: '2', label: 'Option 2 for all', fwd: 'Use Option 2' };
+    if (allBest || _st.bulkPickMode === 'best') return { mode: 'best', label: 'Best of both options', fwd: 'Use best options' };
+    return { mode: 'custom', label: 'Selected Option 1 & 2 mix', fwd: 'Use selected mix' };
+  }
 
+  function formatDuration(run) {
+    var ms = Number((run && run.telemetry && run.telemetry.elapsedMs) || 0);
+    if (!ms && run && run.startedAt && run.completedAt) {
+      ms = Math.max(0, new Date(run.completedAt).getTime() - new Date(run.startedAt).getTime());
+    }
+    if (!ms && run && run.startedAt && !isTerminalStatus(run.status)) {
+      ms = Math.max(0, Date.now() - new Date(run.startedAt).getTime());
+    }
+    if (!ms) return '0 s';
+    var sec = Math.max(1, Math.round(ms / 1000));
+    var m = Math.floor(sec / 60);
+    var s = sec % 60;
+    if (m <= 0) return s + ' s';
+    return m + ' min ' + String(s).padStart(2, '0') + ' s';
+  }
+
+  function formatWhen(iso) {
+    if (!iso) return '—';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '—';
+    var now = new Date();
+    var sameDay = d.toDateString() === now.toDateString();
+    var hh = String(d.getHours()).padStart(2, '0');
+    var mm = String(d.getMinutes()).padStart(2, '0');
+    if (sameDay) return 'Today ' + hh + ':' + mm;
+    var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return d.getDate() + ' ' + months[d.getMonth()] + ' ' + hh + ':' + mm;
+  }
+
+  function runModeLabel(run) {
+    var m = String((run && run.mode) || '').toLowerCase();
+    if (m === 'fill_gaps') return 'Fill gaps';
+    if (m === 'improve') return 'Improve';
+    if (m === 'repair' || (run && run.strategy === 'fix')) return 'Repair';
+    if (m === 'single_class' || m === 'single' || (run && run.scope === 'single_class')) return 'Single class';
+    return 'Whole batch';
+  }
+
+  function runScore(run) {
+    if (!run) return 0;
+    if (run.bestScore != null && Number.isFinite(Number(run.bestScore))) {
+      return Math.max(0, Math.min(100, Math.round(Number(run.bestScore))));
+    }
+    if (run.telemetry && run.telemetry.prefScore != null) {
+      return Math.max(0, Math.min(100, Math.round(Number(run.telemetry.prefScore))));
+    }
+    return 0;
+  }
+
+  function isReducedMotion() {
+    return Boolean(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+
+  // ── API helper ───────────────────────────────────────────────────────────────
+  async function apiReq(method, path, body) {
+    var apiPath = path.indexOf('/api/') === 0 ? path : ('/api' + path);
+    if (typeof root.apiCall === 'function') {
+      return await root.apiCall(method, apiPath, body);
+    }
+    var token = (root.sessionStorage && typeof root.sessionStorage.getItem === 'function')
+      ? root.sessionStorage.getItem('eams_token')
+      : '';
+    var headers = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = 'Bearer ' + token;
+    var res = await root.fetch(apiPath, {
+      method: method,
+      headers: headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined
+    });
+    var data = await res.json().catch(function () { return {}; });
+    if (!res.ok) {
+      var err = new Error((data && data.error) || ('Request failed (' + res.status + ')'));
+      err.status = res.status;
+      err.code = data && data.code;
+      err.details = data && data.details;
+      throw err;
+    }
+    return data;
+  }
+
+  // ── Hashed sessionStorage + normal DB session persistence ──────────────────
+  var SESSION_PREFIX = 'muster_autogen_session:';
+  var LAST_TRACK_KEY = 'muster_autogen_last_track';
+
+  function computeProgressHash(str) {
+    var s = String(str || '');
+    var h1 = 0xdeadbeef ^ s.length;
+    var h2 = 0x41c6ce57 ^ s.length;
+    for (var i = 0; i < s.length; i++) {
+      var ch = s.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0') + '_' + s.length.toString(36);
+  }
+
+  function b64EncodeUtf8(str) {
+    try {
+      if (typeof root.btoa === 'function') {
+        return root.btoa(unescape(encodeURIComponent(String(str || ''))));
+      }
+      if (typeof root.Buffer === 'function') {
+        return root.Buffer.from(String(str || ''), 'utf8').toString('base64');
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  function b64DecodeUtf8(b64) {
+    try {
+      if (typeof root.atob === 'function') {
+        return decodeURIComponent(escape(root.atob(String(b64 || ''))));
+      }
+      if (typeof root.Buffer === 'function') {
+        return root.Buffer.from(String(b64 || ''), 'base64').toString('utf8');
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  function buildSessionSnapshot() {
+    return {
+      viewMode: _st.viewMode || 'studio',
+      step: Number(_st.step || 1),
+      batch: _st.batch || '',
+      selectedClassIds: Array.isArray(_st.selectedClassIds) ? _st.selectedClassIds.slice() : [],
+      wsMode: _st.wsMode || 'new',
+      workspaceId: _st.workspaceId || '',
+      provisionedNewWsId: _st.provisionedNewWsId || '',
+      newName: _st.newName || '',
+      strategy: _st.strategy || 'overwrite',
+      staffingMode: _st.staffingMode || 'keep',
+      saturdayMode: _st.saturdayMode || 'Mode 1',
+      accountedClassIds: Array.isArray(_st.accountedClassIds) ? _st.accountedClassIds.slice() : null,
+      ftab: _st.ftab || 'wl',
+      metaDrafts: _st.metaDrafts && typeof _st.metaDrafts === 'object' ? _st.metaDrafts : {},
+      staffLinkDrafts: _st.staffLinkDrafts && typeof _st.staffLinkDrafts === 'object' ? _st.staffLinkDrafts : {},
+      staffAssignCi: Number(_st.staffAssignCi || 0),
+      runId: _st.runId || '',
+      runTrackId: _st.runTrackId || (_st.run && _st.run.trackId) || '',
+      vo: Number(_st.vo || 1),
+      ci: Number(_st.ci || 0),
+      selections: _st.selections && typeof _st.selections === 'object' ? _st.selections : {},
+      bulkPickMode: _st.bulkPickMode || 'best',
+      s5Saved: Boolean(_st.s5Saved),
+      s5Exported: Boolean(_st.s5Exported)
+    };
+  }
+
+  function hasMeaningfulProgress() {
+    return Boolean(
+      _st.sessionTrackId ||
+      _st.step > 1 ||
+      _st.runId ||
+      (_st.selectedClassIds && _st.selectedClassIds.length > 0) ||
+      (_st.metaDrafts && Object.keys(_st.metaDrafts).length > 0) ||
+      (_st.staffLinkDrafts && Object.keys(_st.staffLinkDrafts).length > 0)
+    );
+  }
+
+  function getSessionStorageRef() {
+    try {
+      if (root.sessionStorage && typeof root.sessionStorage.getItem === 'function') return root.sessionStorage;
+    } catch (_) {}
+    return null;
+  }
+
+  function writeSessionStorageLocal(trackId, snapObj) {
+    var ss = getSessionStorageRef();
+    if (!ss || !trackId) return '';
+    try {
+      var raw = JSON.stringify(snapObj || {});
+      var hash = computeProgressHash(raw);
+      var env = {
+        v: 1,
+        trackId: String(trackId),
+        hash: hash,
+        savedAt: new Date().toISOString(),
+        payload: b64EncodeUtf8(raw)
+      };
+      ss.setItem(SESSION_PREFIX + String(trackId), JSON.stringify(env));
+      ss.setItem(LAST_TRACK_KEY, String(trackId));
+      if (_st.runTrackId && String(_st.runTrackId) !== String(trackId)) {
+        ss.setItem(SESSION_PREFIX + String(_st.runTrackId), JSON.stringify(env));
+      }
+      _st.sessionHash = hash;
+      return hash;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function readSessionStorageLocal(trackId) {
+    var ss = getSessionStorageRef();
+    if (!ss || !trackId) return null;
+    try {
+      var txt = ss.getItem(SESSION_PREFIX + String(trackId));
+      if (!txt) return null;
+      var env = JSON.parse(txt);
+      if (!env || !env.payload || !env.hash) return null;
+      var decoded = b64DecodeUtf8(env.payload);
+      if (!decoded || computeProgressHash(decoded) !== env.hash) return null;
+      var state = JSON.parse(decoded);
+      if (!state || typeof state !== 'object') return null;
+      return { trackId: String(env.trackId || trackId), hash: env.hash, savedAt: env.savedAt || '', state: state };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function clearLastSessionTrack() {
+    var ss = getSessionStorageRef();
+    if (!ss) return;
+    try { ss.removeItem(LAST_TRACK_KEY); } catch (_) {}
+  }
+
+  function getLastSessionTrack() {
+    var ss = getSessionStorageRef();
+    if (!ss) return '';
+    try { return String(ss.getItem(LAST_TRACK_KEY) || '').trim(); } catch (_) { return ''; }
+  }
+
+  function applyRestoredSessionState(stObj, sessionTrackId) {
+    if (!stObj || typeof stObj !== 'object') return;
+    if (sessionTrackId) _st.sessionTrackId = String(sessionTrackId);
+    if (stObj.batch) _st.batch = String(stObj.batch);
+    if (Array.isArray(stObj.selectedClassIds)) _st.selectedClassIds = stObj.selectedClassIds.map(String);
+    if (stObj.wsMode === 'new' || stObj.wsMode === 'existing') _st.wsMode = stObj.wsMode;
+    if (stObj.workspaceId) _st.workspaceId = String(stObj.workspaceId);
+    if (stObj.provisionedNewWsId) _st.provisionedNewWsId = String(stObj.provisionedNewWsId);
+    if (stObj.newName) _st.newName = String(stObj.newName);
+    if (stObj.strategy === 'fix' || stObj.strategy === 'overwrite') _st.strategy = stObj.strategy;
+    if (stObj.staffingMode === 'keep' || stObj.staffingMode === 'restaff') _st.staffingMode = stObj.staffingMode;
+    if (stObj.saturdayMode) _st.saturdayMode = String(stObj.saturdayMode);
+    if (Array.isArray(stObj.accountedClassIds)) _st.accountedClassIds = stObj.accountedClassIds.map(String);
+    if (stObj.ftab === 'wl' || stObj.ftab === 'rm') _st.ftab = stObj.ftab;
+    if (stObj.metaDrafts && typeof stObj.metaDrafts === 'object') _st.metaDrafts = stObj.metaDrafts;
+    if (stObj.staffLinkDrafts && typeof stObj.staffLinkDrafts === 'object') _st.staffLinkDrafts = stObj.staffLinkDrafts;
+    if (Number.isFinite(Number(stObj.staffAssignCi))) _st.staffAssignCi = Math.max(0, Number(stObj.staffAssignCi));
+    if (stObj.runId) _st.runId = String(stObj.runId);
+    if (stObj.runTrackId) _st.runTrackId = String(stObj.runTrackId);
+    if (stObj.vo === 1 || stObj.vo === 2) _st.vo = stObj.vo;
+    if (Number.isFinite(Number(stObj.ci))) _st.ci = Math.max(0, Number(stObj.ci));
+    if (stObj.selections && typeof stObj.selections === 'object') _st.selections = stObj.selections;
+    if (stObj.bulkPickMode) _st.bulkPickMode = String(stObj.bulkPickMode);
+    if (stObj.s5Saved) _st.s5Saved = Boolean(stObj.s5Saved);
+    if (stObj.s5Exported) _st.s5Exported = Boolean(stObj.s5Exported);
+    var stepNum = Number(stObj.step || 1);
+    if (stepNum >= 1 && stepNum <= 5) _st.step = stepNum;
+    if (stObj.viewMode === 'runs' || stObj.viewMode === 'studio') _st.viewMode = stObj.viewMode;
+  }
+
+  function readUrlParams() {
+    try {
+      if (!root.location) return { session: '', runId: '' };
+      var sp = new URLSearchParams(root.location.search || '');
+      return {
+        session: String(sp.get('session') || '').trim(),
+        runId: String(sp.get('runId') || '').trim()
+      };
+    } catch (_) {
+      return { session: '', runId: '' };
+    }
+  }
+
+  function syncRunIdToUrl(runId, sessionTrackId) {
+    try {
+      if (!root.location || !root.history || typeof root.history.replaceState !== 'function') return;
+      var effRun = runId === undefined ? (_st.runTrackId || (_st.run && _st.run.trackId) || _st.runId || '') : String(runId || '');
+      var effSess = sessionTrackId === undefined ? (_st.sessionTrackId || '') : String(sessionTrackId || '');
+      var sp = new URLSearchParams(root.location.search || '');
+      if (effSess) sp.set('session', effSess);
+      else sp.delete('session');
+      if (effRun) sp.set('runId', effRun);
+      else sp.delete('runId');
+      var qs = sp.toString();
+      root.history.replaceState({}, '', root.location.pathname + (qs ? '?' + qs : '') + (root.location.hash || ''));
+    } catch (_) {}
+  }
+
+  async function persistSessionDb(forceStatus) {
+    if (!hasMeaningfulProgress()) return;
+    var snap = buildSessionSnapshot();
+    var effStatus = forceStatus || (_st.s5Saved ? 'saved' : 'active');
+    if (_st.sessionTrackId) writeSessionStorageLocal(_st.sessionTrackId, snap);
+    try {
+      var res = await apiReq('POST', '/autogen/sessions', {
+        trackId: _st.sessionTrackId || undefined,
+        step: Math.max(1, Math.min(5, Math.round(Number(snap.step || 1)))),
+        runTrackId: snap.runTrackId || undefined,
+        runId: snap.runId && /^[0-9a-f]{24}$/i.test(snap.runId) ? snap.runId : undefined,
+        status: effStatus,
+        state: snap
+      });
+      var d = (res && res.data) || null;
+      if (d && d.trackId) {
+        var prevTrack = _st.sessionTrackId;
+        _st.sessionTrackId = String(d.trackId);
+        if (d.stateHash) _st.sessionHash = String(d.stateHash);
+        writeSessionStorageLocal(_st.sessionTrackId, snap);
+        if (prevTrack !== _st.sessionTrackId) {
+          syncRunIdToUrl(undefined, _st.sessionTrackId);
+          var chipEl = _mountEl && _mountEl.querySelector('.awf-session-chip-lbl');
+          if (chipEl) chipEl.textContent = _st.sessionTrackId;
+        }
+      }
+    } catch (_) {}
+  }
+
+  function scheduleSessionSave() {
+    if (_loadingBoot || !hasMeaningfulProgress()) return;
+    var snap = buildSessionSnapshot();
+    var sig = JSON.stringify(snap);
+    if (sig === _lastSavedSig) return;
+    _lastSavedSig = sig;
+    if (_st.sessionTrackId) {
+      writeSessionStorageLocal(_st.sessionTrackId, snap);
+    }
+    if (_sessionSaveTimer) clearTimeout(_sessionSaveTimer);
+    _sessionSaveTimer = setTimeout(function () {
+      _sessionSaveTimer = null;
+      persistSessionDb();
+    }, 350);
+  }
+
+  function resolveWorkingWorkspaceId() {
+    if (_st.wsMode === 'existing' && _st.workspaceId) return _st.workspaceId;
+    if (_st.provisionedNewWsId && _st.workspaceId === _st.provisionedNewWsId) return _st.provisionedNewWsId;
+    return _st.refWorkspaceId || (_st.workspaces[0] && String(_st.workspaces[0]._id || _st.workspaces[0].id)) || _st.workspaceId || '';
+  }
+
+  function buildDraftStaffLinksPayload() {
+    var selClasses = getSelectedClasses();
+    var subjects = getStaffStepSubjects();
+    var links = [];
+    selClasses.forEach(function (c) {
+      var cid = String(c._id || c.id);
+      subjects.forEach(function (s) {
+        var tid = effectiveStaffLinkTeacher(cid, s.subjectId, s.part);
+        if (tid) links.push({ classId: cid, subjectId: s.subjectId, part: s.part, teacherId: tid });
+      });
+    });
+    return links;
+  }
+
+  function renderSkeleton(kind) {
+    if (kind === 'boot') {
+      return '<div class="pg" data-awf-key="skel-boot" aria-busy="true" aria-label="Loading AutoGen Studio">' +
+        '<div class="ldb"></div>' +
+        '<div class="awf-pg-hd"><div class="awf-pg-hd-left"><div class="sk" style="width:90px;height:12px;margin-bottom:8px"></div><div class="sk" style="width:220px;height:28px"></div></div><div class="sk" style="width:128px;height:42px;border-radius:999px"></div></div>' +
+        '<div class="awf-s1-top">' +
+          '<div class="cd"><div class="sk" style="width:160px;height:18px;margin-bottom:14px"></div><div class="awf-skel-tiles">' +
+            [1,2,3,4,5,6].map(function () { return '<div class="sk" style="width:131px;height:124px;border-radius:18px"></div>'; }).join('') +
+          '</div></div>' +
+          '<div class="cd"><div class="sk" style="width:180px;height:18px;margin-bottom:14px"></div>' +
+            [1,2,3,4].map(function () { return '<div class="awf-skel-row"><div class="sk" style="width:32%;height:14px"></div><div class="sk" style="flex:1;height:34px;border-radius:10px"></div></div>'; }).join('') +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    }
+    if (kind === 's2') {
+      return '<div class="cd" aria-busy="true" aria-label="Loading frozen classes">' +
+        '<div class="ldb"></div>' +
+        '<div class="sk" style="width:150px;height:16px;margin-bottom:14px"></div>' +
+        '<div class="awf-skel-tiles">' +
+          [1,2,3,4,5,6].map(function () { return '<div class="sk" style="width:138px;height:96px;border-radius:16px"></div>'; }).join('') +
+        '</div>' +
+      '</div>';
+    }
+    if (kind === 'table') {
+      return '<div class="cd" aria-busy="true" aria-label="Loading rows">' +
+        '<div class="ldb"></div>' +
+        [1,2,3,4,5,6].map(function () {
+          return '<div class="awf-skel-row"><div class="sk" style="width:68px;height:14px"></div><div class="sk" style="flex:1;height:14px"></div><div class="sk" style="width:74px;height:24px;border-radius:999px"></div><div class="sk" style="width:48px;height:14px"></div></div>';
+        }).join('') +
+      '</div>';
+    }
+    if (kind === 'run') {
+      return '<div class="pg" data-awf-key="skel-run" aria-busy="true" aria-label="Loading AutoGen run">' +
+        '<div class="ldb"></div>' +
+        '<div class="cd"><div class="sk" style="width:240px;height:24px;margin-bottom:10px"></div><div class="sk" style="width:100%;height:340px;border-radius:18px"></div></div>' +
+      '</div>';
+    }
+    return '<div class="cd" aria-busy="true" aria-label="Loading history">' +
+      '<div class="ldb"></div>' +
+      [1,2,3,4].map(function () {
+        return '<div class="awf-skel-row"><div class="sk" style="width:64px;height:64px;border-radius:50%"></div><div style="flex:1"><div class="sk" style="width:48%;height:16px;margin-bottom:8px"></div><div class="sk" style="width:32%;height:12px"></div></div><div class="sk" style="width:92px;height:32px;border-radius:999px"></div></div>';
+      }).join('') +
+    '</div>';
+  }
+
+  // ── Data selectors ───────────────────────────────────────────────────────────
+  function getUserDeptClasses() {
+    var md = getMasterData();
+    var all = Array.isArray(md.classes) ? md.classes : [];
+    var ws = activeWorkspace();
+    if (ws && ws.deptId) {
+      var byDept = all.filter(function (c) { return String(c.deptId || '') === String(ws.deptId); });
+      if (byDept.length) return byDept;
+    }
+    if (_st.deptClassIds && _st.deptClassIds.length) {
+      var allow = new Set(_st.deptClassIds.map(String));
+      var scoped = all.filter(function (c) { return allow.has(String(c._id || c.id)); });
+      if (scoped.length) return scoped;
+    }
+    var u = getCurrentUser();
+    if (u && u.deptId) {
+      var uScoped = all.filter(function (c) { return String(c.deptId || '') === String(u.deptId); });
+      if (uScoped.length) return uScoped;
+    }
+    return all;
+  }
+
+  function isTeacherHod(t) {
+    if (!t) return false;
+    if (t.isHod === true || t.role === 'hod') return true;
+    var desig = String(t.designation || '').toLowerCase();
+    if (/\bhod\b|head of\s+(the\s+)?dept|head of\s+(the\s+)?department/.test(desig)) return true;
+    var specs = Array.isArray(t.specials) ? t.specials : [];
+    return specs.some(function (s) { return s && (s.option === 'isHod' || s.option === 'isHOD') && s.value !== false; });
+  }
+
+  function teacherDeptCode(t) {
+    if (!t) return '';
+    if (t.deptCode) return String(t.deptCode).toUpperCase();
+    var md = getMasterData();
+    var depts = Array.isArray(md.departments) ? md.departments : [];
+    var d = depts.find(function (x) { return String(x._id || x.id) === String(t.deptId || ''); });
+    if (d) return String(d.code || d.shortName || d.name || '').toUpperCase();
+    return String(t.department || t.deptName || '').slice(0, 8).toUpperCase();
+  }
+
+  function getDeptTeachers(priorityDeptId) {
+    var md = getMasterData();
+    var all = Array.isArray(md.teachers) ? md.teachers.slice() : [];
+    var ws = activeWorkspace();
+    var u = getCurrentUser();
+    var pDeptId = String(priorityDeptId || (ws && ws.deptId) || (u && u.deptId) || '');
+    var depts = Array.isArray(md.departments) ? md.departments : [];
+    var pDeptDoc = pDeptId ? depts.find(function (x) { return String(x._id || x.id) === pDeptId; }) : null;
+    var pCode = pDeptDoc ? String(pDeptDoc.code || pDeptDoc.shortName || '').toUpperCase() : 'CSE';
+
+    return all.sort(function (a, b) {
+      var aCode = teacherDeptCode(a);
+      var bCode = teacherDeptCode(b);
+      var aInDept = (pDeptId && String(a.deptId || '') === pDeptId) || (!pDeptId && aCode === 'CSE') || (pCode && aCode === pCode);
+      var bInDept = (pDeptId && String(b.deptId || '') === pDeptId) || (!pDeptId && bCode === 'CSE') || (pCode && bCode === pCode);
+      if (aInDept !== bInDept) return aInDept ? -1 : 1;
+      if (!aInDept && aCode !== bCode) return aCode.localeCompare(bCode);
+      var aHod = isTeacherHod(a);
+      var bHod = isTeacherHod(b);
+      if (aHod !== bHod) return aHod ? 1 : -1;
+      return String(a.fullName || a.name || '').localeCompare(String(b.fullName || b.name || ''));
+    });
+  }
+
+  function getTheoryRooms() {
+    var md = getMasterData();
+    var all = Array.isArray(md.rooms) ? md.rooms : [];
+    var ws = activeWorkspace();
+    var u = getCurrentUser();
+    var deptId = (ws && ws.deptId) || (u && u.deptId) || '';
+    return all.filter(function (r) {
+      if (!r) return false;
+      if (String(r.type || '').toLowerCase() === 'lab') return false;
+      if (!deptId) return true;
+      return !r.deptId || String(r.deptId) === String(deptId) || r.shared || r.type === 'Shared';
+    }).sort(function (a, b) {
+      return String(a.hallNo || a.name || '').localeCompare(String(b.hallNo || b.name || ''), undefined, { numeric: true });
+    });
+  }
+
+  function getAvailableBatches() {
+    var classes = getUserDeptClasses();
+    var seen = {};
     var out = [];
-    locked.forEach(function (c) { out.push(Object.assign({ locked: true, isCore: true, bucket: c.section || 'periods' }, c)); });
-    selectable.forEach(function (c) { out.push(Object.assign({ locked: false, isCore: false, bucket: c.section || 'general' }, c)); });
-    invariants.concat(policies).forEach(function (c) { out.push(Object.assign({ locked: true, isCore: true, bucket: 'engine' }, c)); });
+    classes.forEach(function (c) {
+      var raw = normalizeBatch(c.batch) || 'General';
+      if (!seen[raw]) {
+        seen[raw] = true;
+        out.push(raw);
+      }
+    });
+    out.sort(function (a, b) { return b.localeCompare(a, undefined, { numeric: true }); });
     return out;
   }
 
-  function sectionCounts(sectionKey) {
-    var cat = _st.conditionsCatalog || {};
-    var selectable = (Array.isArray(cat.selectable) ? cat.selectable : []).filter(function (c) {
-      return (c.section || 'general') === sectionKey;
+  function getBatchClasses(batchVal) {
+    var target = normalizeBatch(batchVal);
+    return getUserDeptClasses().filter(function (c) {
+      return (normalizeBatch(c.batch) || 'General') === target;
+    }).sort(function (a, b) {
+      return String(a.name || '').localeCompare(String(b.name || ''), undefined, { numeric: true });
     });
-    var on = selectable.filter(function (c) { return _st.selectedConditions.indexOf(c.id) !== -1; }).length;
-    return { on: on, total: selectable.length, items: selectable };
   }
 
-  function ruleBookBucketCounts(bucketKey) {
-    var all = fullRuleEntries().filter(function (r) {
-      if (bucketKey === 'all') return true;
-      if (bucketKey === 'engine') return r.bucket === 'engine';
-      return r.bucket === bucketKey;
-    });
-    var on = all.filter(function (r) {
-      return r.locked || _st.selectedConditions.indexOf(r.id) !== -1;
-    }).length;
-    return { on: on, total: all.length, items: all };
+  function getSelectedClasses() {
+    var md = getMasterData();
+    var byId = {};
+    (md.classes || []).forEach(function (c) { byId[String(c._id || c.id)] = c; });
+    return _st.selectedClassIds.map(function (id) { return byId[String(id)]; }).filter(Boolean);
   }
 
-  // ── Bootstrap & API Operations ─────────────────────────────────────────────────
-  async function bootstrapData(forceRunId) {
-    if (_loadingBoot) return;
-    _loadingBoot = true;
-    renderAndBind();
+  function activeWorkspace() {
+    if (!_st.workspaceId) return null;
+    return (_st.workspaces || []).find(function (w) { return String(w._id || w.id) === String(_st.workspaceId); }) || null;
+  }
+
+  function suggestedWorkspaceName() {
+    var md = getMasterData();
+    var first = getSelectedClasses()[0] || getUserDeptClasses()[0];
+    var dept = first ? deptCodeForClass(first) : ((md.departments && md.departments[0] && (md.departments[0].code || md.departments[0].shortName)) || 'DEPT');
+    var now = new Date();
+    var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return dept + ' · AutoGen · ' + now.getDate() + ' ' + months[now.getMonth()];
+  }
+
+  function getEffectiveMeta(cls) {
+    var cid = String(cls._id || cls.id);
+    var staged = _st.pendingClassMetaMap[cid] || null;
+    var local = _st.metaDrafts[cid] || null;
+    var advId = (local && local.hasAdvisor) ? local.advisorTeacherId
+      : (staged && staged.hasAdvisorChange ? staged.advisorTeacherId : (cls.advisorTeacherId ? String(cls.advisorTeacherId) : ''));
+    var secId = (local && local.hasSecondary) ? local.secondaryAdvisorTeacherId
+      : (staged && staged.hasSecondaryAdvisorChange ? staged.secondaryAdvisorTeacherId : (cls.secondaryAdvisorTeacherId ? String(cls.secondaryAdvisorTeacherId) : ''));
+    var roomId = (local && local.hasRoom) ? local.roomId
+      : (staged && staged.hasRoomChange ? staged.roomId : (cls.roomId ? String(cls.roomId) : ''));
+    return {
+      advisorTeacherId: advId || '',
+      secondaryAdvisorTeacherId: secId || '',
+      roomId: roomId || '',
+      isStaged: Boolean((staged && (staged.hasAdvisorChange || staged.hasSecondaryAdvisorChange || staged.hasRoomChange)) || local)
+    };
+  }
+
+  function periodLimitPerDay() {
+    return 9;
+  }
+
+  function activeWorkingDays() {
+    return _st.saturdayMode === 'Mode 2'
+      ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+      : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+  }
+
+  function timingHeadersForClass(cls) {
+    var fallback = [
+      { p: 1, t: 'P1', s: '08:30' }, { p: 2, t: 'P2', s: '09:15' }, { p: 3, t: 'P3', s: '10:00' },
+      { brk: true, t: '', s: 'BREAK' },
+      { p: 4, t: 'P4', s: '11:00' }, { p: 5, t: 'P5', s: '11:45' }, { p: 6, t: 'P6', s: '12:30' },
+      { brk: true, t: '', s: 'LUNCH' },
+      { p: 7, t: 'P7', s: '14:00' }, { p: 8, t: 'P8', s: '14:45' },
+      { brk: true, t: '', s: 'TEA' },
+      { p: 9, t: 'P9', s: '15:45' }
+    ];
     try {
-      var wsPromise = apiReq('GET', '/timetable/workspaces?scope=dept', undefined, { cache: false }).catch(function () { return null; });
-      var mainPromise = apiReq('GET', '/timetable/main-drafts', undefined, { cache: false }).catch(function () { return null; });
-      var condPromise = _st.conditionsCatalog
-        ? Promise.resolve(null)
-        : apiReq('GET', '/autogen/conditions').catch(function () { return null; });
-
-      var results = await Promise.all([wsPromise, condPromise, mainPromise]);
-      var wsRes = results[0];
-      var condRes = results[1];
-      var mainRes = results[2];
-
-      if (wsRes && Array.isArray(wsRes.workspaces)) {
-        _st.workspaces = wsRes.workspaces.filter(function (w) { return w && w.status === 'open' && w.kind !== 'production'; });
-      }
-      if (mainRes && Array.isArray(mainRes.drafts)) {
-        _st.mainDrafts = mainRes.drafts;
-        _st.deptClassIds = mainRes.drafts.map(function (d) { return String(d.classId); });
-      }
-      if (_st.workspaceId && !activeWorkspace()) {
-        _st.workspaceId = '';
-        _st.wsMode = 'new';
-      }
-
-      var groups = batchGroupList();
-      if (!_st.newBatch && groups.length) _st.newBatch = groups[0].batch;
-      ensureScopeDefaults();
-
-      var pubSettings = getPublicSettings();
-      if (pubSettings && pubSettings.academic && pubSettings.academic.saturdayMode) {
-        _st.saturdayMode = pubSettings.academic.saturdayMode;
-      }
-
-      if (condRes && condRes.data) {
-        _st.conditionsCatalog = condRes.data;
-        if (!_st.selectedConditions.length && Array.isArray(condRes.data.selectable)) {
-          _st.selectedConditions = condRes.data.selectable
-            .filter(function (c) { return c && c.rulebookEnabled !== false; })
-            .map(function (c) { return c.id; });
+      if (root.TTTime && typeof root.TTTime.timingSetForYear === 'function' && cls) {
+        var ts = root.TTTime.timingSetForYear(cls.year);
+        if (ts && Array.isArray(ts.periods) && ts.periods.length) {
+          var out = [];
+          ts.periods.forEach(function (pr, idx) {
+            var pNum = Number(pr.period || pr.p || (idx + 1));
+            out.push({ p: pNum, t: 'P' + pNum, s: String(pr.start || pr.from || '').slice(0, 5) });
+            if (pNum === 3) out.push({ brk: true, t: '', s: 'BREAK' });
+            if (pNum === 6) out.push({ brk: true, t: '', s: 'LUNCH' });
+            if (pNum === 8 && ts.periods.length >= 9) out.push({ brk: true, t: '', s: 'TEA' });
+          });
+          return { headers: out, label: ts.label || ts.name || 'Timing Set 1' };
         }
       }
+    } catch (_) {}
+    return { headers: fallback, label: 'Timing Set 1' };
+  }
 
-      apiReq('GET', '/autogen/runs?' + (_st.workspaceId ? 'workspaceId=' + encodeURIComponent(_st.workspaceId) + '&' : '') + 'limit=25')
-        .then(function (r) {
-          _st.recentRuns = (r && Array.isArray(r.data)) ? r.data : [];
-          if (!_st.historyRuns.length) _st.historyRuns = _st.recentRuns.slice();
-          renderAndBind();
-        })
-        .catch(function () {});
-      loadDraftWorkspaces({ silent: true });
+  // ── Timers cleanup ───────────────────────────────────────────────────────────
+  function stopPolling() {
+    if (_pollTimer) {
+      clearTimeout(_pollTimer);
+      _pollTimer = null;
+    }
+    if (_loomTickTimer) {
+      clearInterval(_loomTickTimer);
+      _loomTickTimer = null;
+    }
+  }
 
-      var runIdToOpen = forceRunId || getUrlRunId();
-      if (runIdToOpen) {
-        await openRun(runIdToOpen);
+  function ensureLoomTick() {
+    if (_loomTickTimer || typeof setInterval !== 'function') return;
+    _loomTickTimer = setInterval(function () {
+      if (!_mountEl || _st.step !== 4 || _st.viewMode !== 'studio' || !_st.run || isTerminalStatus(_st.run.status)) {
+        if (_loomTickTimer) {
+          clearInterval(_loomTickTimer);
+          _loomTickTimer = null;
+        }
+        return;
       }
+      var el = _mountEl.querySelector('.awf-loom-elapsed');
+      if (el) el.textContent = formatDuration(_st.run);
+      var dockEl = _mountEl.querySelector('.awf-dock-elapsed');
+      if (dockEl) dockEl.textContent = formatDuration(_st.run);
+    }, 1000);
+  }
+
+  function clearStep5Timers() {
+    while (_step5Timers.length) {
+      clearTimeout(_step5Timers.pop());
+    }
+  }
+
+  function schedulePoll(runId) {
+    if (_pollTimer) {
+      clearTimeout(_pollTimer);
+      _pollTimer = null;
+    }
+    if (!runId || !_mountEl) return;
+    ensureLoomTick();
+    _pollTimer = setTimeout(function () { pollRunOnce(runId); }, 850);
+  }
+
+  // ── Bootstrap & Data Loaders ─────────────────────────────────────────────────
+  async function bootstrapData(initialRunId, initialSessionId, skipAutoRestore) {
+    _loadingBoot = true;
+    var urlP = readUrlParams();
+    var targetSessionTrack = skipAutoRestore ? '' : String(initialSessionId || urlP.session || '').trim();
+    var targetRunParam = skipAutoRestore ? '' : String(initialRunId || urlP.runId || '').trim();
+    if (!skipAutoRestore && !targetSessionTrack && !targetRunParam) {
+      targetSessionTrack = getLastSessionTrack();
+    }
+
+    // Fast path: restore verified hashed sessionStorage snapshot immediately so refresh feels instant
+    var localRestored = null;
+    if (targetSessionTrack) {
+      localRestored = readSessionStorageLocal(targetSessionTrack);
+      if (localRestored) {
+        applyRestoredSessionState(localRestored.state, localRestored.trackId);
+      }
+    } else if (targetRunParam) {
+      localRestored = readSessionStorageLocal(targetRunParam);
+      if (localRestored) {
+        applyRestoredSessionState(localRestored.state, localRestored.trackId);
+      }
+    }
+
+    renderAndBind();
+    try {
+      var results = await Promise.allSettled([
+        apiReq('GET', '/autogen/conditions'),
+        apiReq('GET', '/timetable/workspaces'),
+        apiReq('GET', '/autogen/runs?limit=50')
+      ]);
+
+      if (results[0].status === 'fulfilled' && results[0].value && results[0].value.data) {
+        _st.conditionsCatalog = results[0].value.data;
+        if (Array.isArray(results[0].value.data.selectable)) {
+          _st.selectedConditions = results[0].value.data.selectable
+            .filter(function (r) { return r.defaultOn !== false && r.rulebookEnabled !== false; })
+            .map(function (r) { return r.id; });
+        }
+      }
+      if (results[1].status === 'fulfilled' && results[1].value) {
+        var wsList = (results[1].value.data && results[1].value.data.workspaces) || results[1].value.workspaces || results[1].value.data || [];
+        _st.workspaces = Array.isArray(wsList) ? wsList.filter(function (w) { return w && !w.isAutogenOnly && w.status !== 'archived'; }) : [];
+        if (_st.workspaces.length) {
+          var defWs = _st.workspaces.find(function (w) { return w.isDefault; }) || _st.workspaces[0];
+          _st.refWorkspaceId = String(defWs._id || defWs.id);
+          if (!_st.workspaceId && _st.wsMode === 'existing') {
+            _st.workspaceId = _st.refWorkspaceId;
+          }
+        }
+      }
+      if (results[2].status === 'fulfilled' && results[2].value) {
+        var runList = results[2].value.data || [];
+        _st.historyRuns = Array.isArray(runList) ? runList : [];
+      }
+
+      // Hydrate normal DB progress for this trackId (authoritative fallback if sessionStorage cleared/stale)
+      var lookupId = targetSessionTrack || targetRunParam;
+      if (lookupId) {
+        try {
+          var sRes = await apiReq('GET', '/autogen/sessions/' + encodeURIComponent(lookupId));
+          var dbSess = (sRes && sRes.data) || null;
+          if (dbSess && dbSess.state) {
+            applyRestoredSessionState(dbSess.state, dbSess.trackId);
+            if (dbSess.runTrackId) _st.runTrackId = String(dbSess.runTrackId);
+            if (dbSess.runId && !_st.runId) _st.runId = String(dbSess.runId);
+            writeSessionStorageLocal(dbSess.trackId, buildSessionSnapshot());
+          }
+        } catch (_) {}
+      }
+
+      var batches = getAvailableBatches();
+      if (_st.selectedClassIds.length) {
+        var preSel = getSelectedClasses()[0];
+        if (preSel) {
+          var preBatch = normalizeBatch(preSel.batch) || 'General';
+          if (!_st.batch && batches.indexOf(preBatch) > -1) _st.batch = preBatch;
+        } else {
+          _st.selectedClassIds = [];
+        }
+      }
+      if (!_st.batch && batches.length) {
+        _st.batch = batches[0];
+      }
+      if (_st.batch) {
+        var bCls = getBatchClasses(_st.batch);
+        var bSet = new Set(bCls.map(function (c) { return String(c._id || c.id); }));
+        _st.selectedClassIds = _st.selectedClassIds.filter(function (id) { return bSet.has(String(id)); });
+      }
+      if (!_st.newName) _st.newName = suggestedWorkspaceName();
+
+      if (_st.wsMode === 'existing' && _st.workspaceId) {
+        await loadPendingClassMeta(_st.workspaceId);
+      }
+
+      var openTargetRun = targetRunParam || _st.runTrackId || _st.runId || '';
+      if (openTargetRun && (_st.step >= 4 || targetRunParam)) {
+        var targetStepAfterOpen = (_st.step === 5) ? 5 : 4;
+        await openRun(openTargetRun, { preserveSelections: true, targetStep: targetStepAfterOpen });
+      } else if (_st.step >= 2 && _st.step < 4 && _st.selectedClassIds.length > 0) {
+        runVerifyMatrices();
+      }
+      if (_st.sessionTrackId || openTargetRun) {
+        syncRunIdToUrl(_st.runTrackId || (_st.run && _st.run.trackId) || _st.runId || '', _st.sessionTrackId || '');
+      }
+      _lastSavedSig = JSON.stringify(buildSessionSnapshot());
+    } catch (err) {
+      showMsg(err.message || 'Could not load AutoGen data', 'error');
     } finally {
       _loadingBoot = false;
       renderAndBind();
     }
   }
 
-  async function loadDraftWorkspaces(opts) {
-    var silent = Boolean(opts && opts.silent);
-    if (!silent) {
-      _st.draftsLoading = true;
-      _st.draftsError = '';
-      renderAndBind();
-    }
+  async function loadPendingClassMeta(workspaceId) {
+    if (!workspaceId) return;
     try {
-      var q = _st.workspaceId ? ('?workspaceId=' + encodeURIComponent(_st.workspaceId)) : '';
-      var res = await apiReq('GET', '/autogen/draft-workspaces' + q);
-      _st.draftWorkspaces = (res && Array.isArray(res.data)) ? res.data : [];
-    } catch (err) {
-      if (!silent) _st.draftsError = (err && err.message) || 'Failed to load kept options.';
-    } finally {
-      _st.draftsLoading = false;
-      if (!silent) renderAndBind();
-    }
+      var res = await apiReq('GET', '/autogen/class-meta?workspaceId=' + encodeURIComponent(workspaceId));
+      var map = {};
+      var list = (res && res.data && Array.isArray(res.data.pendingClassMeta)) ? res.data.pendingClassMeta : [];
+      list.forEach(function (pm) { map[String(pm.classId)] = pm; });
+      _st.pendingClassMetaMap = map;
+    } catch (_) {}
   }
 
-  async function loadRunHistory(opts) {
-    var silent = Boolean(opts && opts.silent);
-    if (!silent) {
-      _st.historyLoading = true;
-      _st.historyError = '';
-      renderAndBind();
-    }
+  async function loadHistoryRuns() {
+    _st.historyLoading = true;
+    renderAndBind();
     try {
-      var sp = new URLSearchParams();
-      if (_st.workspaceId && _st.wsMode === 'existing') sp.set('workspaceId', _st.workspaceId);
-      if (_st.historyFilterStatus) sp.set('status', _st.historyFilterStatus);
-      if (_st.historySearch && _st.historySearch.trim()) sp.set('q', _st.historySearch.trim());
-      sp.set('limit', '50');
-      var res = await apiReq('GET', '/autogen/runs?' + sp.toString());
+      var res = await apiReq('GET', '/autogen/runs?limit=50');
       _st.historyRuns = (res && Array.isArray(res.data)) ? res.data : [];
+      _st.historyError = '';
     } catch (err) {
-      if (!silent) _st.historyError = (err && err.message) || 'Failed to load AutoGen runs.';
+      _st.historyError = err.message || 'Could not load run history.';
     } finally {
       _st.historyLoading = false;
-      if (!silent) renderAndBind();
+      renderAndBind();
     }
   }
 
   async function ensureWorkspaceProvisioned() {
-    if (_st.wsMode === 'existing' && _st.workspaceId) return _st.workspaceId;
-    var picked = selectedScopeClasses();
-    if (!picked.length) {
-      _st.createError = 'Pick at least one class first.';
-      return '';
+    if (_st.wsMode === 'existing' && _st.workspaceId) {
+      return _st.workspaceId;
     }
-    if (_st.workspaceId && _st.wsIsNew) return _st.workspaceId;
+    if (_st.provisionedNewWsId && _st.wsMode === 'new' && _st.workspaceId === _st.provisionedNewWsId) {
+      return _st.workspaceId;
+    }
+    var name = String(_st.newName || '').trim() || suggestedWorkspaceName();
+    var targetCls = getSelectedClasses();
+    var first = targetCls[0];
+    // Backend requires consecutive academic years in YYYY-YYYY format (not 4-year batch range like 2025-2029)
+    var existingAcad = ((_st.workspaces || []).find(function (w) { return w && /^\d{4}-\d{4}$/.test(String(w.academicYear || '')); }) || {}).academicYear || '';
+    var acadParts = String(existingAcad).match(/^(\d{4})-(\d{4})$/);
+    var validAcademicYear = (acadParts && Number(acadParts[2]) === Number(acadParts[1]) + 1)
+      ? existingAcad
+      : (new Date().getFullYear() + '-' + (new Date().getFullYear() + 1));
+    var res = await apiReq('POST', '/timetable/workspaces', {
+      name: name,
+      academicYear: validAcademicYear,
+      classIds: targetCls.map(function (c) { return String(c._id || c.id); }),
+      forkFrom: { kind: 'production' }
+    });
+    var ws = (res && res.data && (res.data.workspace || res.data)) || res.workspace || null;
+    if (!ws || !ws._id) {
+      // Fallback to default dept workspace if workspace creation returns existing conflict
+      var defWs = (_st.workspaces || []).find(function (w) { return w.isDefault; }) || _st.workspaces[0];
+      if (defWs && defWs._id) {
+        _st.workspaceId = String(defWs._id);
+        return _st.workspaceId;
+      }
+      throw new Error('Could not create saving workspace.');
+    }
+    _st.workspaces.unshift(ws);
+    _st.workspaceId = String(ws._id);
+    _st.provisionedNewWsId = String(ws._id);
+    if (first && !_st.batch) _st.batch = normalizeBatch(first.batch);
+    // Flush any local staged class-meta drafts into the newly created workspace
+    await flushLocalMetaDrafts();
+    return _st.workspaceId;
+  }
 
-    _st.creating = true;
-    _st.createError = '';
+  async function flushLocalMetaDrafts() {
+    var cids = Object.keys(_st.metaDrafts || {});
+    if (!cids.length || !_st.workspaceId) return;
+    var updates = cids.map(function (cid) {
+      var d = _st.metaDrafts[cid];
+      var payload = { classId: cid };
+      if (d.hasAdvisor) payload.advisorTeacherId = d.advisorTeacherId || null;
+      if (d.hasSecondary) payload.secondaryAdvisorTeacherId = d.secondaryAdvisorTeacherId || null;
+      if (d.hasRoom) payload.roomId = d.roomId || null;
+      return payload;
+    });
+    var res = await apiReq('POST', '/autogen/class-meta', {
+      workspaceId: _st.workspaceId,
+      updates: updates
+    });
+    var map = {};
+    ((res && res.data && res.data.pendingClassMeta) || []).forEach(function (pm) { map[String(pm.classId)] = pm; });
+    _st.pendingClassMetaMap = map;
+    _st.metaDrafts = {};
+    _st.metaStatusNote = 'Staged in workspace · takes effect on Production deploy';
+  }
+
+  async function stageClassMetaField(classId, field, value) {
+    var cid = String(classId);
+    var cur = _st.metaDrafts[cid] || {};
+    if (field === 'advisorTeacherId') { cur.hasAdvisor = true; cur.advisorTeacherId = value || null; }
+    if (field === 'secondaryAdvisorTeacherId') { cur.hasSecondary = true; cur.secondaryAdvisorTeacherId = value || null; }
+    if (field === 'roomId') { cur.hasRoom = true; cur.roomId = value || null; }
+    _st.metaDrafts[cid] = cur;
+    _st.metaError = '';
+
+    // Only persist immediately if user picked an existing workspace (new workspaces are created ONLY at Step 5 Save!)
+    var canPersistNow = Boolean(_st.wsMode === 'existing' && _st.workspaceId) || Boolean(_st.provisionedNewWsId && _st.workspaceId === _st.provisionedNewWsId);
+    if (!canPersistNow) {
+      _st.metaStatusNote = 'Saved in session · applied when workspace is created at Step 5';
+      renderAndBind();
+      return;
+    }
+
+    _st.metaSaving = true;
     renderAndBind();
     try {
-      var res = await apiReq('POST', '/timetable/workspaces', {
-        name: (_st.newName || '').trim() || suggestedWorkspaceName(),
-        label: 'AutoGen',
-        classIds: picked.map(function (c) { return String(c._id || c.id); })
+      var updateObj = { classId: cid };
+      updateObj[field] = value || null;
+      var res = await apiReq('POST', '/autogen/class-meta', {
+        workspaceId: _st.workspaceId,
+        updates: [updateObj]
       });
-      var ws = res.workspace;
-      _st.workspaces = [ws].concat(_st.workspaces);
-      _st.workspaceId = String(ws._id);
-      _st.wsIsNew = true;
-      _st.strategy = 'overwrite';
-      return _st.workspaceId;
+      var map = {};
+      ((res && res.data && res.data.pendingClassMeta) || []).forEach(function (pm) { map[String(pm.classId)] = pm; });
+      _st.pendingClassMetaMap = map;
+      delete _st.metaDrafts[cid];
+      _st.metaStatusNote = 'Saved in workspace · takes effect globally on Production deploy';
+      showMsg('Staged in workspace (effective on Production deploy)', 'success');
     } catch (err) {
-      _st.createError = (err && err.message) || 'The workspace could not be created.';
-      return '';
+      _st.metaError = err.message || 'Could not stage advisor/hall update.';
+      showMsg(_st.metaError, 'error');
     } finally {
-      _st.creating = false;
+      _st.metaSaving = false;
       renderAndBind();
     }
   }
 
-  var _verifySeq = 0;
-
-  async function runMatrixVerification() {
-    var m = _st.refVerifyModal;
+  async function runVerifyMatrices() {
+    var wsId = resolveWorkingWorkspaceId();
+    if (!wsId) return;
     var seq = ++_verifySeq;
-    m.error = '';
-    if (!m.data) m.loading = true;
-    else m.verifying = true;
+    _st.verifyLoading = true;
+    _st.verifyError = '';
     renderAndBind();
-
     try {
-      var wsId = _st.workspaceId || await ensureWorkspaceProvisioned();
-      if (!wsId) {
-        m.loading = false;
-        m.verifying = false;
-        m.error = _st.createError || 'Please select at least one class in the workspace first.';
-        renderAndBind();
-        return;
-      }
-      var targets = Array.isArray(m.targetClassIds) && m.targetClassIds.length
-        ? m.targetClassIds.slice()
-        : selectedScopeClasses().map(function (c) { return String(c._id || c.id); });
-      m.targetClassIds = targets;
-
       var body = {
         workspaceId: wsId,
-        scope: targets.length === 1 ? 'single_class' : 'batch',
-        targetClassIds: targets,
-        accountedClassIds: m.accountedClassIds,
-        skippedClassIds: Array.isArray(m.skippedClassIds) ? m.skippedClassIds : [],
-        saturdayMode: _st.saturdayMode || 'Mode 1',
+        scope: _st.selectedClassIds.length === 1 ? 'single_class' : 'batch',
+        targetClassIds: _st.selectedClassIds.slice(),
+        saturdayMode: _st.saturdayMode,
         conditions: _st.selectedConditions.slice()
       };
-      if (targets.length === 1) body.targetClassId = targets[0];
-
-      var res = await apiReq('POST', '/autogen/verify-matrices', body, { timeout: 60000 });
-      if (seq !== _verifySeq) return;
-      var data = (res && res.data) ? res.data : null;
-      m.data = data;
-      if (data && Array.isArray(data.accountedClassIds)) {
-        m.accountedClassIds = data.accountedClassIds.slice();
+      if (Array.isArray(_st.accountedClassIds)) {
+        body.accountedClassIds = _st.accountedClassIds.slice();
       }
-      m.loading = false;
-      m.verifying = false;
-      renderAndBind();
+      var res = await apiReq('POST', '/autogen/verify-matrices', body);
+      if (seq !== _verifySeq) return;
+      _st.verifyData = (res && res.data) || null;
+      if (_st.verifyData && Array.isArray(_st.verifyData.accountedClassIds) && _st.accountedClassIds === null) {
+        _st.accountedClassIds = _st.verifyData.accountedClassIds.slice();
+      }
     } catch (err) {
       if (seq !== _verifySeq) return;
-      m.loading = false;
-      m.verifying = false;
-      m.error = (err && err.message) || 'Could not verify class matrices.';
-      renderAndBind();
-    }
-  }
-
-  async function openReferenceVerifyModal(action, btn) {
-    var m = _st.refVerifyModal;
-    var picked = selectedScopeClasses().map(function (c) { return String(c._id || c.id); });
-    m.open = true;
-    m.loading = true;
-    m.verifying = false;
-    m.error = '';
-    m.action = action || 'run';
-    m.triggerBtn = btn || null;
-    m.targetClassIds = picked;
-    m.accountedClassIds = null;
-    m.skippedClassIds = [];
-    m.expandedDepts = {}; // Req: collapsed by default
-    m.workloadTab = 'faculty';
-    m.data = null;
-    renderAndBind();
-    await runMatrixVerification();
-  }
-
-  function closeReferenceVerifyModal() {
-    _verifySeq++;
-    _st.refVerifyModal.open = false;
-    _st.refVerifyModal.loading = false;
-    _st.refVerifyModal.verifying = false;
-    _st.refVerifyModal.error = '';
-    renderAndBind();
-  }
-
-  function toggleVerifyClassMode(cid, mode) {
-    var m = _st.refVerifyModal;
-    if (!cid || (mode !== 'account' && mode !== 'skip')) return;
-    var acct = new Set(Array.isArray(m.accountedClassIds) ? m.accountedClassIds.map(String) : []);
-    var skip = new Set(Array.isArray(m.skippedClassIds) ? m.skippedClassIds.map(String) : []);
-    if (mode === 'account') {
-      acct.add(String(cid));
-      skip.delete(String(cid));
-    } else {
-      acct.delete(String(cid));
-      skip.add(String(cid));
-    }
-    m.accountedClassIds = Array.from(acct);
-    m.skippedClassIds = Array.from(skip);
-    runMatrixVerification();
-  }
-
-  function toggleVerifyDeptBulk(deptId, mode) {
-    var m = _st.refVerifyModal;
-    if (!m.data || !Array.isArray(m.data.departments)) return;
-    var dept = m.data.departments.find(function (d) { return String(d.deptId) === String(deptId); });
-    if (!dept) return;
-    var acct = new Set(Array.isArray(m.accountedClassIds) ? m.accountedClassIds.map(String) : []);
-    var skip = new Set(Array.isArray(m.skippedClassIds) ? m.skippedClassIds.map(String) : []);
-    (dept.classes || []).forEach(function (c) {
-      var cid = String(c.classId);
-      if (mode === 'account') {
-        if (c.hasMatrix) {
-          acct.add(cid);
-          skip.delete(cid);
-        }
-      } else {
-        acct.delete(cid);
-        skip.add(cid);
-      }
-    });
-    m.accountedClassIds = Array.from(acct);
-    m.skippedClassIds = Array.from(skip);
-    runMatrixVerification();
-  }
-
-  function confirmReferenceVerifyModal() {
-    var m = _st.refVerifyModal;
-    var data = m.data;
-    if (!data || m.loading || m.verifying) return;
-    var targets = Array.isArray(m.targetClassIds) ? m.targetClassIds.slice() : [];
-    if (!targets.length) {
-      m.error = 'Select at least one class to generate.';
-      renderAndBind();
-      return;
-    }
-    var vErr = (data.verification && Number(data.verification.errorCount || 0)) || 0;
-    var feas = data.feasibility || {};
-    if (vErr > 0) {
-      m.error = vErr + ' verification error(s) must be resolved before AutoGen can run.';
-      renderAndBind();
-      return;
-    }
-    if (!feas.ran || !feas.ok) {
-      var blk = (feas.blockers && feas.blockers[0] && feas.blockers[0].message) || 'Feasibility check blocked AutoGen.';
-      m.error = blk;
-      renderAndBind();
-      return;
-    }
-    _st.verifiedTargetClassIds = targets;
-    _st.verifiedReferenceClassIds = Array.isArray(data.accountedClassIds) ? data.accountedClassIds.slice() : [];
-    _st.testResult = null;
-    var action = m.action;
-    var triggerBtn = m.triggerBtn;
-    m.open = false;
-    renderAndBind();
-
-    if (action === 'test') {
-      runPreflightTest(triggerBtn, { skipVerify: true });
-    } else {
-      startAutoGenRun({ skipVerify: true });
-    }
-  }
-
-  async function runPreflightTest(btn, opts) {
-    if (!(opts && opts.skipVerify)) {
-      return openReferenceVerifyModal('test', btn);
-    }
-    var targetBtn = btn || (typeof document !== 'undefined' ? document.getElementById('ags-run-test-btn') : null);
-    _st.maintenanceBlocked = false;
-    _st.testLoading = true;
-    _st.testError = '';
-    renderAndBind();
-    var validationOnly = false;
-    var task = async function () {
-      var wsId = await ensureWorkspaceProvisioned();
-      if (!wsId) {
-        if (_st.createError === 'Pick at least one class first.') {
-          validationOnly = true;
-          return null;
-        }
-        throw new Error(_st.createError || 'Workspace setup failed.');
-      }
-      if (Object.keys(_st.primaryRoomDrafts).length > 0) {
-        var savedRooms = await savePrimaryRooms(true);
-        if (!savedRooms && _st.roomSaveError) throw new Error(_st.roomSaveError);
-      }
-      var res = await apiReq('POST', '/autogen/test', normalizedPayload(), { timeout: 120000 });
-      _st.testResult = (res && res.data) ? res.data : null;
-      return _st.testResult;
-    };
-    try {
-      if (typeof root.withBtn === 'function') {
-        return await root.withBtn(targetBtn, { busy: 'Checking…', done: 'Checked' }, task);
-      }
-      return await task();
-    } catch (err) {
-      if (err && (err.status === 503 || (err.data && err.data.code === 'PUB-23'))) {
-        _st.maintenanceBlocked = true;
-      }
-      if (!validationOnly) {
-        _st.testError = (err && err.message) || 'Pre-flight check failed.';
-        if (typeof dbToast === 'function') dbToast('Couldn’t run the check. Give it another try.', 'error');
-      }
-      return null;
+      _st.verifyError = err.message || 'Could not verify frozen classes.';
     } finally {
-      _st.testLoading = false;
-      renderAndBind();
+      if (seq === _verifySeq) {
+        _st.verifyLoading = false;
+        renderAndBind();
+      }
     }
   }
 
-  async function startAutoGenRun(opts) {
-    if (_st.runStarting) return;
-    if (!(opts && opts.skipVerify)) {
-      return openReferenceVerifyModal('run', null);
-    }
+  async function startAutoGenRun(overrideOpts) {
+    if (_st.runStarting) return { ok: false, error: 'A run is already starting.' };
     _st.runStarting = true;
-    _st.applyResult = null;
-    _st.applyError = '';
-    _st.validationResult = null;
-    _st.concurrencyConflict = false;
-    _st.maintenanceBlocked = false;
-    _st.selections = {};
-    _st.activePickClassId = '';
+    _st.runError = '';
     renderAndBind();
     try {
-      var wsId = await ensureWorkspaceProvisioned();
-      if (!wsId) {
-        _st.runStarting = false;
-        renderAndBind();
-        return;
+      var opts = overrideOpts || {};
+      var effClassIds = (Array.isArray(opts.targetClassIds) && opts.targetClassIds.length)
+        ? opts.targetClassIds.map(String)
+        : (_st.selectedClassIds.length
+            ? _st.selectedClassIds.slice()
+            : ((_st.run && Array.isArray(_st.run.classResults))
+                ? _st.run.classResults.map(function (cr) { return String(cr.classId); }).filter(Boolean)
+                : []));
+      if (!effClassIds.length) {
+        throw new Error('Select at least one class before running AutoGen.');
       }
-      if (Object.keys(_st.primaryRoomDrafts).length > 0) {
-        var saved = await savePrimaryRooms(true);
-        if (!saved && _st.roomSaveError) {
-          _st.runStarting = false;
-          renderAndBind();
-          return;
-        }
-      }
-      if (!_st.testResult) {
-        var checkRes = await apiReq('POST', '/autogen/test', normalizedPayload(), { timeout: 120000 });
-        _st.testResult = (checkRes && checkRes.data) ? checkRes.data : null;
-        if (_st.testResult && Array.isArray(_st.testResult.blockers) && _st.testResult.blockers.length > 0) {
-          _st.runStarting = false;
-          renderAndBind();
-          return;
-        }
-      }
-
-      var payload = normalizedPayload();
-      payload.timeBudget = _st.timeBudget || 'auto';
-      payload.subjectSetConfirmed = Boolean(_st.subjectSetConfirmed);
-      payload.verifyMatrices = true;
-      var res = await apiReq('POST', '/autogen/runs', payload);
-      var d = (res && res.data) ? res.data : {};
+      var wsId = String(opts.workspaceId || resolveWorkingWorkspaceId() || (_st.run && _st.run.workspaceId) || '');
+      if (!wsId) throw new Error('No reference workspace found for this department.');
+      _st.selectedClassIds = effClassIds.slice();
+      var effStrategy = opts.strategy === 'fix' ? 'fix' : (_st.strategy === 'fix' ? 'fix' : 'overwrite');
+      var effStaffing = opts.staffingMode === 'restaff' ? 'restaff' : (_st.staffingMode === 'restaff' ? 'restaff' : 'keep');
+      var isDeferredNew = Boolean(!opts.isRepair && _st.wsMode === 'new' && !_st.provisionedNewWsId);
+      var draftStaffLinks = isDeferredNew && effStaffing === 'keep' ? buildDraftStaffLinksPayload() : [];
+      var res = await apiReq('POST', '/autogen/runs', {
+        workspaceId: wsId,
+        scope: effClassIds.length === 1 ? 'single_class' : 'batch',
+        targetClassId: effClassIds.length === 1 ? effClassIds[0] : null,
+        targetClassIds: effClassIds,
+        referenceClassIds: Array.isArray(_st.accountedClassIds) ? _st.accountedClassIds.slice() : undefined,
+        verifyMatrices: false,
+        strategy: effStrategy,
+        staffingMode: effStaffing,
+        saturdayMode: (_st.run && _st.run.saturdayMode && opts.isRepair) ? _st.run.saturdayMode : _st.saturdayMode,
+        timeBudget: 'auto', // Backend keeps 5-minute default safety cap
+        conditions: _st.selectedConditions.slice(),
+        subjectSetConfirmed: true,
+        ...(draftStaffLinks.length ? { draftStaffLinks: draftStaffLinks } : {})
+      });
+      var d = (res && res.data) || {};
       _st.runId = String(d.runId || '');
+      _st.runTrackId = String(d.trackId || '');
       _st.run = {
         _id: _st.runId,
-        trackId: d.trackId || '',
+        trackId: _st.runTrackId,
+        workspaceId: wsId,
         status: d.status || 'queued',
-        strategy: payload.strategy,
-        staffingMode: payload.staffingMode,
-        saturdayMode: payload.saturdayMode,
-        timeBudget: payload.timeBudget,
-        conditions: payload.conditions,
-        queuePosition: d.queuePosition || 0,
-        optionWorkspaces: d.optionWorkspaces || null,
-        telemetry: {
-          phase: 'queued',
-          iteration: 0,
-          totalPlaced: 0,
-          totalTarget: 0,
-          hardViolations: 0,
-          prefScore: 0,
-          elapsedMs: 0,
-          message: 'Queued for solver worker\u2026',
-          recentEvents: []
-        },
+        startedAt: d.startedAt || new Date().toISOString(),
+        telemetry: { phase: 'queued', totalPlaced: 0, totalTarget: 45, message: opts.isRepair ? 'Repair run queued' : 'Queued' },
         classResults: []
       };
-      _st.viewMode = 'studio';
-      _st.ruleBookOpen = false;
-      _st.step = 'generate';
-      syncRunIdToUrl(preferredRunUrlKey(_st.run, _st.runId));
-      loadDraftWorkspaces({ silent: true });
-      loadRunHistory({ silent: true });
+      _st.vo = 1;
+      _st.ci = 0;
+      _st.selections = {};
+      _st.bulkPickMode = 'best';
+      _st.s5Saved = false;
+      _st.s5Exported = false;
+      _st.s5Phase = 'idle';
+      _st.step = 4;
+      syncRunIdToUrl(_st.runTrackId || _st.runId, _st.sessionTrackId);
+      persistSessionDb('active');
       renderAndBind();
-      schedulePoll(_st.runId);
+      if (_st.runId) schedulePoll(_st.runId);
+      return { ok: true };
     } catch (err) {
-      var code = err && err.data && err.data.code;
-      if (code === 'AUTOGEN_CONCURRENCY_LIMIT') {
-        _st.concurrencyConflict = true;
-      } else if (err && (err.status === 503 || code === 'PUB-23')) {
-        _st.maintenanceBlocked = true;
-      } else {
-        if (typeof dbToast === 'function') dbToast('Couldn’t start AutoGen right now. Please try again.', 'error');
-      }
+      var errMsg = (err && err.message) || 'Could not start AutoGen run.';
+      _st.runError = errMsg;
+      showMsg(errMsg, 'error');
+      return { ok: false, error: errMsg };
     } finally {
       _st.runStarting = false;
       renderAndBind();
     }
+  }
+
+  async function pollRunOnce(runId) {
+    if (!runId || String(_st.runId) !== String(runId)) return;
+    try {
+      var res = await apiReq('GET', '/autogen/runs/' + encodeURIComponent(runId));
+      var run = (res && res.data) || null;
+      if (!run) return;
+      _st.run = run;
+      if (isTerminalStatus(run.status)) {
+        stopPolling();
+        seedDefaultSelectionsFromRun(run);
+        var firstCr = (run.classResults || [])[0];
+        if (firstCr) _st.vo = Number(_st.selections[String(firstCr.classId)] || pickBestOptionForClass(firstCr));
+        loadHistoryRunsQuietly();
+      } else {
+        schedulePoll(runId);
+      }
+      if (_st.step === 4 && _st.viewMode === 'studio') renderAndBind();
+    } catch (_) {
+      schedulePoll(runId);
+    }
+  }
+
+  async function loadHistoryRunsQuietly() {
+    try {
+      var res = await apiReq('GET', '/autogen/runs?limit=50');
+      if (res && Array.isArray(res.data)) _st.historyRuns = res.data;
+    } catch (_) {}
   }
 
   async function stopActiveRun() {
@@ -1306,732 +1419,538 @@
     _st.stopPending = true;
     renderAndBind();
     try {
-      await apiReq('POST', '/autogen/runs/' + encodeURIComponent(_st.runId) + '/stop');
-      showMsg('Stop signal sent \u2014 keeping best valid options.', 'info');
-      schedulePoll(_st.runId);
+      await apiReq('POST', '/autogen/runs/' + encodeURIComponent(_st.runId) + '/stop', {});
+      showMsg('Stopping run and preserving best option…', 'info');
     } catch (err) {
+      showMsg(err.message || 'Could not stop run', 'error');
+    } finally {
       _st.stopPending = false;
-      if (typeof dbToast === 'function') dbToast('Couldn’t stop the AutoGen run', 'error', err);
       renderAndBind();
     }
   }
 
-  async function openRun(runId) {
+  async function openRun(runId, opts) {
     if (!runId) return;
-    _st.runId = String(runId);
     stopPolling();
-    try {
-      var res = await apiReq('GET', '/autogen/runs/' + encodeURIComponent(_st.runId));
-      var run = res && res.data ? res.data : null;
-      if (!run) return;
-      _st.run = run;
-      if (run._id) _st.runId = String(run._id);
-      syncRunIdToUrl(preferredRunUrlKey(run, _st.runId));
-      if (run.workspaceId) {
-        _st.workspaceId = String(run.workspaceId);
-        _st.wsMode = 'existing';
-      }
-      _st.wsIsNew = false;
-      _st.matrixView = null;
-      _st.ruleBookOpen = false;
-      _st.concurrencyConflict = false;
-      _st.selections = {};
-      _st.activePickClassId = '';
-      _st.applyError = '';
-      _st.applyResult = null;
-      _st.editedClasses = [];
-      _st.validationResult = null;
-      _st.clashPlan = null;
-      if (run.scope) _st.scope = run.scope;
-      if (run.targetClassId) _st.targetClassId = String(run.targetClassId);
-      if (run.strategy) _st.strategy = run.strategy;
-      if (run.staffingMode) _st.staffingMode = run.staffingMode;
-      if (run.timeBudget) _st.timeBudget = run.timeBudget;
-      if (Array.isArray(run.conditions) && run.conditions.length) {
-        _st.selectedConditions = run.conditions.filter(function (c) { return LOCKED_DEFAULTS.indexOf(c) === -1; });
-      }
-      seedDefaultSelectionsFromRun(run);
-      _st.viewMode = 'studio';
-      _st.step = (Array.isArray(run.classResults) && run.classResults.length && isTerminalStatus(run.status) && run.status !== 'failed')
-        ? 'choose'
-        : 'generate';
-      renderAndBind();
-      if (!isTerminalStatus(run.status)) {
-        schedulePoll(_st.runId);
-      }
-    } catch (err) {
-      if (typeof dbToast === 'function') dbToast('Couldn’t load the AutoGen run', 'error', err);
-    }
-  }
-
-  function schedulePoll(runId) {
-    stopPolling();
-    if (!runId) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    _pollTimer = setTimeout(async function () {
-      try {
-        var res = await apiReq(
-          'GET',
-          '/autogen/runs/' + encodeURIComponent(runId) + '?_t=' + Date.now(),
-          undefined,
-          { cache: false, background: true }
-        );
-        var run = res && res.data ? res.data : null;
-        if (run) {
-          _st.run = run;
-          if (isTerminalStatus(run.status)) {
-            _st.stopPending = false;
-            seedDefaultSelectionsFromRun(run);
-            if (Array.isArray(run.classResults) && run.classResults.length > 0 && run.status !== 'failed') {
-              showMsg('AutoGen finished. Compare and choose your options.', 'success');
-              loadDraftWorkspaces({ silent: true });
-              loadRunHistory({ silent: true });
-              if (root.TTNotif && typeof root.TTNotif.refresh === 'function') {
-                root.TTNotif.refresh();
-              }
-            }
-            renderAndBind();
-            return;
-          }
-          renderAndBind();
-        }
-      } catch (_) {}
-      if (_mountEl && _st.runId === runId && (!_st.run || !isTerminalStatus(_st.run.status))) {
-        schedulePoll(runId);
-      }
-    }, 2000);
-  }
-
-  async function viewOptionMatrix(runId, optNum, classId) {
-    if (!runId) return;
-    if (!_st.run || String(_st.run._id) !== String(runId) || !Array.isArray(_st.run.classResults) || !_st.run.classResults.length) {
-      await openRun(runId);
-    }
-    var results = (_st.run && Array.isArray(_st.run.classResults)) ? _st.run.classResults : [];
-    if (!results.length) {
-      showMsg('This run has no options to show yet.', 'warn');
-      return;
-    }
-    var found = results.find(function (c) { return String(c.classId) === String(classId); }) || results[0];
+    clearStep5Timers();
+    var preserveSel = Boolean(opts && opts.preserveSelections && _st.selections && Object.keys(_st.selections).length > 0);
+    var tgtStep = (opts && opts.targetStep) ? Number(opts.targetStep) : 4;
     _st.viewMode = 'studio';
-    _st.step = 'choose';
-    _st.activePickClassId = String(found.classId);
-    _st.matrixView = { classId: String(found.classId), option: Number(optNum) === 2 ? 2 : 1 };
+    _st.runId = String(runId);
+    _st.step = tgtStep;
+    if (!preserveSel) {
+      _st.vo = 1;
+      _st.ci = 0;
+      _st.s5Saved = false;
+      _st.s5Exported = false;
+    }
+    renderAndBind();
+    try {
+      var res = await apiReq('GET', '/autogen/runs/' + encodeURIComponent(runId));
+      var run = (res && res.data) || null;
+      if (run) {
+        _st.run = run;
+        _st.runId = String(run._id || runId);
+        _st.runTrackId = String(run.trackId || _st.runTrackId || '');
+        if (run.workspaceId && _st.wsMode === 'existing') _st.workspaceId = String(run.workspaceId);
+        syncRunIdToUrl(_st.runTrackId || _st.runId, _st.sessionTrackId);
+        if (!preserveSel) {
+          _st.selections = {};
+          _st.bulkPickMode = 'best';
+        }
+        seedDefaultSelectionsFromRun(run);
+        var firstOpenCr = (run.classResults || [])[0];
+        if (!preserveSel && firstOpenCr) _st.vo = Number(_st.selections[String(firstOpenCr.classId)] || pickBestOptionForClass(firstOpenCr));
+        if (!isTerminalStatus(run.status)) {
+          _st.step = 4;
+          schedulePoll(_st.runId);
+        } else if (tgtStep === 5 && !_st.s5Saved) {
+          startStep5Tests();
+        }
+      }
+    } catch (err) {
+      showMsg(err.message || 'Could not open run', 'error');
+    }
     renderAndBind();
   }
 
-  async function archiveDraftWorkspace(wsId, btn) {
-    if (!wsId) return;
-    var targetBtn = btn || (typeof document !== 'undefined' ? document.querySelector('.ags-draft-archive-btn[data-ws-id="' + String(wsId).replace(/"/g, '\\"') + '"]') : null);
-    var task = async function () {
-      await apiReq('POST', '/autogen/draft-workspaces/' + encodeURIComponent(wsId) + '/archive', {});
-      await loadDraftWorkspaces();
-    };
-    try {
-      if (typeof root.withBtn === 'function') {
-        await root.withBtn(targetBtn, { busy: 'Archiving…', done: 'Archived' }, task);
-      } else {
-        await task();
-      }
-    } catch (err) {
-      if (typeof dbToast === 'function') dbToast('Unable to archive the draft right now', 'error', err);
-    }
+  // ── Step 5: Real 2-Pass Auto Tests + Auto-fix + 1s Hold ──────────────────────
+  function buildDefaultTests() {
+    return [
+      { id: 'teacher', n: 'Teacher clash', d: 'No teacher in two sessions at one time', st: 'w' },
+      { id: 'hall', n: 'Hall clash', d: 'No hall holds two sessions at once', st: 'w' },
+      { id: 'count', n: 'Period count', d: 'Every subject within its minimum and maximum', st: 'w' },
+      { id: 'workload', n: 'Workload limits', d: 'Total load, daily caps, lunch window', st: 'w' },
+      { id: 'doubles', n: 'Doubles and labs', d: 'Doubles and 3-period labs placed correctly', st: 'w' },
+      { id: 'staffing', n: 'Staffing', d: 'One teacher per subject', st: 'w' }
+    ];
   }
 
-  async function validateCurrentSelection() {
-    if (!_st.runId) return null;
-    _st.applyError = '';
-    try {
-      var res = await apiReq('POST', '/autogen/runs/' + encodeURIComponent(_st.runId) + '/validate-selection', {
-        selections: buildSelectionsArray()
-      }, { timeout: 120000 });
-      _st.validationResult = (res && res.data) ? res.data : null;
-      if (_st.validationResult && _st.validationResult.ok) {
-        showMsg('No clashes found across your selected options.', 'success');
-      }
-      renderAndBind();
-      revealClashCenter();
-      return _st.validationResult;
-    } catch (err) {
-      _st.applyError = (err && err.message) || 'Validation check failed.';
-      renderAndBind();
-      return null;
-    }
-  }
-
-  function isApplied() {
-    return Boolean(_st.run && _st.run.applyState && (_st.run.applyState.status === 'applied' || _st.run.applyState.appliedAt));
-  }
-
-  function selectionChanged() {
-    var results = (_st.run && _st.run.classResults) || [];
-    return results.some(function (cr) { return Number(_st.selections[String(cr.classId)] || 1) !== Number(cr.chosenOption || 0); });
-  }
-
-  async function applySelectedOptions(forceConfirmMixed, confirmReplaceEdits, confirmStale) {
-    if (!_st.runId || _st.applying) return;
-    _st.applying = true;
-    _st.applyError = '';
-    _st.applyResult = null;
-    _st.editedClasses = [];
-    if (forceConfirmMixed) _st.confirmMixedClashes = true;
-    renderAndBind();
-    var sent = buildSelectionsArray();
-    try {
-      var res = await apiReq('POST', '/autogen/runs/' + encodeURIComponent(_st.runId) + '/apply', {
-        selections: sent,
-        confirmMixedClashes: Boolean(_st.confirmMixedClashes),
-        replace: isApplied(),
-        confirmReplaceEdits: Boolean(confirmReplaceEdits),
-        confirmStale: confirmStale !== undefined ? Boolean(confirmStale) : true,
-        label: 'autogen'
-      }, { timeout: 120000 });
-      _st.applyResult = (res && res.data) ? res.data : { ok: true };
-      if (_st.run) {
-        _st.run.applyState = Object.assign({}, _st.run.applyState || {}, {
-          status: 'applied',
-          appliedAt: new Date().toISOString(),
-          checkpointId: _st.applyResult.checkpointId || ''
-        });
-        (_st.run.classResults || []).forEach(function (cr) {
-          var pick = sent.find(function (x) { return x.classId === String(cr.classId); });
-          if (pick) cr.chosenOption = pick.option;
-        });
-      }
-      _st.wsIsNew = false;
-      if (_st.workspaceId) _st.wsMode = 'existing';
-      _st.validationResult = null;
-      _st.confirmMixedClashes = false;
-      if (typeof root.invalidateTimetableCaches === 'function') root.invalidateTimetableCaches();
-      showMsg('Saved as workspace drafts.', 'success');
-      loadDraftWorkspaces({ silent: true });
-      loadRunHistory({ silent: true });
-      return true;
-    } catch (err) {
-      var d = (err && err.data) || {};
-      var details = d.details || {};
-      if (err && err.status === 409 && d.code === 'AUTOGEN_DRAFT_EDITED') {
-        _st.editedClasses = details.editedClasses || [];
-      } else if (err && err.status === 409 && d.code === 'AUTOGEN_CLASH') {
-        _st.validationResult = {
-          ok: false,
-          staleClasses: [],
-          mixedClashes: details.mixedClashes || [],
-          externalClashes: details.externalClashes || []
-        };
-        _st.applyError = (err.message || 'Your mixed choices share a teacher.') + ' Change choices or save with clash.';
-      } else if (err && err.status === 409 && d.code === 'AUTOGEN_STALE') {
-        _st.validationResult = {
-          ok: false,
-          staleClasses: details.staleClasses || [],
-          mixedClashes: [],
-          externalClashes: []
-        };
-        _st.applyError = (err.message || 'Drafts changed after AutoGen ran.') + ' Run again so newer work is not overwritten.';
-      } else {
-        _st.applyError = (err && err.message) || 'Failed to save workspace drafts.';
-      }
-    } finally {
-      _st.applying = false;
-      renderAndBind();
-    }
-    return false;
-  }
-
-  async function relaxRulesAndRerun(ruleCsv) {
-    if (_st.runStarting) return;
-    var toRemove = String(ruleCsv || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean);
-    if (toRemove.length) {
-      _st.selectedConditions = _st.selectedConditions.filter(function (id) { return toRemove.indexOf(id) === -1; });
-    }
-    _st.timeBudget = '5m';
-    _st.testResult = null;
-    await startAutoGenRun();
-  }
-
-  async function repairAndCompletePartialRun() {
-    if (_st.runStarting || _st.applying) return;
-    if (!isApplied() || selectionChanged()) {
-      var saved = await applySelectedOptions(true, false);
-      if (!saved) return;
-    }
-    if (_st.workspaceId) _st.wsMode = 'existing';
-    _st.strategy = 'fix';
-    _st.timeBudget = '5m';
-    _st.testResult = null;
-    await startAutoGenRun();
-  }
-
-  async function rerunFullBudgetSearch() {
-    if (_st.runStarting) return;
-    _st.timeBudget = '5m';
-    _st.testResult = null;
-    await startAutoGenRun();
-  }
-
-  async function saveAndOpenMatrix() {
-    if (!isApplied() || selectionChanged()) {
-      var saved = await applySelectedOptions(false, false);
-      if (!saved) return;
-    }
-    var openWs = (_st.run && _st.run.workspaceId) || _st.workspaceId;
-    if (openWs && typeof root.openWorkspacePage === 'function') {
-      root.openWorkspacePage(String(openWs));
-      return;
-    }
-    if (typeof root.switchTab === 'function') {
-      root.switchTab('grid');
-    }
-  }
-
-  async function testResolveClashes() {
-    if (!_st.runId || _st.clashTestLoading) return;
-    _st.clashTestLoading = true;
-    _st.applyError = '';
-    renderAndBind();
-    try {
-      var res = await apiReq('POST', '/autogen/runs/' + encodeURIComponent(_st.runId) + '/resolve-clashes', {
-        selections: buildSelectionsArray(),
-        previewOnly: true
-      }, { timeout: 120000 });
-      _st.clashPlan = (res && res.data) ? res.data : null;
-      if (_st.clashPlan && _st.clashPlan.resolvedCount > 0) {
-        showMsg('Test run found fixes for ' + _st.clashPlan.resolvedCount + ' clash(es). Review and apply below.', 'success');
-      }
-    } catch (err) {
-      _st.applyError = (err && err.message) || 'Could not test-run clash resolution.';
-    } finally {
-      _st.clashTestLoading = false;
-      renderAndBind();
-    }
-  }
-
-  function stopRunTabTimer() {
-    if (_runTabTimer) {
-      clearTimeout(_runTabTimer);
-      _runTabTimer = null;
-    }
-  }
-
-  function clientPostAutogenAuditSummary() {
+  function currentSelectionPayload() {
     var results = (_st.run && Array.isArray(_st.run.classResults)) ? _st.run.classResults : [];
-    var nearbyIssues = [];
-    var p1Issues = [];
-    var doubleCapIssues = [];
-    var totalPref = 0;
-
-    results.forEach(function (cr) {
+    return results.map(function (cr) {
       var cid = String(cr.classId);
-      var picked = Number(_st.selections[cid] || pickBestOptionForClass(cr) || 1);
-      var opt = (cr.options || []).find(function (o) { return Number(o.option) === picked; }) || (cr.options || [])[0];
-      if (!opt) return;
-      totalPref += Number(opt.prefScore || 0);
-      var grid = Array.isArray(opt.grid) ? opt.grid : [];
-      var byDay = {};
-      var p1SeenTeachers = {};
-      var p1SeenSubjects = {};
-      grid.forEach(function (s) {
-        if (!s || !s.day) return;
-        if (!byDay[s.day]) byDay[s.day] = [];
-        byDay[s.day].push(s);
-        if (Number(s.period) === 1 && !s.isLab && s.kind !== 'lab') {
-          var tk = String(s.teacherId || s.teacherName || s.teacher || '');
-          var sk = String(s.subjectId || s.subjectCode || s.subject || '');
-          if (tk && p1SeenTeachers[tk]) {
-            p1Issues.push({ className: cr.className || cid, day: s.day, teacher: lookupTeacherName(s) || tk, subject: lookupSubjectDisplay(s) });
-          }
-          if (tk) p1SeenTeachers[tk] = true;
-          if (sk) p1SeenSubjects[sk] = true;
-        }
-      });
-      Object.keys(byDay).forEach(function (d) {
-        var daySlots = byDay[d];
-        var doubles = daySlots.filter(function (s) { return !s.isLab && s.kind !== 'lab' && (s.kind === 'double' || Number(s.span || 1) === 2); });
-        if (doubles.length > 2) {
-          doubleCapIssues.push({ className: cr.className || cid, day: d, count: doubles.length });
-        }
-        var singles = daySlots.filter(function (s) { return !s.isLab && s.kind !== 'lab' && s.kind !== 'activity' && !s.activityId && Number(s.span || 1) === 1; })
-          .sort(function (a, b) { return Number(a.period) - Number(b.period); });
-        for (var i = 0; i < singles.length; i++) {
-          for (var j = i + 1; j < singles.length; j++) {
-            if (String(singles[i].subjectId || '') === String(singles[j].subjectId || '') && (Number(singles[j].period) - Number(singles[i].period)) <= 2) {
-              nearbyIssues.push({
-                className: cr.className || cid,
-                day: d,
-                p1: singles[i].period,
-                p2: singles[j].period,
-                subject: lookupSubjectDisplay(singles[i])
-              });
-              break;
-            }
-          }
-        }
-      });
+      return { classId: cid, option: Number(_st.selections[cid] || pickBestOptionForClass(cr)) };
     });
-
-    return {
-      nearbyIssues: nearbyIssues,
-      p1Issues: p1Issues,
-      doubleCapIssues: doubleCapIssues,
-      avgPrefScore: results.length ? Math.round(totalPref / results.length) : 0,
-      totalPostIssues: nearbyIssues.length + p1Issues.length + doubleCapIssues.length
-    };
   }
 
-  async function startRunTabVerification(forceRestart) {
-    if (!_st.runId || !_st.run) return;
-    var snapKey = String(_st.runId) + ':' + JSON.stringify(buildSelectionsArray());
-    if (!forceRestart && _st.runTabState && _st.runTabState.snapshotKey === snapKey && (_st.runTabState.status === 'running' || _st.runTabState.status === 'done')) {
-      return;
-    }
-    stopRunTabTimer();
-    _st.validationResult = null;
-    _st.clashPlan = null;
-    _st.applyError = '';
+  function applyValidationToTests(val, isPass2, autoFixedIds) {
+    var mixed = (val && Array.isArray(val.mixedClashes)) ? val.mixedClashes : [];
+    var ext = (val && Array.isArray(val.externalClashes)) ? val.externalClashes : [];
+    var wsClashes = (val && Array.isArray(val.workspaceClashes)) ? val.workspaceClashes : [];
+    var allClashes = mixed.concat(ext);
+    var teacherCnt = allClashes.filter(function (c) { return c.type === 'teacher' || c.ruleId === 'STF-4'; }).length;
+    var hallCnt = allClashes.filter(function (c) { return c.type === 'room' || c.type === 'hall' || c.ruleId === 'HALL-2'; }).length;
+    var countCnt = wsClashes.filter(function (c) { return /quota|count|min|max|PER-1/i.test(String(c.ruleId || '') + ' ' + String(c.message || '')); }).length;
+    var wlCnt = wsClashes.filter(function (c) { return /workload|load|cap|lunch|STF-5|STF-8|TIM-3/i.test(String(c.ruleId || '') + ' ' + String(c.message || '')); }).length;
+    var dblCnt = wsClashes.filter(function (c) { return /double|lab|PER-2|PER-4/i.test(String(c.ruleId || '') + ' ' + String(c.message || '')); }).length;
+    var stfCnt = wsClashes.filter(function (c) { return /STF-2|assign|staff/i.test(String(c.ruleId || '') + ' ' + String(c.message || '')); }).length;
 
-    var startedAt = Date.now();
-    _st.runTabState = {
-      status: 'running',
-      startedAt: startedAt,
-      minDurationMs: 0,
-      elapsedMs: 0,
-      passCount: 1,
-      bestScore: 0,
-      logs: ['Pass 1: Running constraint suite & post-AutoGen checks across selected options…'],
-      postAudit: null,
-      snapshotKey: snapKey
+    var tests = buildDefaultTests();
+    var map = {
+      teacher: { cnt: teacherCnt, msg: teacherCnt ? (teacherCnt + ' teacher clash' + (teacherCnt > 1 ? 'es' : '') + ' detected') : '' },
+      hall: { cnt: hallCnt, msg: hallCnt ? (hallCnt + ' hall clash' + (hallCnt > 1 ? 'es' : '') + ' detected') : '' },
+      count: { cnt: countCnt, msg: countCnt ? (countCnt + ' period-count issue' + (countCnt > 1 ? 's' : '')) : '' },
+      workload: { cnt: wlCnt, msg: wlCnt ? (wlCnt + ' workload issue' + (wlCnt > 1 ? 's' : '')) : '' },
+      doubles: { cnt: dblCnt, msg: dblCnt ? (dblCnt + ' double/lab issue' + (dblCnt > 1 ? 's' : '')) : '' },
+      staffing: { cnt: stfCnt, msg: stfCnt ? (stfCnt + ' staffing issue' + (stfCnt > 1 ? 's' : '')) : '' }
     };
-    renderAndBind();
-    revealClashCenter();
-
-    var runOnePass = async function (passIdx) {
-      if (!_st.runTabState || _st.runTabState.snapshotKey !== snapKey) return;
-      var passError = '';
-      try {
-        var res = await apiReq('POST', '/autogen/runs/' + encodeURIComponent(_st.runId) + '/validate-selection', {
-          selections: buildSelectionsArray()
-        }, { timeout: 120000, background: true });
-        if (res && res.data) _st.validationResult = res.data;
-        else passError = 'The server returned no result for this check.';
-      } catch (err) {
-        passError = (err && err.message) || 'The clash check could not be completed.';
-      }
-      var post = clientPostAutogenAuditSummary();
-      if (_st.runTabState && _st.runTabState.snapshotKey === snapKey) {
-        _st.runTabState.passCount = passIdx;
-        _st.runTabState.error = passError;
-        _st.runTabState.postAudit = post;
-        _st.runTabState.bestScore = Math.max(_st.runTabState.bestScore || 0, post.avgPrefScore || 0);
-        var clashCnt = ((_st.validationResult && _st.validationResult.mixedClashes) ? _st.validationResult.mixedClashes.length : 0) +
-          ((_st.validationResult && _st.validationResult.externalClashes) ? _st.validationResult.externalClashes.length : 0) +
-          ((_st.validationResult && _st.validationResult.workspaceClashes) ? _st.validationResult.workspaceClashes.length : 0);
-        _st.runTabState.logs = [
-          'Pass ' + passIdx + ': ' + clashCnt + ' clash(es), ' + post.totalPostIssues + ' post-AutoGen note(s), best pref ' + _st.runTabState.bestScore
-        ].concat(_st.runTabState.logs).slice(0, 6);
-      }
-    };
-
-    await runOnePass(1);
-    if (_st.runTabState && _st.runTabState.snapshotKey === snapKey) {
-      _st.runTabState.status = 'done';
-      _st.runTabState.elapsedMs = Date.now() - startedAt;
-      renderAndBind();
-      revealClashCenter();
-    }
-  }
-
-  async function applyResolvedClashes(targetClashKey) {
-    if (!_st.runId || _st.clashApplyLoading) return;
-    _st.clashApplyLoading = true;
-    _st.applyError = '';
-    renderAndBind();
-    try {
-      var body = {
-        selections: buildSelectionsArray(),
-        previewOnly: false
-      };
-      if (targetClashKey) body.targetClashKey = String(targetClashKey);
-      var res = await apiReq('POST', '/autogen/runs/' + encodeURIComponent(_st.runId) + '/resolve-clashes', body, { timeout: 120000 });
-      var data = (res && res.data) ? res.data : null;
-      var remaining = Array.isArray(data && data.remainingClashes) ? data.remainingClashes : [];
-      var remainingKeys = new Set(remaining.map(function (c) { return String(c && c.key || ''); }).filter(Boolean));
-
-      // Immediately remove resolved clash(es) from in-memory validation & clashPlan lists
-      if (_st.validationResult && Array.isArray(_st.validationResult.mixedClashes)) {
-        _st.validationResult.mixedClashes = remaining.slice();
-        _st.validationResult.ok = remaining.length === 0 && !(_st.validationResult.externalClashes || []).length;
-      }
-      if (_st.clashPlan && Array.isArray(_st.clashPlan.resolutions)) {
-        _st.clashPlan.resolutions = _st.clashPlan.resolutions.filter(function (item) {
-          var k = String((item && item.clash && item.clash.key) || '');
-          if (targetClashKey && k === String(targetClashKey)) return false;
-          return !k || remainingKeys.has(k);
-        });
-        _st.clashPlan.remainingClashes = remaining.slice();
-        _st.clashPlan.resolvedCount = _st.clashPlan.resolutions.filter(function (r) { return r && r.resolved; }).length;
-      }
-
-      var savedSelections = Object.assign({}, _st.selections);
-      await openRun(_st.runId);
-      _st.selections = savedSelections;
-      _st.step = 'choose';
-
-      if (remaining.length === 0) {
-        _st.validationResult = null;
-        _st.clashPlan = null;
-        showMsg('All clashes resolved! You can now save cleanly.', 'success');
+    tests.forEach(function (t) {
+      var info = map[t.id];
+      if (info && info.cnt > 0) {
+        t.st = 'f';
+        t.d = info.msg;
+      } else if (!isPass2 && autoFixedIds && autoFixedIds[t.id]) {
+        t.st = 'x';
+        t.d = 'Fixed automatically';
       } else {
-        // Refresh validation & Clash Fix Tester suggestions strictly for remaining clashes
-        var valRes = await apiReq('POST', '/autogen/runs/' + encodeURIComponent(_st.runId) + '/validate-selection', {
-          selections: buildSelectionsArray()
-        }, { timeout: 120000 }).catch(function () { return null; });
-        if (valRes && valRes.data) _st.validationResult = valRes.data;
-
-        if (targetClashKey) {
-          var prevRes = await apiReq('POST', '/autogen/runs/' + encodeURIComponent(_st.runId) + '/resolve-clashes', {
-            selections: buildSelectionsArray(),
-            previewOnly: true
-          }, { timeout: 120000 }).catch(function () { return null; });
-          if (prevRes && prevRes.data) _st.clashPlan = prevRes.data;
-          showMsg('Applied fix and removed clash. Updated suggestions for remaining ' + remaining.length + ' clash(es).', 'success');
-        } else {
-          _st.clashPlan = null;
-        }
+        t.st = 'p';
       }
+    });
+    return tests;
+  }
+
+  function countOpenClashes(val) {
+    if (!val) return 0;
+    return ((val.mixedClashes && val.mixedClashes.length) || 0) +
+      ((val.externalClashes && val.externalClashes.length) || 0);
+  }
+
+  async function startStep5Tests() {
+    clearStep5Timers();
+    _st.s5Error = '';
+    _st.s5Saved = false;
+    _st.s5Exported = false;
+    _st.s5ClashFixed = false;
+    _st.s5Tests = buildDefaultTests();
+    _st.s5Phase = 'pass1';
+    _st.s5ActiveIdx = 0;
+    renderAndBind();
+
+    var selPayload = currentSelectionPayload();
+    if (!_st.runId || !selPayload.length) {
+      _st.s5Phase = 'done';
+      _st.s5Tests.forEach(function (t) { t.st = 'p'; });
+      renderAndBind();
+      return;
+    }
+
+    var delay = isReducedMotion() ? 20 : 280;
+    var val1 = null;
+    try {
+      var res1 = await apiReq('POST', '/autogen/runs/' + encodeURIComponent(_st.runId) + '/validate-selection', {
+        selections: selPayload
+      });
+      val1 = (res1 && res1.data) || res1 || null;
+      _st.s5Validation = val1;
     } catch (err) {
-      _st.applyError = (err && err.message) || 'Could not apply clash fixes.';
-    } finally {
-      _st.clashApplyLoading = false;
+      _st.s5Error = err.message || 'Validation failed.';
+    }
+
+    // Animate Pass 1 rows
+    var pass1Targets = applyValidationToTests(val1, false, {});
+    for (var i = 0; i < pass1Targets.length; i++) {
+      await new Promise(function (resolve) {
+        var t = setTimeout(resolve, delay);
+        _step5Timers.push(t);
+      });
+      _st.s5ActiveIdx = i;
+      _st.s5Tests[i] = pass1Targets[i];
       renderAndBind();
     }
-  }
 
-  async function editWorkspaceAllClassesInMatrix() {
-    if (!isApplied() || selectionChanged()) {
-      var saved = await applySelectedOptions(true, true, true);
-      if (!saved) return;
-    }
-    var openWs = (_st.run && _st.run.workspaceId) || _st.workspaceId;
-    var wsObj = activeWorkspace();
-    var wsName = (wsObj && wsObj.name) || (_st.run && _st.run.workspaceName) || _st.newName || 'Workspace';
-    var clsNames = ((_st.run && _st.run.classResults) || []).map(function (c) { return c.className || c.classId; }).filter(Boolean);
-    if (openWs && typeof root.openAllWorkspaceClassesInMatrix === 'function') {
-      await root.openAllWorkspaceClassesInMatrix({
-        workspaceId: String(openWs),
-        workspaceName: wsName,
-        classNames: clsNames
-      });
-      return;
-    }
-    if (openWs && typeof root.openWorkspacePage === 'function') {
-      root.openWorkspacePage(String(openWs));
-      return;
-    }
-    if (typeof root.switchTab === 'function') root.switchTab('grid');
-  }
-
-  // ── Run Fix engine ──────────────────────────────────────────────────────────
-  // Counts cross-class teacher/room overlaps for a given Option 1/2 choice per class (combined sessions are not clashes).
-  function localSessionClashCount(selMap) {
-    var results = (_st.run && _st.run.classResults) || [];
-    var occ = {};
-    results.forEach(function (cr) {
-      var cid = String(cr.classId);
-      var opt = Number(selMap[cid] || 1);
-      var o = (cr.options || []).find(function (x) { return Number(x.option) === opt && x.state !== 'failed' && Array.isArray(x.grid); });
-      if (!o) return;
-      o.grid.forEach(function (s) {
-        if (!s || !s.day) return;
-        var p0 = parseInt(String(s.period || '').replace(/\D+/g, ''), 10);
-        if (!p0) return;
-        var span = Math.max(1, Number(s.span || s.duration || 1));
-        var subj = String(s.subjectId || s.shortName || s.subject || '');
-        var comb = Boolean(s.combinedGroupId) || (Array.isArray(s.combinedWith) && s.combinedWith.length > 0);
-        var keys = [];
-        if (s.teacherId) keys.push('t|' + s.teacherId);
-        var hid = s.hallId || s.roomId;
-        if (hid) keys.push('h|' + hid);
-        for (var p = p0; p < p0 + span; p++) {
-          keys.forEach(function (k) {
-            var key = s.day + '|' + p + '|' + k;
-            (occ[key] = occ[key] || []).push({ cid: cid, g: s.combinedGroupId ? String(s.combinedGroupId) : '', comb: comb, subj: subj });
+    var hadClashes = countOpenClashes(val1) > 0;
+    if (hadClashes) {
+      _st.s5Phase = 'autofix';
+      renderAndBind();
+      var autofixStart = Date.now();
+      try {
+        await apiReq('POST', '/autogen/runs/' + encodeURIComponent(_st.runId) + '/resolve-clashes', {
+          selections: selPayload,
+          previewOnly: false
+        });
+        var minAutofixMs = isReducedMotion() ? 20 : 750;
+        var remAutofixMs = minAutofixMs - (Date.now() - autofixStart);
+        if (remAutofixMs > 0) {
+          await new Promise(function (resolve) {
+            var t = setTimeout(resolve, remAutofixMs);
+            _step5Timers.push(t);
           });
         }
-      });
-    });
-    var count = 0;
-    Object.keys(occ).forEach(function (key) {
-      var list = occ[key];
-      for (var i = 0; i < list.length; i++) {
-        for (var j = i + 1; j < list.length; j++) {
-          var a = list[i];
-          var b = list[j];
-          if (a.cid === b.cid) continue;
-          if (a.g && a.g === b.g) continue;
-          if (a.comb && b.comb && a.subj === b.subj) continue;
-          count++;
-        }
-      }
-    });
-    return count;
-  }
-
-  // Finds the Option 1/2 mix with the fewest clashes (exhaustive up to 12 flexible classes, hill-climb beyond),
-  // preferring the mix closest to what the user already chose.
-  function findBestOptionMix() {
-    var results = (_st.run && _st.run.classResults) || [];
-    var cur = {};
-    var flex = [];
-    results.forEach(function (cr) {
-      var cid = String(cr.classId);
-      cur[cid] = Number(_st.selections[cid] || pickBestOptionForClass(cr) || 1);
-      var ok = [1, 2].filter(function (n) {
-        return (cr.options || []).some(function (o) { return Number(o.option) === n && o.state !== 'failed' && Array.isArray(o.grid); });
-      });
-      if (ok.length > 1) flex.push(cid);
-    });
-    var bestSel = Object.assign({}, cur);
-    var bestCount = localSessionClashCount(cur);
-    var bestDiff = 0;
-    if (bestCount === 0 || !flex.length) return { selections: bestSel, clashes: bestCount };
-    var trial = Object.assign({}, cur);
-    var consider = function () {
-      var c = localSessionClashCount(trial);
-      var diff = flex.filter(function (id) { return trial[id] !== cur[id]; }).length;
-      if (c < bestCount || (c === bestCount && diff < bestDiff)) {
-        bestCount = c;
-        bestDiff = diff;
-        bestSel = Object.assign({}, trial);
-      }
-    };
-    if (flex.length <= 12) {
-      for (var mask = 0; mask < (1 << flex.length); mask++) {
-        for (var i = 0; i < flex.length; i++) trial[flex[i]] = ((mask >> i) & 1) ? 2 : 1;
-        consider();
-      }
-    } else {
-      var improved = true;
-      var guard = 0;
-      while (improved && bestCount > 0 && guard++ < 10) {
-        improved = false;
-        for (var k = 0; k < flex.length; k++) {
-          trial = Object.assign({}, bestSel);
-          trial[flex[k]] = trial[flex[k]] === 1 ? 2 : 1;
-          var before = bestCount;
-          consider();
-          if (bestCount < before) improved = true;
-        }
+        _st.s5ClashFixed = true;
+        _st.s5Tests.forEach(function (t) {
+          if (t.st === 'f') { t.st = 'x'; t.d = 'Fixed automatically'; }
+        });
+        renderAndBind();
+      } catch (_) {
+        // Keep failed rows intact if auto-fix couldn't resolve
       }
     }
-    return { selections: bestSel, clashes: bestCount };
+
+    // Hold for 1 second before Pass 2
+    _st.s5Phase = 'hold';
+    renderAndBind();
+    await new Promise(function (resolve) {
+      var t = setTimeout(resolve, isReducedMotion() ? 50 : 950);
+      _step5Timers.push(t);
+    });
+
+    // Pass 2 real re-validation
+    _st.s5Phase = 'pass2';
+    _st.s5ActiveIdx = 0;
+    renderAndBind();
+    var val2 = val1;
+    try {
+      var res2 = await apiReq('POST', '/autogen/runs/' + encodeURIComponent(_st.runId) + '/validate-selection', {
+        selections: selPayload
+      });
+      val2 = (res2 && res2.data) || res2 || val1;
+      _st.s5Validation = val2;
+    } catch (_) {}
+
+    var pass2Targets = applyValidationToTests(val2, true, {});
+    for (var j = 0; j < pass2Targets.length; j++) {
+      _st.s5ActiveIdx = j;
+      _st.s5Tests[j] = pass2Targets[j];
+      renderAndBind();
+      await new Promise(function (resolve) {
+        var t = setTimeout(resolve, isReducedMotion() ? 10 : 180);
+        _step5Timers.push(t);
+      });
+    }
+
+    _st.s5Phase = 'done';
+    _st.s5ActiveIdx = 6;
+    renderAndBind();
   }
 
-  async function runClashFixEngine() {
-    if (!_st.runId || _st.clashFixRunning || _st.clashApplyLoading || _st.clashTestLoading) return;
-    _st.clashFixRunning = true;
-    _st.applyError = '';
+  async function saveToWorkspace() {
+    if (!_st.runId || _st.s5Applying || _st.s5Saved) return;
+    _st.s5Applying = true;
+    _st.s5Error = '';
     renderAndBind();
-    var notes = [];
     try {
-      // Step 1: choose the Option 1/2 mix with the fewest clashes.
-      var mix = findBestOptionMix();
-      var switched = Object.keys(mix.selections).filter(function (id) { return Number(_st.selections[id]) !== mix.selections[id]; });
-      if (switched.length) {
-        Object.assign(_st.selections, mix.selections);
-        notes.push('switched ' + switched.length + ' class option(s)');
-      }
-      // Step 2: confirm with the server's own clash check.
-      var val = await validateCurrentSelection();
-      if (!val) return;
-      var left = (val.mixedClashes || []).length;
-      // Step 3: whatever is left goes to the slot move / swap / replacement-teacher engine.
-      if (left > 0) {
-        await applyResolvedClashes('');
-        if (_st.applyError) return;
-        left = _st.validationResult ? (_st.validationResult.mixedClashes || []).length : 0;
-        notes.push('slot moves, swaps or teacher replacements applied');
-      }
-      if (left === 0) {
-        showMsg('Run Fix: all clashes resolved' + (notes.length ? ' (' + notes.join('; ') + ')' : '') + '. You can now save cleanly.', 'success');
+      // Create new workspace ONLY at this final Step 5 Save (never at Step 1 Select Classes!)
+      var targetWsId = '';
+      if (_st.wsMode === 'new' && !_st.provisionedNewWsId) {
+        targetWsId = await ensureWorkspaceProvisioned();
+        await saveDraftStaffLinks(true);
       } else {
-        _st.applyError = 'Run Fix cleared what it could' + (notes.length ? ' (' + notes.join('; ') + ')' : '') + ', but ' + left + ' clash(es) need a manual change. Use Edit In Matrix, or re-run AutoGen for the affected classes.';
+        targetWsId = _st.workspaceId || _st.provisionedNewWsId || '';
       }
+      var allowClashes = countOpenClashes(_st.s5Validation) > 0;
+      await apiReq('POST', '/autogen/runs/' + encodeURIComponent(_st.runId) + '/apply', {
+        selections: currentSelectionPayload(),
+        confirmMixedClashes: allowClashes,
+        ...(targetWsId ? { targetWorkspaceId: targetWsId } : {})
+      });
+      _st.s5Saved = true;
+      persistSessionDb('saved');
+      showMsg('Saved generated timetable to workspace.', 'success');
+      loadHistoryRunsQuietly();
     } catch (err) {
-      _st.applyError = (err && err.message) || 'Run Fix failed.';
+      _st.s5Error = err.message || 'Could not save to workspace.';
+      showMsg(_st.s5Error, 'error');
     } finally {
-      _st.clashFixRunning = false;
+      _st.s5Applying = false;
       renderAndBind();
     }
   }
 
-  async function autoAlignMixedClashes() {
-    var results = (_st.run && _st.run.classResults) || [];
-    if (!results.length) return;
-    var vote1 = 0;
-    var vote2 = 0;
-    results.forEach(function (cr) {
-      var cur = Number(_st.selections[String(cr.classId)] || pickBestOptionForClass(cr) || 1);
-      if (cur === 2) vote2++;
-      else vote1++;
-    });
-    var alignedOpt = vote2 > vote1 ? 2 : 1;
-    results.forEach(function (cr) {
-      var avail = (cr.options || []).find(function (o) { return Number(o.option) === alignedOpt && o.state !== 'failed'; });
-      if (avail) _st.selections[String(cr.classId)] = alignedOpt;
-    });
-    await validateCurrentSelection();
-  }
-
-  async function fixAllClashesInOneRepairRun() {
-    if (_st.runStarting || _st.applying) return;
-    var saved = await applySelectedOptions(true, false);
-    if (!saved) return;
-    if (_st.workspaceId) _st.wsMode = 'existing';
+  async function repairWithAutoGen() {
+    if (_st.s5Repairing || _st.runStarting) return;
+    _st.s5Repairing = true;
+    _st.s5RepairError = '';
     _st.strategy = 'fix';
-    _st.timeBudget = '5m';
-    _st.testResult = null;
-    await startAutoGenRun();
-  }
-
-  function resetToSetup() {
-    stopPolling();
-    stopRunTabTimer();
-    Object.assign(_st, {
-      viewMode: 'studio',
-      step: 'setup',
-      bulkPickMode: 'best',
-      runTabState: null,
-      ruleBookOpen: false,
-      matrixView: null,
-      concurrencyConflict: false,
-      maintenanceBlocked: false,
-      runId: '',
-      run: null,
-      testResult: null,
-      testError: '',
-      selections: {},
-      activePickClassId: '',
-      validationResult: null,
-      applyResult: null,
-      applyError: '',
-      editedClasses: []
-    });
-    syncRunIdToUrl('');
+    if (_st.provisionedNewWsId) _st.wsMode = 'existing';
     renderAndBind();
+    try {
+      var repairWsId = String((_st.run && _st.run.workspaceId) || resolveWorkingWorkspaceId() || '');
+      var repairClassIds = (_st.run && Array.isArray(_st.run.classResults) && _st.run.classResults.length)
+        ? _st.run.classResults.map(function (cr) { return String(cr.classId); }).filter(Boolean)
+        : _st.selectedClassIds.slice();
+      var res = await startAutoGenRun({
+        workspaceId: repairWsId,
+        targetClassIds: repairClassIds,
+        strategy: 'fix',
+        staffingMode: (_st.run && _st.run.staffingMode) || _st.staffingMode || 'keep',
+        isRepair: true
+      });
+      if (res && res.ok) {
+        _st.s5RepairUsed = true;
+        _st.s5RepairError = '';
+        showMsg('Repair run started in AutoGen.', 'success');
+      } else {
+        _st.s5RepairError = (res && res.error) || 'Could not start repair run. Try again.';
+      }
+    } finally {
+      _st.s5Repairing = false;
+      renderAndBind();
+    }
   }
 
-  // ── Render: Sub-header & 4-Step Horizontal Stepper ──────────────────────────────
+  // ── Direct Sharable Copy .xlsx download (reuses normal TimetableExport) ─────
+  function _addMinutesHHMM(hhmm, mins) {
+    var m = String(hhmm || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return '';
+    var total = parseInt(m[1], 10) * 60 + parseInt(m[2], 10) + mins;
+    var hh = Math.floor(total / 60) % 24;
+    var mm = total % 60;
+    return String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
+  }
+
+  function _timingForSharableExport(cr) {
+    var headerInfo = timingHeadersForClass(cr);
+    var cols = Array.isArray(headerInfo.headers) ? headerInfo.headers : [];
+    var periods = [];
+    var breaksAfter = [];
+    var lunch = false;
+    var lastPeriodNo = 0;
+    cols.forEach(function (c, idx) {
+      if (c && c.brk) {
+        if (lastPeriodNo > 0) {
+          if (/lunch/i.test(String(c.s || ''))) {
+            var nextCol = cols[idx + 1];
+            var lStart = String(c.start || '13:15').slice(0, 5);
+            var lEnd = String(c.end || (nextCol && nextCol.s) || '14:00').slice(0, 5);
+            lunch = { after: lastPeriodNo, start: lStart, end: lEnd, label: lStart + ' – ' + lEnd };
+          } else {
+            breaksAfter.push(lastPeriodNo);
+          }
+        }
+        return;
+      }
+      var pNo = Number(c && c.p) || (periods.length + 1);
+      var start = String((c && c.s) || '').slice(0, 5);
+      var next = cols[idx + 1];
+      var end = (next && !next.brk && next.s) ? String(next.s).slice(0, 5) : _addMinutesHHMM(start, 45);
+      periods.push({ no: pNo, start: start, end: end });
+      lastPeriodNo = pNo;
+    });
+    return { periods: periods, lunch: lunch, breaksAfter: breaksAfter };
+  }
+
+  function _buildSharableExportItems(results) {
+    var md = getMasterData();
+    var allDepts = Array.isArray(md.departments) ? md.departments : [];
+    var allClasses = Array.isArray(md.classes) ? md.classes : [];
+    var allSubjects = Array.isArray(md.subjects) ? md.subjects : [];
+    var allTeachers = Array.isArray(md.teachers) ? md.teachers : [];
+    var allRooms = Array.isArray(md.rooms) ? md.rooms : [];
+    var semSets = Array.isArray(md.semesterSets) ? md.semesterSets : [];
+
+    var pub = root._publicSettings || {};
+    var acad = pub.academic || {};
+    var inst = pub.institution || {};
+    var nowYr = new Date().getFullYear();
+    var academicYear = acad.academicYear || (nowYr + '-' + String(nowYr + 1).slice(-2));
+    var curUser = getCurrentUser() || {};
+    var coordinatorName = curUser.fullName || curUser.name || '';
+    var principalName = inst.principalName || '';
+    var fullDayMap = { Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday', Fri: 'Friday', Sat: 'Saturday', Sun: 'Sunday' };
+    var days = activeWorkingDays().map(function (d) { return fullDayMap[d] || d; });
+    var run = _st.run || {};
+
+    var idOf = function (v) {
+      if (!v) return '';
+      if (typeof v === 'object') return String(v._id || v.id || '');
+      return String(v);
+    };
+    var codeOf = function (v) {
+      if (!v || typeof v !== 'object') return '';
+      return String(v.code || v.courseCode || '').trim();
+    };
+    var findByIdOrName = function (list, id, nameKeys, nameVal) {
+      var sid = String(id || '');
+      if (sid) {
+        var byId = list.find(function (x) { return idOf(x) === sid; });
+        if (byId) return byId;
+      }
+      var nv = String(nameVal || '').trim().toLowerCase();
+      if (nv) {
+        var byName = list.find(function (x) {
+          return nameKeys.some(function (k) { return String(x[k] || '').trim().toLowerCase() === nv; });
+        });
+        if (byName) return byName;
+      }
+      return null;
+    };
+
+    var ordered = results.slice().sort(function (a, b) {
+      return String(a.className || '').localeCompare(String(b.className || ''), undefined, { numeric: true, sensitivity: 'base' });
+    });
+
+    return ordered.map(function (cr) {
+      var cId = String(cr.classId || '');
+      var secName = String(cr.className || 'Class');
+      var classDoc = findByIdOrName(allClasses, cId, ['name', 'className', 'code'], secName);
+      var deptDoc = classDoc && classDoc.deptId
+        ? allDepts.find(function (d) { return idOf(d) === idOf(classDoc.deptId); })
+        : findByIdOrName(allDepts, cr.deptId, ['name', 'code'], cr.deptName);
+      var homeRoomObj = classDoc && classDoc.roomId
+        ? allRooms.find(function (r) { return idOf(r) === idOf(classDoc.roomId); })
+        : null;
+      var homeRoom = (homeRoomObj && (homeRoomObj.hallNo || homeRoomObj.name)) || (classDoc && classDoc.hallNo) || '';
+
+      var blendSetSubjIds = new Set();
+      semSets.forEach(function (set) {
+        if (cId && Array.isArray(set.classIds) && set.classIds.length) {
+          var ids = set.classIds.map(idOf);
+          if (ids.indexOf(cId) === -1) return;
+        }
+        (set.subjects || set.items || []).forEach(function (it) {
+          if (it && it.isBlend && it.subjectId) blendSetSubjIds.add(idOf(it.subjectId));
+        });
+      });
+
+      var optNum = Number(_st.selections[cId] || pickBestOptionForClass(cr));
+      var optObj = (cr.options || []).find(function (o) { return Number(o.option) === optNum; }) || (cr.options || [])[0];
+      var rawGrid = (optObj && Array.isArray(optObj.grid))
+        ? optObj.grid.filter(function (g) { return g && !g.isSpanContinuation; })
+        : [];
+
+      var slots = rawGrid.map(function (x) {
+        var sDoc = findByIdOrName(allSubjects, x.subjectId, ['code', 'courseCode', 'shortName', 'name'], x.subjectCode || x.subject || '');
+        var tDoc = findByIdOrName(allTeachers, x.teacherId, ['fullName', 'name', 'displayName'], x.teacher || x.teacherName || '');
+        var rDoc = findByIdOrName(allRooms, x.roomId, ['hallNo', 'name'], x.room || x.hallNo || '');
+        var dRaw = String(x.day || '').trim();
+        var dKey = dRaw.slice(0, 3);
+        var dFull = fullDayMap[dKey.charAt(0).toUpperCase() + dKey.slice(1).toLowerCase()] || dRaw;
+        var pNum = parseInt(String(x.period || '1').replace(/\D/g, ''), 10) || 1;
+        var span = Math.max(1, Number(x.duration || x.span || 1));
+        var isLabSlot = Boolean(x.isLab || x.type === 'Lab' || x.kind === 'lab' || x.part === 'lab' || (sDoc && (sDoc.type === 'Lab' || sDoc.component === 'lab')));
+        var isComb = Boolean((Array.isArray(x.combinedWith) && x.combinedWith.length) || x.kind === 'combined' || x.type === 'Combined');
+        var subjectId = sDoc ? idOf(sDoc) : idOf(x.subjectId);
+        var labComponentId = sDoc ? idOf(sDoc.labComponentId) : '';
+        var theoryComponentId = sDoc ? idOf(sDoc.theoryComponentId) : '';
+        var isBlend = Boolean(
+          (sDoc && (sDoc.isBlend === true || sDoc.component === 'both' || labComponentId || theoryComponentId)) ||
+          (subjectId && blendSetSubjIds.has(subjectId)) ||
+          x.isBlend === true
+        );
+        return {
+          day: dFull,
+          period: pNum,
+          span: span,
+          subjectId: subjectId,
+          code: (sDoc && (sDoc.code || sDoc.courseCode)) || x.subjectCode || '',
+          name: (sDoc && (sDoc.shortName || sDoc.shortForm || sDoc.name)) || x.shortName || x.subject || x.activityLabel || 'Subject',
+          title: (sDoc && sDoc.name) || x.subject || x.activityLabel || '',
+          credits: sDoc && sDoc.credits != null ? sDoc.credits : undefined,
+          type: isLabSlot ? 'Lab' : 'Theory',
+          courseType: isBlend ? 'Blended' : (isLabSlot ? 'Lab' : 'Theory'),
+          isBlend: isBlend,
+          part: x.part || '',
+          labComponentId: labComponentId,
+          theoryComponentId: theoryComponentId,
+          labComponentCode: sDoc ? codeOf(sDoc.labComponentId) : '',
+          theoryComponentCode: sDoc ? codeOf(sDoc.theoryComponentId) : '',
+          blendGroupId: labComponentId || theoryComponentId || '',
+          faculty: (tDoc && (tDoc.fullName || tDoc.name)) || x.teacher || x.teacherName || '',
+          facultyDisplayName: (tDoc && tDoc.displayName) || '',
+          facultyDesignation: (tDoc && (tDoc.designation || tDoc.desig)) || '',
+          facultyDept: (tDoc && (tDoc.deptCode || tDoc.department || tDoc.dept)) || '',
+          room: (rDoc && (rDoc.hallNo || rDoc.name)) || x.room || x.hallNo || '',
+          section: x.section || x.className || secName,
+          combined: isComb,
+        };
+      });
+
+      var timing = _timingForSharableExport(cr);
+      return {
+        kind: 'class',
+        title: secName,
+        section: secName,
+        classId: cId,
+        department: (deptDoc && deptDoc.name) || (classDoc && classDoc.department) || cr.deptName || '',
+        year: (classDoc && (classDoc.yearLabel || classDoc.year)) || cr.year || '',
+        semester: (classDoc && (classDoc.sem || classDoc.semester)) || acad.semester || '',
+        homeRoom: homeRoom,
+        advisor: (classDoc && classDoc.advisorTeacherName) || '',
+        academicYear: academicYear,
+        status: 'draft',
+        effectiveDate: '',
+        ref: run.trackId || _st.sessionTrackId || '',
+        hodName: (deptDoc && deptDoc.hodName) || '',
+        coordinatorName: coordinatorName,
+        principalName: principalName,
+        periods: timing.periods,
+        lunch: timing.lunch,
+        breaksAfter: timing.breaksAfter,
+        days: days,
+        slots: slots,
+      };
+    });
+  }
+
+  async function exportGeneratedXlsx() {
+    if (_st.s5Exporting) return;
+    if (!root.TimetableExport || typeof root.TimetableExport.exportBulkTimetable !== 'function') {
+      showMsg('Export library is still loading. Please try again in a second.', 'warn');
+      return;
+    }
+    var run = _st.run || {};
+    var results = Array.isArray(run.classResults) ? run.classResults : [];
+    if (!results.length) {
+      showMsg('No generated timetable available to export yet.', 'warn');
+      return;
+    }
+    _st.s5Exporting = true;
+    renderAndBind();
+    try {
+      var items = _buildSharableExportItems(results);
+      var firstDept = (items[0] && items[0].department) || '';
+      var trackTag = String(run.trackId || _st.sessionTrackId || 'Draft').replace(/[^A-Za-z0-9_-]/g, '');
+      var res = await root.TimetableExport.exportBulkTimetable({
+        bulkType: 'batch',
+        copy: 'sharable',
+        format: 'xlsx',
+        skipAuthPipeline: true,
+        items: items,
+        title: 'AutoGen_' + trackTag,
+        department: firstDept,
+        settings: root._publicSettings || {},
+      });
+      _st.s5Exported = true;
+      var fname = (res && res.fileName) || ('AutoGen_' + trackTag + '_Sharable.xlsx');
+      showMsg('Downloaded ' + fname, 'success');
+    } catch (err) {
+      showMsg((err && err.message) || 'Could not export Excel workbook.', 'error');
+    } finally {
+      _st.s5Exporting = false;
+      renderAndBind();
+    }
+  }
+
+  // ── Render Helpers ───────────────────────────────────────────────────────────
   function renderViewToggleHtml() {
-    var mode = canonicalViewMode(_st.viewMode);
-    var totalRunsCount = (_st.historyRuns && _st.historyRuns.length) || (_st.recentRuns && _st.recentRuns.length) || 0;
-    var gliderStyle = _lastAgsGliderRect
-      ? ' style="--tt-glider-x:' + _lastAgsGliderRect.x + 'px;--tt-glider-w:' + _lastAgsGliderRect.w + 'px;"'
-      : '';
-    return '<div class="ags-view-pills tt-hub-pills has-glider" role="tablist" aria-label="AutoGen Views"' + gliderStyle + '>' +
-      '<span class="tt-hub-pill-glider" aria-hidden="true"' + (_lastAgsGliderRect ? ' style="opacity:1"' : '') + '></span>' +
-      '<button type="button" class="tt-hub-filter-btn ' + (mode === 'studio' ? 'is-active' : '') + '" data-ags-view="studio" role="tab" aria-selected="' + (mode === 'studio' ? 'true' : 'false') + '">Studio</button>' +
-      '<button type="button" class="tt-hub-filter-btn ' + (mode === 'runs' ? 'is-active' : '') + '" data-ags-view="runs" role="tab" aria-selected="' + (mode === 'runs' ? 'true' : 'false') + '">Runs' +
-        (totalRunsCount ? ' <span class="tt-hub-pill-count">' + esc(totalRunsCount) + '</span>' : '') +
+    var isRuns = _st.viewMode === 'runs';
+    return '<div class="vp ' + (isRuns ? 'rn' : '') + '">' +
+      '<button type="button" class="' + (!isRuns ? 'on' : '') + '" data-awf-view="studio">' +
+        '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19L17 7M14 4l1-2 1 2 2 1-2 1-1 2-1-2-2-1z"></path></svg>Studio' +
+      '</button>' +
+      '<button type="button" class="' + (isRuns ? 'on' : '') + '" data-awf-view="runs">' +
+        '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4M12 8v4l3 2"></path></svg>History' +
       '</button>' +
     '</div>';
   }
@@ -2040,2753 +1959,1807 @@
     if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
     var slot = document.getElementById('ags-topbar-views-slot');
     if (!slot) return;
-    if (_boundTopbarEl) {
-      _boundTopbarEl.removeEventListener('click', onRootClick);
-      _boundTopbarEl = null;
-    }
     slot.innerHTML = '';
     slot.style.display = 'none';
   }
 
-  function renderHeader() {
-    return '<div class="tt-hub-header">' +
-      '<div class="ags-hd-copy">' +
-        '<span class="ags-eyebrow"><re-icon icon="sparkles" size="13"></re-icon> AutoGen Studio</span>' +
-        '<h1>AutoGen</h1>' +
-        '<p>Generate conflict-free timetables, compare options, and run verification tests.</p>' +
-      '</div>' +
-      '<div class="ags-hd-actions">' +
-        renderViewToggleHtml() +
-        '<button type="button" class="ags-pill ags-pill-pri" id="ags-new-run-btn"><re-icon icon="plus" size="15"></re-icon> New Run</button>' +
-      '</div>' +
-    '</div>';
-  }
-
-  function renderSubbar() {
-    if (canonicalViewMode(_st.viewMode) !== 'studio') return '';
-    var curNum = stepNum(_st.step);
-    var ws = activeWorkspace();
-    var wsLabel = ws ? ws.name : ((_st.newName || '').trim() || suggestedWorkspaceName());
-    var steps = [
-      { key: 'setup', num: 1, title: 'Set up', desc: 'Classes, rooms and rules' },
-      { key: 'generate', num: 2, title: 'Generate', desc: 'Engine builds two options' },
-      { key: 'choose', num: 3, title: 'Choose', desc: 'Compare, verify and save' }
-    ];
-
-    return '<div class="ags-subbar">' +
-      '<div class="ags-stepper3" role="tablist" aria-label="AutoGen Steps">' +
-        steps.map(function (st, idx) {
-          var isAct = curNum === st.num;
-          var isDone = curNum > st.num;
-          var disAttr = canJumpToStep(st.key) ? '' : 'disabled';
-          var node = '<button type="button" class="ags-step-node ' + (isAct ? 'is-active' : (isDone ? 'is-complete' : '')) + '" data-ags-step="' + st.key + '" ' + disAttr + (isAct ? ' aria-current="step"' : '') + '>' +
-            '<span class="ags-step-circle">' + (isDone ? '<re-icon icon="check" size="13"></re-icon>' : st.num) + '</span>' +
-            '<span class="ags-step-copy"><span class="ags-step-title">' + st.title + '</span><span class="ags-step-desc">' + st.desc + '</span></span>' +
-          '</button>';
-          return idx < steps.length - 1 ? (node + '<span class="ags-step-line ' + (isDone ? 'is-done' : '') + '" aria-hidden="true"></span>') : node;
-        }).join('') +
-      '</div>' +
-      '<div class="ags-subbar-ws"><span>Workspace</span> <b>' + esc(wsLabel) + '</b></div>' +
-    '</div>';
-  }
-
-  // ── Edge State Card Builders (12 states matching Edge states.png) ──────────────
-  function renderEdgeCard(opts) {
-    var boxRows = Array.isArray(opts.rows) && opts.rows.length
-      ? '<div class="ags-edge-box' + (opts.scrollable ? ' is-scroll' : '') + '">' +
-          (opts.summaryHtml ? '<div class="ags-edge-summary">' + opts.summaryHtml + '</div>' : '') +
-          opts.rows.map(function (r) {
-            return '<div class="ags-edge-box-row">' +
-              '<span>' + r.left + '</span>' +
-              '<span>' + r.right + '</span>' +
-            '</div>';
-          }).join('') +
-        '</div>'
-      : '';
-    var actionsHtml = (opts.actions && opts.actions.length)
-      ? '<div class="ags-edge-actions">' + opts.actions.join('') + '</div>'
-      : '';
-    return '<div class="ags-edge-card">' +
-      '<span class="ags-badge ' + esc(opts.badgeCls || 'ags-badge-neutral') + '">' + esc(opts.badge) + '</span>' +
-      '<h3 class="ags-edge-title">' + esc(opts.title) + '</h3>' +
-      '<p class="ags-edge-body">' + esc(opts.body) + '</p>' +
-      boxRows +
-      actionsHtml +
-    '</div>';
-  }
-
-  // ── Step 1: Set up (1 · Set up.png) ────────────────────────────────────────────
-  function renderMiniThumb(isRepair) {
+  function renderStrategyThumb(isFix) {
     var cells = [];
     for (var i = 0; i < 24; i++) {
-      var cls = '';
-      if (isRepair) {
-        if (i === 1 || i === 8 || i === 15) cls = 'c-pin';
-        else if (i === 3 || i === 10 || i === 17) cls = 'c-fix';
-        else if (i % 5 === 0) cls = 'c-gap';
-        else cls = 'c-new';
-      } else {
-        if (i === 2 || i === 7 || i === 14 || i === 20) cls = 'c-pin';
-        else if (i % 4 !== 3) cls = 'c-new';
+      var dl = i * 28;
+      var pins = isFix ? [2, 7, 14, 20] : [1, 8, 15];
+      var cls = 'cx-nw';
+      var bg = '#d3d0ee';
+      var bd = '#8a87bf';
+      if (pins.indexOf(i) > -1) {
+        cls = 'cx-pn'; bg = '#1d1b3a'; bd = '#1d1b3a';
+      } else if (isFix && [3, 10, 17].indexOf(i) > -1) {
+        cls = 'cx-cl'; bg = '#ff6b4a'; bd = '#b3361b';
+      } else if (isFix && [5, 12, 19, 22].indexOf(i) > -1) {
+        cls = 'cx-gp'; bg = '#fff'; bd = '#d3d0ee';
       }
-      cells.push('<span class="' + cls + '"></span>');
+      cells.push('<i class="' + cls + '" style="background:' + bg + ';border-color:' + bd + ';--d:' + dl + 'ms"></i>');
     }
-    return '<div class="ags-mini-thumb" aria-hidden="true">' + cells.join('') + '</div>';
+    return '<div class="mt ' + (isFix ? 'cxb' : 'cxa') + '">' + cells.join('') + '</div>';
   }
 
-  function renderPreFlightRail() {
-    var picked = selectedScopeClasses();
-    var targetCount = picked.length;
-    var ttCount = targetCount * 2;
-    var res = _st.testResult;
-    var blockers = (res && Array.isArray(res.blockers)) ? res.blockers : [];
-    var warnings = (res && Array.isArray(res.warnings)) ? res.warnings : [];
+  function renderBackHoverBtn() {
+    var isBackBusy = Boolean(_st.navBusy && _st.navBusyDir === 'back');
+    var backText = isBackBusy ? (_st.navBusyLabel || 'Going back…') : 'Back';
+    var disabled = _st.step <= 1 || _st.navBusy || _st.runStarting;
+    return '<button type="button" class="awf-back-pill' + (isBackBusy ? ' is-busy' : '') + '" id="awf-back-btn" ' +
+      (disabled ? 'disabled' : '') + ' title="' + esc(backText) + '" aria-label="' + esc(backText) + '">' +
+      '<span class="awf-back-ic">' +
+        (isBackBusy
+          ? '<span class="awf-btn-sp is-dark" aria-hidden="true"></span>'
+          : '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"></path></svg>') +
+      '</span>' +
+      '<span class="awf-back-clip"><span class="awf-back-lbl">' + esc(backText) + '</span></span>' +
+    '</button>';
+  }
 
-    var confirmedCount = picked.filter(isSubjectSetConfirmedForClass).length;
-    var unconfirmed = picked.filter(function (c) { return !isSubjectSetConfirmedForClass(c); });
+  function renderHeaderFwdBtn() {
+    var canFwd = _st.step === 1 ? _st.selectedClassIds.length > 0
+      : _st.step === 4 ? Boolean(_st.run && isTerminalStatus(_st.run.status) && Array.isArray(_st.run.classResults) && _st.run.classResults.length > 0)
+      : true;
+    var isFwdBusy = Boolean((_st.navBusy && _st.navBusyDir === 'fwd') || ((_st.step === 3 || _st.step === 3.5) && _st.runStarting));
+    var isRunStep = _st.step === 3.5 || (_st.step === 3 && _st.staffingMode === 'restaff');
+    var s4Fwd = _st.step === 4 ? selectionSummaryInfo().fwd : 'Continue';
+    var fwdText = isFwdBusy
+      ? (_st.navBusyLabel || (isRunStep ? 'Starting AutoGen…' : 'Loading…'))
+      : (isRunStep ? 'Run AutoGen' : (_st.step === 4 ? s4Fwd : 'Continue'));
+    return '<button type="button" class="bn pr awf-hdr-fwd" id="awf-fwd-btn" ' +
+      (!canFwd || _st.navBusy || _st.runStarting ? 'disabled' : '') + '>' +
+      (isFwdBusy ? '<span class="awf-btn-sp" aria-hidden="true"></span>' : '') +
+      '<span>' + esc(fwdText) + '</span>' +
+      (isFwdBusy ? '' : '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"></path></svg>') +
+    '</button>';
+  }
 
-    var badgeText = blockers.length
-      ? ('Blocked \u00B7 ' + blockers.length)
-      : (res ? (warnings.length || unconfirmed.length ? ('Ready \u00B7 ' + (warnings.length || unconfirmed.length) + ' warning') : 'Ready')
-        : (unconfirmed.length ? ('Ready \u00B7 ' + unconfirmed.length + ' warning') : 'Ready'));
-    var badgeCls = blockers.length ? 'ags-badge-danger' : 'ags-badge-mint';
-
-    var hasBlocker = function (rx) { return blockers.some(function (b) { return rx.test(String(b.code || '') + ' ' + String(b.message || '')); }); };
-    var hasWarn = function (rx) { return warnings.some(function (w) { return rx.test(String(w.code || '') + ' ' + String(w.message || '')); }); };
-
-    var checks = [
-      { label: 'Every class has subjects', code: 'SET', state: hasBlocker(/SUBJECT|SET|EMPTY/i) ? 'fail' : 'ok' },
-      { label: 'Labs fit one per day', code: 'PER-5', state: hasBlocker(/PER-5|LAB/i) ? 'fail' : 'ok' },
-      { label: 'Minimum periods fit the week', code: 'TIM-3', state: hasBlocker(/TIM-3|QUOTA|MIN/i) ? 'fail' : 'ok' },
-      { label: 'Lab rooms available', code: 'HALL-3', state: hasBlocker(/HALL-3|ROOM|HALL/i) ? 'fail' : 'ok' },
-      {
-        label: 'Subject sets confirmed',
-        code: (!res && picked.some(function (c) { return subjectSetKnownState(c) === null; }))
-          ? 'run test to verify'
-          : (confirmedCount + ' of ' + targetCount),
-        state: (unconfirmed.length > 0 || hasWarn(/SUBJECT_SET_UNCONFIRMED/i)) ? 'warn' : 'ok'
+  function renderStepper() {
+    var names = ['Select Classes', 'Fix Freezed Classes', 'Subjects & Rules', 'AutoGen', 'Saving'];
+    var checkSvg = '<svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width:2.8"><path d="M5 12.5l4.5 4.5L19 7"></path></svg>';
+    return '<div class="awf-steps-ep" role="navigation" aria-label="AutoGen steps">' + names.map(function (t, i) {
+      var num = i + 1;
+    var done = _st.step > num && !(num === 3 && _st.step === 3.5);
+    var cur = _st.step === num || (num === 3 && _st.step === 3.5);
+      var canJump = num <= 1 || (num <= 3 && _st.selectedClassIds.length > 0) || (num === 4 && _st.runId) || (num === 5 && _st.run && isTerminalStatus(_st.run.status));
+      var cls = 'awf-ep-pill' + (done ? ' dn' : (cur ? ' cu' : ''));
+      var pill = '<button type="button" class="' + cls + '" data-awf-jump="' + num + '" ' + (canJump ? '' : 'disabled') +
+        (cur ? ' aria-current="step"' : '') + ' title="' + esc(t) + '" aria-label="Step ' + num + ' of 5: ' + esc(t) + '">' +
+        '<span class="awf-ep-nb">' + (done ? checkSvg : num) + '</span>' +
+        '<span class="awf-ep-lbl-clip"><span class="awf-ep-lbl">' + esc(t) + '</span></span>' +
+      '</button>';
+      if (i < names.length - 1) {
+        return pill + '<span class="awf-ep-conn' + (done ? ' is-done' : '') + '" aria-hidden="true"><i></i></span>';
       }
-    ];
+      return pill;
+    }).join('') + '</div>';
+  }
 
-    var overrideHtml = (unconfirmed.length > 0 || hasWarn(/SUBJECT_SET_UNCONFIRMED/i))
-      ? '<div class="ags-pf-override">' +
-          '<div><strong>' + esc(unconfirmed.map(function (c) { return c.name || c.code; }).join(', ') || 'Class') + ' subject set is not confirmed.</strong></div>' +
-          '<label><input type="checkbox" id="ags-confirm-subjset-cb" ' + (_st.subjectSetConfirmed ? 'checked' : '') + '> <span>Generate with it anyway</span></label>' +
+  function renderSearchableDropdown(cfg) {
+    var isOpen = _st.openDdKey === cfg.key;
+    var q = isOpen ? String(_st.ddSearch || '').trim().toLowerCase() : '';
+    var selectedItem = cfg.items.find(function (it) { return String(it.id) === String(cfg.value); }) || null;
+    var dispLabel = selectedItem ? selectedItem.label : (cfg.emptyLabel || 'Unassigned');
+    var filtered = q
+      ? cfg.items.filter(function (it) {
+          var hay = (it.label + ' ' + (it.search || '') + ' ' + (it.dept || '') + ' ' + (it.isHod ? 'hod head' : '')).toLowerCase();
+          return hay.indexOf(q) > -1;
+        })
+      : cfg.items;
+
+    var popHtml = isOpen
+      ? '<div class="awf-dd-pop' + (cfg.alignRight ? ' align-right' : '') + '" role="listbox">' +
+          '<input type="search" class="awf-dd-search" data-awf-dd-search="' + esc(cfg.key) + '" value="' + esc(_st.ddSearch || '') + '" placeholder="' + esc(cfg.placeholder || 'Search…') + '" autocomplete="off">' +
+          '<div class="awf-dd-list">' +
+            '<button type="button" class="awf-dd-opt' + (!cfg.value ? ' is-sel' : '') + '" data-awf-dd-pick="' + esc(cfg.key) + '" data-awf-dd-val="" role="option">' +
+              '<span>' + esc(cfg.emptyLabel || 'Unassigned') + '</span>' +
+            '</button>' +
+            (filtered.length
+              ? filtered.map(function (it) {
+                  var sel = String(it.id) === String(cfg.value);
+                  return '<button type="button" class="awf-dd-opt' + (sel ? ' is-sel' : '') + '" data-awf-dd-pick="' + esc(cfg.key) + '" data-awf-dd-val="' + esc(it.id) + '" role="option">' +
+                    '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(it.label) + '</span>' +
+                    '<span class="awf-dd-opt-meta">' +
+                      (it.dept ? '<span class="awf-dd-tag">' + esc(it.dept) + '</span>' : '') +
+                      (it.isHod ? '<span class="awf-dd-tag is-hod">HOD</span>' : '') +
+                    '</span>' +
+                  '</button>';
+                }).join('')
+              : '<div class="awf-dd-empty">No matches</div>') +
+          '</div>' +
         '</div>'
       : '';
 
-    var canStart = targetCount > 0 && !_st.runStarting && !_st.creating && !blockers.length;
+    return '<div class="awf-dd' + (isOpen ? ' is-open' : '') + '">' +
+      '<button type="button" class="awf-dd-btn" data-awf-dd-toggle="' + esc(cfg.key) + '" aria-expanded="' + (isOpen ? 'true' : 'false') + '" aria-label="' + esc(cfg.ariaLabel || cfg.placeholder || 'Select') + '">' +
+        '<span class="awf-dd-lbl' + (selectedItem ? '' : ' is-empty') + '">' + esc(dispLabel) + '</span>' +
+        '<svg class="awf-dd-chev" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>' +
+      '</button>' +
+      popHtml +
+    '</div>';
+  }
 
-    var repairOn = _st.strategy === 'fix' && repairAvailable();
-    var budgetText = (!_st.timeBudget || _st.timeBudget === 'auto') ? 'Auto' : String(_st.timeBudget).replace(/m$/, ' min');
-    var summaryRows = [
-      ['Strategy', repairOn ? 'Repair' : 'Rebuild'],
-      ['Staff', _st.staffingMode === 'restaff' ? 'Auto-assign' : 'Keep assigned'],
-      ['Days', _st.saturdayMode === 'Mode 2' ? 'Mon\u2013Sat' : 'Mon\u2013Fri'],
-      ['Time budget', budgetText]
-    ];
+  // ── Step 1: Select Classes ───────────────────────────────────────────────────
+  function renderStep1() {
+    var batches = getAvailableBatches();
+    if (!_st.batch && batches.length) _st.batch = batches[0];
+    var bClasses = getBatchClasses(_st.batch);
+    var bIdSet = new Set(bClasses.map(function (c) { return String(c._id || c.id); }));
+    var selClasses = getSelectedClasses().filter(function (c) { return bIdSet.has(String(c._id || c.id)); });
+    var allBatchSelected = bClasses.length > 0 && bClasses.every(function (c) { return _st.selectedClassIds.indexOf(String(c._id || c.id)) > -1; });
+    var priDeptId = (bClasses[0] && bClasses[0].deptId) || (selClasses[0] && selClasses[0].deptId) || '';
+    var teachers = getDeptTeachers(priDeptId);
+    var rooms = getTheoryRooms();
+    var isNew = _st.strategy !== 'fix';
+    var hasOpenWs = (_st.workspaces || []).length > 0;
+    var daySat = _st.saturdayMode === 'Mode 2';
 
-    return '<div class="ags-preflight-card">' +
-      '<div class="ags-pf-top">' +
-        '<span class="ags-pf-eyebrow">Pre-flight</span>' +
-        '<span class="ags-badge ' + badgeCls + '">' + esc(badgeText) + '</span>' +
-      '</div>' +
-      '<div class="ags-pf-hero">' +
-        '<span class="ags-pf-big ags-num">' + esc(ttCount) + '</span>' +
-        '<span class="ags-pf-sub">timetables \u00B7 ' + esc(targetCount) + ' ' + (targetCount === 1 ? 'class' : 'classes') + ' \u00D7 2 options</span>' +
-      '</div>' +
-      '<div class="ags-pf-sum">' +
-        summaryRows.map(function (r) {
-          return '<div class="ags-pf-sum-row"><span class="ags-pf-sum-k">' + esc(r[0]) + '</span><span class="ags-pf-sum-v">' + esc(r[1]) + '</span></div>';
-        }).join('') +
-      '</div>' +
-      '<div class="ags-pf-list">' +
-        checks.map(function (chk) {
-          var ic = chk.state === 'fail' ? '!' : (chk.state === 'warn' ? '!' : '\u2713');
-          return '<div class="ags-pf-row">' +
-            '<span class="ags-pf-ic is-' + chk.state + '">' + ic + '</span>' +
-            '<span>' + esc(chk.label) + '</span>' +
-            '<span class="ags-pf-code ags-num">' + esc(chk.code) + '</span>' +
+    var teacherItemsAll = teachers.map(function (t) {
+      return {
+        id: String(t._id || t.id),
+        label: t.fullName || t.name || String(t._id || t.id),
+        dept: teacherDeptCode(t),
+        isHod: isTeacherHod(t),
+        search: (t.designation || '') + ' ' + (t.employeeNo || '') + ' ' + (t.trackId || '')
+      };
+    });
+    var roomItems = rooms.map(function (r) {
+      return {
+        id: String(r._id || r.id),
+        label: r.hallNo || r.name || String(r._id || r.id),
+        dept: r.shared ? 'Shared' : '',
+        isHod: false,
+        search: (r.name || '') + ' ' + (r.type || '')
+      };
+    });
+
+    var batchPillsHtml = batches.length
+      ? batches.map(function (b) {
+          var on = b === _st.batch;
+          return '<button type="button" class="ch batch ' + (on ? 'on' : '') + '" data-awf-batch="' + esc(b) + '">' + esc(formatBatchRange(b)) + '</button>';
+        }).join('')
+      : '<span class="mu sm">No batches found in master data.</span>';
+
+    var classTilesHtml = bClasses.length
+      ? bClasses.map(function (c) {
+          var cid = String(c._id || c.id);
+          var on = _st.selectedClassIds.indexOf(cid) > -1;
+          var dept = deptCodeForClass(c);
+          var fillCap = periodLimitPerDay() * (daySat ? 6 : 5);
+          var filled = Number(c.filledPeriods || c.slotCount || 0);
+          return '<button type="button" class="sq s1-tile ' + (on ? 'on' : '') + '" data-awf-pick-cls="' + esc(cid) + '">' +
+            '<span style="display:flex;justify-content:space-between;align-items:flex-start;width:100%">' +
+              '<span class="ch" style="background:#fff;height:28px;padding:0 12px;font-size:12px">' + esc(dept) + '</span>' +
+              '<span class="sq-ck">' +
+                '<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width:3;opacity:' + (on ? 1 : 0) + '"><path d="M5 12.5l4.5 4.5L19 7"></path></svg>' +
+              '</span>' +
+            '</span>' +
+            '<span style="height:66px;display:flex;flex-direction:column;justify-content:flex-end">' +
+              '<b style="font-size:22px;display:block;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(tileClassLabel(c, _st.batch)) + '</b>' +
+              '<span class="mu sm num">' + (filled > 0 ? (filled + ' / ' + fillCap) : fillCap) + ' periods</span>' +
+            '</span>' +
+          '</button>';
+        }).join('')
+      : '<p class="mu sm">No classes configured for this batch yet.</p>';
+
+    var advisorRowsHtml = selClasses.length
+      ? selClasses.map(function (c) {
+          var cid = String(c._id || c.id);
+          var meta = getEffectiveMeta(c);
+          // Remove main advisor from second advisor list when selected
+          var secItems = meta.advisorTeacherId
+            ? teacherItemsAll.filter(function (it) { return String(it.id) !== String(meta.advisorTeacherId); })
+            : teacherItemsAll;
+          return '<div class="awf-adv-row">' +
+            '<span class="awf-adv-name" title="' + esc(c.name || cid) + '">' + esc(shortClassLabel(c, _st.batch)) + (meta.isStaged ? ' •' : '') + '</span>' +
+            renderSearchableDropdown({
+              key: cid + ':advisorTeacherId',
+              value: meta.advisorTeacherId,
+              items: teacherItemsAll,
+              emptyLabel: 'Unassigned',
+              placeholder: 'Search advisor…',
+              ariaLabel: 'Advisor for ' + (c.name || cid)
+            }) +
+            renderSearchableDropdown({
+              key: cid + ':secondaryAdvisorTeacherId',
+              value: meta.secondaryAdvisorTeacherId,
+              items: secItems,
+              emptyLabel: 'Unassigned',
+              placeholder: 'Search second advisor…',
+              ariaLabel: 'Second advisor for ' + (c.name || cid)
+            }) +
+            renderSearchableDropdown({
+              key: cid + ':roomId',
+              value: meta.roomId,
+              items: roomItems,
+              emptyLabel: 'Unassigned',
+              placeholder: 'Search hall…',
+              alignRight: true,
+              ariaLabel: 'Home hall for ' + (c.name || cid)
+            }) +
           '</div>';
-        }).join('') +
-      '</div>' +
-      overrideHtml +
-      '<div class="ags-pf-actions">' +
-        '<button type="button" class="ags-pill ags-pill-mint" id="ags-start-run-btn" ' + (canStart ? '' : 'disabled') + '>' +
-          '<re-icon icon="play" size="14"></re-icon> ' + (_st.runStarting || _st.creating ? 'Starting\u2026' : 'Start AutoGen') +
-        '</button>' +
-        '<button type="button" class="ags-pill ags-pill-ghost-dark" id="ags-run-test-btn" ' + (_st.testLoading ? 'disabled' : '') + '>' +
-          (_st.testLoading ? 'Checking\u2026' : 'Check again') +
-        '</button>' +
-      '</div>' +
-      '<div class="ags-pf-foot">Writes only to this workspace\u2019s drafts. Production is not touched.</div>' +
-    '</div>';
-  }
+        }).join('')
+      : '<p class="mu sm" style="padding:34px 0;text-align:center">Pick a class to see and edit its advisors and home hall.</p>';
 
-  function renderPendingChoiceCard() {
-    var pending = (_st.recentRuns || []).find(function (r) {
-      var st = String(r.status || '');
-      var applied = r.applyState && (r.applyState.status === 'applied' || r.applyState.appliedAt);
-      return (st === 'completed' || st === 'partial' || st === 'stopped') && !applied && !r.legacy;
-    });
-    if (!pending) return '';
-    var title = pending.batch ? ('CSE \u00B7 Batch ' + formatBatchRange(pending.batch)) : (pending.trackId || 'Recent run');
-    return '<div class="ags-card" style="padding:16px 18px;">' +
-      '<div style="font-size:11.5px;color:#6b7280;margin-bottom:8px;">Waiting for your choice</div>' +
-      '<div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;">' +
-        '<strong style="font-size:13.5px;color:#111827;">' + esc(title) + '</strong>' +
-        '<span class="ags-mono" style="font-size:11.5px;color:#6b7280;">' + esc(pending.trackId || '') + '</span>' +
-      '</div>' +
-      '<div style="font-size:12px;color:#6b7280;margin:4px 0 10px;">' + esc(formatRelativeTime(pending.completedAt || pending.createdAt) || 'Completed') + ' \u00B7 not saved yet</div>' +
-      '<button type="button" class="ags-link-green ags-history-open-run-btn" data-run-id="' + esc(pending._id) + '">Continue choosing \u2192</button>' +
-    '</div>';
-  }
-
-  function renderBlockedCardIfNeeded() {
-    if (_st.maintenanceBlocked) {
-      return renderEdgeCard({
-        badge: 'Maintenance \u00B7 PUB-23',
-        badgeCls: 'ags-badge-warn',
-        title: 'AutoGen is paused for maintenance',
-        body: 'A scheduled timetable push is in progress. You can start a run when it finishes.',
-        actions: ['<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-run-test-btn">Check again</button>']
-      });
-    }
-    if (_st.concurrencyConflict) {
-      var live = (_st.recentRuns || []).find(function (r) { return !isTerminalStatus(r.status); });
-      return renderEdgeCard({
-        badge: 'Already running',
-        badgeCls: 'ags-badge-neutral',
-        title: 'A run is in progress for this workspace',
-        body: 'Only so many runs can work at once. Follow the current one instead of starting another.',
-        actions: [
-          live ? '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm ags-history-open-run-btn" data-run-id="' + esc(live._id) + '">Open the live run</button>' : '',
-          '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-dismiss-conflict-btn">Back to set up</button>'
-        ].filter(Boolean)
-      });
-    }
-    if (_st.testError) {
-      return renderEdgeCard({
-        badge: 'Pre-flight check failed',
-        badgeCls: 'ags-badge-danger',
-        title: 'Could not run pre-flight check',
-        body: _st.testError,
-        actions: ['<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-run-test-btn">Check again</button>']
-      });
-    }
-    var blockers = (_st.testResult && Array.isArray(_st.testResult.blockers)) ? _st.testResult.blockers : [];
-    if (!blockers.length) return '';
-
-    var rows = blockers.slice(0, 6).map(function (b) {
-      var txt = (b.className ? (b.className + ': ') : '') + (b.message || b.code || 'Prerequisite blocker');
-      var isSubj = /SUBJECT|QUOTA|LAB|CURRICULUM/i.test(String(b.code || '') + ' ' + String(b.message || ''));
-      var link = isSubj
-        ? '<button type="button" class="ags-link-green ags-goto-view-btn" data-view="subjects">' + (/QUOTA/i.test(String(b.message || '')) ? 'Edit quota' : (/LAB/i.test(String(b.message || '')) ? 'Review labs' : 'Add subjects')) + '</button>'
-        : '<button type="button" class="ags-link-green ags-goto-view-btn" data-view="grid">Open Matrix</button>';
-      return { left: esc(txt), right: link };
-    });
-
-    return renderEdgeCard({
-      badge: 'Pre-flight blocked',
-      badgeCls: 'ags-badge-danger',
-      title: blockers.length + ' ' + (blockers.length === 1 ? 'thing' : 'things') + ' to fix before the engine can start',
-      body: 'Resolve the prerequisites below and run Check again.',
-      rows: rows,
-      actions: ['<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-run-test-btn">Check again</button>']
-    });
-  }
-
-  function buildGrievancePrefillUrl(opts) {
-    opts = opts || {};
-    var params = new URLSearchParams();
-    params.set('pop', 'csk3f3');
-    if (opts.subject) params.set('gsubj', opts.subject);
-    if (opts.category) params.set('gcat', opts.category);
-    if (opts.priority) params.set('gpriority', opts.priority);
-    if (opts.detail) params.set('gdetail', opts.detail);
-    return '/teacher/grievance?' + params.toString();
-  }
-
-  function renderHelpTip(cfg) {
-    var url = buildGrievancePrefillUrl({
-      subject: cfg.subject,
-      category: cfg.category || 'timetable',
-      priority: cfg.priority || 'Normal',
-      detail: cfg.detail
-    });
-    return '<span class="ags-help-wrap">' +
-      '<button type="button" class="ags-help-btn" aria-label="' + esc(cfg.ariaLabel) + '" aria-describedby="' + esc(cfg.tipId) + '" data-ags-help-url="' + esc(url) + '">?</button>' +
-      '<span class="ags-help-tip" id="' + esc(cfg.tipId) + '" role="tooltip">' +
-        '<strong class="ags-help-tip-title">' + esc(cfg.title) + '</strong>' +
-        '<span class="ags-help-tip-body">' + esc(cfg.body) + '</span>' +
-        '<a class="ags-help-tip-cta" href="' + esc(url) + '">Ask Admin in Grievances →</a>' +
-      '</span>' +
-    '</span>';
-  }
-
-  function renderSetupStep() {
-    if (_loadingBoot && !_st.conditionsCatalog && !(_st.workspaces || []).length && !(_st.mainDrafts || []).length) {
-      return '<div class="ags-setup-grid" aria-busy="true" aria-label="Loading AutoGen setup">' +
-        '<div class="ags-setup-main">' +
-          '<div class="ags-skel-card">' +
-            '<div class="ags-skel-row"><span class="ags-skel ags-skel-h1"></span><span class="ags-skel ags-skel-pill"></span></div>' +
-            '<span class="ags-skel ags-skel-sub"></span>' +
-            '<div class="ags-skel-chips">' +
-              '<span class="ags-skel ags-skel-pill"></span>' +
-              '<span class="ags-skel ags-skel-pill"></span>' +
-              '<span class="ags-skel ags-skel-pill"></span>' +
-              '<span class="ags-skel ags-skel-pill"></span>' +
-            '</div>' +
-            '<span class="ags-skel ags-skel-box"></span>' +
-          '</div>' +
-          '<div class="ags-skel-card">' +
-            '<div class="ags-skel-row"><span class="ags-skel ags-skel-h1"></span><span class="ags-skel ags-skel-pill"></span></div>' +
-            '<div class="ags-rcat-grid">' +
-              '<span class="ags-skel ags-skel-box"></span>' +
-              '<span class="ags-skel ags-skel-box"></span>' +
-              '<span class="ags-skel ags-skel-box"></span>' +
-              '<span class="ags-skel ags-skel-box"></span>' +
-            '</div>' +
-          '</div>' +
-        '</div>' +
-        '<div class="ags-setup-rail">' +
-          '<div class="ags-skel-rail">' +
-            '<span class="ags-skel ags-skel-h1"></span>' +
-            '<span class="ags-skel ags-skel-sub"></span>' +
-            '<span class="ags-skel ags-skel-box"></span>' +
-            '<span class="ags-skel ags-skel-pill" style="width:100%;height:42px;"></span>' +
-          '</div>' +
-        '</div>' +
-      '</div>';
-    }
-    ensureScopeDefaults();
-    var groups = batchGroupList();
-    var pool = classesInScope();
-    var wsList = _st.workspaces || [];
-    var isRepair = _st.strategy === 'fix' && repairAvailable();
-    var canRepair = repairAvailable();
-
-    var allSelectableIds = ((_st.conditionsCatalog && _st.conditionsCatalog.selectable) || SELECTABLE_DEFAULTS).map(function (c) {
-      return typeof c === 'string' ? c : c.id;
-    });
-    var coreCount = ((_st.conditionsCatalog && _st.conditionsCatalog.locked) || LOCKED_DEFAULTS).length;
-    var allOn = _st.selectedConditions.length >= allSelectableIds.length && allSelectableIds.length > 0;
-    var noneOn = _st.selectedConditions.length === 0;
-
-    var quickChipsPool = pool.slice(0, 3);
-    var classSelectorHtml = _st.wsMode === 'existing'
-      ? '<div class="ags-ws-list">' +
-          (wsList.length
-            ? wsList.map(function (w) {
-                var active = String(w._id) === String(_st.workspaceId);
-                return '<button type="button" class="ags-batch-card ' + (active ? 'is-selected' : '') + '" data-ags-pick-ws="' + esc(w._id) + '">' +
-                  '<span class="ags-batch-title">' + esc(w.name || 'Workspace') + '</span>' +
-                  '<span class="ags-batch-sub">' + esc((w.classIds || []).length) + ' classes \u00B7 ' + esc(w.trackId || '') + '</span>' +
-                '</button>';
-              }).join('')
-            : '<div class="ags-batch-sub" style="grid-column:1/-1;padding:8px 0;">No open draft workspaces found. Switch to New workspace.</div>') +
-        '</div>'
-      : '<div class="ags-batch-grid">' +
-          groups.map(function (g) {
-            var active = g.batch === _st.newBatch;
-            return '<button type="button" class="ags-batch-card ' + (active ? 'is-selected' : '') + '" data-ags-pick-batch="' + esc(g.batch) + '">' +
-              '<span class="ags-batch-title">' + esc(formatBatchRange(g.batch)) + '</span>' +
-              '<span class="ags-batch-sub">' + (g.year ? ('Year ' + esc(g.year) + ' \u00B7 ') : '') + esc(g.classes.length) + ' ' + (g.classes.length === 1 ? 'class' : 'classes') + '</span>' +
-            '</button>';
+    var wsControlHtml = isNew
+      ? '<input type="text" class="fi" id="awf-ws-name" maxlength="120" value="' + esc(_st.newName || suggestedWorkspaceName()) + '" placeholder="' + esc(suggestedWorkspaceName()) + '">'
+      : '<select class="fi" id="awf-ws-select">' +
+          (_st.workspaces || []).map(function (w) {
+            var wid = String(w._id || w.id);
+            return '<option value="' + esc(wid) + '" ' + (wid === _st.workspaceId ? 'selected' : '') + '>' + esc(w.name || wid) + '</option>';
           }).join('') +
-        '</div>';
+        '</select>';
 
-    var classesGridHtml = '<div class="ags-class-grid">' +
-      (pool.length
-        ? pool.map(function (c) {
-            var cid = String(c._id || c.id);
-            var checked = isClassChecked(c);
-            var ssState = subjectSetKnownState(c);
-            var metaParts = [];
-            var semVal = c.semester || c.sem;
-            if (semVal) metaParts.push('Sem ' + semVal);
-            metaParts.push(resolveTimingLabel(c));
-            var hall = resolveHallLabel(c);
-            if (hall) metaParts.push(hall);
-            return '<button type="button" class="ags-cls-card ' + (checked ? 'is-checked' : '') + '" data-ags-toggle-class="' + esc(cid) + '" aria-pressed="' + checked + '">' +
-              '<div class="ags-cls-top">' +
-                '<span class="ags-cls-name">' + esc(c.name || c.code || cid) + '</span>' +
-                '<span class="ags-cls-chk">' + (checked ? '\u2713' : '') + '</span>' +
-              '</div>' +
-              '<div class="ags-cls-meta">' + esc(metaParts.join(' \u00B7 ')) + '</div>' +
-              '<div class="ags-cls-state ' + (ssState === false ? 'is-warn' : (ssState ? 'is-ok' : '')) + '">' +
-                (ssState === false ? 'Subject set not confirmed' : (ssState ? 'Subject set confirmed' : 'Subject set not checked yet')) +
-              '</div>' +
-            '</button>';
-          }).join('')
-        : '<div style="grid-column:1/-1;font-size:12.5px;color:#6b7280;padding:8px 0;">No classes available for this selection.</div>') +
-    '</div>';
-
-    var proomState = primaryRoomAssignmentsState();
-    var theoryRooms = availableTheoryRooms();
-    var assignedUniqueCount = proomState.rows.filter(function (r) { return !r.missing && !r.duplicateWith.length; }).length;
-    var hasDuplicates = proomState.rows.some(function (r) { return r.duplicateWith.length > 0; });
-    var proomBadgeCls = hasDuplicates ? 'ags-badge-danger' : (!proomState.hasIssues ? 'ags-badge-ok' : 'ags-badge-neutral');
-    var proomBadgeText = hasDuplicates
-      ? 'Duplicate room'
-      : (!proomState.hasIssues ? 'All unique' : (assignedUniqueCount + ' of ' + proomState.rows.length + ' set'));
-    var primaryRoomsHtml = proomState.rows.length
-      ? '<div class="ags-card">' +
-          '<div class="ags-card-hd">' +
-            '<div class="ags-card-hd-main">' +
-              '<span class="ags-card-ico"><re-icon icon="arrow-door-in" size="17"></re-icon></span>' +
-              '<div>' +
-                '<h3 class="ags-card-title">Primary classrooms <span class="ags-badge ' + proomBadgeCls + '">' + esc(proomBadgeText) + '</span>' +
-                  renderHelpTip({
-                    tipId: 'ags-primary-rooms-tip',
-                    ariaLabel: 'Classroom missing? Ask admin in Grievances',
-                    title: 'Classroom or hall missing?',
-                    body: 'Rooms come from the central Room Registry. If a lecture hall or lab is missing or assigned to another class, notify Admin in Grievances.',
-                    category: 'facilities',
-                    priority: 'Normal',
-                    subject: 'Missing or unassigned classroom in AutoGen Timetable',
-                    detail: 'Hi Admin, a primary classroom or lab is missing from the AutoGen room selector. Please add or assign the hall for our department: '
-                  }) +
-                '</h3>' +
-                '<p class="ags-card-sub">Each class keeps its own dedicated Theory classroom (1 per class).</p>' +
+    return '<div class="pg" data-awf-key="s1">' +
+      '<div class="awf-pg-hd">' +
+        '<div class="awf-pg-hd-left"><p class="lb">Step 1 of 5</p><h1>Select Classes</h1></div>' +
+        renderHeaderFwdBtn() +
+      '</div>' +
+      '<div class="awf-s1-top">' +
+        '<div class="cd bs">' +
+          '<div class="bsh" style="height:96px"><div><div class="bht"><h2>Select a batch</h2><span class="ch ok">Classes</span></div><p class="mu sm" style="margin-top:4px">Only classes of the chosen batch can be picked.</p></div></div>' +
+          '<div class="bsb" style="gap:16px">' +
+            '<div class="awf-s1-batch-bar">' +
+              '<div class="awf-s1-batch-row">' + batchPillsHtml + '</div>' +
+              (bClasses.length ? '<button type="button" class="awf-selall-btn' + (allBatchSelected ? ' on' : '') + '" id="awf-selall-btn">' + (allBatchSelected ? 'Clear all' : 'Select all') + '</button>' : '') +
+            '</div>' +
+            '<span class="lb">Classes in ' + esc(formatBatchRange(_st.batch)) + '</span>' +
+            '<div class="awf-s1-cls-grid">' + classTilesHtml + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="cd bs awf-adv-card">' +
+          '<div class="bsh" style="height:106px"><div><div class="bht"><h2>Advisors and home halls</h2><span class="ch ok">Advisors</span></div><p class="mu sm" style="margin-top:4px">Pick a class to edit its advisors and hall.&nbsp;<br><span style="color:rgb(179,54,27);font-size:12px;font-weight:600;background-color:rgb(255,240,236)">Advisor and Hall changes take effect globally once saved to Production.</span></p></div></div>' +
+          '<div class="bsb" style="gap:8px">' +
+            '<div class="awf-adv-hd lb"><span>Class</span><span>Advisor</span><span>Second advisor</span><span>Home hall</span></div>' +
+            advisorRowsHtml +
+            (_st.metaError ? '<span class="ch er" style="width:fit-content">' + esc(_st.metaError) + '</span>' : '') +
+            ((_st.metaSaving || _st.metaStatusNote || Object.keys(_st.pendingClassMetaMap).length || Object.keys(_st.metaDrafts).length)
+              ? '<div class="awf-meta-status is-staged"><span>' + esc(_st.metaSaving ? 'Saving workspace edits…' : (_st.metaStatusNote || 'Staged in workspace · effective on Production deploy.')) + '</span></div>'
+              : '') +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="sgrid">' +
+        '<div class="cd bs">' +
+          '<div class="bsh"><div><div class="bht"><h2>Select AutoGen Modes</h2><span class="ch ok">Build strategy</span></div><p class="mu sm" style="margin-top:4px">Pick a strategy, then tune how the engine runs.</p></div></div>' +
+          '<div class="bsb">' +
+            '<div class="b2" role="radiogroup" aria-label="Build strategy">' +
+              '<button type="button" role="radio" aria-checked="' + isNew + '" class="op ' + (isNew ? 'on' : '') + '" data-awf-strategy="overwrite">' +
+                '<div class="oh">' +
+                  '<span class="ic ' + (isNew ? 'on' : '') + '"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5.3M20 4v4h-4M20 12a8 8 0 0 1-14 5.3M4 20v-4h4"></path></svg></span>' +
+                  '<div style="flex:1;min-width:0"><b style="font-size:16px">New Matrix</b><p class="mu" style="font-size:12px;line-height:1.45">Keeps pinned slots and builds everything else again, in a new workspace.</p></div>' +
+                  (isNew ? '<span class="ch co" style="height:24px">Selected</span>' : '') +
+                '</div>' +
+                renderStrategyThumb(false) +
+                '<div class="lg"><span><i style="background:#1d1b3a"></i>Pinned</span><span><i style="background:#d3d0ee;border:1px solid #8a87bf"></i>Built new</span></div>' +
+              '</button>' +
+              '<button type="button" role="radio" aria-checked="' + (!isNew) + '" class="op ' + (!isNew ? 'on' : '') + '" data-awf-strategy="fix" ' + (hasOpenWs ? '' : 'disabled') + '>' +
+                '<div class="oh">' +
+                  '<span class="ic ' + (!isNew ? 'on' : '') + '"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"></path></svg></span>' +
+                  '<div style="flex:1;min-width:0"><b style="font-size:16px">Fix Clashes</b><p class="mu" style="font-size:12px;line-height:1.45">Keeps valid blocks, fixes clashes and fills the gaps, in an open workspace.</p></div>' +
+                  (!isNew ? '<span class="ch co" style="height:24px">Selected</span>' : '<span class="ch er" style="height:24px">Needs drafts</span>') +
+                '</div>' +
+                renderStrategyThumb(true) +
+                '<div class="lg"><span><i style="background:#1d1b3a"></i>Pinned</span><span><i style="background:#d3d0ee;border:1px solid #8a87bf"></i>Kept</span><span><i style="background:#ff6b4a"></i>Clash</span><span><i style="background:#fff;border:1px solid #d3d0ee"></i>Gap</span></div>' +
+              '</button>' +
+            '</div>' +
+            '<div><span class="lb">Saving workspace</span>' +
+              '<div class="wsx">' +
+                '<div><span class="lb" style="display:block;font-size:11px">' + (isNew ? 'Workspace name' : 'Workspace to open') + '</span>' + wsControlHtml + '</div>' +
+                '<div><span class="ch ok">' + (isNew ? 'New workspace' : 'Open workspace') + '</span><p class="mu sm" style="margin-top:8px">' + (isNew ? 'Each class gets two timetables to choose from. Production is never touched.' : 'Clashes are fixed inside this workspace using its saved drafts. Production is never touched.') + '</p></div>' +
               '</div>' +
             '</div>' +
-            '<div class="ags-card-tools">' +
-              '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-autofill-rooms-btn">Auto-fill free rooms</button>' +
-              (proomState.hasDirty
-                ? '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-save-rooms-btn" ' + (_st.savingRooms ? 'disabled' : '') + '>' + (_st.savingRooms ? 'Saving\u2026' : 'Save rooms') + '</button>'
-                : '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-save-rooms-btn" disabled>Saved</button>') +
+            '<div><span class="lb">Engine settings</span>' +
+              '<div class="b3">' +
+                '<div class="tn"><span class="tk">1</span><b style="font-size:13px">Staff</b><p class="mu" style="font-size:11.5px;line-height:1.4">Keep the teachers already assigned, or let the engine pick.</p>' +
+                  '<div class="tgl">' +
+                    '<button type="button" class="' + (_st.staffingMode === 'keep' ? 'on' : '') + '" data-awf-staff="keep">Keep assigned</button>' +
+                    '<button type="button" class="' + (_st.staffingMode === 'restaff' ? 'on' : '') + '" data-awf-staff="restaff">Auto-assign</button>' +
+                  '</div>' +
+                '</div>' +
+                '<div class="tn"><span class="tk">2</span><b style="font-size:13px">Day order</b><p class="mu" style="font-size:11.5px;line-height:1.4">Whether Saturday is a teaching day, currently ' + (daySat ? 'Monday to Saturday' : 'Monday to Friday') + '.</p>' +
+                  '<button type="button" role="switch" aria-checked="' + daySat + '" aria-label="Saturday is a teaching day" class="tsw ' + (daySat ? 'on' : '') + '" data-awf-day-toggle="1"><span class="trk"><i></i></span><span class="tv"><span class="v1">Mon–Fri</span><span class="v2">Mon–Sat</span></span></button>' +
+                '</div>' +
+              '</div>' +
             '</div>' +
           '</div>' +
-          (_st.roomSaveError ? '<div class="ags-badge ags-badge-danger" style="margin-bottom:10px;">' + esc(_st.roomSaveError) + '</div>' : '') +
-          '<div class="ags-prooms-grid">' +
-            proomState.rows.map(function (r) {
-              var clsState = r.duplicateWith.length ? ' is-bad' : (!r.missing ? ' is-assigned' : '');
-              var tagText = r.duplicateWith.length
-                ? ('Shared with ' + r.duplicateWith.join(', '))
-                : (r.missing ? 'Unassigned' : 'Unique');
-              return '<div class="ags-proom-item' + clsState + '">' +
-                '<div class="ags-proom-top">' +
-                  '<span class="ags-proom-cls">' + esc(r.className) + '</span>' +
-                  '<span class="ags-proom-tag">' + esc(tagText) + '</span>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  // ── Step 2: Fix Freezed Classes (ALL departments, grouped by batch) ──────────
+  function renderStep2() {
+    var vd = _st.verifyData;
+    var depts = (vd && Array.isArray(vd.departments)) ? vd.departments : [];
+    var md = getMasterData();
+    var clsById = {};
+    (md.classes || []).forEach(function (c) { clsById[String(c._id || c.id)] = c; });
+
+    // Flatten all non-target classes across ALL departments and group into batch lanes
+    var lanesMap = {};
+    var tot = 0;
+    var fxn = 0;
+    depts.forEach(function (d) {
+      (d.classes || []).forEach(function (c) {
+        var cid = String(c.classId);
+        var full = clsById[cid] || {};
+        var bKey = 'Batch ' + formatBatchRange(full.batch || c.batch || 'General');
+        if (!lanesMap[bKey]) lanesMap[bKey] = [];
+        var isFixed = Array.isArray(_st.accountedClassIds)
+          ? _st.accountedClassIds.indexOf(cid) > -1
+          : c.mode === 'account';
+        tot++;
+        if (isFixed) fxn++;
+        lanesMap[bKey].push({
+          classId: cid,
+          className: c.className || full.name || cid,
+          dept: d.deptCode || d.deptName || deptCodeForClass(full),
+          filled: Number(c.filled || 0),
+          isFixed: isFixed
+        });
+      });
+    });
+
+    var laneKeys = Object.keys(lanesMap).sort(function (a, b) { return b.localeCompare(a, undefined, { numeric: true }); });
+    var lanesHtml = _st.verifyLoading && !vd
+      ? renderSkeleton('s2')
+      : (!laneKeys.length
+          ? '<div class="cd"><p class="mu sm">No other saved Production classes found across departments.</p></div>'
+          : '<div class="awf-lanes' + (laneKeys.length === 1 ? ' is-single' : '') + '">' + laneKeys.map(function (lk) {
+              var list = lanesMap[lk];
+              var onCount = list.filter(function (x) { return x.isFixed; }).length;
+              var allOn = onCount === list.length;
+              return '<div class="cd awf-lane-card">' +
+                '<div class="awf-lane-hd">' +
+                  '<div><b>' + esc(lk) + '</b><p class="mu sm num">' + onCount + ' of ' + list.length + ' fixed</p></div>' +
+                  '<button type="button" class="awf-lane-bulk" data-awf-lane-bulk="' + esc(lk) + '" data-awf-lane-next="' + (allOn ? '0' : '1') + '">' + (allOn ? 'Unfix all' : 'Fix all') + '</button>' +
                 '</div>' +
-                '<select class="ags-proom-sel" data-ags-proom-class="' + esc(r.cid) + '" aria-label="Primary classroom for ' + esc(r.className) + '">' +
-                  '<option value="">Choose classroom\u2026</option>' +
-                  theoryRooms.map(function (rm) {
-                    var rid = String(rm._id || rm.id);
-                    var rmLabel = rm.hallNo || rm.name || rid;
-                    var usedBy = (proomState.usage[rid] || []).filter(function (n) { return n !== r.className; });
-                    var optTxt = rmLabel + (usedBy.length ? (' (in use: ' + usedBy.join(', ') + ')') : '');
-                    return '<option value="' + esc(rid) + '" ' + (rid === r.roomId ? 'selected' : '') + '>' + esc(optTxt) + '</option>';
-                  }).join('') +
-                '</select>' +
+                '<div class="awf-lane-tiles">' + list.map(function (t) {
+                  var lockPath = t.isFixed
+                    ? 'M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5z'
+                    : 'M7 11V8a5 5 0 0 1 9.6-2M5 11h14v9H5z';
+                  return '<button type="button" class="sq s2-tile ' + (t.isFixed ? 'fixed' : 'open') + '" data-awf-fix-cid="' + esc(t.classId) + '">' +
+                    '<span class="s2-top">' +
+                      '<svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="' + lockPath + '"></path></svg>' +
+                      '<span class="sm" style="font-weight:700">' + (t.isFixed ? 'Fixed' : 'Open') + '</span>' +
+                    '</span>' +
+                    '<span style="width:100%;min-width:0">' +
+                      '<span style="font-size:10.5px;font-weight:700;opacity:0.78;display:block;letter-spacing:0.04em">' + esc(t.dept) + '</span>' +
+                      '<b class="s2-name" title="' + esc(t.className) + '">' + esc(t.className) + '</b>' +
+                      '<span class="num" style="font-size:12px;color:' + (t.isFixed ? '#d3d0ee' : '#5c5a80') + '">' + t.filled + ' periods</span>' +
+                    '</span>' +
+                  '</button>';
+                }).join('') + '</div>' +
+              '</div>';
+            }).join('') + '</div>');
+
+    var rem = (vd && vd.remainingWorkload) || {};
+    var fac = Array.isArray(rem.byFaculty) ? rem.byFaculty : [];
+    var rooms = Array.isArray(rem.byRoom) ? rem.byRoom : [];
+    var maxCap = _st.saturdayMode === 'Mode 2' ? 54 : 45;
+    var ver = (vd && vd.verification) || { errorCount: 0, facultyClashes: [], roomClashes: [], missingAssignments: [] };
+    var feas = (vd && vd.feasibility) || { blockers: [] };
+
+    var rightTabHtml = _st.ftab === 'wl'
+      ? '<p class="mu sm" style="margin-bottom:10px">Periods per week already taken by fixed classes</p>' +
+        (fac.length
+          ? fac.slice(0, 12).map(function (f) {
+              var denom = Math.max(18, Number(f.need || 0) + 2);
+              var fw = Math.min(100, (Number(f.fixed || 0) / denom) * 100);
+              var pw = Math.min(100 - fw, (Number(f.toPlace || 0) / denom) * 100);
+              return '<div style="margin-bottom:12px">' +
+                '<div class="kv"><span>' + esc(f.name) + '</span><b>' + Number(f.fixed || 0) + ' fixed · ' + Number(f.toPlace || 0) + ' open</b></div>' +
+                '<div class="pb static" style="height:9px;margin-top:5px">' +
+                  '<i style="width:' + fw + '%;background:#3b3770;border-radius:0"></i>' +
+                  '<i style="width:' + pw + '%;background:#ff6b4a;border-radius:0"></i>' +
+                '</div>' +
+              '</div>';
+            }).join('')
+          : '<p class="mu sm">No faculty load data yet.</p>')
+      : '<p class="mu sm" style="margin-bottom:10px">Free periods per week, after fixed classes</p>' +
+        (rooms.length
+          ? rooms.slice(0, 12).map(function (rm) {
+              var cap = Number(rm.capacity || maxCap);
+              var free = Number(rm.free != null ? rm.free : cap);
+              var w = Math.max(0, Math.min(100, (free / Math.max(1, cap)) * 100));
+              return '<div style="margin-bottom:12px">' +
+                '<div class="kv"><span>' + esc(rm.name) + '</span><b>' + free + ' of ' + cap + ' free</b></div>' +
+                '<div class="pb static" style="height:9px;margin-top:5px"><i style="width:' + w + '%;background:#3b3770"></i></div>' +
+              '</div>';
+            }).join('')
+          : '<p class="mu sm">No room occupancy data yet.</p>');
+
+    var issueItems = [].concat(ver.facultyClashes || [], ver.roomClashes || [], ver.missingAssignments || [], feas.blockers || []);
+    var alertHtml = issueItems.length
+      ? '<div class="awf-verify-alert"><b>' + issueItems.length + ' issue(s) found across fixed classes</b><ul>' +
+          issueItems.slice(0, 4).map(function (it) { return '<li>' + esc(it.message || it.code || 'Conflict') + '</li>'; }).join('') +
+        '</ul></div>'
+      : '';
+
+    return '<div class="pg" data-awf-key="s2">' +
+      '<div class="awf-pg-hd">' +
+        '<div class="awf-pg-hd-left"><p class="lb">Step 2 of 5</p><h1>Fix Freezed Classes</h1><p class="mu sm" style="margin-top:4px">Every saved Production class across all departments, grouped by batch. A fixed class keeps its faculty and room matrix. AutoGen uses the remaining slots only.</p></div>' +
+        renderHeaderFwdBtn() +
+      '</div>' +
+      (_st.verifyError ? '<div class="awf-verify-alert" style="margin-bottom:14px">' + esc(_st.verifyError) + '</div>' : '') +
+      '<div class="awf-s2-grid">' +
+        '<div>' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><b>Saved classes by batch</b><span class="ch num">' + fxn + ' of ' + tot + ' fixed</span></div>' +
+          lanesHtml +
+          '<div style="margin-top:12px" class="mu sm">Dark tiles are fixed: their teachers and rooms stay as they are in Production. Tap a tile to open it for AutoGen.</div>' +
+        '</div>' +
+        '<div class="cd">' +
+          '<div class="tgl" style="margin-bottom:14px">' +
+            '<button type="button" class="' + (_st.ftab === 'wl' ? 'on' : '') + '" data-awf-ftab="wl">Faculty workload</button>' +
+            '<button type="button" class="' + (_st.ftab === 'rm' ? 'on' : '') + '" data-awf-ftab="rm">Free room slots</button>' +
+          '</div>' +
+          rightTabHtml +
+          alertHtml +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  // ── Step 3: Subjects & Rules (strictly read-only) ────────────────────────────
+  function renderStep3() {
+    var vd = _st.verifyData;
+    var bySub = (vd && vd.remainingWorkload && Array.isArray(vd.remainingWorkload.bySubject)) ? vd.remainingWorkload.bySubject : [];
+    var rows = bySub.map(function (s) {
+      var codeStr = String(s.courseCode || s.code || s.shortName || 'SUB');
+      var nameStr = String(s.name || s.shortName || codeStr);
+      var isLab = Boolean(s.isLab === true || String(s.type || '').toLowerCase() === 'lab');
+      var clsCount = Math.max(1, _st.selectedClassIds.length || 1);
+      var fallbackTarget = s.target != null ? Number(s.target) : Math.max(1, Math.round(Number(s.need || 0) / clsCount));
+      return {
+        c: codeStr,
+        n: nameStr,
+        t: isLab ? 'Lab' : 'Theory',
+        mn: s.min != null ? s.min : (s.slotsMin != null ? s.slotsMin : fallbackTarget),
+        tg: fallbackTarget,
+        mx: s.max != null ? s.max : (s.slotsMax != null ? s.slotsMax : fallbackTarget),
+        bg: isLab ? '#ffd9cf' : '#ecebf7'
+      };
+    });
+
+    if (!rows.length) {
+      var md = getMasterData();
+      var deptIds = new Set(getSelectedClasses().map(function (c) { return String(c.deptId || ''); }));
+      rows = (md.subjects || []).filter(function (s) {
+        return !deptIds.size || deptIds.has(String(s.deptId || ''));
+      }).slice(0, 12).map(function (s) {
+        var codeStr = String(s.code || s.shortName || 'SUB');
+        var nameStr = String(s.name || codeStr);
+        var isLab = Boolean(s.isLab || String(s.type || '').toLowerCase() === 'lab' || /laboratory|\blab\b/i.test(nameStr) || /-l$/i.test(codeStr));
+        return {
+          c: codeStr,
+          n: nameStr,
+          t: isLab ? 'Lab' : 'Theory',
+          mn: s.slotsMin != null ? s.slotsMin : (s.hoursPerWeek || 0),
+          tg: s.slotsTarget != null ? s.slotsTarget : (s.hoursPerWeek || 0),
+          mx: s.slotsMax != null ? s.slotsMax : (s.hoursPerWeek || 0),
+          bg: isLab ? '#ffd9cf' : '#ecebf7'
+        };
+      });
+    }
+
+    var cat = _st.conditionsCatalog || {};
+    var locked = Array.isArray(cat.locked) ? cat.locked : LOCKED_DEFAULTS.map(function (id) { return { id: id, summary: 'Core invariant rule', level: 'Hard' }; });
+    var selectable = Array.isArray(cat.selectable) ? cat.selectable : [];
+    var rules = [];
+    locked.forEach(function (r) {
+      rules.push({ id: r.id, t: r.summary || r.name || r.details || r.label || r.description || r.id, hard: true });
+    });
+    selectable.filter(function (r) { return r.rulebookEnabled !== false; }).forEach(function (r) {
+      rules.push({ id: r.id, t: r.summary || r.name || r.details || r.label || r.description || r.id, hard: String(r.level || '').toLowerCase() === 'hard' });
+    });
+
+    var rawTrackIds = (vd && Array.isArray(vd.subjectSetTrackIds)) ? vd.subjectSetTrackIds : [];
+    var dispTrackIds = rawTrackIds.map(formatSubjectSetTrackId).filter(Boolean);
+    var trackText = dispTrackIds.join(', ');
+    var rawTrackText = rawTrackIds.join(', ');
+    var grievTrackNote = trackText
+      ? (trackText === rawTrackText ? (' [Track ID: ' + trackText + ']') : (' [Track ID: ' + trackText + ' · DB: ' + rawTrackText + ']'))
+      : '';
+    var grievSubject = 'Subject set correction needed' + (trackText ? (' (' + trackText + ')') : '');
+    var grievDetail = 'Hi Manage team, there is a mistake/missing/change needed in the Subject Set' +
+      grievTrackNote +
+      ' for Batch ' + formatBatchRange(_st.batch) + '. Details: ';
+    var grievUrl = '/teacher/grievance?pop=csk3f3&gcat=timetable&gpriority=Normal&gsubj=' +
+      encodeURIComponent(grievSubject) + '&gdetail=' + encodeURIComponent(grievDetail);
+
+    return '<div class="pg" data-awf-key="s3">' +
+      '<div class="awf-pg-hd">' +
+        '<div class="awf-pg-hd-left"><p class="lb">Step 3 of 5</p><h1>Subjects &amp; Rules</h1><p class="mu sm" style="margin-top:4px">Read only. Subjects come from the Manage page for batch ' + esc(formatBatchRange(_st.batch)) + '. Rules come from the Settings &amp; Rule Book tab.</p></div>' +
+        renderHeaderFwdBtn() +
+      '</div>' +
+      '<div class="awf-s3-grid">' +
+        '<div class="cd">' +
+          '<div class="awf-s3-hd">' +
+            '<div class="awf-s3-hd-top">' +
+              '<b>Subject set</b>' +
+              '<a class="awf-griev-btn" href="' + esc(grievUrl) + '" title="Report a mistake, missing subject, or change to Manage users">' +
+                '<svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9v4M12 17h.01M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path></svg>' +
+                'Report mistake' +
+              '</a>' +
+            '</div>' +
+            '<div class="awf-s3-hd-sub">' +
+              '<span class="ch ln">From Manage page · slots per week</span>' +
+              (trackText ? '<span class="awf-track-pill" title="' + esc(rawTrackText) + '">' + esc(trackText) + '</span>' : '') +
+            '</div>' +
+          '</div>' +
+          '<div class="awf-sub-row hd lb"><span>Code</span><span>Subject</span><span>Type</span><span>Min</span><span>Target</span><span>Max</span></div>' +
+          (rows.length
+            ? rows.map(function (s) {
+                return '<div class="awf-sub-row">' +
+                  '<b>' + esc(s.c) + '</b>' +
+                  '<span>' + esc(s.n) + '</span>' +
+                  '<span class="ch" style="width:fit-content;background:' + s.bg + '">' + esc(s.t) + '</span>' +
+                  '<b class="num">' + esc(s.mn) + '</b>' +
+                  '<b class="num">' + esc(s.tg) + '</b>' +
+                  '<b class="num">' + esc(s.mx) + '</b>' +
+                '</div>';
+              }).join('')
+            : (_st.verifyLoading && !_st.verifyData
+                ? renderSkeleton('table')
+                : '<p class="mu sm" style="padding:20px 0">No subject assignments found for the selected batch.</p>')) +
+        '</div>' +
+        '<div class="cd">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px"><b>Rulebook</b><span class="ch ln">Read only</span></div>' +
+          '<div class="awf-rules-scroll">' +
+            rules.map(function (r) {
+              return '<div class="awf-rule-row">' +
+                '<span class="ch" style="background:' + (r.hard ? '#1d1b3a' : '#ecebf7') + ';color:' + (r.hard ? '#fff' : '#3b3770') + ';min-width:78px;justify-content:center">' + esc(r.id) + '</span>' +
+                '<span class="sm" style="flex:1">' + esc(r.t) + '</span>' +
               '</div>';
             }).join('') +
           '</div>' +
-        '</div>'
-      : '';
-
-    var nameFieldHtml = _st.wsMode === 'new'
-      ? '<div class="ags-scope-field"><label class="ags-field-lbl" for="ags-new-name">Workspace name</label>' +
-          '<input type="text" id="ags-new-name" class="ags-input" maxlength="120" value="' + esc(_st.newName || suggestedWorkspaceName()) + '" placeholder="' + esc(suggestedWorkspaceName()) + '"></div>'
-      : '<div class="ags-scope-field"><span class="ags-field-lbl">Selected workspace</span>' +
-          '<div class="ags-input is-static">' + esc((activeWorkspace() && activeWorkspace().name) || 'Choose a workspace on the left') + '</div></div>';
-
-    var quickFocusHtml = quickChipsPool.length
-      ? '<div class="ags-quick"><span class="ags-quick-lbl">Quick focus</span><div class="ags-quick-chips">' +
-          quickChipsPool.map(function (c) {
-            var cid = String(c._id || c.id);
-            return '<button type="button" class="ags-chip-pill" data-ags-only-class="' + esc(cid) + '">Only ' + esc(c.name || c.code) + '</button>';
-          }).join('') +
-        '</div></div>'
-      : '';
-
-    var rulesCardHtml = '<div class="ags-card">' +
-      '<div class="ags-card-hd">' +
-        '<div class="ags-card-hd-main">' +
-          '<span class="ags-card-ico"><re-icon icon="check-circle" size="17"></re-icon></span>' +
-          '<div>' +
-            '<h3 class="ags-card-title">Rules' +
-              renderHelpTip({
-                tipId: 'ags-rules-tip',
-                ariaLabel: 'Need a locked rule changed? Ask admin in Grievances',
-                title: 'Need a scheduling rule exception?',
-                body: 'Core scheduling rules are locked by institution policy. Click to request a rulebook adjustment or department exception from Admin.',
-                category: 'timetable',
-                priority: 'Normal',
-                subject: 'Timetable AutoGen rulebook exception request',
-                detail: 'Hi Admin, our department needs a scheduling rule adjustment or exception in AutoGen Rules. Rule and justification: '
-              }) +
-            '</h3>' +
-            '<p class="ags-card-sub ags-num">' + esc(_st.selectedConditions.length) + ' of ' + esc(allSelectableIds.length) + ' optional rules on, plus the ' + esc(coreCount) + ' core rules.</p>' +
-          '</div>' +
         '</div>' +
-        '<div class="ags-card-tools">' +
-          '<div class="ags-seg">' +
-            '<button type="button" class="ags-seg-btn ' + (!noneOn && allOn ? 'is-active' : '') + '" id="ags-select-all-conds">All rules</button>' +
-            '<button type="button" class="ags-seg-btn ' + (noneOn ? 'is-active' : '') + '" id="ags-clear-conds">Core only</button>' +
-          '</div>' +
-          '<button type="button" class="ags-link-green" id="ags-open-rulebook-btn">Open rule book \u2192</button>' +
-        '</div>' +
-      '</div>' +
-      '<div class="ags-rcat-grid">' +
-        SETUP_CAT_CARDS.map(function (sc) {
-          var cnt = sectionCounts(sc.key);
-          var anyOn = cnt.on > 0;
-          return '<div class="ags-rcat-card">' +
-            '<div class="ags-rcat-top">' +
-              '<span class="ags-rcat-name">' + esc(sc.title) + '</span>' +
-              '<label class="ags-switch" aria-label="Toggle ' + esc(sc.title) + '">' +
-                '<input type="checkbox" class="ags-cat-toggle-cb" data-cat="' + esc(sc.key) + '" ' + (anyOn ? 'checked' : '') + '>' +
-                '<span class="ags-switch-track"></span>' +
-              '</label>' +
-            '</div>' +
-            '<div class="ags-rcat-cnt ags-num">' + esc(cnt.on) + '/' + esc(cnt.total) + '</div>' +
-            '<div class="ags-rcat-desc">' + esc(sc.desc) + '</div>' +
-          '</div>';
-        }).join('') +
-      '</div>' +
-      '<div class="ags-core-bar">' +
-        '<re-icon icon="lock" size="14"></re-icon>' +
-        '<span>5 core rules are always on: weekly quota, 2 subjects per teacher, weekly load, daily caps, no hall overlap.</span>' +
-      '</div>' +
-    '</div>';
-
-    return '<div class="ags-setup-grid">' +
-      '<div class="ags-setup-main">' +
-        renderBlockedCardIfNeeded() +
-        '<div class="ags-card">' +
-          '<div class="ags-card-hd">' +
-            '<div class="ags-card-hd-main">' +
-              '<span class="ags-card-ico"><re-icon icon="users" size="17"></re-icon></span>' +
-              '<div>' +
-                '<h3 class="ags-card-title">Which classes?' +
-                  renderHelpTip({
-                    tipId: 'ags-which-classes-tip',
-                    ariaLabel: 'Class not found? Ask admin in Grievances',
-                    title: 'Class or batch not listed?',
-                    body: 'Only active classes configured in Master Data appear here. If a section or batch is missing, click to raise a pre-filled ticket with Admin in Grievances.',
-                    category: 'timetable',
-                    priority: 'Normal',
-                    subject: 'Class or batch not found in AutoGen Timetable',
-                    detail: 'Hi Admin, a class or batch is missing from the "Which classes?" selector in Timetable AutoGen' + (_st.selectedBatch ? (' (Batch: ' + _st.selectedBatch + ')') : '') + '. Please add or activate the following class: '
-                  }) +
-                '</h3>' +
-                '<p class="ags-card-sub">Each class gets two timetables to choose from.</p>' +
-              '</div>' +
-            '</div>' +
-            '<div class="ags-seg">' +
-              '<button type="button" class="ags-seg-btn ' + (_st.wsMode === 'new' ? 'is-active' : '') + '" data-ags-ws-mode="new">New workspace</button>' +
-              '<button type="button" class="ags-seg-btn ' + (_st.wsMode === 'existing' ? 'is-active' : '') + '" data-ags-ws-mode="existing">Open workspace</button>' +
-            '</div>' +
-          '</div>' +
-          '<div class="ags-scope-bar">' +
-            '<div class="ags-scope-field">' +
-              '<span class="ags-field-lbl">' + (_st.wsMode === 'existing' ? 'Open workspace' : 'Batch') + '</span>' +
-              classSelectorHtml +
-            '</div>' +
-            nameFieldHtml +
-          '</div>' +
-          '<div class="ags-sub-hd">' +
-            '<span class="ags-field-lbl">Classes in scope</span>' +
-            '<span class="ags-sub-count ags-num">' + esc(selectedScopeClasses().length) + ' of ' + esc(pool.length) + ' selected</span>' +
-            quickFocusHtml +
-          '</div>' +
-          classesGridHtml +
-          (_st.createError ? '<div class="ags-badge ags-badge-danger" style="margin-top:12px;">' + esc(_st.createError) + '</div>' : '') +
-        '</div>' +
-
-        primaryRoomsHtml +
-
-        '<div class="ags-card">' +
-          '<div class="ags-card-hd">' +
-            '<div class="ags-card-hd-main">' +
-              '<span class="ags-card-ico"><re-icon icon="settings" size="17"></re-icon></span>' +
-              '<div>' +
-                '<h3 class="ags-card-title">How should it build?</h3>' +
-                '<p class="ags-card-sub">Pick a strategy, then tune how the engine runs.</p>' +
-              '</div>' +
-            '</div>' +
-          '</div>' +
-          '<div class="ags-build-layout">' +
-          '<div class="ags-mode-grid">' +
-            '<button type="button" class="ags-mode-card ' + (!isRepair ? 'is-selected' : '') + '" data-ags-strategy="overwrite">' +
-              renderMiniThumb(false) +
-              '<div>' +
-                '<div class="ags-mode-title">Rebuild</div>' +
-                '<div class="ags-mode-desc">Keeps pinned slots and builds everything else again.</div>' +
-                '<div class="ags-mode-note is-ok">Dark = pinned \u00B7 light = built new</div>' +
-              '</div>' +
-            '</button>' +
-            '<button type="button" class="ags-mode-card ' + (isRepair ? 'is-selected' : '') + '" data-ags-strategy="fix" ' + (canRepair ? '' : 'disabled') + '>' +
-              renderMiniThumb(true) +
-              '<div>' +
-                '<div class="ags-mode-title">Repair</div>' +
-                '<div class="ags-mode-desc">Keeps valid blocks, fixes clashes and fills the gaps.</div>' +
-                '<div class="ags-mode-note ' + (canRepair ? 'is-ok' : 'is-warn') + '">' +
-                  (canRepair ? 'Preserves existing valid draft blocks' : 'Needs a workspace that has drafts') +
-                '</div>' +
-              '</div>' +
-            '</button>' +
-          '</div>' +
-          '<div class="ags-settings">' +
-            '<div class="ags-setting">' +
-              '<div class="ags-setting-copy"><span class="ags-setting-lbl">Staff' +
-                renderHelpTip({
-                  tipId: 'ags-staff-tip',
-                  ariaLabel: 'Teacher missing or wrong workload? Ask admin in Grievances',
-                  title: 'Teacher missing or workload outdated?',
-                  body: 'Staff assignments and weekly load caps come from department faculty records. Click to ask Admin to add a teacher or update their load limit.',
-                  category: 'timetable',
-                  priority: 'Normal',
-                  subject: 'Faculty assignment or workload update needed for AutoGen',
-                  detail: 'Hi Admin, a faculty member is missing or needs a subject/workload cap update for Timetable AutoGen. Faculty and details: '
-                }) +
-              '</span><span class="ags-setting-hint">Keep the teachers already assigned, or let the engine pick.</span></div>' +
-              '<div class="ags-seg">' +
-                '<button type="button" class="ags-seg-btn ' + (_st.staffingMode === 'keep' ? 'is-active' : '') + '" data-ags-staff="keep">Keep assigned</button>' +
-                '<button type="button" class="ags-seg-btn ' + (_st.staffingMode === 'restaff' ? 'is-active' : '') + '" data-ags-staff="restaff">Auto-assign</button>' +
-              '</div>' +
-            '</div>' +
-            '<div class="ags-setting">' +
-              '<div class="ags-setting-copy"><span class="ags-setting-lbl">Day order</span><span class="ags-setting-hint">Whether Saturday is a teaching day.</span></div>' +
-              '<div class="ags-seg">' +
-                '<button type="button" class="ags-seg-btn ' + (_st.saturdayMode === 'Mode 1' ? 'is-active' : '') + '" data-ags-sat="Mode 1">Mon\u2013Fri</button>' +
-                '<button type="button" class="ags-seg-btn ' + (_st.saturdayMode === 'Mode 2' ? 'is-active' : '') + '" data-ags-sat="Mode 2">Mon\u2013Sat</button>' +
-              '</div>' +
-            '</div>' +
-            '<div class="ags-setting">' +
-              '<div class="ags-setting-copy"><span class="ags-setting-lbl">Time budget</span><span class="ags-setting-hint">Longer searches can find better options.</span></div>' +
-              '<div class="ags-seg">' +
-                [
-                  { k: 'auto', l: 'Auto' },
-                  { k: '1m', l: '1 min' },
-                  { k: '3m', l: '3 min' },
-                  { k: '5m', l: '5 min' }
-                ].map(function (b) {
-                  return '<button type="button" class="ags-seg-btn ' + (_st.timeBudget === b.k ? 'is-active' : '') + '" data-ags-budget="' + b.k + '">' + b.l + '</button>';
-                }).join('') +
-              '</div>' +
-            '</div>' +
-          '</div>' +
-          '</div>' +
-        '</div>' +
-
-        rulesCardHtml +
-      '</div>' +
-
-      '<div class="ags-setup-rail">' +
-        renderPreFlightRail() +
-        renderPendingChoiceCard() +
       '</div>' +
     '</div>';
   }
 
-  // ── Rule Book Sub-View (Redesigned Master-Detail Workbench) ──────────────────
-  function renderRuleBook() {
-    var allEntries = fullRuleEntries();
-    var allSelectable = allEntries.filter(function (r) { return !r.locked; });
-    var onSelectableCount = allSelectable.filter(function (r) { return _st.selectedConditions.indexOf(r.id) !== -1; }).length;
-    var coreCount = allEntries.filter(function (r) { return r.bucket !== 'engine' && r.locked; }).length;
-    var engineCount = allEntries.filter(function (r) { return r.bucket === 'engine'; }).length;
+  // ── Step 3.5: Subject -> Teacher Assignment (not in pills; skipped if Auto-assign) ──
+  function getStaffStepSubjects() {
+    var vd = _st.verifyData;
+    var bySub = (vd && vd.remainingWorkload && Array.isArray(vd.remainingWorkload.bySubject)) ? vd.remainingWorkload.bySubject : [];
+    return bySub.map(function (s) {
+      var isLab = Boolean(s.isLab === true || String(s.type || '').toLowerCase() === 'lab');
+      return {
+        subjectId: String(s.subjectId || s.id || ''),
+        code: String(s.courseCode || s.code || s.shortName || 'SUB'),
+        name: String(s.name || s.shortName || s.code || 'Subject'),
+        type: isLab ? 'Lab' : 'Theory',
+        part: isLab ? 'lab' : 'theory',
+        isLab: isLab,
+        min: Number(s.min != null ? s.min : (s.slotsMin != null ? s.slotsMin : 0)) || 0,
+        target: Number(s.target != null ? s.target : (s.slotsTarget != null ? s.slotsTarget : 0)) || 0
+      };
+    }).filter(function (s) { return Boolean(s.subjectId); });
+  }
 
-    var bucketItems = ruleBookBucketCounts(_st.ruleBookCat).items;
-    var q = (_st.ruleBookSearch || '').trim().toLowerCase();
-    var filtered = bucketItems.filter(function (r) {
-      if (_st.ruleBookFilter === 'core' && !r.isCore) return false;
-      if (!q) return true;
-      var hay = (r.id + ' ' + (r.name || '') + ' ' + (r.summary || '') + ' ' + (r.details || '') + ' ' + (r.categoryLabel || '')).toLowerCase();
-      return hay.indexOf(q) !== -1;
+  function effectiveStaffLinkTeacher(classId, subjectId, part) {
+    var key = String(classId) + '|' + String(subjectId) + '|' + String(part || 'theory').toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(_st.staffLinkDrafts, key)) {
+      return _st.staffLinkDrafts[key] || '';
+    }
+    var links = (_st.verifyData && Array.isArray(_st.verifyData.currentStaffLinks)) ? _st.verifyData.currentStaffLinks : [];
+    var found = links.find(function (l) {
+      return String(l.classId) === String(classId) && String(l.subjectId) === String(subjectId) &&
+        String(l.part || 'theory').toLowerCase() === String(part || 'theory').toLowerCase();
+    }) || links.find(function (l) {
+      return String(l.classId) === String(classId) && String(l.subjectId) === String(subjectId);
+    });
+    return (found && found.teacherId) ? String(found.teacherId) : '';
+  }
+
+  function computeTeacherMinLoadMap(selClasses, subjects) {
+    var vd = _st.verifyData;
+    var facList = (vd && vd.remainingWorkload && Array.isArray(vd.remainingWorkload.byFaculty)) ? vd.remainingWorkload.byFaculty : [];
+    var fixedMap = {};
+    var maxMap = {};
+    facList.forEach(function (f) {
+      var tid = String(f.teacherId);
+      fixedMap[tid] = Number(f.fixed || 0);
+      maxMap[tid] = Number(f.maxLoad || 18);
+    });
+    var assignedMinMap = {};
+    selClasses.forEach(function (c) {
+      var cid = String(c._id || c.id);
+      subjects.forEach(function (s) {
+        var tid = effectiveStaffLinkTeacher(cid, s.subjectId, s.part);
+        if (!tid) return;
+        assignedMinMap[tid] = (assignedMinMap[tid] || 0) + Math.max(0, Number(s.min || s.target || 0));
+      });
+    });
+    return { fixedMap: fixedMap, maxMap: maxMap, assignedMinMap: assignedMinMap };
+  }
+
+  async function saveDraftStaffLinks(forceWrite) {
+    // Do NOT create or mutate a workspace until Step 5 Save when wsMode === 'new'
+    var isDeferredNew = Boolean(_st.wsMode === 'new' && !_st.provisionedNewWsId && !forceWrite);
+    if (isDeferredNew) return;
+    var targetWs = _st.provisionedNewWsId || _st.workspaceId;
+    if (!targetWs) return;
+    var selClasses = getSelectedClasses();
+    var subjects = getStaffStepSubjects();
+    var links = [];
+    selClasses.forEach(function (c) {
+      var cid = String(c._id || c.id);
+      subjects.forEach(function (s) {
+        var tid = effectiveStaffLinkTeacher(cid, s.subjectId, s.part);
+        links.push({ classId: cid, subjectId: s.subjectId, part: s.part, teacherId: tid || null });
+      });
+    });
+    if (!links.length) return;
+    await apiReq('POST', '/autogen/draft-staff-links', {
+      workspaceId: targetWs,
+      links: links
+    });
+  }
+
+  function renderStepStaffAssign() {
+    var selClasses = getSelectedClasses();
+    var subjects = getStaffStepSubjects();
+    var ci = Math.min(_st.staffAssignCi || 0, Math.max(0, selClasses.length - 1));
+    var curCls = selClasses[ci] || null;
+    var priDeptId = (curCls && curCls.deptId) || '';
+    var teachers = getDeptTeachers(priDeptId);
+    var teacherItems = teachers.map(function (t) {
+      return {
+        id: String(t._id || t.id),
+        label: t.fullName || t.name || String(t._id || t.id),
+        dept: teacherDeptCode(t),
+        isHod: isTeacherHod(t),
+        search: (t.designation || '') + ' ' + (t.employeeNo || '') + ' ' + (t.trackId || '')
+      };
+    });
+    var loads = computeTeacherMinLoadMap(selClasses, subjects);
+    var totalPairs = selClasses.length * subjects.length;
+    var assignedPairs = 0;
+    var overCapCount = 0;
+    selClasses.forEach(function (c) {
+      var cid = String(c._id || c.id);
+      subjects.forEach(function (s) {
+        var tid = effectiveStaffLinkTeacher(cid, s.subjectId, s.part);
+        if (tid) {
+          assignedPairs++;
+          var used = (loads.fixedMap[tid] || 0) + (loads.assignedMinMap[tid] || 0);
+          var cap = loads.maxMap[tid] || 18;
+          if (used > cap) overCapCount++;
+        }
+      });
     });
 
-    var selectedIdx = filtered.findIndex(function (r) { return r.id === _st.ruleBookSelectedId; });
-    var selectedRule = (selectedIdx >= 0 ? filtered[selectedIdx] : filtered[0]) || allEntries[0] || null;
-    if (selectedRule) {
-      _st.ruleBookSelectedId = selectedRule.id;
-      if (selectedIdx < 0) selectedIdx = filtered.indexOf(selectedRule);
-    }
+    var rowsHtml = curCls && subjects.length
+      ? subjects.map(function (s, sIdx) {
+          var cid = String(curCls._id || curCls.id);
+          var tid = effectiveStaffLinkTeacher(cid, s.subjectId, s.part);
+          var ddKey = 'staff|' + cid + '|' + s.subjectId + '|' + s.part;
+          var loadHtml = '<span class="ch ln" style="font-size:11.5px;height:26px">Unassigned</span>';
+          if (tid) {
+            var used = (loads.fixedMap[tid] || 0) + (loads.assignedMinMap[tid] || 0);
+            var cap = loads.maxMap[tid] || 18;
+            var over = used - cap;
+            if (over > 0) {
+              loadHtml = '<span class="ch er num" style="font-size:11.5px;height:26px">Over cap (+' + over + ') · ' + used + '/' + cap + '</span>';
+            } else {
+              loadHtml = '<span class="ch num" style="font-size:11.5px;height:26px;background:#e6f4ea;color:#166534;border:1px solid #bbf7d0">OK · ' + used + '/' + cap + '</span>';
+            }
+          }
+          return '<div class="awf-staff-row">' +
+            '<span class="mu num" style="font-weight:700">' + (sIdx + 1) + '</span>' +
+            '<b>' + esc(s.code) + '</b>' +
+            '<span>' + esc(s.name) + '</span>' +
+            '<span class="ch" style="width:fit-content;background:' + (s.isLab ? '#ffd9cf' : '#ecebf7') + '">' + esc(s.type) + '</span>' +
+            '<b class="num">' + esc(s.min) + '</b>' +
+            renderSearchableDropdown({
+              key: ddKey,
+              value: tid,
+              items: teacherItems,
+              emptyLabel: 'Select teacher…',
+              placeholder: 'Search teacher…',
+              ariaLabel: 'Teacher for ' + s.name
+            }) +
+            '<div>' + loadHtml + '</div>' +
+          '</div>';
+        }).join('')
+      : (_st.verifyLoading && !_st.verifyData
+          ? renderSkeleton('table')
+          : '<p class="mu sm" style="padding:24px 0;text-align:center">No subjects found for this class.</p>');
 
-    var lvlClass = function (lvl) {
-      var l = String(lvl || 'Hard').toLowerCase();
-      if (l === 'warning') return 'is-warn';
-      if (l === 'preference') return 'is-pref';
-      return 'is-hard';
-    };
-
-    var whenLabel = function (w) {
-      var k = String(w || 'both').toLowerCase();
-      if (k === 'assign') return 'Setup & Teacher Assignment';
-      if (k === 'run' || k === 'place') return 'Timetable Generation';
-      return 'Setup & Engine Run';
-    };
-
-    var prevRule = (selectedIdx > 0) ? filtered[selectedIdx - 1] : null;
-    var nextRule = (selectedIdx >= 0 && selectedIdx + 1 < filtered.length) ? filtered[selectedIdx + 1] : null;
-    var selectedIsOn = selectedRule ? (selectedRule.locked || _st.selectedConditions.indexOf(selectedRule.id) !== -1) : false;
-    var summaryText = selectedRule ? String(selectedRule.summary || '') : '';
-    var detailText = selectedRule ? String(selectedRule.details || selectedRule.summary || '') : '';
-    var hasDistinctSummary = summaryText && detailText && summaryText.trim() !== detailText.trim();
-
-    var inspectorHtml = selectedRule
-      ? '<div class="ags-rb-inspector">' +
-          '<div class="ags-rb-insp-hero">' +
-            '<div class="ags-rb-insp-top">' +
-              '<div class="ags-rb-insp-badges">' +
-                '<span class="ags-rb-insp-id">' + esc(selectedRule.id) + '</span>' +
-                (selectedRule.categoryLabel
-                  ? '<span class="ags-rb-insp-cat">' + esc(selectedRule.categoryLabel) + '</span>'
-                  : '') +
-                '<span class="ags-lvl-tag ' + lvlClass(selectedRule.level) + '">' + esc(selectedRule.level || 'Hard') + '</span>' +
-              '</div>' +
-              (filtered.length > 1
-                ? '<div class="ags-rb-insp-pager">' +
-                    '<button type="button" class="ags-rb-nav-btn" ' + (prevRule ? 'data-ags-rb-jump="' + esc(prevRule.id) + '" title="Previous rule (' + esc(prevRule.id) + ')"' : 'disabled') + '><re-icon icon="chevron-left" size="14"></re-icon></button>' +
-                    '<span class="ags-rb-nav-cnt ags-num">' + esc(selectedIdx + 1) + ' / ' + esc(filtered.length) + '</span>' +
-                    '<button type="button" class="ags-rb-nav-btn" ' + (nextRule ? 'data-ags-rb-jump="' + esc(nextRule.id) + '" title="Next rule (' + esc(nextRule.id) + ')"' : 'disabled') + '><re-icon icon="chevron-right" size="14"></re-icon></button>' +
-                  '</div>'
-                : '') +
-            '</div>' +
-            '<h3 class="ags-rb-insp-title">' + esc(selectedRule.name || selectedRule.id) + '</h3>' +
-            (hasDistinctSummary
-              ? '<p class="ags-rb-insp-summary">' + esc(summaryText) + '</p>'
-              : '') +
-            '<div class="ags-rb-insp-status">' +
-              (selectedRule.locked
-                ? '<span class="ags-rb-insp-lockpill"><re-icon icon="lock" size="13"></re-icon> Always active \u00B7 ' + esc(selectedRule.enforcement || 'Core engine check') + '</span>'
-                : '<label class="ags-rb-insp-toggle">' +
-                    '<span class="ags-switch">' +
-                      '<input type="checkbox" class="ags-cond-cb" value="' + esc(selectedRule.id) + '" ' + (selectedIsOn ? 'checked' : '') + '>' +
-                      '<span class="ags-switch-track"></span>' +
-                    '</span>' +
-                    '<span class="ags-rb-insp-toggle-lbl">' + (selectedIsOn ? 'Active for this AutoGen run' : 'Turned off for this run') + '</span>' +
-                  '</label>') +
-            '</div>' +
-          '</div>' +
-          '<div class="ags-rb-insp-content">' +
-            '<div class="ags-rb-insp-section">' +
-              '<div class="ags-rb-insp-lbl">How this rule works</div>' +
-              '<p class="ags-rb-insp-body">' + esc(detailText) + '</p>' +
-            '</div>' +
-            (selectedRule.example
-              ? '<div class="ags-rb-insp-ex">' +
-                  '<div class="ags-rb-insp-ex-lbl"><re-icon icon="sparkles" size="13"></re-icon> Real Example</div>' +
-                  '<div class="ags-rb-insp-ex-txt">' + esc(selectedRule.example) + '</div>' +
-                '</div>'
-              : '') +
-            '<div class="ags-rb-insp-meta">' +
-              '<div class="ags-rb-meta-tile">' +
-                '<span class="ags-rb-meta-k">Category</span>' +
-                '<span class="ags-rb-meta-v">' + esc(selectedRule.categoryLabel || selectedRule.section || 'General') + '</span>' +
-              '</div>' +
-              '<div class="ags-rb-meta-tile">' +
-                '<span class="ags-rb-meta-k">Severity</span>' +
-                '<span class="ags-rb-meta-v">' + esc(selectedRule.level || 'Hard') + '</span>' +
-              '</div>' +
-              '<div class="ags-rb-meta-tile">' +
-                '<span class="ags-rb-meta-k">Enforcement</span>' +
-                '<span class="ags-rb-meta-v">' + esc(selectedRule.enforcement || whenLabel(selectedRule.when)) + '</span>' +
-              '</div>' +
-            '</div>' +
-          '</div>' +
-        '</div>'
-      : '<div class="ags-rb-inspector"><div class="ags-rb-insp-content"><p class="ags-rb-insp-body">Select a rule from the list to inspect full explanation, examples, and enforcement details.</p></div></div>';
-
-    return '<div class="ags-rb-hd">' +
-        '<div>' +
-          '<h2 class="ags-rb-title">Rule book</h2>' +
-          '<p class="ags-rb-sub ags-num">' + esc(onSelectableCount) + ' of ' + esc(allSelectable.length) + ' optional rules on. ' + esc(coreCount) + ' core rules and ' + esc(engineCount) + ' engine checks are always on.</p>' +
-        '</div>' +
-        '<div class="ags-rb-tools">' +
-          '<div class="ags-search-pill">' +
-            '<re-icon icon="search" size="14"></re-icon>' +
-            '<input type="search" id="ags-rb-search" value="' + esc(_st.ruleBookSearch) + '" placeholder="Search rule or ID, e.g. lunch">' +
-          '</div>' +
-          '<button type="button" class="ags-pill ' + (_st.ruleBookFilter === 'all' ? 'ags-pill-green-out' : 'ags-pill-out') + ' ags-pill-sm" data-ags-rb-filter="all">All rules</button>' +
-          '<button type="button" class="ags-pill ' + (_st.ruleBookFilter === 'core' ? 'ags-pill-green-out' : 'ags-pill-out') + ' ags-pill-sm" data-ags-rb-filter="core">Core only</button>' +
-          '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-close-rulebook-btn">Done</button>' +
+    return '<div class="pg" data-awf-key="s3-5">' +
+      '<div class="awf-pg-hd">' +
+        '<div class="awf-pg-hd-left"><p class="lb">Step 3 · Staff Assignment</p><h1>Assign Staff to Subjects</h1><p class="mu sm" style="margin-top:4px">Keep assigned is ON. Pick each subject’s teacher below — load is checked automatically using each subject’s Min slots.</p></div>' +
+        '<div class="awf-pg-hd-right">' +
+          '<span class="ch num">' + assignedPairs + ' of ' + totalPairs + ' assigned</span>' +
+          (overCapCount > 0 ? '<span class="ch er num">' + overCapCount + ' over load cap</span>' : '') +
+          renderHeaderFwdBtn() +
         '</div>' +
       '</div>' +
-      '<div class="ags-rb-cats" role="tablist" aria-label="Rule categories">' +
-        RULE_CATS.map(function (cat) {
-          var cnt = ruleBookBucketCounts(cat.key);
-          return '<button type="button" role="tab" aria-selected="' + (_st.ruleBookCat === cat.key ? 'true' : 'false') + '" class="ags-rb-cat-btn ' + (_st.ruleBookCat === cat.key ? 'is-active' : '') + '" data-ags-rb-cat="' + esc(cat.key) + '">' +
-            '<span>' + esc(cat.label) + '</span>' +
-            '<span class="ags-rb-cat-cnt ags-num">' + esc(cnt.on) + '/' + esc(cnt.total) + '</span>' +
-          '</button>';
-        }).join('') +
-      '</div>' +
-      '<div class="ags-rb-grid">' +
-        '<div class="ags-rb-table-card" id="ags-rb-list">' +
-          (filtered.length
-            ? filtered.map(function (r) {
-                var isSel = selectedRule && selectedRule.id === r.id;
-                var checked = r.locked || _st.selectedConditions.indexOf(r.id) !== -1;
-                var rowTitle = r.name && r.name !== r.id ? r.name : (r.summary || r.id);
-                var rowSummary = (r.summary && r.summary !== rowTitle) ? r.summary : '';
-                return '<div class="ags-rb-row ' + (isSel ? 'is-selected' : '') + '" data-ags-rb-row="' + esc(r.id) + '" tabindex="0">' +
-                  (r.locked
-                    ? '<span class="ags-rb-lock" title="Always on"><re-icon icon="lock" size="15"></re-icon></span>'
-                    : '<label class="ags-switch" aria-label="Toggle ' + esc(r.id) + '">' +
-                        '<input type="checkbox" class="ags-cond-cb" value="' + esc(r.id) + '" ' + (checked ? 'checked' : '') + '>' +
-                        '<span class="ags-switch-track"></span>' +
-                      '</label>') +
-                  '<span class="ags-rb-id">' + esc(r.id) + '</span>' +
-                  '<div class="ags-rb-row-copy">' +
-                    '<span class="ags-rb-name">' + esc(rowTitle) + '</span>' +
-                    (rowSummary ? '<span class="ags-rb-row-sum">' + esc(rowSummary) + '</span>' : '') +
-                  '</div>' +
-                  '<span class="ags-lvl-tag ' + lvlClass(r.level) + '">' + esc(r.level || 'Hard') + '</span>' +
-                '</div>';
-              }).join('')
-            : '<div style="padding:36px 24px;text-align:center;color:#6b7280;font-size:13px;">No rules match that filter.</div>') +
-        '</div>' +
-        inspectorHtml +
-      '</div>';
-  }
-
-  // ── Step 2: Generate (2 · Generate.png) ────────────────────────────────────────
-  function renderGenerateStep() {
-    var run = _st.run || {};
-    var tel = run.telemetry || {};
-    var status = String(run.status || 'queued');
-    var phase = String(tel.phase || status);
-    var totalTarget = Number(tel.totalTarget || 0);
-    var totalPlaced = Number(tel.totalPlaced || 0);
-    var iter = Number(tel.iteration || run.attempts || 0);
-    var defaultMaxAttempts = (run.timeBudget === '5m' || run.timeBudget === 'auto')
-      ? 200
-      : (run.timeBudget === '3m' ? 120 : (run.timeBudget === '1m' ? 45 : 12));
-    var maxAttempts = Number(tel.maxAttempts || 0) || defaultMaxAttempts;
-    var hardViol = Number(tel.hardViolations || 0);
-    var prefScore = Number(tel.prefScore || run.bestScore || 0);
-    var bestIter = Number(tel.bestIteration || (iter > 0 ? Math.min(iter, maxAttempts) : 0));
-    var hasOptions = Array.isArray(run.classResults) && run.classResults.length > 0;
-    var isFailed = status === 'failed';
-    var isActive = !isTerminalStatus(status);
-
-    var budgetLabel = (run.timeBudget && run.timeBudget !== 'auto') ? (run.timeBudget === '1m' ? '01:00' : (run.timeBudget === '3m' ? '03:00' : '05:00')) : '05:00 max';
-    var classNamesText = (run.classResults && run.classResults.length)
-      ? run.classResults.map(function (c) { return c.className || c.classId; }).join(', ')
-      : selectedScopeClasses().map(function (c) { return c.name || c.code; }).join(', ');
-
-    var heroTitle = isFailed
-      ? 'The engine stopped before finishing'
-      : (isActive ? (_st.stopPending ? 'Stopping early\u2026' : 'Building two options per class')
-        : (status === 'partial' ? 'Options ready with gaps' : 'Two options are ready'));
-    var statusLabel = status.charAt(0).toUpperCase() + status.slice(1);
-    var badgeCls = isFailed ? 'ags-badge-danger' : (status === 'partial' ? 'ags-badge-warn' : 'ags-badge-dark');
-
-    var segTotal = Math.min(maxAttempts, 12);
-    var filledSegs = maxAttempts > 0 ? Math.round((Math.min(iter, maxAttempts) / maxAttempts) * segTotal) : 0;
-    var bestSeg = (bestIter > 0 && maxAttempts > 0)
-      ? Math.max(1, Math.min(segTotal, Math.round((Math.min(bestIter, maxAttempts) / maxAttempts) * segTotal)))
-      : 0;
-    var attemptSegs = '';
-    for (var i = 1; i <= segTotal; i++) {
-      var segCls = 'ags-attempt-seg';
-      if (i === bestSeg && !isActive && bestIter > 0) segCls += ' is-best';
-      else if (i <= filledSegs) segCls += ' is-done';
-      else if (isActive && i === filledSegs + 1) segCls += ' is-now';
-      attemptSegs += '<span class="' + segCls + '"></span>';
-    }
-
-    var visualTotal = 200;
-    var visualPlaced = totalTarget > 0
-      ? Math.round((Math.min(totalPlaced, totalTarget) / totalTarget) * visualTotal)
-      : 0;
-    var unplacedCount = Math.max(0, totalTarget - totalPlaced);
-    var placedPct = totalTarget > 0 ? Math.min(100, Math.round((Math.min(totalPlaced, totalTarget) / totalTarget) * 100)) : 0;
-    var squaresHtml = '';
-    for (var sIdx = 0; sIdx < visualTotal; sIdx++) {
-      var sqCls = 'ags-psq';
-      if (sIdx < visualPlaced) sqCls += ' is-placed';
-      else if (!isActive && unplacedCount > 0) sqCls += ' is-gap';
-      squaresHtml += '<span class="' + sqCls + '"></span>';
-    }
-
-    var pipeIdx = STAGE_MAP[phase] !== undefined ? STAGE_MAP[phase] : 2;
-    var recentEvents = Array.isArray(tel.recentEvents) ? tel.recentEvents.slice().reverse() : [];
-    var rulesOnCount = (Array.isArray(run.conditions) ? run.conditions.length : (_st.selectedConditions.length + LOCKED_DEFAULTS.length));
-    var notifs = run.notifications || {};
-    var inAppText = (notifs.inApp && notifs.inApp.status) ? (String(notifs.inApp.status).charAt(0).toUpperCase() + String(notifs.inApp.status).slice(1)) : 'Pending';
-    var emailText = (notifs.email && notifs.email.status) ? (String(notifs.email.status).charAt(0).toUpperCase() + String(notifs.email.status).slice(1)) : 'Pending';
-
-    var failedBanner = isFailed
-      ? '<div style="margin-bottom:4px;">' + renderEdgeCard({
-          badge: 'Run failed',
-          badgeCls: 'ags-badge-danger',
-          title: 'The engine stopped before finishing',
-          body: 'No draft was changed. Your set up is kept, so you can run it again as it is.',
-          actions: [
-            '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-run-again-btn">Run again</button>',
-            '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-copy-track-btn">' + (_st.copiedTrackId === (run.trackId || _st.runId) ? 'Copied' : 'Copy Track ID') + '</button>'
-          ]
-        }) + '</div>'
-      : '';
-
-    return failedBanner +
-      '<div class="ags-gen-hero">' +
-        '<div class="ags-gen-top">' +
-          '<div>' +
-            '<h2 class="ags-gen-title">' + esc(heroTitle) + ' <span class="ags-badge ' + badgeCls + '">' + esc(statusLabel) + '</span></h2>' +
-            '<p class="ags-gen-sub">' + esc(run.trackId || _st.runId) + (classNamesText ? ' \u00B7 ' + esc(classNamesText) : '') + ' \u00B7 ' + (run.strategy === 'fix' ? 'Repair' : 'Rebuild') + ' \u00B7 ' + (run.staffingMode === 'restaff' ? 'Auto-assign staff' : 'Keep assigned staff') + '</p>' +
-          '</div>' +
-          '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
-            (isActive
-              ? '<button type="button" class="ags-pill ags-pill-ghost-dark ags-pill-sm" id="ags-stop-run-btn" ' + (_st.stopPending ? 'disabled' : '') + '>' + (_st.stopPending ? 'Stopping\u2026' : 'Stop early &amp; keep best') + '</button>'
-              : '<button type="button" class="ags-pill ags-pill-ghost-dark ags-pill-sm" id="ags-run-again-btn">Run again</button>') +
-            (hasOptions && !isFailed
-              ? '<button type="button" class="ags-pill ags-pill-mint ags-pill-sm" data-ags-nav="choose">Compare options \u2192</button>'
-              : '') +
-          '</div>' +
-        '</div>' +
-        '<div class="ags-attempt-meta">' +
-          '<span>Attempt ' + esc(Math.min(iter, maxAttempts)) + ' of ' + maxAttempts + '</span>' +
-          '<span>' + esc(formatDurationMs(tel.elapsedMs)) + ' of ' + esc(budgetLabel) + '</span>' +
-        '</div>' +
-        '<div class="ags-attempt-segs">' + attemptSegs + '</div>' +
-        '<div class="ags-gen-kpis">' +
-          '<div class="ags-gen-kpi ags-gen-kpi-main">' +
-            '<div class="ags-gen-kpi-lbl">Placement progress</div>' +
-            '<div class="ags-gen-count-line">' +
-              '<span class="ags-gen-big ags-num">' + esc(totalPlaced) + '</span>' +
-              '<span class="ags-gen-of ags-num">of ' + esc(totalTarget || '—') + ' periods placed</span>' +
-            '</div>' +
-            '<div class="ags-gen-bar" role="progressbar" aria-label="Periods placed" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + placedPct + '"><span class="ags-gen-bar-fill" style="width:' + placedPct + '%;"></span></div>' +
-          '</div>' +
-          '<div class="ags-gen-kpi"><div class="ags-gen-kpi-lbl">Rule gaps</div><div class="ags-gen-kpi-val ags-num">' + esc(hardViol) + '</div></div>' +
-          '<div class="ags-gen-kpi"><div class="ags-gen-kpi-lbl">Preference score</div><div class="ags-gen-kpi-val ags-num">' + esc(prefScore) + '</div></div>' +
-          '<div class="ags-gen-kpi"><div class="ags-gen-kpi-lbl">Best attempt so far</div><div class="ags-gen-kpi-val is-sm ags-num">Attempt ' + esc(bestIter || 1) + ' \u00B7 ' + esc(hardViol) + ' gaps' + (tel.bestUnplacedPeriods != null ? (' \u00B7 ' + esc(tel.bestUnplacedPeriods) + ' unplaced') : '') + ' \u00B7 score ' + esc(prefScore) + '</div></div>' +
-        '</div>' +
-      '</div>' +
-
-      '<div class="ags-gen-foot">' +
-        '<div class="ags-card">' +
-          '<div class="ags-card-hd" style="margin-bottom:12px;"><h3 class="ags-card-title">What the engine is doing</h3></div>' +
-          '<div class="ags-pipeline">' +
-            PIPELINE_STAGES.map(function (stLabel, idx) {
-              var pCls = 'ags-pipe-step';
-              if (idx < pipeIdx || (!isActive && !isFailed && idx <= pipeIdx)) pCls += ' is-done';
-              else if (idx === pipeIdx) pCls += ' is-now';
-              return '<div class="' + pCls + '">' + esc(stLabel) + '</div>';
+      '<div class="cd awf-adv-card">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:12px;flex-wrap:wrap">' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+            selClasses.map(function (c, idx) {
+              var on = idx === ci;
+              return '<button type="button" class="ch ' + (on ? 'dk' : 'ln') + '" style="height:34px;padding:0 16px" data-awf-staff-ci="' + idx + '">' + esc(shortClassLabel(c, _st.batch)) + '</button>';
             }).join('') +
           '</div>' +
-          '<div class="ags-log-list" aria-live="polite">' +
-            (recentEvents.length
-              ? recentEvents.map(function (ev, idx) {
-                  var tagText = /PER-|WARN|NOTE/i.test(String(ev.msg || '')) ? 'Note' : (ev.phase === 'placing' ? 'Placed' : 'Engine');
-                  var tagCls = tagText === 'Note' ? 'ags-badge-warn' : 'ags-badge-ok';
-                  var ts = formatDurationMs(ev.elapsedMs != null ? ev.elapsedMs : Math.max(1000, (recentEvents.length - idx) * 4000));
-                  return '<div class="ags-log-row">' +
-                    '<span class="ags-log-time">' + esc(ts) + '</span>' +
-                    '<span class="ags-badge ' + tagCls + '">' + esc(tagText) + '</span>' +
-                    '<span>' + esc(ev.msg || '') + '</span>' +
-                  '</div>';
-                }).join('')
-              : '<div style="font-size:12.5px;color:#6b7280;">Waiting for solver worker events\u2026</div>') +
-          '</div>' +
+          '<span class="mu sm">Saved to workspace draft · used directly by AutoGen</span>' +
         '</div>' +
+        (_st.staffLinkError ? '<div class="awf-verify-alert" style="margin-bottom:12px">' + esc(_st.staffLinkError) + '</div>' : '') +
+        '<div class="awf-staff-row hd lb"><span>S.No</span><span>Code</span><span>Subject</span><span>Type</span><span>Min</span><span>Teacher</span><span>Load check</span></div>' +
+        rowsHtml +
+      '</div>' +
+    '</div>';
+  }
 
-        '<div class="ags-gen-side">' +
-        '<div class="ags-card ags-gen-map">' +
-          '<h3 class="ags-card-title">Placement map</h3>' +
-          '<p class="ags-card-sub" style="margin-bottom:12px;">Every square is one period in the latest attempt.</p>' +
-          '<div class="ags-period-squares">' + squaresHtml + '</div>' +
-          '<div class="ags-gen-legend">Dark squares are placed. Amber is still unplaced.</div>' +
-        '</div>' +
-        '<div class="ags-card">' +
-          '<h3 class="ags-card-title">You can leave this tab</h3>' +
-          '<p class="ags-card-sub" style="margin-top:6px;">The run continues on the server. You get an in-app notification and an email when it finishes.</p>' +
-          '<div class="ags-kv-list">' +
-            '<div class="ags-kv-row"><span>Rules on</span><b class="ags-num">' + esc(rulesOnCount) + '</b></div>' +
-            '<div class="ags-kv-row"><span>Saturday</span><b>' + (run.saturdayMode === 'Mode 2' ? 'Separate Saturday' : 'Mon\u2013Fri') + '</b></div>' +
-            '<div class="ags-kv-row"><span>In-app alert</span><b>' + esc(inAppText) + '</b></div>' +
-            '<div class="ags-kv-row"><span>Email</span><b>' + esc(emailText) + '</b></div>' +
+  // ── Step 4: AutoGen (loom hero -> two options matrix) ────────────────────────
+  function renderStep4() {
+    if (!_st.run && _st.runId) {
+      return renderSkeleton('run');
+    }
+    var run = _st.run || {};
+    var running = !isTerminalStatus(run.status);
+
+    if (running) {
+      var tel = run.telemetry || {};
+      var totalTarget = Math.max(1, Number(tel.totalTarget || 45));
+      var placed = Math.min(totalTarget, Number(tel.totalPlaced || 0));
+      var pct = Math.max(0, Math.min(100, Math.round((placed / totalTarget) * 100)));
+      var phaseKey = String(tel.phase || 'placing');
+      var phaseLabel = PHASE_LABELS[phaseKey] || 'Weaving';
+      var phaseTxt = tel.message || phaseLabel;
+      var bestVal = runScore(run) || (placed > 0 ? Math.round(60 + (placed / totalTarget) * 34) : 0);
+      var attemptMatch = String(tel.message || '').match(/attempt\s+(\d+)/i);
+      var attemptRaw = attemptMatch
+        ? Number(attemptMatch[1])
+        : (Number(tel.iteration || tel.attempt || tel.attempts || 0) || 0);
+      var attemptKey = attemptRaw > 0 ? String(attemptRaw) : 'init';
+      var attemptDisplay = attemptRaw > 0 ? String(attemptRaw) : '—';
+      var gapMatch = String(tel.message || '').match(/(\d+)\s*hard\s*rule\s*gaps?/i);
+      var gapText = gapMatch
+        ? (gapMatch[1] + ' hard rule gap' + (Number(gapMatch[1]) === 1 ? '' : 's') + ' left')
+        : (tel.hardViolations === 0 ? 'Zero hard clashes' : 'Balancing constraints');
+
+      var warpLinesSvg = '';
+      for (var wc = 0; wc < 24; wc++) {
+        var wx = 26 + wc * (948 / 23);
+        var wColor = wc % 4 === 0 ? 'rgba(255,154,122,0.34)' : (wc % 2 === 0 ? 'rgba(211,208,238,0.28)' : 'rgba(138,135,191,0.2)');
+        warpLinesSvg += '<line class="awf-w-thread" x1="' + wx.toFixed(1) + '" y1="0" x2="' + wx.toFixed(1) + '" y2="250" stroke="' + wColor + '" stroke-width="' + (wc % 4 === 0 ? '1.6' : '1.1') + '" style="--wd:' + ((wc % 6) * 0.25).toFixed(2) + 's"/>';
+      }
+
+      var weftSpecs = [
+        { y: 26, c: '#ff6b4a', dir: 'l', w: 3.4, dur: '3.2s', op: 0.92, amp: 5 },
+        { y: 50, c: '#9b94e8', dir: 'r', w: 2.2, dur: '4.1s', op: 0.68, amp: 4 },
+        { y: 74, c: '#ff9a7a', dir: 'l', w: 2.6, dur: '3.6s', op: 0.82, amp: 5 },
+        { y: 98, c: '#ecebf7', dir: 'r', w: 1.8, dur: '4.5s', op: 0.56, amp: 4 },
+        { y: 122, c: '#ff6b4a', dir: 'l', w: 3.6, dur: '2.9s', op: 0.95, amp: 6 },
+        { y: 146, c: '#7e6bd8', dir: 'r', w: 2.6, dur: '3.8s', op: 0.78, amp: 5 },
+        { y: 170, c: '#ffd2c6', dir: 'l', w: 2.2, dur: '4.2s', op: 0.7, amp: 4 },
+        { y: 194, c: '#ff6b4a', dir: 'r', w: 3.1, dur: '3.4s', op: 0.86, amp: 5 },
+        { y: 218, c: '#8a87bf', dir: 'l', w: 2.1, dur: '4.7s', op: 0.62, amp: 4 }
+      ];
+      var weftPathsSvg = weftSpecs.map(function (ws, idx) {
+        var d = 'M -20 ' + ws.y;
+        for (var seg = 0; seg < 16; seg++) {
+          var sx = -20 + (seg + 0.5) * 65;
+          var ex = -20 + (seg + 1) * 65;
+          var cy = ws.y + ((seg + idx) % 2 === 0 ? -ws.amp : ws.amp);
+          d += ' Q ' + sx.toFixed(1) + ' ' + cy.toFixed(1) + ', ' + ex.toFixed(1) + ' ' + ws.y;
+        }
+        return '<path class="awf-weft-wave is-' + ws.dir + '" d="' + d + '" stroke="' + ws.c + '" stroke-width="' + ws.w + '" stroke-opacity="' + ws.op + '" fill="none" stroke-linecap="round" stroke-dasharray="62 36" style="animation-duration:' + ws.dur + ';animation-delay:-' + (idx * 0.4).toFixed(1) + 's"/>';
+      }).join('');
+
+      var pegsHtml = '';
+      for (var pg = 0; pg < 24; pg++) {
+        pegsHtml += '<span class="awf-peg' + (pg % 4 === 0 ? ' is-coral' : '') + '"></span>';
+      }
+
+      var shuttleHtml = [
+        { top: '18%', dir: 'ltr', dur: '3.1s', delay: '0s' },
+        { top: '49%', dir: 'rtl', dur: '2.5s', delay: '-0.9s' },
+        { top: '80%', dir: 'ltr', dur: '3.7s', delay: '-1.7s' }
+      ].map(function (sh) {
+        return '<div class="awf-shuttle-lane is-' + sh.dir + '" style="top:' + sh.top + '" aria-hidden="true">' +
+          '<span class="awf-ribbon" style="animation-duration:' + sh.dur + ';animation-delay:' + sh.delay + '"></span>' +
+          '<span class="awf-shuttle" style="animation-duration:' + sh.dur + ';animation-delay:' + sh.delay + '">' +
+            '<svg width="46" height="16" viewBox="0 0 46 16"><path d="M2 8Q13 1 23 1Q33 1 44 8Q33 15 23 15Q13 15 2 8Z" fill="#ff6b4a" stroke="#fff" stroke-width="1.2"/><rect x="15" y="5.4" width="16" height="5.2" rx="2.6" fill="#1d1b3a"/><rect x="19" y="6.6" width="8" height="2.8" rx="1.4" fill="#ffd2c6"/></svg>' +
+          '</span>' +
+        '</div>';
+      }).join('');
+
+      return '<div class="pg" data-awf-key="s4-loom">' +
+        '<section class="awf-loom-v2" aria-live="polite">' +
+          '<div class="awf-loom-selvedge" aria-hidden="true"></div>' +
+          '<header class="awf-loom-hd">' +
+            '<div class="awf-loom-title">' +
+              '<div class="awf-loom-eyebrow">' +
+                '<span class="awf-live-dot"></span>' +
+                '<span>Step 4 of 5 · Weft Loom</span>' +
+                (run.trackId ? '<span class="awf-loom-tid">' + esc(run.trackId) + '</span>' : '') +
+              '</div>' +
+              '<h2>Weaving your timetable</h2>' +
+              '<p>Live warp and weft threads interlace continuously while the solver explores every feasible combination.</p>' +
+            '</div>' +
+            '<div class="awf-loom-badges">' +
+              '<span class="awf-loom-phase">' + esc(phaseLabel) + '</span>' +
+              '<span class="awf-loom-elapsed num">' + esc(formatDuration(run)) + '</span>' +
+            '</div>' +
+          '</header>' +
+
+          '<div class="awf-weave-stage">' +
+            '<div class="awf-loom-beam is-top" aria-hidden="true">' + pegsHtml + '</div>' +
+            '<div class="awf-weave-canvas">' +
+              '<svg class="awf-weave-svg" viewBox="0 0 1000 250" preserveAspectRatio="none" aria-hidden="true">' +
+                warpLinesSvg +
+                weftPathsSvg +
+              '</svg>' +
+              shuttleHtml +
+              '<div class="awf-attempt-hero">' +
+                '<div class="awf-attempt-ring" data-awf-key="ring-' + esc(attemptKey) + '" aria-hidden="true"></div>' +
+                '<span class="awf-attempt-eyebrow"><i class="awf-live-dot"></i>' + (attemptRaw > 0 ? 'Live attempt' : 'Preparing loom') + '</span>' +
+                '<div class="awf-attempt-num num" data-awf-key="att-' + esc(attemptKey) + '">' + esc(attemptDisplay) + '</div>' +
+                '<div class="awf-attempt-gap">' + esc(gapText) + '</div>' +
+                '<div class="awf-attempt-meta num">' + placed + ' / ' + totalTarget + ' periods · ' + pct + '%</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="awf-loom-beam is-bottom">' +
+              '<div class="awf-cloth-fill" style="width:' + pct + '%"></div>' +
+            '</div>' +
           '</div>' +
-          '<button type="button" class="ags-link-green" data-ags-view="runs">See all runs \u2192</button>' +
-        '</div>' +
-        '</div>' +
+
+          '<div class="awf-loom-dock">' +
+            '<div class="awf-dock-card">' +
+              '<span class="awf-dock-lbl">Woven fabric</span>' +
+              '<div class="awf-dock-main"><b class="num">' + pct + '%</b><span class="num">' + placed + ' / ' + totalTarget + ' periods</span></div>' +
+              '<div class="awf-dock-bar"><i style="width:' + pct + '%"></i></div>' +
+            '</div>' +
+            '<div class="awf-dock-card is-ring-card">' +
+              '<span class="awf-loom-ring" style="background:conic-gradient(#ff6b4a ' + (bestVal * 3.6) + 'deg, rgba(255,255,255,0.12) 0)"><b class="num">' + (bestVal || '—') + '</b></span>' +
+              '<div><span class="awf-dock-lbl">Best score</span><div class="awf-dock-sub">Top candidate so far</div></div>' +
+            '</div>' +
+            '<div class="awf-dock-card">' +
+              '<span class="awf-dock-lbl">Current pass</span>' +
+              '<div class="awf-dock-main"><b class="num">' + (attemptRaw > 0 ? ('Attempt #' + attemptRaw) : 'Warming up') + '</b><span class="num awf-dock-elapsed">' + esc(formatDuration(run)) + '</span></div>' +
+              '<div class="awf-dock-sub">' + esc(phaseLabel) + '</div>' +
+            '</div>' +
+          '</div>' +
+
+          '<footer class="awf-loom-foot">' +
+            '<div class="awf-bobbin-log">' +
+              '<span class="awf-bobbin-sp" aria-hidden="true"></span>' +
+              '<span>' + esc(phaseTxt) + '</span>' +
+            '</div>' +
+            '<button type="button" class="awf-loom-stop" id="awf-stop-btn" ' + (_st.stopPending ? 'disabled' : '') + '>' +
+              '<svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none"></rect></svg>' +
+              esc(_st.stopPending ? 'Stopping…' : 'Stop run') +
+            '</button>' +
+          '</footer>' +
+        '</section>' +
       '</div>';
-  }
-
-  // ── Step 3: Choose (3 · Choose.png) ────────────────────────────────────────────
-  function buildSlotSignature(slot) {
-    if (!slot) return '';
-    return [lookupSubjectCode(slot), slot.teacherId || '', slot.hallId || slot.roomId || '', slot.span || 1].join('|');
-  }
-
-  function renderRichWeekGrid(classObj, opt1, opt2, modeKey) {
-    var activeOpt = modeKey === '2' ? opt2 : opt1;
-    var compareOpt = modeKey === '2' ? opt1 : opt2;
-    var slots = (activeOpt && Array.isArray(activeOpt.grid)) ? activeOpt.grid : [];
-    var otherSlots = (compareOpt && Array.isArray(compareOpt.grid)) ? compareOpt.grid : [];
-    var isDiffMode = modeKey === 'diff';
-
-    var days = (_st.saturdayMode === 'Mode 2' || slots.some(function (s) { return s && s.day === 'Saturday'; }))
-      ? ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-      : ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
-
-    var schedule = resolveTimingSchedule(classObj);
-    var colSeq = schedule.cols;
-    var periodCols = colSeq.filter(function (c) { return !c.brk && c.p; });
-    var clsNameLabel = (classObj && (classObj.name || classObj.className || classObj.code)) || '';
-
-    var colorMap = {};
-    var thIdx = 0;
-    var lbIdx = 0;
-    function cellTone(slot) {
-      if (slot.pinned && !slot.isLab && Number(slot.span || 1) < 3) return 'ags-cell-pin';
-      var code = lookupSubjectCode(slot);
-      if (/^(LIB|MEN)$/i.test(code)) return 'ags-cell-neutral';
-      var isLab = Boolean(slot.isLab || Number(slot.span || 1) >= 3);
-      if (colorMap[code]) return colorMap[code];
-      colorMap[code] = isLab
-        ? LAB_COLORS[(lbIdx++) % LAB_COLORS.length]
-        : THEORY_COLORS[(thIdx++) % THEORY_COLORS.length];
-      return colorMap[code];
     }
 
-    var headHtml = '<tr><th class="ags-week-day"><div class="ags-mx-day-hd"><span>Day / Time</span></div></th>' + periodCols.map(function (c) {
-      return '<th>Period ' + c.p + '<small>' + esc(c.range) + '</small></th>';
-    }).join('') + '</tr>';
+    var results = Array.isArray(run.classResults) ? run.classResults : [];
+    if (!results.length) {
+      return '<div class="pg" data-awf-key="s4-empty"><div class="cd" style="text-align:center;padding:48px 24px">' +
+        '<span class="ch er">' + esc(run.status || 'No options') + '</span>' +
+        '<h2 style="margin-top:12px">AutoGen could not produce a timetable</h2>' +
+        '<p class="mu sm" style="margin-top:6px">' + esc((run.telemetry && run.telemetry.message) || 'Check conflicts in Step 2 or rules in Rule Book and try again.') + '</p>' +
+        '<button type="button" class="bn pr" style="margin-top:16px" data-awf-jump="1">Back to Setup</button>' +
+      '</div></div>';
+    }
 
-    var bodyHtml = days.map(function (full) {
-      var daySlots = slots.filter(function (s) { return s && s.day === full; });
-      var cmpDaySlots = otherSlots.filter(function (s) { return s && s.day === full; });
-      var tds = '<td class="ags-week-day">' +
-        '<div class="ags-mx-day-name">' + esc(full) + '</div>' +
-        (clsNameLabel ? '<div class="ags-mx-day-cls">' + esc(clsNameLabel) + '</div>' : '') +
-      '</td>';
+    // Ensure every class has a default best selection
+    results.forEach(function (cr) {
+      var rCid = String(cr.classId);
+      if (!_st.selections[rCid]) _st.selections[rCid] = pickBestOptionForClass(cr);
+    });
 
-      for (var i = 0; i < periodCols.length; i++) {
-        var col = periodCols[i];
-        var p = col.p;
-        var found = daySlots.find(function (s) { return Number(s.period) === p; });
-        if (found) {
-          var span = Math.max(1, Number(found.span || 1));
-          var colSpanCount = Math.min(span, periodCols.length - i);
-          var endCol = periodCols[i + colSpanCount - 1] || col;
-          i += colSpanCount - 1;
+    var ci = Math.min(_st.ci, results.length - 1);
+    var curClass = results[ci];
+    var curCid = String(curClass.classId);
+    var curBestNum = pickBestOptionForClass(curClass);
+    var curPickedNum = Number(_st.selections[curCid] || curBestNum || 1);
+    var opt1 = (curClass.options || []).find(function (o) { return Number(o.option) === 1; }) || null;
+    var opt2 = (curClass.options || []).find(function (o) { return Number(o.option) === 2; }) || null;
+    var viewOptNum = (_st.vo === 2 && opt2) ? 2 : 1;
+    var activeOpt = viewOptNum === 2 ? (opt2 || opt1) : (opt1 || opt2);
+    var unplacedCnt = optionUnplacedPeriods(activeOpt);
+    var hardCnt = Number((activeOpt && activeOpt.hardViolationCount) || 0);
+    var chosenCount = results.filter(function (c) { return Boolean(_st.selections[String(c.classId)]); }).length;
 
-          var tone = cellTone(found);
-          var subjText = lookupSubjectDisplay(found);
-          var tName = lookupTeacherName(found);
-          var rName = lookupRoomLabel(found);
-          var isCombined = Boolean(found.combinedGroupId || (Array.isArray(found.combinedWith) && found.combinedWith.length));
-          var roomMeta = (isCombined ? '<span class="ags-mx-comb">C \u00B7 </span>' : '') + esc(rName || (found.pinned ? 'Pinned' : '\u2014'));
+    var md = getMasterData();
+    var subjectById = buildSubjectById(md);
+    var clsDoc = (md.classes || []).find(function (c) { return String(c._id || c.id) === curCid; }) || curClass;
+    var thInfo = timingHeadersForClass(clsDoc);
+    var teachingHeaders = thInfo.headers.filter(function (h) { return !h.brk; });
+    var breakCols = [];
+    var seenBrk = false;
+    var tColIdx = 0;
+    thInfo.headers.forEach(function (h) {
+      if (h.brk) { seenBrk = true; return; }
+      if (tColIdx > 0 && seenBrk) breakCols.push(tColIdx + 2);
+      seenBrk = false;
+      tColIdx += 1;
+    });
+    var slots = (activeOpt && Array.isArray(activeOpt.grid)) ? activeOpt.grid : [];
+    var days = activeWorkingDays();
+    var wmRows = days.length + 1;
 
-          var diffCls = '';
-          var diffState = '';
-          if (isDiffMode) {
-            var cmpSlot = cmpDaySlots.find(function (s) { return Number(s.period) === p; });
-            var isSame = buildSlotSignature(found) === buildSlotSignature(cmpSlot);
-            diffCls = isSame ? ' is-same' : ' is-diff';
-            diffState = isSame ? 'same' : 'diff';
-          }
-          var startPart = String(col.range || '').split(/\s*[–-]\s*/)[0] || '';
-          var endParts = String(endCol.range || '').split(/\s*[–-]\s*/);
-          var endPart = endParts.length > 1 ? endParts[1] : (endParts[0] || '');
-          var agClock = (startPart && endPart) ? (startPart + ' \u2013 ' + endPart) : (col.range || '');
-          var optLabel = modeKey === '2' ? 'AutoGen \u00B7 Option 2' : (modeKey === '1' ? 'AutoGen \u00B7 Option 1' : 'AutoGen Candidate');
-          var fullSubjName = found.subjectName && String(found.subjectName) !== String(subjText) ? String(found.subjectName) : '';
-          var titleText = subjText + (fullSubjName ? ' (' + fullSubjName + ')' : '') + (tName ? ' \u2014 ' + tName : '') + (rName ? ' \u00B7 ' + rName : '');
-          tds += '<td colspan="' + colSpanCount + '">' +
-            '<div class="ags-week-cell ' + tone + diffCls + '" title="' + esc(titleText) + '">' +
-              '<div class="ags-week-code">' + esc(subjText) + '</div>' +
-              '<div class="ags-week-teacher">' + esc(tName || '\u2014') + '</div>' +
-              '<div class="ags-week-meta">' + roomMeta + '</div>' +
-            '</div>' +
-          '</td>';
-        } else {
-          tds += '<td><div class="ags-week-cell is-empty">\u2014</div></td>';
-        }
+    // Exact Timetable Matrix tab color map (TT_WM_PALETTE + sorted base keys -> 1 unique color per subject)
+    var extraSubjectRefs = [];
+    if (_st.verifyData && _st.verifyData.remainingWorkload && Array.isArray(_st.verifyData.remainingWorkload.bySubject)) {
+      _st.verifyData.remainingWorkload.bySubject.forEach(function (bs) {
+        if (bs) extraSubjectRefs.push({ subjectId: bs.subjectId, subject: bs.name || bs.shortName || bs.code || '' });
+      });
+    }
+    var curClassDeptId = String(clsDoc.deptId || '');
+    (md.subjects || []).forEach(function (ms) {
+      if (ms && (!curClassDeptId || String(ms.deptId || '') === curClassDeptId)) {
+        extraSubjectRefs.push({ subjectId: ms._id || ms.id, subject: ms.name || ms.code || '' });
       }
-      return '<tr>' + tds + '</tr>';
+    });
+    var wmColorMap = ttWmGetColorMap(slots, extraSubjectRefs, subjectById);
+
+    var breakLinesHtml = breakCols.map(function (col) {
+      return '<div class="tt-wm-break-line" style="grid-column:' + col + ';grid-row:1/' + (wmRows + 1) + ';"></div>';
     }).join('');
 
-    var breakSummary = colSeq.filter(function (c) { return c.brk; }).map(function (b) {
-      return esc(b.brk + ' ' + b.range);
-    }).join(' \u00B7 ');
-
-    return '<div class="ags-week-scroll"><table class="ags-week-tbl"><thead>' + headHtml + '</thead><tbody>' + bodyHtml + '</tbody></table></div>' +
-      (breakSummary ? '<div class="ags-week-brk-note" style="font-size:11px;color:#6b7280;margin-top:6px;">Breaks: ' + breakSummary + '</div>' : '');
-  }
-
-  function renderMiniGrid(gridSlots, classObj) {
-    var slots = Array.isArray(gridSlots) ? gridSlots : [];
-    return renderRichWeekGrid(classObj || null, { grid: slots }, null, '1');
-  }
-
-  // ── Clash Center: one panel for verification progress, results, errors and fixes ──
-  function clashResource(c) {
-    var md = getMasterData();
-    var isHall = c.type === 'hall' || c.ruleId === 'HALL-2';
-    var name;
-    if (isHall) {
-      name = c.hallName || ((md.rooms || []).find(function (r) { return String(r._id || r.id) === String(c.hallId || ''); }) || {}).hallNo || 'Classroom';
-    } else {
-      name = c.teacherName || ((md.teachers || []).find(function (t) { return String(t._id || t.id) === String(c.teacherId || ''); }) || {}).fullName || 'Teacher';
-    }
-    return { isHall: isHall, name: name };
-  }
-
-  function revealClashCenter() {
-    try {
-      var el = document.getElementById('ags-clash-center');
-      if (!el || typeof el.scrollIntoView !== 'function') return;
-      var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
-    } catch (_) { /* scrolling is a nicety, never fatal */ }
-  }
-
-  function renderClashCenter() {
-    var rts = _st.runTabState;
-    var val = _st.validationResult;
-    if (!rts && !val) return '';
-    if (rts && rts.status === 'running') return '';
-
-    var anchor = ' id="ags-clash-center"';
-    var pa = (rts && rts.postAudit) || { nearbyIssues: [], p1Issues: [], doubleCapIssues: [], totalPostIssues: 0 };
-    var postTotal = Number(pa.totalPostIssues || 0);
-
-    var head = function (badgeCls, badgeText, title, sub) {
-      return '<div class="ags-clash-hd"><span class="ags-badge ' + badgeCls + '">' + esc(badgeText) + '</span>' +
-        '<h3 class="ags-clash-title">' + esc(title) + '</h3>' +
-        '<p class="ags-clash-sub">' + esc(sub) + '</p></div>';
-    };
-    var tile = function (label, count, tone) {
-      return '<div class="ags-clash-tile is-' + tone + '"><div class="ags-clash-tile-val ags-num">' + esc(count) + '</div><div class="ags-clash-tile-lbl">' + esc(label) + '</div></div>';
-    };
-    var retryBtn = '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-clash-retry-btn">Re-check</button>';
-
-    // Verification could not complete: say so instead of showing nothing.
-    if (!val) {
-      if (!(rts && rts.error)) return '';
-      return '<section class="ags-clash is-error"' + anchor + ' aria-live="polite">' +
-        head('ags-badge-danger', 'Check failed', 'We could not finish the clash check', rts.error) +
-        '<div class="ags-clash-actions">' +
-          '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-clash-retry-btn">Try again</button>' +
-          '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-dismiss-val-btn">Dismiss</button>' +
-        '</div>' +
-      '</section>';
-    }
-
-    var mixed = Array.isArray(val.mixedClashes) ? val.mixedClashes : [];
-    var ext = Array.isArray(val.externalClashes) ? val.externalClashes : [];
-    var wsClashes = Array.isArray(val.workspaceClashes) ? val.workspaceClashes : [];
-    var total = mixed.length + ext.length + wsClashes.length;
-    var teacherCnt = mixed.filter(function (m) { return m.type === 'teacher' || m.ruleId === 'STF-4'; }).length;
-    var roomCnt = mixed.length - teacherCnt;
-    var extTeacher = ext.filter(function (m) { return m.type === 'teacher' || m.ruleId === 'STF-4'; }).length;
-    var extRoom = ext.length - extTeacher;
-    var wsHardCnt = wsClashes.filter(function (c) { return c.severity === 'hard'; }).length;
-
-    var tilesHtml = '<div class="ags-clash-tiles">' +
-      tile('Teacher clashes', teacherCnt + extTeacher, (teacherCnt + extTeacher) ? 'bad' : 'ok') +
-      tile('Room clashes', roomCnt + extRoom, (roomCnt + extRoom) ? 'bad' : 'ok') +
-      tile('Against Production', ext.length, ext.length ? 'bad' : 'ok') +
-      (wsClashes.length > 0 ? tile('Other & Rule checks', wsClashes.length, wsHardCnt ? 'bad' : 'warn') : '') +
-      tile('Post-AutoGen notes', postTotal, postTotal ? 'warn' : 'ok') +
-    '</div>';
-
-    var notesHtml = '';
-    if (postTotal > 0) {
-      var noteRows = [];
-      (pa.nearbyIssues || []).forEach(function (n) {
-        noteRows.push((n.className || 'Class') + ' \u00B7 ' + (n.day || '') + ': ' + (n.subject || 'Subject') + ' repeats in P' + n.p1 + ' and P' + n.p2);
-      });
-      (pa.p1Issues || []).forEach(function (n) {
-        noteRows.push((n.className || 'Class') + ' \u00B7 ' + (n.day || '') + ': ' + (n.teacher || 'Teacher') + ' takes P1 more than once');
-      });
-      (pa.doubleCapIssues || []).forEach(function (n) {
-        noteRows.push((n.className || 'Class') + ' \u00B7 ' + (n.day || '') + ': ' + n.count + ' doubles (max 2 per day)');
-      });
-      notesHtml = '<details class="ags-clash-notes"><summary>Post-AutoGen notes (' + esc(postTotal) + ')</summary>' +
-        '<ul>' + noteRows.map(function (r) { return '<li>' + esc(r) + '</li>'; }).join('') + '</ul></details>';
-    }
-
-    // All clear.
-    if (total === 0) {
-      return '<section class="ags-clash is-clear"' + anchor + ' aria-live="polite">' +
-        head('ags-badge-ok', 'All clear', 'No clashes found', 'No teacher or classroom overlaps across your selected options, and none against Production.') +
-        tilesHtml + notesHtml +
-        '<div class="ags-clash-actions">' + retryBtn +
-          '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-dismiss-val-btn">Hide</button>' +
-        '</div>' +
-      '</section>';
-    }
-
-    // Clashes found.
-    var plan = _st.clashPlan;
-    var planList = (plan && Array.isArray(plan.resolutions)) ? plan.resolutions : [];
-    var isRunTabRunning = false;
-
-    var rowHtml = function (idx, ruleLabel, when, detail, fixHtml, sideHtml, extra) {
-      return '<div class="ags-clash-row' + (extra ? ' ' + extra : '') + '">' +
-        '<span class="ags-clash-num ags-num">' + idx + '</span>' +
-        '<div class="ags-clash-main">' +
-          '<div class="ags-clash-line"><strong>' + esc(ruleLabel) + '</strong>' + (when ? '<span class="ags-clash-when">' + esc(when) + '</span>' : '') + '</div>' +
-          '<div class="ags-clash-detail">' + esc(detail) + '</div>' + (fixHtml || '') +
-        '</div>' +
-        '<div class="ags-clash-side">' + sideHtml + '</div>' +
+    var cornerHtml = '<div class="tt-wm-corner" style="grid-column:1;grid-row:1;"><b>' + esc(curClass.className || 'Weekly') + '</b></div>';
+    var periodHeadersHtml = teachingHeaders.map(function (h, idx) {
+      return '<div class="ph" style="grid-column:' + (idx + 2) + ';grid-row:1;">' +
+        '<b>' + esc(h.t) + '</b>' +
+        '<span>' + esc(h.s || '') + '</span>' +
       '</div>';
-    };
+    }).join('');
 
-    var mixedRows = planList.length
-      ? planList.map(function (resItem, idx) {
-          var m = resItem.clash || {};
-          var r = clashResource(m);
-          var detail = m.reason || ((r.isHall ? ('Room ' + r.name) : r.name) + ' overlaps on ' + (m.day || ''));
-          var proceedBtn = resItem.resolved
-            ? '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm ags-proceed-clash-btn" data-clash-key="' + esc(m.key || '') + '" data-clash-idx="' + idx + '" ' + (_st.clashApplyLoading ? 'disabled' : '') + '>Proceed</button>'
-            : '<span class="ags-badge ags-badge-danger">' + esc(resItem.label || 'Manual edit') + '</span>';
-          var fix = '<div class="ags-clash-fix ' + (resItem.resolved ? 'is-ok' : 'is-bad') + '">\u21B3 ' + esc(resItem.summary || '') + '</div>';
-          return rowHtml(idx + 1, (m.ruleId || (r.isHall ? 'HALL-2' : 'STF-4')) + ' \u00B7 ' + (r.isHall ? ('Room ' + r.name) : r.name), (m.day || '') + ' \u00B7 P' + (m.periodA || ''), detail, fix, proceedBtn, '');
-        })
-      : mixed.map(function (m, idx) {
-          var r = clashResource(m);
-          var detail = m.reason
-            ? m.reason
-            : ((r.isHall ? ('Room ' + r.name) : r.name) + ' is double-booked on ' + (m.day || '') + ' (' + (m.classA || 'Class A') + ' P' + (m.periodA || '') + (m.subjectA ? (' \u00B7 ' + m.subjectA) : '') + ', Opt ' + Number(m.optionA || 1) + ' vs ' + (m.classB || 'Class B') + ' P' + (m.periodB || '') + (m.subjectB ? (' \u00B7 ' + m.subjectB) : '') + ', Opt ' + Number(m.optionB || 1) + ').');
-          return rowHtml(idx + 1, (m.ruleId || (r.isHall ? 'HALL-2' : 'STF-4')) + ' \u00B7 ' + (r.isHall ? ('Room ' + r.name) : r.name), (m.day || '') + ' \u00B7 P' + (m.periodA || ''), detail, '',
-            '<span class="ags-badge ags-badge-neutral">' + esc((m.classA || '') + ' & ' + (m.classB || '')) + '</span>', '');
+    var cellsHtml = '';
+    days.forEach(function (dShort, dIdx) {
+      var gridRow = dIdx + 2;
+      cellsHtml += '<div class="dd" style="grid-column:1;grid-row:' + gridRow + ';--r:' + (dIdx + 1) + ';">' +
+        '<b>' + esc(dShort) + '</b>' +
+        '<span>' + esc(thInfo.label) + '</span>' +
+      '</div>';
+
+      var colIdx = 0;
+      while (colIdx < teachingHeaders.length) {
+        var h = teachingHeaders[colIdx];
+        var found = slots.find(function (sl) {
+          var sDay = String(sl.day || '').slice(0, 3).toLowerCase();
+          var pStart = Number(sl.period || 0);
+          return sDay === dShort.toLowerCase() && pStart === h.p;
         });
-
-    var extRows = ext.map(function (c, idx) {
-      var r = clashResource(c);
-      var pTxt = c.period ? ' P' + c.period : '';
-      var detail = (r.isHall ? ('Room ' + r.name) : r.name) + ' in ' + (c.className || 'this class') + ' clashes with Production on ' + (c.day || '') + pTxt +
-        (c.externalClass ? (' (' + c.externalClass + ')') : '') + '.';
-      return rowHtml(mixed.length + idx + 1, (c.ruleId || (r.isHall ? 'HALL-2' : 'STF-4')) + ' \u00B7 ' + (r.isHall ? ('Room ' + r.name) : r.name),
-        (c.day || '') + (c.period ? ' \u00B7 P' + c.period : ''), detail, '',
-        '<span class="ags-badge ags-badge-danger">' + esc(c.source || 'Production') + '</span>', 'is-prod');
-    });
-
-    var wsRows = wsClashes.map(function (c, idx) {
-      var pTxt = c.period ? (' \u00B7 P' + c.period) : '';
-      var sevLbl = String(c.severity || 'warning').toUpperCase();
-      var badgeCls = c.severity === 'hard' ? 'ags-badge-danger' : 'ags-badge-warn';
-      return rowHtml(mixed.length + ext.length + idx + 1, sevLbl + ' \u00B7 ' + (c.className || 'Workspace'),
-        (c.day || '') + pTxt, c.message || 'Workspace rule issue detected.', '',
-        '<span class="ags-badge ' + badgeCls + '">' + esc(c.layerLabel || 'Workspace') + '</span>', '');
-    });
-
-    var groupsHtml = '';
-    if (mixedRows.length) {
-      groupsHtml += '<div class="ags-clash-group"><div class="ags-clash-group-hd"><span>Between your selected classes</span><b class="ags-num">' + esc(mixedRows.length) + '</b></div>' + mixedRows.join('') + '</div>';
-    }
-    if (extRows.length) {
-      groupsHtml += '<div class="ags-clash-group"><div class="ags-clash-group-hd"><span>Against Production</span><b class="ags-num">' + esc(extRows.length) + '</b></div>' + extRows.join('') + '</div>';
-    }
-    if (wsRows.length) {
-      groupsHtml += '<details class="ags-clash-notes ags-clash-ws-details"><summary><span>Other &amp; Workspace rule checks (' + esc(wsRows.length) + ')</span></summary><div class="ags-clash-group" style="padding:10px 12px 12px;">' + wsRows.join('') + '</div></details>';
-    }
-
-    var actions = [];
-    if (mixed.length) {
-      if (plan && plan.resolvedCount > 0) {
-        actions.push('<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-apply-clash-fixes-btn" ' + (_st.clashApplyLoading ? 'disabled' : '') + '>' + (_st.clashApplyLoading ? 'Proceeding\u2026' : 'Proceed All') + '</button>');
-      }
-      actions.push('<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-test-clash-fix-btn" ' + (_st.clashTestLoading ? 'disabled' : '') + '>' + (_st.clashTestLoading ? 'Testing fixes\u2026' : 'Clash Fix Tester') + '</button>');
-      actions.push('<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-run-clash-fix-btn" ' + ((_st.clashFixRunning || _st.clashApplyLoading || _st.clashTestLoading) ? 'disabled' : '') + '>' + (_st.clashFixRunning ? 'Fixing\u2026' : 'Run Fix') + '</button>');
-      actions.push('<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-edit-in-matrix-btn" ' + (_st.applying ? 'disabled' : '') + '>Edit In Matrix</button>');
-      actions.push('<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-force-mixed-apply-btn">Save with clashes</button>');
-    } else if (wsClashes.length) {
-      actions.push('<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-edit-in-matrix-btn" ' + (_st.applying ? 'disabled' : '') + '>Edit In Matrix</button>');
-    }
-    if (ext.length) {
-      actions.push('<button type="button" class="ags-pill ags-pill-out ags-pill-sm ags-goto-view-btn" data-view="grid">Open Matrix</button>');
-    }
-    actions.push(retryBtn);
-    actions.push('<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-dismiss-val-btn">' + (mixed.length ? 'Dismiss' : 'Change choices') + '</button>');
-
-    var rangeLabel = '1 - ' + total + ' clash' + (total === 1 ? '' : 'es');
-    var kinds = [];
-    if (teacherCnt && roomCnt) kinds.push('teacher & classroom clashes');
-    else if (roomCnt) kinds.push('classroom clashes');
-    else if (teacherCnt) kinds.push('teacher clashes');
-    if (ext.length) kinds.push('clashes with Production');
-    if (wsClashes.length) kinds.push('workspace rule checks');
-    var phrase = kinds.join(' & ');
-
-    var body;
-    if (!mixed.length && !ext.length && wsClashes.length) {
-      body = 'Workspace verification surfaced ' + wsClashes.length + ' schedule rule or cross-workspace check(s). Inspect them below or open Edit In Matrix.';
-    } else if (!mixed.length) {
-      body = 'These generated slots overlap with the published Production timetable. Change your option choices, or fix the slots in the Matrix, then re-check.';
-    } else if (plan) {
-      body = 'Clash Fix Tester evaluated ' + (planList.length || mixed.length) + ' clash(es): ' + (plan.resolvedCount || 0) + ' fix ready. Click Proceed on any clash to apply and remove it, or Proceed All.' + (ext.length ? ' Production clashes need a different option or a Matrix edit.' : '');
-    } else {
-      body = 'Found ' + rangeLabel + '. Run Clash Fix Tester to compute slot swaps, moves, or teacher replacements, or Edit In Matrix.';
-    }
-
-    return '<section class="ags-clash is-bad"' + anchor + ' aria-live="polite">' +
-      head('ags-badge-danger', rangeLabel, rangeLabel + ' \u00B7 ' + phrase + ' detected', body) +
-      tilesHtml +
-      '<div class="ags-clash-list">' + groupsHtml + '</div>' +
-      notesHtml +
-      '<div class="ags-clash-actions">' + actions.join('') + '</div>' +
-    '</section>';
-  }
-
-  function renderEdgeFeedbackStack() {
-    var blocks = [];
-    var run = _st.run || {};
-    var isLegacyRun = Boolean(run.legacy || (run.classResults || []).some(function (c) {
-      return (c.options || []).some(function (o) { return o && o.legacy; });
-    }));
-    if (isLegacyRun) {
-      blocks.push(renderEdgeCard({
-        badge: 'Older run',
-        badgeCls: 'ags-badge-neutral',
-        title: 'This run is read only',
-        body: 'It was made by an earlier version of the engine. You can preview it but not save it.',
-        actions: ['<button type="button" class="ags-pill ags-pill-pri ags-pill-sm ags-open-opt-matrix-btn" data-class-id="' + esc(_st.activePickClassId) + '" data-option="1">Preview</button>']
-      }));
-    }
-
-    // Partial result unplaced notice (list ALL errors with scroll + 1-click fix & rerun actions)
-    var groupedUnplaced = [];
-    var groupIndex = {};
-    var unplacedTotalPeriods = 0;
-    var hasRoomShortage = false;
-    var hasStaffShortage = false;
-    var relaxableSet = {};
-    var RELAXABLE_RULES = ['PER-9', 'PER-5', 'STF-14', 'HALL-3', 'HALL-5', 'HALL-6'];
-    var activeSelectablePool = Array.isArray(run.conditions) && run.conditions.length
-      ? run.conditions
-      : _st.selectedConditions;
-
-    (run.classResults || []).forEach(function (cr) {
-      var chosen = Number(_st.selections[String(cr.classId)] || 1);
-      var opt = (cr.options || []).find(function (o) { return Number(o.option) === chosen; });
-      if (opt && Array.isArray(opt.unplaced) && opt.unplaced.length) {
-        opt.unplaced.forEach(function (u) {
-          var pCount = Math.max(1, Number(u.shortfall || u.periods || u.count || 1) || 1);
-          unplacedTotalPeriods += pCount;
-          var rawReason = String(u.reason || '').replace(/^GEN-7:\s*/i, '').trim();
-          var subjLabel = u.subjectShortName || u.shortName || u.subjectCode || u.subjectName || 'Subject';
-          var clsLabel = cr.className || 'Class';
-          if (/\b(?:HALL-2|HALL-3|HALL-5|HALL-6)\b|room|hall/i.test(rawReason)) hasRoomShortage = true;
-          if (/\b(?:STF-2|STF-4|STF-5|STF-8|STF-14)\b|teacher|faculty/i.test(rawReason)) hasStaffShortage = true;
-          RELAXABLE_RULES.forEach(function (rid) {
-            if (rawReason.indexOf(rid) !== -1 && activeSelectablePool.indexOf(rid) !== -1) {
-              relaxableSet[rid] = true;
-            }
-          });
-          var key = String(cr.classId || clsLabel) + '|' + String(u.subjectId || subjLabel) + '|' + String(u.part || '') + '|' + rawReason;
-          if (Object.prototype.hasOwnProperty.call(groupIndex, key)) {
-            groupedUnplaced[groupIndex[key]].count += pCount;
-          } else {
-            groupIndex[key] = groupedUnplaced.length;
-            groupedUnplaced.push({
-              clsLabel: clsLabel,
-              subjLabel: subjLabel,
-              reason: rawReason,
-              count: pCount
-            });
-          }
+        if (found) {
+          var rawSpan = Math.max(1, Number(found.span || found.duration || 1));
+          var span = Math.min(rawSpan, teachingHeaders.length - colIdx);
+          var isLab = Boolean(found.isLab || found.part === 'lab' || found.kind === 'lab' || String(found.type || '').toLowerCase() === 'lab');
+          var isCombined = Boolean(found.type === 'Combined' || (Array.isArray(found.combinedWith) && found.combinedWith.length > 0));
+          var code = found.subjectCode || found.shortName || found.subject || 'SUB';
+          var teacherFull = found.teacher || found.teacherName || '—';
+          var hall = found.room || found.hallNo || clsDoc.hallNo || '—';
+          var pal = ttWmSubjectStyle(found, isLab, wmColorMap, subjectById);
+          var startCol = colIdx + 2;
+          var endCol = startCol + span;
+          var animDir = colIdx >= 3 ? -1 : 1;
+          var tagHtml = !isLab && span === 2 ? '<i>Double</i>' : (isCombined ? '<i>Combined</i>' : (isLab ? '<i>Lab</i>' : ''));
+          var slotCls = 'slot pc' + (isLab ? ' lab' : '') + (isCombined ? ' combined' : '');
+          cellsHtml += '<div class="' + slotCls + '" style="grid-column:' + startCol + '/' + endCol + ';grid-row:' + gridRow + ';--t:' + pal.t + ';--b:' + pal.b + ';--c:' + colIdx + ';--d:' + animDir + ';">' +
+            '<div class="cd slot-subject">' + esc(code) + '</div>' +
+            '<div class="tc slot-staff">' + esc(teacherFull) + '</div>' +
+            '<div class="hl slot-room-row">' + (isCombined ? 'C · ' : '') + esc(hall) + tagHtml + '</div>' +
+          '</div>';
+          colIdx += span;
+          continue;
+        }
+        var covered = slots.find(function (sl) {
+          var sDay = String(sl.day || '').slice(0, 3).toLowerCase();
+          var pStart = Number(sl.period || 0);
+          var pEnd = pStart + Math.max(1, Number(sl.span || sl.duration || 1)) - 1;
+          return sDay === dShort.toLowerCase() && h.p > pStart && h.p <= pEnd;
         });
+        if (!covered) {
+          cellsHtml += '<div class="awf-wm-empty" style="grid-column:' + (colIdx + 2) + ';grid-row:' + gridRow + ';"></div>';
+        }
+        colIdx += 1;
       }
     });
-    if (groupedUnplaced.length) {
-      var unplacedRows = groupedUnplaced.map(function (g) {
-        var reasonShort = g.reason ? ' \u00B7 ' + g.reason : '';
-        return {
-          left: esc(g.clsLabel + ' \u00B7 ' + g.subjLabel + reasonShort),
-          right: '<strong style="color:#166534;">' + esc(g.count + ' ' + (g.count === 1 ? 'period' : 'periods')) + '</strong>'
-        };
-      });
-      var relaxRules = Object.keys(relaxableSet);
-      var partialActions = [];
-      if (relaxRules.length) {
-        partialActions.push(
-          '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-relax-rerun-btn" data-relax-rules="' + esc(relaxRules.join(',')) + '" ' + (_st.runStarting ? 'disabled' : '') + '>' +
-            'Relax ' + esc(relaxRules.join(', ')) + ' &amp; Re-run (5m max)' +
-          '</button>'
-        );
-      }
-      partialActions.push(
-        '<button type="button" class="ags-pill ' + (relaxRules.length ? 'ags-pill-out' : 'ags-pill-pri') + ' ags-pill-sm" id="ags-repair-complete-btn" ' + (_st.runStarting || _st.applying ? 'disabled' : '') + '>' +
-          (_st.runStarting || _st.applying ? 'Starting Repair\u2026' : 'Complete gaps (Repair \u00B7 5m)') +
-        '</button>'
-      );
-      partialActions.push(
-        '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-rerun-5m-btn" ' + (_st.runStarting ? 'disabled' : '') + '>' +
-          'Re-run Full Search (5m max)' +
-        '</button>'
-      );
-      if (hasRoomShortage) {
-        partialActions.push('<button type="button" class="ags-pill ags-pill-out ags-pill-sm ags-goto-view-btn" data-view="rooms">Manage Rooms</button>');
-      }
-      if (hasStaffShortage) {
-        partialActions.push('<button type="button" class="ags-pill ags-pill-out ags-pill-sm ags-goto-view-btn" data-view="workload">Check Faculty Load</button>');
-      }
-      partialActions.push(
-        '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-save-and-open-matrix-btn" ' + (_st.applying ? 'disabled' : '') + '>' +
-          'Save &amp; Place Manually' +
-        '</button>'
-      );
-      blocks.push(renderEdgeCard({
-        badge: 'Partial result',
-        badgeCls: 'ags-badge-warn',
-        title: unplacedTotalPeriods + ' ' + (unplacedTotalPeriods === 1 ? 'period' : 'periods') + ' could not be placed',
-        body: 'Both options are usable. Review all ' + unplacedTotalPeriods + ' unplaced periods below, or use a 1-click fix to re-run and complete them.',
-        scrollable: true,
-        summaryHtml: '<span>Showing all ' + groupedUnplaced.length + ' unplaced ' + (groupedUnplaced.length === 1 ? 'entry' : 'entries') + '</span>' +
-          '<strong style="color:#b45309;">' + esc(unplacedTotalPeriods) + ' ' + (unplacedTotalPeriods === 1 ? 'period' : 'periods') + ' total</strong>',
-        rows: unplacedRows,
-        actions: partialActions
-      }));
-    }
 
-    var rts = _st.runTabState;
-    if (rts && rts.status === 'running') {
-      var pa = rts.postAudit || { nearbyIssues: [], p1Issues: [], doubleCapIssues: [] };
-      blocks.push('<div class="ags-gen-hero" id="ags-clash-center">' +
-        '<div class="ags-gen-top">' +
-          '<div>' +
-            '<h2 class="ags-gen-title">Auto Run Verification &amp; Post-AutoGen Tests <span class="ags-badge ags-badge-warn">Running</span></h2>' +
-            '<p class="ags-gen-sub">Running all constraint checks &amp; post-AutoGen tests…</p>' +
-          '</div>' +
-          '<div class="ags-num" style="font-size:13px;font-weight:700;color:#9ce0aa;">' + esc(formatDurationMs(rts.elapsedMs)) + '</div>' +
-        '</div>' +
-        '<div class="ags-runtab-prog"><div class="ags-runtab-prog-fill" style="width:65%;"></div></div>' +
-        '<div class="ags-runtab-checks">' +
-          '<div class="ags-runtab-chk"><span>Engine Pass</span><b class="ags-num">Pass ' + esc(rts.passCount || 1) + '</b></div>' +
-          '<div class="ags-runtab-chk"><span>Adjacent / Gap-1 Singles</span><b class="ags-num">' + esc(pa.nearbyIssues ? pa.nearbyIssues.length : 0) + '</b></div>' +
-          '<div class="ags-runtab-chk"><span>Max 2 Doubles / Day</span><b class="ags-num">' + esc(pa.doubleCapIssues ? pa.doubleCapIssues.length : 0) + '</b></div>' +
-          '<div class="ags-runtab-chk"><span>P1 Staff Diversity</span><b class="ags-num">' + esc(pa.p1Issues ? pa.p1Issues.length : 0) + '</b></div>' +
-        '</div>' +
-      '</div>');
-    }
-
-    var val = _st.validationResult;
-    if (val) {
-      if (val.staleClasses && val.staleClasses.length) {
-        blocks.push(renderEdgeCard({
-          badge: 'Drafts changed',
-          badgeCls: 'ags-badge-warn',
-          title: 'These options are now out of date',
-          body: 'The drafts changed after this run took its snapshot. Save to overwrite the selected workspace draft with your edited options, or run again.',
-          actions: [
-            '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-force-stale-apply-btn">Save to selected workspace draft</button>',
-            '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-run-again-btn">Run again</button>',
-            '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-dismiss-val-btn">View options</button>'
-          ]
-        }));
-      }
-    }
-
-    blocks.push(renderClashCenter());
-
-    if (_st.editedClasses.length) {
-      var names = _st.editedClasses.map(function (c) { return c.className || c.classId; }).join(', ');
-      blocks.push(renderEdgeCard({
-        badge: 'Edited after saving',
-        badgeCls: 'ags-badge-warn',
-        title: names + ' was edited since you saved',
-        body: 'Saving again replaces those manual edits with the generated option.',
-        actions: [
-          '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-dismiss-edits-btn">Keep my edits</button>',
-          '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-replace-edits-btn">Replace them</button>'
-        ]
-      }));
-    }
-
-    if (_st.applyError && !val && !_st.editedClasses.length) {
-      blocks.push('<div class="ags-badge ags-badge-danger" style="padding:10px 14px;border-radius:12px;">' + esc(_st.applyError) + '</div>');
-    }
-
-    if (isApplied() && !_st.applyError && !_st.editedClasses.length) {
-      var ws = activeWorkspace();
-      blocks.push('<div class="ags-card" style="background:#eaf4ec;border-color:#96c9a2;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 18px;">' +
-        '<div style="font-size:13px;color:#0f3d1e;"><strong>Saved as the drafts of ' + esc((ws && ws.name) || 'the workspace') + '.</strong> The other option stays in Runs and can replace it later.</div>' +
-        '<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-open-ws-btn">Open Workspace</button>' +
-      '</div>');
-    }
-
-    return blocks.join('');
-  }
-
-  function renderMatrixView() {
-    var results = (_st.run && _st.run.classResults) || [];
-    var v = _st.matrixView;
-    var cr = results.find(function (c) { return String(c.classId) === String(v.classId); }) || results[0];
-    var opt = (cr && cr.options || []).find(function (o) { return Number(o.option) === Number(v.option); }) || null;
-    var label = (cr && cr.className) || 'Class';
-    var slots = (opt && Array.isArray(opt.grid)) ? opt.grid : [];
-    var matrixClassObj = (getMasterData().classes || []).find(function (c) { return String(c._id || c.id) === String(cr && cr.classId); }) || null;
-    var matrix = !slots.length
-      ? '<div class="ags-card-sub">This option has no timetable for this class.</div>'
-      : (typeof root.renderReadOnlyMatrix === 'function' ? root.renderReadOnlyMatrix(label, slots) : renderMiniGrid(slots, matrixClassObj));
-
-    return '<div class="ags-card">' +
-      '<div class="ags-card-hd">' +
-        '<div><h3 class="ags-card-title">' + esc(label) + ' \u00B7 Option ' + esc(v.option) + '</h3>' +
-        '<p class="ags-card-sub">View only. Open full matrix to inspect individual faculty &amp; rooms.</p></div>' +
-        '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-          [1, 2].map(function (n) {
-            return '<button type="button" class="ags-pill ' + (n === Number(v.option) ? 'ags-pill-pri' : 'ags-pill-out') + ' ags-pill-sm" data-ags-matrix-option="' + n + '">Option ' + n + '</button>';
-          }).join('') +
-          '<button type="button" class="ags-pill ags-pill-out ags-pill-sm" id="ags-matrix-close-btn">Back to options</button>' +
+    var wmGridHtml = '<div class="tt-wm awf-wm-embed">' +
+      '<div style="overflow-x:auto;padding-bottom:4px">' +
+        '<div class="tt-wm-grid" style="--wm-cols:' + teachingHeaders.length + ';--wm-days:' + days.length + ';">' +
+          cornerHtml + periodHeadersHtml + breakLinesHtml + cellsHtml +
         '</div>' +
       '</div>' +
-      (results.length > 1
-        ? '<div class="ags-filter-pills" style="margin-bottom:14px;">' + results.map(function (c) {
-            var cid = String(c.classId);
-            return '<button type="button" class="ags-fpill ' + (cid === String(cr.classId) ? 'is-active' : '') + '" data-ags-matrix-class="' + esc(cid) + '">' + esc(c.className || cid) + '</button>';
-          }).join('') + '</div>'
-        : '') +
-      '<div class="ags-matrix-view">' + matrix + '</div>' +
     '</div>';
-  }
-
-  function renderChooseStep() {
-    var run = _st.run || {};
-    var classResults = Array.isArray(run.classResults) ? run.classResults : [];
-    if (!classResults.length) {
-      return renderEdgeCard({
-        badge: 'No options yet',
-        badgeCls: 'ags-badge-warn',
-        title: 'No generated options are ready for this run',
-        body: 'Check the solver progress in Step 2 or start a new run.',
-        actions: ['<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" data-ags-nav="generate">Back to Generate</button>']
-      });
-    }
-
-    if (_st.matrixView) return renderMatrixView();
-
-    var activeCr = classResults.find(function (c) { return String(c.classId) === String(_st.activePickClassId); }) || classResults[0];
-    var activeCid = String(activeCr.classId);
-    var activeBestNum = pickBestOptionForClass(activeCr);
-    var activeOptNum = Number(_st.selections[activeCid] || activeBestNum || 1);
-    var opt1 = (activeCr.options || []).find(function (o) { return Number(o.option) === 1; }) || null;
-    var opt2 = (activeCr.options || []).find(function (o) { return Number(o.option) === 2; }) || null;
-
-    var previewKey = (_st.previewTab === '1' || _st.previewTab === '2') ? _st.previewTab : String(activeOptNum);
-
-    var isLegacyRun = Boolean(run.legacy || classResults.some(function (c) {
-      return (c.options || []).some(function (o) { return o && o.legacy; });
-    }));
-
-    var chosenCount = classResults.filter(function (c) { return Boolean(_st.selections[String(c.classId)]); }).length;
-    var mdClasses = getMasterData().classes || [];
-    var activeClassObj = Object.assign({ name: activeCr.className || '' }, mdClasses.find(function (c) { return String(c._id || c.id) === activeCid; }) || {});
 
     var renderCmpCard = function (optObj, num) {
-      var isPicked = activeOptNum === num;
-      var isBest = num === activeBestNum && Boolean(optObj && optObj.state !== 'failed');
+      var isPicked = curPickedNum === num;
+      var isBest = num === curBestNum && Boolean(optObj && optObj.state !== 'failed');
       var isFailed = !optObj || optObj.state === 'failed';
       var gaps = optObj ? Number(optObj.hardViolationCount || 0) : 0;
       var warns = optObj ? Number((optObj.warnings && optObj.warnings.length) || 0) : 0;
-      var pref = optObj ? Number(optObj.prefScore || 0) : 0;
-      var placed = optObj && Array.isArray(optObj.grid)
-        ? optObj.grid.reduce(function (acc, s) { return acc + Math.max(1, Number((s && s.span) || 1)); }, 0)
-        : 0;
-      var isShowing = previewKey === String(num);
-
-      return '<div class="ags-cmp-card ' + (isPicked ? 'is-chosen' : '') + '">' +
-        '<div class="ags-cmp-hd">' +
-          '<div class="ags-cmp-title-wrap">' +
-            '<span class="ags-cmp-title">Option ' + num + (isShowing ? ' \u00B7 showing' : '') + '</span>' +
-            (isBest ? '<span class="ags-badge ags-badge-best">Best</span>' : '') +
+      var pref = optObj ? Math.round(Number(optObj.prefScore || 0)) : 0;
+      var placed = optionPlacedPeriods(optObj);
+      var isShowing = viewOptNum === num;
+      return '<div class="awf-cmp-card' + (isPicked ? ' is-chosen' : '') + '">' +
+        '<div class="awf-cmp-hd">' +
+          '<div class="awf-cmp-tw">' +
+            '<span class="awf-cmp-title">Option ' + num + (isShowing ? ' · viewing' : '') + '</span>' +
+            (isBest ? '<span class="awf-best-badge">Best</span>' : '') +
           '</div>' +
-          '<button type="button" class="ags-pill ' + (isPicked ? 'ags-pill-pri' : 'ags-pill-out') + ' ags-pill-sm ags-pick-opt-btn" data-class-id="' + esc(activeCid) + '" data-option="' + num + '" ' + (isFailed ? 'disabled' : '') + '>' +
-            (isPicked ? '\u2713 Chosen' : 'Choose') +
+          '<button type="button" class="awf-pick-opt-btn' + (isPicked ? ' is-picked' : '') + '" data-awf-pick-cls-opt="' + esc(curCid) + '" data-awf-opt-num="' + num + '" data-awf-ci-sync="' + ci + '" ' + (isFailed ? 'disabled' : '') + '>' +
+            (isPicked ? '✓ Chosen' : 'Choose') +
           '</button>' +
         '</div>' +
         ((num === 2 && optObj && (optObj.identicalToOption1 || optObj.state === 'identical'))
-          ? '<span class="ags-badge ags-badge-neutral" style="align-self:flex-start;">Matches Option 1 cleanly</span>'
+          ? '<span class="ch ln" style="height:24px;font-size:11px;align-self:flex-start">Matches Option 1 cleanly</span>'
           : '') +
-        '<div class="ags-cmp-metrics">' +
-          '<div><div class="ags-cmp-m-val ags-num ' + (gaps === 0 ? 'is-ok' : 'is-bad') + '">' + esc(gaps) + '</div><div class="ags-cmp-m-lbl">Rule gaps</div></div>' +
-          '<div><div class="ags-cmp-m-val ags-num ' + (warns === 0 ? 'is-ok' : 'is-warn') + '">' + esc(warns) + '</div><div class="ags-cmp-m-lbl">Warnings</div></div>' +
-          '<div><div class="ags-cmp-m-val ags-num">' + esc(pref) + '</div><div class="ags-cmp-m-lbl">Preference</div></div>' +
-          '<div><div class="ags-cmp-m-val ags-num">' + esc(placed) + '</div><div class="ags-cmp-m-lbl">Periods placed</div></div>' +
+        '<div class="awf-cmp-metrics">' +
+          '<div><div class="awf-cmp-mv num ' + (gaps === 0 ? 'is-ok' : 'is-bad') + '">' + gaps + '</div><div class="awf-cmp-ml">Rule gaps</div></div>' +
+          '<div><div class="awf-cmp-mv num ' + (warns === 0 ? 'is-ok' : 'is-warn') + '">' + warns + '</div><div class="awf-cmp-ml">Warnings</div></div>' +
+          '<div><div class="awf-cmp-mv num">' + pref + '</div><div class="awf-cmp-ml">Preference</div></div>' +
+          '<div><div class="awf-cmp-mv num">' + placed + '</div><div class="awf-cmp-ml">Periods</div></div>' +
         '</div>' +
       '</div>';
     };
 
-    var choiceSummary = classResults.map(function (cr) {
-      return (cr.className || cr.classId) + ': ' + (_st.selections[String(cr.classId)] || pickBestOptionForClass(cr));
-    }).join(' \u00B7 ');
+    var classPickerCardsHtml = results.map(function (cr, idx) {
+      var rCid = String(cr.classId);
+      var bestNum = pickBestOptionForClass(cr);
+      var pickedNum = Number(_st.selections[rCid] || bestNum || 1);
+      var isAct = idx === ci;
+      var o1 = (cr.options || []).find(function (o) { return Number(o.option) === 1; }) || null;
+      var o2 = (cr.options || []).find(function (o) { return Number(o.option) === 2; }) || null;
+      var o1Fail = !o1 || o1.state === 'failed';
+      var o2Fail = !o2 || o2.state === 'failed';
+      var o1Best = bestNum === 1 && !o1Fail;
+      var o2Best = bestNum === 2 && !o2Fail;
+      var isPickedBest = pickedNum === bestNum;
+      return '<div class="awf-cls-tab' + (isAct ? ' is-active' : '') + '">' +
+        '<button type="button" class="awf-cls-tab-top" data-awf-ci="' + idx + '">' +
+          '<span class="awf-cls-tab-name" title="' + esc(cr.className || ('Class ' + (idx + 1))) + '">' + esc(cr.className || ('Class ' + (idx + 1))) + '</span>' +
+          '<span class="awf-cls-tab-badge' + (isPickedBest ? ' is-best' : '') + '">' + (isPickedBest ? 'Best' : ('Opt ' + pickedNum)) + '</span>' +
+        '</button>' +
+        '<div class="awf-cls-seg" role="group" aria-label="Option for ' + esc(cr.className || ('Class ' + (idx + 1))) + '">' +
+          '<button type="button" class="awf-cls-seg-btn' + (pickedNum === 1 ? ' is-picked' : '') + '" data-awf-pick-cls-opt="' + esc(rCid) + '" data-awf-opt-num="1" data-awf-ci-sync="' + idx + '" ' + (o1Fail ? 'disabled' : '') + '>' +
+            'Opt 1' + (o1Best ? '<i class="awf-seg-dot" title="Best option"></i>' : '') +
+          '</button>' +
+          '<button type="button" class="awf-cls-seg-btn' + (pickedNum === 2 ? ' is-picked' : '') + '" data-awf-pick-cls-opt="' + esc(rCid) + '" data-awf-opt-num="2" data-awf-ci-sync="' + idx + '" ' + (o2Fail ? 'disabled' : '') + '>' +
+            'Opt 2' + (o2Best ? '<i class="awf-seg-dot" title="Best option"></i>' : '') +
+          '</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
 
-    var diffBannerHtml = '';
-    if (previewKey === 'diff') {
-      var g1 = (opt1 && Array.isArray(opt1.grid)) ? opt1.grid : [];
-      var g2 = (opt2 && Array.isArray(opt2.grid)) ? opt2.grid : [];
-      var diffSlots = 0;
-      var g2Map = {};
-      g2.forEach(function (s) { if (s && s.day && s.period) g2Map[s.day + ':' + s.period] = buildSlotSignature(s); });
-      g1.forEach(function (s) { if (s && s.day && s.period && g2Map[s.day + ':' + s.period] !== buildSlotSignature(s)) diffSlots++; });
-      var divPct = opt2 && opt2.diversityPct != null ? Number(opt2.diversityPct) : 0;
-      var isIdent = Boolean(opt2 && (opt2.identicalToOption1 || opt2.state === 'identical')) || (diffSlots === 0 && g1.length === g2.length);
-      diffBannerHtml = '<div style="margin:8px 0 2px;padding:7px 11px;border-radius:10px;background:#f0fdf4;border:1px solid #bbf7d0;font-size:12px;color:#14532d;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">' +
-        '<span>' + (isIdent
-          ? '<strong>Options 1 &amp; 2 are identical</strong> — no conflicting alternatives changed.'
-          : '<strong>' + esc(diffSlots) + ' slot(s) differ</strong> between Option 1 and Option 2 (' + esc(divPct) + '% schedule difference). Outlined cells differ; faded cells are identical.') +
+    var sumInfo = selectionSummaryInfo();
+    return '<div class="pg" data-awf-key="s4-opts">' +
+      '<div class="awf-pg-hd">' +
+        '<div class="awf-pg-hd-left"><p class="lb">Step 4 of 5 · AutoGen</p><h1>Two options are ready</h1><p class="mu sm" style="margin-top:4px">Pick the best option per class, or apply one option across all classes. Currently: <b>' + esc(sumInfo.label) + '</b>.</p></div>' +
+        renderHeaderFwdBtn() +
+      '</div>' +
+      '<div class="cd awf-choose-bar">' +
+        '<div class="awf-choose-top">' +
+          '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
+            '<b style="font-size:14.5px">Select option per class</b>' +
+            '<span class="ch ok num" style="height:26px;font-size:12px">' + chosenCount + ' of ' + results.length + ' chosen</span>' +
+          '</div>' +
+          '<div class="awf-bulk-seg" role="group" aria-label="Apply option to all classes">' +
+            '<button type="button" class="awf-bulk-btn' + (_st.bulkPickMode === 'best' ? ' is-act' : '') + '" id="awf-pick-best-all-btn">Best for all</button>' +
+            '<button type="button" class="awf-bulk-btn' + (_st.bulkPickMode === '1' ? ' is-act' : '') + '" id="awf-pick-all-1-btn">All Opt 1</button>' +
+            '<button type="button" class="awf-bulk-btn' + (_st.bulkPickMode === '2' ? ' is-act' : '') + '" id="awf-pick-all-2-btn">All Opt 2</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="awf-cls-rail" style="--cls-cnt:' + Math.min(6, Math.max(1, results.length)) + '">' + classPickerCardsHtml + '</div>' +
+      '</div>' +
+      '<div class="cd" style="margin-top:16px">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:12px;flex-wrap:wrap">' +
+          '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
+            '<b style="font-size:16px">' + esc(curClass.className || 'Class') + ' · Option ' + viewOptNum + ' matrix</b>' +
+            '<span class="ch num">' + esc(hardCnt === 0 ? 'Hard rules met' : (hardCnt + ' rule clash(es)')) + '</span>' +
+            '<span class="ch ' + (unplacedCnt > 0 ? 'er' : '') + ' num">' + unplacedCnt + ' not placed</span>' +
+            '<span class="ch ln">' + esc(thInfo.label) + '</span>' +
+          '</div>' +
+          '<div class="tgl' + (viewOptNum === 2 ? ' r' : '') + '">' +
+            '<button type="button" class="' + (viewOptNum === 1 ? 'on' : '') + '" data-awf-vo="1">Preview Opt 1</button>' +
+            '<button type="button" class="' + (viewOptNum === 2 ? 'on' : '') + '" data-awf-vo="2">Preview Opt 2</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="awf-cmp-row">' + renderCmpCard(opt1, 1) + renderCmpCard(opt2, 2) + '</div>' +
+        wmGridHtml +
+        '<p class="mu sm" style="margin-top:12px">Matches Timetable Matrix tab colors — one distinct hue per subject. Labs show deeper tint with a thick left edge.</p>' +
+      '</div>' +
+    '</div>';
+  }
+
+  // ── Step 5: Saving & 2-pass auto tests ───────────────────────────────────────
+  function renderStep5() {
+    var okPath = 'M5 12.5l4.5 4.5L19 7';
+    var noPath = 'M6 6l12 12M18 6L6 18';
+    var wtPath = 'M12 7v5l3 2';
+    var fin = _st.s5Phase === 'done';
+    var curPhaseIdx = _st.s5Phase === 'pass1' ? 0 : (_st.s5Phase === 'autofix' ? 1 : (_st.s5Phase === 'hold' ? 2 : (_st.s5Phase === 'pass2' ? 3 : 4)));
+    var openClashes = countOpenClashes(_st.s5Validation);
+    var failLeft = fin && openClashes > 0;
+    var tests = _st.s5Tests.length ? _st.s5Tests : buildDefaultTests();
+    var tp = fin ? 100 : (_st.s5Phase === 'hold' || _st.s5Phase === 'autofix' ? 100 : Math.min(100, Math.round((Math.max(0, _st.s5ActiveIdx + 1) / 6) * 100)));
+
+    var tphaseText = _st.s5Phase === 'pass1' ? 'Running auto tests, pass 1'
+      : _st.s5Phase === 'autofix' ? 'Clashes found. Fixing them automatically'
+      : _st.s5Phase === 'hold' ? 'Holding for 1 second, then testing again'
+      : _st.s5Phase === 'pass2' ? 'Running auto tests, pass 2'
+      : (failLeft ? ('Tests finished with ' + openClashes + ' clash' + (openClashes > 1 ? 'es' : '') + '. Repair, or save as it is') : 'All tests passed');
+
+    var phsHtml = ['Pass 1', 'Auto-fix', 'Hold 1 s', 'Pass 2', 'Result'].map(function (t, i) {
+      var bg = (i < curPhaseIdx || (fin && i === 4)) ? '#1d1b3a' : (i === curPhaseIdx ? '#ff6b4a' : '#e4e3ee');
+      var fg = i <= curPhaseIdx ? '#1d1b3a' : '#5c5a80';
+      return '<div style="flex:1"><div style="height:6px;border-radius:6px;background:' + bg + ';transition:background .3s;margin-bottom:5px"></div><span style="font-size:12px;font-weight:600;color:' + fg + '">' + t + '</span></div>';
+    }).join('');
+
+    var rowsHtml = tests.map(function (t, i) {
+      var st = t.st;
+      if ((_st.s5Phase === 'pass1' || _st.s5Phase === 'pass2') && i === _st.s5ActiveIdx + 1) st = 'r';
+      var isFixingRow = _st.s5Phase === 'autofix' && st === 'f';
+      var meta = isFixingRow
+        ? ['Fixing…', '#ffe0d6', '#b3361b', wtPath, 'run fixing']
+        : ({
+            p: ['Passed', '#ecebf7', '#3b3770', okPath, ''],
+            f: ['Failed', '#fff0eb', '#b3361b', noPath, 'fail'],
+            r: ['Running', '#ffd9cf', '#1d1b3a', wtPath, 'run'],
+            w: ['Waiting', '#f6f5fb', '#5c5a80', wtPath, ''],
+            x: ['Auto-fixed', '#ecebf7', '#3b3770', okPath, '']
+          }[st] || ['Waiting', '#f6f5fb', '#5c5a80', wtPath, '']);
+      return '<div class="tr tt ' + meta[4] + '" style="animation-delay:' + (i * 70) + 'ms">' +
+        '<span class="ti ' + (st === 'p' ? 'pop' : (st === 'x' ? 'pop rot' : '')) + '" style="background:' + meta[1] + ';color:' + meta[2] + '">' +
+          ((st === 'r' || isFixingRow) ? '<span class="sp"></span>' : '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width:2.6"><path d="' + meta[3] + '"></path></svg>') +
         '</span>' +
+        '<div style="flex:1"><b style="font-size:13.5px">' + esc(t.n) + '</b><p class="mu sm">' + esc(isFixingRow ? 'Auto-fix is reassigning conflicting slots…' : t.d) + '</p></div>' +
+        '<span class="ch" style="background:' + meta[1] + ';color:' + meta[2] + '">' + meta[0] + '</span>' +
       '</div>';
-    }
+    }).join('');
 
-    return renderEdgeFeedbackStack() +
-      '<div class="ags-choose-grid">' +
-        '<div class="ags-choose-main">' +
-          '<div class="ags-choose-rail">' +
-            '<div class="ags-choose-rail-top">' +
-              '<div class="ags-choose-cnt ags-num">' + esc(chosenCount) + ' of ' + esc(classResults.length) + ' classes chosen</div>' +
-              '<div class="ags-choose-bulk-actions">' +
-                '<span class="ags-rail-lbl">Apply to all classes</span>' +
-                '<button type="button" class="ags-pill ' + (_st.bulkPickMode === 'best' ? 'ags-pill-pri is-act' : 'ags-pill-out') + ' ags-pill-sm" id="ags-pick-best-all-btn">Best for all</button>' +
-                '<button type="button" class="ags-pill ' + (_st.bulkPickMode === '1' ? 'ags-pill-pri is-act' : 'ags-pill-out') + ' ags-pill-sm" id="ags-pick-all-1-btn">Option 1 for all</button>' +
-                '<button type="button" class="ags-pill ' + (_st.bulkPickMode === '2' ? 'ags-pill-pri is-act' : 'ags-pill-out') + ' ags-pill-sm" id="ags-pick-all-2-btn">Option 2 for all</button>' +
-              '</div>' +
-            '</div>' +
-            '<div class="ags-choose-rail-list">' +
-              classResults.map(function (cr) {
-                var cid = String(cr.classId);
-                var bestNum = pickBestOptionForClass(cr);
-                var pickedNum = _st.selections[cid] || bestNum;
-                var isAct = cid === activeCid;
-                var clsObj = mdClasses.find(function (c) { return String(c._id || c.id) === cid; });
-                var hall = resolveHallLabel(clsObj);
-                return '<button type="button" class="ags-cls-rail-btn ' + (isAct ? 'is-active' : '') + '" data-ags-pick-class="' + esc(cid) + '">' +
-                  '<div style="min-width:0">' +
-                    '<div class="ags-cls-rail-name">' + esc(cr.className || cid) + '</div>' +
-                    '<div class="ags-cls-rail-sub">' + (hall ? esc(hall) + ' \u00B7 ' : '') + 'Opt ' + esc(pickedNum) + (pickedNum === bestNum ? ' \u00B7 Best' : '') + '</div>' +
-                  '</div>' +
-                  '<span class="ags-cls-rail-num ags-num">' + esc(pickedNum) + '</span>' +
-                '</button>';
-              }).join('') +
-            '</div>' +
-            '<div class="ags-cmp-row">' +
-              renderCmpCard(opt1, 1) +
-              renderCmpCard(opt2, 2) +
-            '</div>' +
-          '</div>' +
+    var ws = activeWorkspace();
+    var wsName = (ws && ws.name) || _st.newName || 'Workspace';
+    var firstClash = (_st.s5Validation && ((_st.s5Validation.mixedClashes && _st.s5Validation.mixedClashes[0]) || (_st.s5Validation.externalClashes && _st.s5Validation.externalClashes[0]))) || null;
 
-          '<div class="ags-week-card">' +
-            '<div class="ags-card-hd" style="margin-bottom:4px;">' +
-              '<h3 class="ags-card-title">' + esc(activeCr.className || 'Class') + ' \u00B7 Option ' + esc(previewKey === 'diff' ? activeOptNum : previewKey) + ' week</h3>' +
-              '<div class="ags-seg">' +
-                '<button type="button" class="ags-seg-btn ' + (previewKey === '1' ? 'is-active' : '') + '" data-ags-preview-tab="1">Option 1</button>' +
-                '<button type="button" class="ags-seg-btn ' + (previewKey === '2' ? 'is-active' : '') + '" data-ags-preview-tab="2">Option 2</button>' +
-              '</div>' +
-            '</div>' +
-            diffBannerHtml +
-            renderRichWeekGrid(activeClassObj, opt1, opt2, previewKey) +
-            '<div class="ags-week-foot">' +
-              '<span>Solid blocks are labs. Pinned slots stay in both options.</span>' +
-              '<span>Timing ' + esc(resolveTimingLabel(activeClassObj)) + (resolveYearForClass(activeClassObj) ? ' \u00B7 Year ' + esc(resolveYearForClass(activeClassObj)) : '') + '</span>' +
-            '</div>' +
-          '</div>' +
+    var s5SumInfo = selectionSummaryInfo();
+    var s5ClassSummary = ((_st.run && Array.isArray(_st.run.classResults)) ? _st.run.classResults : []).map(function (cr) {
+      var cid = String(cr.classId);
+      return (cr.className || cid) + ': Opt ' + (_st.selections[cid] || pickBestOptionForClass(cr));
+    }).join(' · ');
 
-          '<div class="ags-save-bar">' +
-            '<div class="ags-save-copy">' +
-              '<div class="ags-save-title">Ready to verify &amp; save</div>' +
-              '<div class="ags-save-sub">' + esc(choiceSummary) + '</div>' +
-            '</div>' +
-            '<div class="ags-save-actions">' +
-              '<button type="button" class="ags-pill ags-pill-ghost-dark ags-pill-sm" id="ags-open-run-tab-btn" ' + (isLegacyRun ? 'disabled' : '') + '>Run tests &amp; fix clashes</button>' +
-              '<button type="button" class="ags-pill ags-pill-mint" id="ags-apply-btn" ' + ((_st.applying || isLegacyRun || (isApplied() && !selectionChanged())) ? 'disabled' : '') + '>' +
-                (isLegacyRun ? 'Read only' : (_st.applying ? 'Saving\u2026' : (!isApplied() ? 'Save to workspace drafts' : (selectionChanged() ? 'Replace saved option' : 'Saved')))) +
-              '</button>' +
-            '</div>' +
-          '</div>' +
-        '</div>' +
-      '</div>';
-  }
-
-  // ── Unified Runs & Kept Options View (Runs and kept options.png) ──────────────
-  function classifyRunBucket(r) {
-    var st = String(r.status || '');
-    var applied = Boolean(r.applyState && (r.applyState.status === 'applied' || r.applyState.appliedAt));
-    if ((st === 'completed' || st === 'partial' || st === 'stopped') && !applied && !r.legacy) return 'needs_choice';
-    if (applied && !r.legacy) return 'saved';
-    return 'older';
-  }
-
-  function renderKeptOptionBox(run, optNum) {
-    var rId = String(run._id);
-    var optWsIds = run.optionWorkspaces || {};
-    var targetWsId = optNum === 1 ? optWsIds.option1WorkspaceId : optWsIds.option2WorkspaceId;
-    var linkedWs = (_st.draftWorkspaces || []).find(function (w) {
-      return (targetWsId && String(w._id) === String(targetWsId)) ||
-        (w.autogenMeta && String(w.autogenMeta.runId) === rId && Number(w.autogenMeta.optionNumber) === optNum);
-    }) || null;
-
-    var classes = (linkedWs && Array.isArray(linkedWs.classes)) ? linkedWs.classes : [];
-    var metricMap = {};
-    if (linkedWs && Array.isArray(linkedWs.optionMetrics)) {
-      linkedWs.optionMetrics.forEach(function (m) { metricMap[String(m.classId)] = m; });
-    }
-
-    return '<div class="ags-kept-card">' +
-      '<div class="ags-kept-hd">' +
-        '<span class="ags-kept-title">Option ' + optNum + '</span>' +
-        '<div class="ags-kept-links">' +
-          '<button type="button" class="ags-link-green ags-history-open-matrix-btn" data-run-id="' + esc(rId) + '" data-option="' + optNum + '">View matrix</button>' +
-          (linkedWs ? '<button type="button" class="ags-link-danger ags-draft-archive-btn" data-ws-id="' + esc(linkedWs._id) + '">Archive</button>' : '') +
-        '</div>' +
+    return '<div class="pg" data-awf-key="s5">' +
+      '<div class="awf-pg-hd">' +
+        '<div class="awf-pg-hd-left"><p class="lb">Step 5 of 5</p><h1>Saving</h1><p class="mu sm" style="margin-top:4px">' + esc(tphaseText) + (s5ClassSummary ? ' — ' + esc(s5ClassSummary) : '') + '</p></div>' +
       '</div>' +
-      (classes.length
-        ? classes.map(function (cls) {
-            var m = metricMap[String(cls.classId)] || {};
-            var slotsLbl = esc(cls.slotCount || 45) + ' periods';
-            var scoreLbl = m.prefScore !== undefined ? ('score ' + esc(m.prefScore)) : ('Rev ' + esc(cls.revision || 1));
-            return '<div class="ags-kept-row">' +
-              '<strong>' + esc(cls.className || cls.classId) + '</strong>' +
-              '<span style="color:#6b7280;">' + slotsLbl + (cls.editedInMatrix ? ' \u00B7 Edited' : '') + '</span>' +
-              '<span class="ags-kept-score ags-num">' + scoreLbl + '</span>' +
-            '</div>';
-          }).join('')
-        : '<div style="font-size:12px;color:#6b7280;padding:8px 0;">Open run in Studio to inspect or compare Option ' + optNum + '.</div>') +
-    '</div>';
-  }
-
-  function renderRunsView() {
-    var allRuns = Array.isArray(_st.historyRuns) && _st.historyRuns.length ? _st.historyRuns : (_st.recentRuns || []);
-    var counts = { all: allRuns.length, needs_choice: 0, saved: 0, older: 0 };
-    allRuns.forEach(function (r) { counts[classifyRunBucket(r)] += 1; });
-
-    var q = (_st.historySearch || '').trim().toLowerCase();
-    var visibleRuns = allRuns.filter(function (r) {
-      if (_st.runsFilter !== 'all' && classifyRunBucket(r) !== _st.runsFilter) return false;
-      if (!q) return true;
-      var hay = ((r.trackId || '') + ' ' + (r.batch || '') + ' ' + (r.startedBy || '') + ' ' + (r.status || '')).toLowerCase();
-      return hay.indexOf(q) !== -1;
-    });
-
-    if (_st.historyLoading && !allRuns.length) {
-      var skelRow = '<div class="ags-skel-run">' +
-        '<div class="ags-skel-run-left">' +
-          '<span class="ags-skel ags-skel-ico"></span>' +
-          '<div style="display:flex;flex-direction:column;gap:6px;flex:1;">' +
-            '<span class="ags-skel ags-skel-h1" style="height:16px;width:220px;"></span>' +
-            '<span class="ags-skel ags-skel-sub" style="height:12px;width:180px;"></span>' +
-          '</div>' +
-        '</div>' +
-        '<span class="ags-skel ags-skel-btn"></span>' +
-      '</div>';
-      return '<div class="ags-runs-list" aria-busy="true" aria-label="Loading runs">' + skelRow + skelRow + skelRow + '</div>';
-    }
-    if (!allRuns.length) {
-      return renderEdgeCard({
-        badge: 'First visit',
-        badgeCls: 'ags-badge-neutral',
-        title: 'No runs yet',
-        body: 'Pick a batch, check it, and get two timetables for every class.',
-        actions: ['<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-first-run-btn">Set up your first run</button>']
-      });
-    }
-
-    var firstNeedsChoiceId = '';
-    for (var i = 0; i < visibleRuns.length; i++) {
-      if (classifyRunBucket(visibleRuns[i]) === 'needs_choice') {
-        firstNeedsChoiceId = String(visibleRuns[i]._id);
-        break;
-      }
-    }
-
-    return '<div class="ags-runs-bar">' +
-        '<div class="ags-filter-pills">' +
-          [
-            { k: 'all', l: 'All ' + counts.all },
-            { k: 'needs_choice', l: 'Needs your choice ' + counts.needs_choice },
-            { k: 'saved', l: 'Saved ' + counts.saved },
-            { k: 'older', l: 'Failed and older ' + counts.older }
-          ].map(function (f) {
-            return '<button type="button" class="ags-fpill ags-num ' + (_st.runsFilter === f.k ? 'is-active' : '') + '" data-ags-runs-filter="' + f.k + '">' + esc(f.l) + '</button>';
-          }).join('') +
-        '</div>' +
-        '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
-          '<div class="ags-search-pill">' +
-            '<re-icon icon="search" size="14"></re-icon>' +
-            '<input type="search" id="ags-history-search" value="' + esc(_st.historySearch) + '" placeholder="Search Track ID or class">' +
-          '</div>' +
-        '</div>' +
-      '</div>' +
-      '<div class="ags-runs-list">' +
-        (visibleRuns.length
-          ? visibleRuns.map(function (r) {
-              var rid = String(r._id);
-              var bucket = classifyRunBucket(r);
-              var isExpanded = _st.expandedRunIds.hasOwnProperty(rid)
-                ? Boolean(_st.expandedRunIds[rid])
-                : (rid === firstNeedsChoiceId);
-              var stStr = String(r.status || 'completed');
-              var badgeLabel = stStr.charAt(0).toUpperCase() + stStr.slice(1);
-              var badgeCls = stStr === 'failed' ? 'ags-badge-danger' : (stStr === 'partial' ? 'ags-badge-warn' : (stStr === 'stopped' ? 'ags-badge-neutral' : 'ags-badge-ok'));
-              var saveStateText = r.legacy ? 'Read only' : (stStr === 'failed' ? 'Nothing to save' : (bucket === 'saved' ? 'Saved to drafts' : 'Not saved yet'));
-              var ctaLabel = r.legacy ? 'Preview' : (stStr === 'failed' ? 'Set up again' : (bucket === 'needs_choice' ? 'Choose options' : 'Open run'));
-              var ctaCls = bucket === 'needs_choice' ? 'ags-pill-pri' : 'ags-pill-green-out';
-              var titleText = r.batch ? ('Batch ' + formatBatchRange(r.batch)) : (r.scope === 'single_class' ? 'Single class' : 'Whole batch');
-              var stratText = r.strategy === 'fix' ? 'Repair' : 'Rebuild';
-              var canExpand = stStr !== 'failed';
-
-              return '<div class="ags-run-item ' + (bucket === 'needs_choice' ? 'is-needs-choice' : '') + '">' +
-                '<div class="ags-run-hd">' +
-                  '<div class="ags-run-left">' +
-                    (canExpand
-                      ? '<button type="button" class="ags-run-expand" data-ags-toggle-run="' + esc(rid) + '" aria-expanded="' + isExpanded + '" title="' + (isExpanded ? 'Collapse options' : 'Show kept options') + '">' +
-                          '<re-icon icon="' + (isExpanded ? 'chevron-down' : 'chevron-right') + '" size="14"></re-icon>' +
-                        '</button>'
-                      : '<span class="ags-run-expand" aria-hidden="true" style="cursor:default;"><re-icon icon="chevron-right" size="14"></re-icon></span>') +
-                    '<div>' +
-                      '<div class="ags-run-title">' + esc(titleText) + (r.legacy ? ' \u00B7 older engine' : '') + '</div>' +
-                      '<div class="ags-run-sub">' + esc(r.trackId || rid.slice(-6)) + ' \u00B7 ' + esc(stratText) + ' \u00B7 ' + esc(formatRelativeTime(r.createdAt) || 'Recorded run') + '</div>' +
-                    '</div>' +
-                  '</div>' +
-                  '<div class="ags-run-right">' +
-                    '<span class="ags-badge ' + badgeCls + '">' + esc(badgeLabel) + '</span>' +
-                    '<span class="ags-run-save-txt">' + esc(saveStateText) + '</span>' +
-                    '<button type="button" class="ags-pill ' + ctaCls + ' ags-pill-sm ' + (stStr === 'failed' ? 'ags-rerun-setup-btn' : 'ags-history-open-run-btn') + '" data-run-id="' + esc(rid) + '">' + esc(ctaLabel) + '</button>' +
-                  '</div>' +
+      '<div class="awf-s5-grid">' +
+        '<div class="cd">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><b>Auto tests on ' + esc(s5SumInfo.label) + '</b><span class="ch">' + (curPhaseIdx <= 2 ? 'Pass 1' : 'Pass 2') + '</span></div>' +
+          '<div style="display:flex;gap:6px;margin:14px 0 10px">' + phsHtml + '</div>' +
+          '<div class="pb"><i style="width:' + tp + '%"></i></div>' +
+          (_st.s5Phase === 'autofix'
+            ? '<div class="awf-autofix-banner" role="status" aria-live="polite">' +
+                '<span class="awf-autofix-sp" aria-hidden="true"></span>' +
+                '<div style="flex:1;min-width:0">' +
+                  '<b>Auto-fix is running…</b>' +
+                  '<p>Automatically reassigning conflicting teacher and hall slots (' + openClashes + ' clash' + (openClashes === 1 ? '' : 'es') + ' detected).</p>' +
                 '</div>' +
-                (isExpanded && canExpand
-                  ? '<div class="ags-run-body">' +
-                      renderKeptOptionBox(r, 1) +
-                      renderKeptOptionBox(r, 2) +
-                    '</div>'
-                  : '') +
-              '</div>';
-            }).join('')
-          : '<div class="ags-card" style="text-align:center;padding:30px;color:#6b7280;font-size:13px;">No matching runs for this filter.</div>') +
-      '</div>' +
-      '<div class="ags-runs-foot">Generated Options and History are now one list. Each run holds its two kept options.</div>';
-  }
-
-  // ── Root Render ────────────────────────────────────────────────────────────────
-  function render(renderOpts) {
-    var skipPortalModal = Boolean(renderOpts && renderOpts.skipPortalModal);
-    if (!canAccessAutogen()) {
-      syncTopbarViewsSlot(false);
-      return '<div class="ags-root" id="ags-studio-root">' +
-        renderEdgeCard({
-          badge: 'No access \u00B7 ROLE-3',
-          badgeCls: 'ags-badge-danger',
-          title: 'Only the timetable coordinator can run AutoGen',
-          body: 'Ask your department timetable coordinator or an admin to run it for you.',
-          actions: ['<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-back-matrix-btn">Open Timetable Matrix</button>']
-        }) +
-      '</div>';
-    }
-
-    syncTopbarViewsSlot(true);
-
-    var st = root.state || {};
-    var isDev = !st.env || st.env === 'development';
-    if (!isDev) {
-      return '<div class="ags-root" id="ags-studio-root">' +
-        renderHeader() +
-        renderEdgeCard({
-          badge: 'Production mode',
-          badgeCls: 'ags-badge-warn',
-          title: 'AutoGen works on drafts only',
-          body: 'You are viewing the live timetable. Switch to Development to set up a run. Production stays as it is.',
-          actions: ['<button type="button" class="ags-pill ags-pill-pri ags-pill-sm" id="ags-switch-dev-btn">Switch to Development</button>']
-        }) +
-      '</div>';
-    }
-
-    var mode = canonicalViewMode(_st.viewMode);
-    var step = canonicalStep(_st.step);
-    var body = '';
-    if (mode === 'runs') {
-      body = renderRunsView();
-    } else if (_st.ruleBookOpen) {
-      body = renderRuleBook();
-    } else if (step === 'generate') {
-      body = renderGenerateStep();
-    } else if (step === 'choose') {
-      body = renderChooseStep();
-    } else {
-      body = renderSetupStep();
-    }
-
-    var headerHtml = renderHeader();
-
-    return '<div class="ags-root" id="ags-studio-root">' +
-      headerHtml +
-      renderSubbar() +
-      body +
-      (skipPortalModal ? '' : renderReferenceVerifyModal()) +
-    '</div>';
-  }
-
-  function renderVerifyStatusBadge(status) {
-    if (status === 'verified') return '<span class="ags-ref-st is-ok">&#10003; Verified</span>';
-    if (status === 'room_clash') return '<span class="ags-ref-st is-err">&#10005; Room clash</span>';
-    if (status === 'faculty_clash') return '<span class="ags-ref-st is-err">&#10005; Faculty clash</span>';
-    if (status === 'missing') return '<span class="ags-ref-st is-err">&#10005; Missing info</span>';
-    if (status === 'skipped_shared') return '<span class="ags-ref-st is-warn">&#9888; Skipped</span>';
-    if (status === 'skipped') return '<span class="ags-ref-st is-muted">Skipped</span>';
-    return '<span class="ags-ref-st is-muted">Empty</span>';
-  }
-
-  function renderVerifyDeptStatusBadge(dept) {
-    if (dept.errorCount > 0) {
-      return '<span class="ags-ref-st is-err">&#10005; ' + esc(dept.errorCount) + ' clash' + (dept.errorCount === 1 ? '' : 'es') + '</span>';
-    }
-    if (dept.warningCount > 0) {
-      return '<span class="ags-ref-st is-warn">&#9888; ' + esc(dept.warningCount) + ' skipped</span>';
-    }
-    if (dept.accountedCount > 0) {
-      return '<span class="ags-ref-st is-ok">&#10003; Verified</span>';
-    }
-    return '<span class="ags-ref-st is-muted">' + (dept.skippedCount > 0 ? 'Skipped' : 'Empty') + '</span>';
-  }
-
-  function renderReferenceVerifyModal() {
-    var m = _st.refVerifyModal;
-    if (!m || !m.open) return '';
-
-    var data = m.data || null;
-    var sum = (data && data.summary) ? data.summary : { accountedCount: 0, totalClasses: 0, frozenFacultyCount: 0, frozenRoomCount: 0, pinnedTargetSlotCount: 0 };
-    var selList = (data && Array.isArray(data.selectedClasses)) ? data.selectedClasses : selectedScopeClasses().map(function (c) {
-      return { classId: String(c._id || c.id), className: c.name || 'Class' };
-    });
-    var selNames = selList.map(function (c) { return c.className || 'Class'; });
-    var selText = selNames.length <= 4 ? selNames.join(', ') : (selNames.slice(0, 3).join(', ') + ' +' + (selNames.length - 3) + ' more');
-    var selSub = selNames.length + ' ' + (selNames.length === 1 ? 'class' : 'classes') + ' \u00B7 ' +
-      (selNames.length === 1 ? 'its matrix is' : 'their matrices are') + ' open for generation' +
-      (sum.pinnedTargetSlotCount > 0 ? (' \u00B7 ' + sum.pinnedTargetSlotCount + ' pinned slot(s) locked') : '');
-
-    var ver = (data && data.verification) ? data.verification : {
-      errorCount: 0, warningCount: 0, facultyClashes: [], roomClashes: [],
-      missingAssignments: [], overPlacedSubjects: [], skippedSharedWarnings: []
-    };
-    var feas = (data && data.feasibility) ? data.feasibility : { ran: false, ok: false, blockers: [], warnings: [] };
-    var rem = (data && data.remainingWorkload) ? data.remainingWorkload : { byFaculty: [], bySubject: [], byClass: [] };
-    var depts = (data && Array.isArray(data.departments)) ? data.departments : [];
-
-    var step2Done = Boolean(data && !m.loading && ver.errorCount === 0);
-    var step3Done = Boolean(step2Done && feas.ran && feas.ok);
-
-    var deptsHtml = '';
-    if (m.loading) {
-      deptsHtml = '<div class="ags-ref-empty"><div class="ags-ref-spinner"></div><div>Checking Production matrices, occupancy index &amp; remaining hours\u2026</div></div>';
-    } else if (!depts.length) {
-      deptsHtml = '<div class="ags-ref-empty">No other classes found outside the selected AutoGen targets.</div>';
-    } else {
-      deptsHtml = depts.map(function (d) {
-        var did = String(d.deptId);
-        var isExpanded = Boolean(m.expandedDepts && m.expandedDepts[did]);
-        var statsParts = [d.totalClasses + ' class' + (d.totalClasses === 1 ? '' : 'es'), d.accountedCount + ' accounted'];
-        if (d.skippedCount > 0) statsParts.push(d.skippedCount + ' skipped');
-
-        var tableHtml = '';
-        if (isExpanded) {
-          var rows = (d.classes || []).map(function (c) {
-            var cid = String(c.classId);
-            var isAcct = c.mode === 'account';
-            var isSkip = c.mode === 'skip';
-            return '<tr>' +
-              '<td class="ags-ref-td-cls">' + esc(c.className) + '</td>' +
-              '<td class="ags-ref-td-num">' + esc(c.filled) + ' / ' + esc(c.capacity) + '</td>' +
-              '<td>' + renderVerifyStatusBadge(c.status) + '</td>' +
-              '<td class="ags-ref-td-act">' +
-                '<div class="ags-ref-mseg" role="group" aria-label="Matrix account mode for ' + esc(c.className) + '">' +
-                  '<button type="button" class="ags-ref-mseg-btn' + (isAcct ? ' is-acct' : '') + '" data-ags-ref-toggle-cid="' + esc(cid) + '" data-ags-ref-toggle-mode="account">Account</button>' +
-                  '<button type="button" class="ags-ref-mseg-btn' + (isSkip ? ' is-skip' : '') + '" data-ags-ref-toggle-cid="' + esc(cid) + '" data-ags-ref-toggle-mode="skip">Skip</button>' +
-                '</div>' +
-              '</td>' +
-            '</tr>';
-          }).join('');
-          tableHtml = '<div class="ags-ref-dept-body">' +
-            '<table class="ags-ref-tbl">' +
-              '<thead><tr><th>CLASS</th><th>FILLED</th><th>STATUS</th><th>MATRIX</th></tr></thead>' +
-              '<tbody>' + rows + '</tbody>' +
-            '</table>' +
-          '</div>';
-        }
-
-        return '<div class="ags-ref-dept-card' + (isExpanded ? ' is-open' : '') + (d.errorCount > 0 ? ' has-err' : '') + '">' +
-          '<div class="ags-ref-dept-hd">' +
-            '<button type="button" class="ags-ref-dept-toggle" data-ags-ref-dept-toggle="' + esc(did) + '" aria-expanded="' + (isExpanded ? 'true' : 'false') + '">' +
-              '<span class="ags-ref-chev">' + (isExpanded ? '&#9662;' : '&#9656;') + '</span>' +
-              '<span class="ags-ref-dept-title">' + esc(d.deptCode || d.deptName) + '</span>' +
-              '<span class="ags-ref-dept-meta">' + esc(statsParts.join(' \u00B7 ')) + '</span>' +
+                '<span class="awf-autofix-pill">Fixing</span>' +
+              '</div>'
+            : '') +
+          (_st.s5Phase === 'hold'
+            ? '<div style="margin-top:12px;display:flex;align-items:center;gap:12px"><span class="sm" style="font-weight:600">Holding for 1 second</span><div class="pb" style="flex:1;height:8px"><i style="animation:awf-drn .9s linear both;background:#ff6b4a"></i></div></div>'
+            : '') +
+          '<div style="margin-top:8px">' + rowsHtml + '</div>' +
+        '</div>' +
+        '<div style="display:flex;flex-direction:column;gap:16px">' +
+          (failLeft
+            ? '<div class="awf-clash-box">' +
+                '<b style="color:#b3361b">' + openClashes + ' clash' + (openClashes > 1 ? 'es' : '') + ' still open</b>' +
+                '<p class="sm" style="color:#b3361b;margin:4px 0 12px">' + esc((firstClash && (firstClash.reason || firstClash.message)) || 'Repair runs AutoGen again to fix open clashes, then tests run once more. You can also save as it is.') + '</p>' +
+                (_st.s5RepairError ? '<p class="sm" style="color:#991b1b;font-weight:700;margin-bottom:10px">' + esc(_st.s5RepairError) + '</p>' : '') +
+                '<button type="button" class="bn co" id="awf-repair-btn" ' + (_st.s5Repairing || _st.runStarting || _st.s5RepairUsed ? 'disabled' : '') + '>' +
+                  (_st.s5Repairing ? '<span class="awf-btn-sp is-dark" aria-hidden="true"></span>Starting repair…' : (_st.s5RepairUsed ? 'Repair run started' : 'Repair with AutoGen')) +
+                '</button>' +
+              '</div>'
+            : '') +
+          '<div class="cd">' +
+            '<b>Save and export</b>' +
+            '<p class="mu sm" style="margin-bottom:12px">Workspace: ' + esc(wsName) + '</p>' +
+            (_st.s5Error ? '<p class="sm" style="color:#b3361b;margin-bottom:10px">' + esc(_st.s5Error) + '</p>' : '') +
+            '<button type="button" class="bn pr" id="awf-save-btn" style="width:100%" ' + (!fin || _st.s5Applying || _st.s5Saved ? 'disabled' : '') + '>' +
+              esc(_st.s5Saved ? ('Saved to ' + wsName) : (_st.s5Applying ? 'Saving…' : 'Save to workspace')) +
             '</button>' +
-            '<div class="ags-ref-dept-right">' +
-              (isExpanded ? '' : renderVerifyDeptStatusBadge(d)) +
-              '<button type="button" class="ags-ref-bulk-link" data-ags-ref-dept-bulk="skip" data-ags-ref-dept-id="' + esc(did) + '">Skip all</button>' +
-              '<button type="button" class="ags-ref-bulk-link" data-ags-ref-dept-bulk="account" data-ags-ref-dept-id="' + esc(did) + '">Account all</button>' +
-            '</div>' +
-          '</div>' +
-          tableHtml +
-        '</div>';
-      }).join('');
-    }
-
-    var renderCheckItem = function (label, items, isWarn, kind) {
-      var list = Array.isArray(items) ? items : [];
-      var cnt = list.length;
-      var iconHtml = cnt === 0
-        ? '<span class="ags-ref-chk-ico is-ok">&#10003;</span>'
-        : (isWarn ? '<span class="ags-ref-chk-ico is-warn">&#9888;</span>' : '<span class="ags-ref-chk-ico is-err">&#10005;</span>');
-      var detailHtml = '';
-      if (cnt > 0) {
-        detailHtml = '<div class="ags-ref-chk-details">' + list.slice(0, 4).map(function (it) {
-          var quickBtns = '';
-          if ((kind === 'faculty_clash' || kind === 'room_clash') && it.classAId && it.classBId) {
-            quickBtns = '<div class="ags-ref-chk-actions">' +
-              '<button type="button" class="ags-ref-skip-chip" data-ags-ref-toggle-cid="' + esc(it.classAId) + '" data-ags-ref-toggle-mode="skip">Skip ' + esc(it.classAName) + '</button>' +
-              '<button type="button" class="ags-ref-skip-chip" data-ags-ref-toggle-cid="' + esc(it.classBId) + '" data-ags-ref-toggle-mode="skip">Skip ' + esc(it.classBName) + '</button>' +
-            '</div>';
-          } else if (kind === 'missing' && it.classId) {
-            quickBtns = '<div class="ags-ref-chk-actions">' +
-              '<button type="button" class="ags-ref-skip-chip" data-ags-ref-toggle-cid="' + esc(it.classId) + '" data-ags-ref-toggle-mode="skip">Skip ' + esc(it.className) + '</button>' +
-            '</div>';
-          } else if (kind === 'skipped_warn' && it.classId) {
-            quickBtns = '<div class="ags-ref-chk-actions">' +
-              '<button type="button" class="ags-ref-skip-chip is-acct" data-ags-ref-toggle-cid="' + esc(it.classId) + '" data-ags-ref-toggle-mode="account">Account ' + esc(it.className) + '</button>' +
-            '</div>';
-          }
-          return '<div class="ags-ref-chk-item"><p>' + esc(it.message) + '</p>' + quickBtns + '</div>';
-        }).join('') + (cnt > 4 ? '<div class="ags-ref-chk-more">+' + (cnt - 4) + ' more item(s)</div>' : '') + '</div>';
-      }
-      return '<div class="ags-ref-chk-row' + (cnt > 0 ? (isWarn ? ' has-warn' : ' has-err') : '') + '">' +
-        '<div class="ags-ref-chk-top">' +
-          '<div class="ags-ref-chk-lbl">' + iconHtml + '<span>' + esc(label) + '</span></div>' +
-          '<span class="ags-ref-chk-cnt">' + esc(cnt) + '</span>' +
-        '</div>' +
-        detailHtml +
-      '</div>';
-    };
-
-    var verBadge = ver.errorCount > 0 || ver.warningCount > 0
-      ? '<span class="ags-ref-ver-sum is-err">' + esc(ver.errorCount) + ' error' + (ver.errorCount === 1 ? '' : 's') + ' \u00B7 ' + esc(ver.warningCount) + ' warning' + (ver.warningCount === 1 ? '' : 's') + '</span>'
-      : '<span class="ags-ref-ver-sum is-ok">All clear</span>';
-
-    var wTab = m.workloadTab || 'faculty';
-    var wRows = wTab === 'subjects' ? (rem.bySubject || []) : (wTab === 'classes' ? (rem.byClass || []) : (rem.byFaculty || []));
-    var wColHdr = wTab === 'subjects' ? 'SUBJECT' : (wTab === 'classes' ? 'CLASS' : 'FACULTY');
-    var wTableHtml = wRows.length
-      ? '<div class="ags-ref-work-scroll"><table class="ags-ref-wtbl">' +
-          '<thead><tr><th>' + wColHdr + '</th><th>NEED</th><th>FIXED</th><th>TO PLACE</th></tr></thead>' +
-          '<tbody>' + wRows.map(function (r) {
-            var label = wTab === 'subjects' ? (r.shortName || r.name) : (wTab === 'classes' ? r.className : r.name);
-            return '<tr>' +
-              '<td class="ags-ref-wname">' + esc(label) + '</td>' +
-              '<td class="ags-ref-wnum">' + esc(r.need) + '</td>' +
-              '<td class="ags-ref-wnum">' + esc(r.fixed) + '</td>' +
-              '<td class="ags-ref-wnum is-bold">' + esc(r.toPlace) + '</td>' +
-            '</tr>';
-          }).join('') + '</tbody>' +
-        '</table></div>'
-      : '<div class="ags-ref-work-empty">No remaining curriculum workload rows to display.</div>';
-
-    var feasHtml = '';
-    if (!data || m.loading) {
-      feasHtml = '<div class="ags-ref-feas is-idle"><div class="ags-ref-card-title">Feasibility check</div><p>Waiting for verification results\u2026</p></div>';
-    } else if (!feas.ran) {
-      feasHtml = '<div class="ags-ref-feas is-idle"><div class="ags-ref-card-title">Feasibility check</div><p>Runs once verification passes. It compares free slots with the remaining hours, including lab blocks that need consecutive periods.</p></div>';
-    } else if (!feas.ok) {
-      feasHtml = '<div class="ags-ref-feas is-err">' +
-        '<div class="ags-ref-feas-hd"><span>&#10005; Feasibility blocked</span><span>' + esc((feas.blockers || []).length) + '</span></div>' +
-        '<ul class="ags-ref-feas-list">' + (feas.blockers || []).slice(0, 5).map(function (b) {
-          return '<li>' + esc(b.message) + '</li>';
-        }).join('') + '</ul>' +
-      '</div>';
-    } else {
-      feasHtml = '<div class="ags-ref-feas is-ok">' +
-        '<div class="ags-ref-feas-hd"><span>&#10003; Feasible \u00B7 ready to generate</span><span>OK</span></div>' +
-        '<p>Remaining hours fit inside open non-clashing windows, including 3-period consecutive lab blocks.</p>' +
-        ((feas.warnings && feas.warnings.length)
-          ? '<ul class="ags-ref-feas-warn">' + feas.warnings.slice(0, 3).map(function (w) { return '<li>' + esc(w.message) + '</li>'; }).join('') + '</ul>'
-          : '') +
-      '</div>';
-    }
-
-    var canRun = Boolean(data && !m.loading && !m.verifying && ver.errorCount === 0 && feas.ran && feas.ok);
-    var footNote = '';
-    if (m.loading || m.verifying) {
-      footNote = '<span class="ags-ref-foot-note is-muted">Re-verifying occupancy and remaining hours\u2026</span>';
-    } else if (ver.errorCount > 0) {
-      footNote = '<span class="ags-ref-foot-note is-err">&#9888; ' + esc(ver.errorCount) + ' error' + (ver.errorCount === 1 ? '' : 's') + ' block AutoGen. Resolve the clash or skip conflicting classes.</span>';
-    } else if (feas.ran && !feas.ok) {
-      footNote = '<span class="ags-ref-foot-note is-err">&#10005; Feasibility check failed. Resolve the blocker above before running.</span>';
-    } else if (canRun) {
-      footNote = '<span class="ags-ref-foot-note is-ok">&#10003; All accounted matrices verified &amp; feasible \u00B7 writes to Dev draft.</span>';
-    }
-
-    var ctaLabel = m.action === 'test' ? 'Run Pre-Flight Check' : 'Run AutoGen';
-
-    return '<div class="ags-ref-backdrop" id="ags-ref-verify-modal" role="dialog" aria-modal="true" aria-labelledby="ags-ref-modal-title">' +
-      '<div class="ags-ref-modal">' +
-        '<div class="ags-ref-modal-hd">' +
-          '<div class="ags-ref-hd-left">' +
-            '<div class="ags-ref-eyebrow">AUTOGEN \u00B7 PRE-RUN CHECK</div>' +
-            '<h3 id="ags-ref-modal-title" class="ags-ref-modal-title">Verify class matrices</h3>' +
-            '<p class="ags-ref-modal-sub">Accounted classes keep their slots. Their faculty and room schedules freeze, and AutoGen fills only what is left.</p>' +
-          '</div>' +
-          '<div class="ags-ref-hd-right">' +
-            '<span class="ags-ref-badge is-coral">Frozen from Production</span>' +
-            '<span class="ags-ref-badge is-lav">Writes to Dev draft</span>' +
-            '<button type="button" class="ags-ref-close" id="ags-ref-close-btn" aria-label="Close">\u00D7</button>' +
-          '</div>' +
-        '</div>' +
-        '<div class="ags-ref-steps">' +
-          '<div class="ags-ref-step is-done"><span class="ags-ref-step-num">&#10003;</span><span>Select classes</span></div>' +
-          '<span class="ags-ref-step-line"></span>' +
-          '<div class="ags-ref-step ' + (step2Done ? 'is-done' : 'is-act') + '"><span class="ags-ref-step-num">' + (step2Done ? '&#10003;' : '2') + '</span><span>Verify and lock</span></div>' +
-          '<span class="ags-ref-step-line"></span>' +
-          '<div class="ags-ref-step ' + (step3Done ? 'is-done' : (step2Done ? 'is-act' : '')) + '"><span class="ags-ref-step-num">' + (step3Done ? '&#10003;' : '3') + '</span><span>Feasibility</span></div>' +
-          '<span class="ags-ref-step-line"></span>' +
-          '<div class="ags-ref-step ' + (canRun ? 'is-act' : '') + '"><span class="ags-ref-step-num">4</span><span>Generate</span></div>' +
-        '</div>' +
-        '<div class="ags-ref-strip">' +
-          '<div class="ags-ref-strip-left">' +
-            '<div class="ags-ref-eyebrow">SELECTED FOR AUTOGEN</div>' +
-            '<div class="ags-ref-sel-names">' + esc(selText || 'Selected workspace classes') + '</div>' +
-            '<div class="ags-ref-sel-sub">' + esc(selSub) + '</div>' +
-          '</div>' +
-          '<div class="ags-ref-kpis">' +
-            '<div class="ags-ref-kpi"><div class="ags-ref-kpi-v">' + esc(sum.accountedCount) + ' / ' + esc(sum.totalClasses) + '</div><div class="ags-ref-kpi-l">classes accounted</div></div>' +
-            '<div class="ags-ref-kpi"><div class="ags-ref-kpi-v">' + esc(sum.frozenFacultyCount) + '</div><div class="ags-ref-kpi-l">faculty schedules frozen</div></div>' +
-            '<div class="ags-ref-kpi"><div class="ags-ref-kpi-v">' + esc(sum.frozenRoomCount) + '</div><div class="ags-ref-kpi-l">room schedules frozen</div></div>' +
-          '</div>' +
-        '</div>' +
-        (m.error ? '<div class="ags-ref-err">' + esc(m.error) + '</div>' : '') +
-        '<div class="ags-ref-grid">' +
-          '<div class="ags-ref-left-col">' +
-            '<div class="ags-ref-col-hd">' +
-              '<h4>Production classes by department</h4>' +
-              '<span>Selected classes are not listed here</span>' +
-            '</div>' +
-            '<div class="ags-ref-depts" id="ags-ref-list">' + deptsHtml + '</div>' +
-            '<p class="ags-ref-legend"><strong>Account</strong> freezes the class and its faculty and room slots. <strong>Skip</strong> ignores it, so check shared faculty and rooms before skipping.</p>' +
-          '</div>' +
-          '<div class="ags-ref-side-col">' +
-            '<div class="ags-ref-card">' +
-              '<div class="ags-ref-card-hd"><span class="ags-ref-card-title">Verification</span>' + verBadge + '</div>' +
-              '<div class="ags-ref-chk-list">' +
-                renderCheckItem('Faculty double-booked', ver.facultyClashes, false, 'faculty_clash') +
-                renderCheckItem('Room double-booked', ver.roomClashes, false, 'room_clash') +
-                renderCheckItem('Missing faculty or room', ver.missingAssignments, false, 'missing') +
-                renderCheckItem('Skipped but shares resources', ver.skippedSharedWarnings, true, 'skipped_warn') +
-              '</div>' +
-            '</div>' +
-            '<div class="ags-ref-card">' +
-              '<div class="ags-ref-card-hd">' +
-                '<span class="ags-ref-card-title">Remaining workload</span>' +
-                '<div class="ags-ref-whead-r">' +
-                  '<div class="ags-ref-wtabs">' +
-                    '<button type="button" class="ags-ref-wtab' + (wTab === 'faculty' ? ' is-act' : '') + '" data-ags-ref-wtab="faculty">Faculty</button>' +
-                    '<button type="button" class="ags-ref-wtab' + (wTab === 'subjects' ? ' is-act' : '') + '" data-ags-ref-wtab="subjects">Subjects</button>' +
-                    '<button type="button" class="ags-ref-wtab' + (wTab === 'classes' ? ' is-act' : '') + '" data-ags-ref-wtab="classes">Classes</button>' +
-                  '</div>' +
-                  '<span class="ags-ref-card-sub">Periods per week</span>' +
-                '</div>' +
-              '</div>' +
-              wTableHtml +
-            '</div>' +
-            feasHtml +
-          '</div>' +
-        '</div>' +
-        '<div class="ags-ref-footer">' +
-          '<div class="ags-ref-foot-status">' + footNote + '</div>' +
-          '<div class="ags-ref-actions">' +
-            '<button type="button" class="ags-ref-btn ags-ref-btn-cancel" id="ags-ref-cancel-btn">Cancel</button>' +
-            '<button type="button" class="ags-ref-btn ags-ref-btn-reverify" id="ags-ref-reverify-btn"' + (m.loading || m.verifying ? ' disabled' : '') + '>' + (m.verifying ? 'Verifying\u2026' : 'Re-verify') + '</button>' +
-            '<button type="button" class="ags-ref-btn ags-ref-btn-run' + (canRun ? ' is-ready' : '') + '" id="ags-ref-confirm-btn"' + (!canRun ? ' disabled' : '') + '>' + ctaLabel + '</button>' +
+            '<button type="button" class="bn" id="awf-export-xlsx-btn" style="width:100%;margin-top:10px" ' + (!fin || _st.s5Exporting ? 'disabled' : '') + '>' +
+              '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"></path></svg>' +
+              esc(_st.s5Exported ? 'Downloaded .xlsx' : (_st.s5Exporting ? 'Building .xlsx…' : 'Export .xlsx')) +
+            '</button>' +
+            '<p class="mu sm" style="margin-top:10px">Export downloads the .xlsx straight away. No page change.</p>' +
           '</div>' +
         '</div>' +
       '</div>' +
     '</div>';
   }
 
-  // ── Delegated Event Handling ───────────────────────────────────────────────────
-  function onRootClick(e) {
-    var target = e.target;
-    if (!target || typeof target.closest !== 'function') return;
+  // ── History View ─────────────────────────────────────────────────────────────
+  function renderHistory() {
+    var all = Array.isArray(_st.historyRuns) ? _st.historyRuns : [];
+    var now = Date.now();
+    var last30 = all.filter(function (r) {
+      return r.createdAt && (now - new Date(r.createdAt).getTime()) <= 30 * 86400000;
+    }).length;
+    var scores = all.map(runScore).filter(function (v) { return v > 0; });
+    var best = scores.length ? Math.max.apply(null, scores) : 0;
+    var durs = all.map(function (r) {
+      var ms = Number((r.telemetry && r.telemetry.elapsedMs) || 0);
+      if (!ms && r.startedAt && r.completedAt) ms = new Date(r.completedAt).getTime() - new Date(r.startedAt).getTime();
+      return ms > 0 ? ms : 0;
+    }).filter(Boolean);
+    var avgMs = durs.length ? Math.round(durs.reduce(function (a, b) { return a + b; }, 0) / durs.length) : 0;
+    var avgTxt = avgMs ? (Math.floor(avgMs / 60000) + 'm ' + String(Math.round((avgMs % 60000) / 1000)).padStart(2, '0') + 's') : '—';
+    var inUse = all.filter(function (r) { return r.applyState && r.applyState.status === 'applied'; }).length;
 
-    if (target.id === 'ags-ref-verify-modal' || target.closest('#ags-ref-close-btn') || target.closest('#ags-ref-cancel-btn')) {
-      closeReferenceVerifyModal();
+    var stats = [
+      { l: 'Runs this term', v: all.length, s: last30 + ' in the last 30 days' },
+      { l: 'Best score', v: best || '—', s: all.length ? ('Latest: ' + formatWhen(all[0].createdAt)) : 'No runs yet' },
+      { l: 'Average time', v: avgTxt, s: '5 min safety cap' },
+      { l: 'Drafts in use', v: inUse, s: 'of ' + all.length + ' runs' }
+    ];
+
+    var filterNames = ['All', 'Whole batch', 'Fill gaps', 'Improve', 'Repair'];
+    var filtered = all.filter(function (r) {
+      return _st.rf === 'All' || runModeLabel(r) === _st.rf;
+    });
+
+    var last8 = all.slice(0, 8).reverse();
+    var barsHtml = last8.length
+      ? last8.map(function (r, i) {
+          var v = runScore(r) || 65;
+          var h = Math.max(12, Math.round((Math.max(60, v) - 60) * 3.2));
+          var isLast = i === last8.length - 1;
+          return '<div class="awf-bar-col"><span class="sm num" style="font-weight:600">' + v + '</span><div class="awf-bar" style="height:' + h + 'px;background:' + (isLast ? '#ff6b4a' : '#3b3770') + '"></div></div>';
+        }).join('')
+      : '<p class="mu sm">Run AutoGen to see score trends.</p>';
+
+    return '<div data-awf-key="hist" style="display:flex;flex-direction:column;gap:22px">' +
+      '<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap">' +
+        '<div><p class="lb">AutoGen</p><h1 style="font-size:30px;font-weight:700;letter-spacing:-.01em">Run history</h1><p class="mu sm" style="margin-top:4px">Every run, its best score and what happened to its drafts.</p></div>' +
+        '<button type="button" class="bn pr" id="awf-new-run-btn"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>New run</button>' +
+      '</div>' +
+      '<div class="awf-hist-stats">' +
+        stats.map(function (k) {
+          return '<div class="cd pg" style="padding:16px 20px"><span class="lb">' + esc(k.l) + '</span><div class="num" style="font-size:30px;font-weight:700;margin-top:4px">' + esc(k.v) + '</div><p class="mu sm">' + esc(k.s) + '</p></div>';
+        }).join('') +
+      '</div>' +
+      '<div class="awf-hist-grid">' +
+        '<div style="display:flex;flex-direction:column;gap:12px">' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+            filterNames.map(function (f) {
+              var on = _st.rf === f;
+              return '<button type="button" class="ch" data-awf-rf="' + esc(f) + '" style="height:34px;background:' + (on ? '#1d1b3a' : '#fff') + ';color:' + (on ? '#fff' : '#1d1b3a') + ';border:1px solid ' + (on ? '#1d1b3a' : '#e4e3ee') + '">' + esc(f) + '</button>';
+            }).join('') +
+          '</div>' +
+          (_st.historyLoading && !all.length
+            ? renderSkeleton('history')
+            : (filtered.length
+                ? filtered.map(function (r) {
+                    var sc = runScore(r);
+                    var applied = r.applyState && r.applyState.status === 'applied';
+                    var statusTxt = applied ? 'Draft in use' : String(r.status || 'completed');
+                    var stBg = applied ? '#1d1b3a' : (r.status === 'failed' ? '#fff0eb' : '#ecebf7');
+                    var stFg = applied ? '#fff' : (r.status === 'failed' ? '#b3361b' : '#3b3770');
+                    var clsLabel = r.batch ? ('Batch ' + formatBatchRange(r.batch)) : (r.trackId || 'Run');
+                    return '<div class="rr">' +
+                      '<span class="rg" style="background:conic-gradient(#3b3770 ' + (sc * 3.6) + 'deg,#ecebf7 0)"><b class="num">' + (sc || '—') + '</b></span>' +
+                      '<div style="flex:1;min-width:0"><b>' + esc(runModeLabel(r)) + ' · ' + esc(clsLabel) + '</b><p class="mu sm">' + esc(formatWhen(r.createdAt)) + ' · ' + esc(formatDuration(r)) + ' · ' + esc(r.startedBy || 'Coordinator') + '</p></div>' +
+                      '<span class="ch" style="background:' + stBg + ';color:' + stFg + '">' + esc(statusTxt) + '</span>' +
+                      '<button type="button" class="bn s" data-awf-open-run="' + esc(String(r._id)) + '">Open</button>' +
+                    '</div>';
+                  }).join('')
+                : '<div class="cd"><p class="mu sm" style="text-align:center;padding:18px 0">No matching runs found for this filter.</p></div>')) +
+        '</div>' +
+        '<div class="cd" style="position:sticky;top:24px">' +
+          '<b>Best score per run</b><p class="mu sm">Last 8 runs</p>' +
+          '<div class="awf-bars">' + barsHtml + '</div>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
+  // ── Root Render ──────────────────────────────────────────────────────────────
+  function render() {
+    var isRuns = _st.viewMode === 'runs';
+    var contentHtml = '';
+    if (_loadingBoot && !isRuns && !_st.run) {
+      contentHtml = renderSkeleton('boot');
+    } else if (isRuns) {
+      contentHtml = renderHistory();
+    } else if (_st.step === 1) {
+      contentHtml = renderStep1();
+    } else if (_st.step === 2) {
+      contentHtml = renderStep2();
+    } else if (_st.step === 3) {
+      contentHtml = renderStep3();
+    } else if (_st.step === 3.5) {
+      contentHtml = renderStepStaffAssign();
+    } else if (_st.step === 4) {
+      contentHtml = renderStep4();
+    } else {
+      contentHtml = renderStep5();
+    }
+
+    var sessionChipHtml = (!isRuns && _st.sessionTrackId)
+      ? '<span class="awf-session-chip" title="Session progress saved in DB and hashed in sessionStorage"><i></i><span class="awf-session-chip-lbl">' + esc(_st.sessionTrackId) + '</span></span>'
+      : '';
+
+    return '<div class="awf">' +
+      '<div class="awf-wrap"><div class="awf-toprow">' +
+        (!isRuns ? ('<div class="awf-top-left">' + renderBackHoverBtn() + renderStepper() + '</div>') : '<div style="flex:1"></div>') +
+        '<div style="display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap">' + sessionChipHtml + renderViewToggleHtml() + '</div>' +
+      '</div></div>' +
+      '<div class="awf-body">' +
+        (_st.runError && !isRuns ? '<div class="awf-verify-alert" style="margin-bottom:14px">' + esc(_st.runError) + '</div>' : '') +
+        contentHtml +
+      '</div>' +
+    '</div>';
+  }
+
+  // ── Event handlers ───────────────────────────────────────────────────────────
+  function setNavBusy(dir, label) {
+    _st.navBusy = Boolean(dir);
+    _st.navBusyDir = dir || '';
+    _st.navBusyLabel = label || '';
+  }
+
+  async function handleForward() {
+    if (_st.navBusy || _st.runStarting) return;
+    if (_st.step === 1) {
+      if (!_st.selectedClassIds.length) return;
+      // Do NOT create a new workspace at Step 1 — defer creation until Step 5 Save!
+      _st.step = 2;
+      _st.verifyData = null;
+      renderAndBind();
+      persistSessionDb('active');
+      runVerifyMatrices();
       return;
     }
-    if (target.closest('#ags-ref-reverify-btn')) {
-      runMatrixVerification();
-      return;
-    }
-    if (target.closest('#ags-ref-confirm-btn')) {
-      confirmReferenceVerifyModal();
-      return;
-    }
-    var bulkBtn = target.closest('[data-ags-ref-dept-bulk]');
-    if (bulkBtn) {
-      e.stopPropagation();
-      toggleVerifyDeptBulk(bulkBtn.getAttribute('data-ags-ref-dept-id'), bulkBtn.getAttribute('data-ags-ref-dept-bulk'));
-      return;
-    }
-    var deptToggleBtn = target.closest('[data-ags-ref-dept-toggle]');
-    if (deptToggleBtn) {
-      var dId = deptToggleBtn.getAttribute('data-ags-ref-dept-toggle');
-      if (dId) {
-        _st.refVerifyModal.expandedDepts[dId] = !_st.refVerifyModal.expandedDepts[dId];
+    if (_st.step === 2) {
+      setNavBusy('fwd', 'Loading subjects & rules…');
+      renderAndBind();
+      setTimeout(function () {
+        setNavBusy('', '');
+        _st.step = 3;
         renderAndBind();
-      }
+      }, 120);
       return;
     }
-    var toggleModeBtn = target.closest('[data-ags-ref-toggle-cid]');
-    if (toggleModeBtn) {
-      toggleVerifyClassMode(
-        toggleModeBtn.getAttribute('data-ags-ref-toggle-cid'),
-        toggleModeBtn.getAttribute('data-ags-ref-toggle-mode')
-      );
-      return;
-    }
-    var wTabBtn = target.closest('[data-ags-ref-wtab]');
-    if (wTabBtn) {
-      _st.refVerifyModal.workloadTab = wTabBtn.getAttribute('data-ags-ref-wtab') || 'faculty';
-      renderAndBind();
-      return;
-    }
-
-    var viewBtn = target.closest('[data-ags-view]');
-    if (viewBtn) {
-      _st.viewMode = canonicalViewMode(viewBtn.getAttribute('data-ags-view'));
-      _st.ruleBookOpen = false;
-      if (_st.viewMode !== 'studio') {
-        syncRunIdToUrl('');
-        loadRunHistory({ silent: true });
-        loadDraftWorkspaces({ silent: true });
-      } else if (_st.runId) {
-        syncRunIdToUrl(preferredRunUrlKey(_st.run, _st.runId));
-      }
-      renderAndBind();
-      return;
-    }
-
-    var stepBtn = target.closest('[data-ags-step]');
-    if (stepBtn && !stepBtn.disabled) {
-      var nextS = canonicalStep(stepBtn.getAttribute('data-ags-step'));
-      if (canJumpToStep(nextS)) {
-        _st.ruleBookOpen = false;
-        _st.matrixView = null;
-        _st.step = nextS;
-        if (nextS === 'run') startRunTabVerification(false);
-        else renderAndBind();
-      }
-      return;
-    }
-
-    var navBtn = target.closest('[data-ags-nav]');
-    if (navBtn) {
-      var targetStep = canonicalStep(navBtn.getAttribute('data-ags-nav'));
-      if (canJumpToStep(targetStep)) {
-        _st.ruleBookOpen = false;
-        _st.matrixView = null;
-        _st.step = targetStep;
-        if (targetStep === 'run') startRunTabVerification(false);
-        else renderAndBind();
-      }
-      return;
-    }
-
-    var helpBtn = target.closest('[data-ags-help-url]');
-    if (helpBtn) {
-      var helpUrl = helpBtn.getAttribute('data-ags-help-url');
-      if (helpUrl) window.location.href = helpUrl;
-      return;
-    }
-
-    var wsModeBtn = target.closest('[data-ags-ws-mode]');
-    if (wsModeBtn) {
-      _st.wsMode = wsModeBtn.getAttribute('data-ags-ws-mode') === 'existing' ? 'existing' : 'new';
-      if (_st.wsMode === 'new') {
-        _st.workspaceId = '';
-        _st.wsIsNew = false;
-        _st.strategy = 'overwrite';
-      } else if (!_st.workspaceId && _st.workspaces.length) {
-        _st.workspaceId = String(_st.workspaces[0]._id);
-      }
-      _st.selectedClassIds = [];
-      _st.testResult = null;
-      renderAndBind();
-      return;
-    }
-
-    var pickBatch = target.closest('[data-ags-pick-batch]');
-    if (pickBatch) {
-      _st.newBatch = pickBatch.getAttribute('data-ags-pick-batch') || '';
-      _st.selectedClassIds = [];
-      _st.workspaceId = '';
-      _st.testResult = null;
-      _st.createError = '';
-      renderAndBind();
-      return;
-    }
-
-    var pickWs = target.closest('[data-ags-pick-ws]');
-    if (pickWs) {
-      _st.workspaceId = pickWs.getAttribute('data-ags-pick-ws') || '';
-      _st.wsIsNew = false;
-      _st.selectedClassIds = [];
-      _st.testResult = null;
-      renderAndBind();
-      return;
-    }
-
-    var toggleCls = target.closest('[data-ags-toggle-class]');
-    if (toggleCls) {
-      var cid = toggleCls.getAttribute('data-ags-toggle-class');
-      var pool = classesInScope().map(function (c) { return String(c._id || c.id); });
-      if (!_st.selectedClassIds.length) _st.selectedClassIds = pool.slice();
-      var idx = _st.selectedClassIds.indexOf(cid);
-      if (idx === -1) _st.selectedClassIds.push(cid);
-      else if (_st.selectedClassIds.length > 1) _st.selectedClassIds.splice(idx, 1);
-      _st.testResult = null;
-      renderAndBind();
-      return;
-    }
-
-    var onlyCls = target.closest('[data-ags-only-class]');
-    if (onlyCls) {
-      var onlyId = onlyCls.getAttribute('data-ags-only-class');
-      _st.selectedClassIds = [onlyId];
-      _st.scope = 'single_class';
-      _st.targetClassId = onlyId;
-      _st.testResult = null;
-      renderAndBind();
-      return;
-    }
-
-    var stratBtn = target.closest('[data-ags-strategy]');
-    if (stratBtn && !stratBtn.disabled) {
-      _st.strategy = stratBtn.getAttribute('data-ags-strategy') || 'overwrite';
-      _st.testResult = null;
-      renderAndBind();
-      return;
-    }
-
-    var staffBtn = target.closest('[data-ags-staff]');
-    if (staffBtn) {
-      _st.staffingMode = staffBtn.getAttribute('data-ags-staff') || 'keep';
-      _st.testResult = null;
-      renderAndBind();
-      return;
-    }
-
-    var satBtn = target.closest('[data-ags-sat]');
-    if (satBtn) {
-      _st.saturdayMode = satBtn.getAttribute('data-ags-sat') || 'Mode 1';
-      _st.testResult = null;
-      renderAndBind();
-      return;
-    }
-
-    var budgetBtn = target.closest('[data-ags-budget]');
-    if (budgetBtn) {
-      _st.timeBudget = budgetBtn.getAttribute('data-ags-budget') || 'auto';
-      renderAndBind();
-      return;
-    }
-
-    if (target.closest('#ags-select-all-conds')) {
-      var cat = _st.conditionsCatalog && Array.isArray(_st.conditionsCatalog.selectable)
-        ? _st.conditionsCatalog.selectable.map(function (c) { return c.id; })
-        : SELECTABLE_DEFAULTS.slice();
-      _st.selectedConditions = cat;
-      _st.testResult = null;
-      renderAndBind();
-      return;
-    }
-    if (target.closest('#ags-clear-conds')) {
-      _st.selectedConditions = [];
-      _st.testResult = null;
-      renderAndBind();
-      return;
-    }
-
-    if (target.closest('#ags-open-rulebook-btn')) {
-      if (typeof window !== 'undefined' && typeof window.switchTab === 'function') {
-        window.switchTab('rulebook');
+    if (_st.step === 3) {
+      // Keep assigned -> go to Step 3.5 Subject -> Teacher assignment sub-page (not in pills)
+      if (_st.staffingMode !== 'restaff') {
+        setNavBusy('fwd', 'Loading staff assignment…');
+        renderAndBind();
+        setTimeout(function () {
+          setNavBusy('', '');
+          _st.step = 3.5;
+          renderAndBind();
+        }, 120);
         return;
       }
-      _st.ruleBookOpen = true;
+      setNavBusy('fwd', 'Starting AutoGen…');
       renderAndBind();
-      return;
-    }
-    if (target.closest('#ags-close-rulebook-btn')) {
-      _st.ruleBookOpen = false;
-      renderAndBind();
-      return;
-    }
-
-    var rbCat = target.closest('[data-ags-rb-cat]');
-    if (rbCat) {
-      _st.ruleBookCat = rbCat.getAttribute('data-ags-rb-cat') || 'all';
-      renderAndBind();
-      return;
-    }
-
-    var rbFilter = target.closest('[data-ags-rb-filter]');
-    if (rbFilter) {
-      _st.ruleBookFilter = rbFilter.getAttribute('data-ags-rb-filter') || 'all';
-      renderAndBind();
-      return;
-    }
-
-    var rbJump = target.closest('[data-ags-rb-jump]');
-    if (rbJump) {
-      _st.ruleBookSelectedId = rbJump.getAttribute('data-ags-rb-jump') || '';
-      renderAndBind();
-      var jumpedRow = _mountEl && _mountEl.querySelector('.ags-rb-row.is-selected');
-      if (jumpedRow && typeof jumpedRow.scrollIntoView === 'function') {
-        jumpedRow.scrollIntoView({ block: 'nearest' });
+      try {
+        await startAutoGenRun();
+      } finally {
+        setNavBusy('', '');
+        renderAndBind();
       }
       return;
     }
-
-    var rbRow = target.closest('[data-ags-rb-row]');
-    if (rbRow && !target.closest('.ags-switch')) {
-      _st.ruleBookSelectedId = rbRow.getAttribute('data-ags-rb-row') || '';
+    if (_st.step === 3.5) {
+      setNavBusy('fwd', 'Saving staff & starting AutoGen…');
+      _st.staffLinkError = '';
       renderAndBind();
-      return;
-    }
-
-    var testBtn = target.closest('#ags-run-test-btn');
-    if (testBtn) {
-      runPreflightTest(testBtn);
-      return;
-    }
-    if (target.closest('#ags-start-run-btn')) {
-      startAutoGenRun();
-      return;
-    }
-    if (target.closest('#ags-run-again-btn') || target.closest('#ags-new-run-btn') || target.closest('#ags-first-run-btn') || target.closest('.ags-rerun-setup-btn')) {
-      resetToSetup();
-      return;
-    }
-    if (target.closest('#ags-stop-run-btn')) {
-      stopActiveRun();
-      return;
-    }
-    if (target.closest('#ags-copy-track-btn')) {
-      var tid = (_st.run && _st.run.trackId) || _st.runId;
-      if (tid && root.navigator && root.navigator.clipboard) {
-        root.navigator.clipboard.writeText(tid).catch(function () {});
+      try {
+        await saveDraftStaffLinks();
+        await startAutoGenRun();
+      } catch (err) {
+        _st.staffLinkError = err.message || 'Could not save staff links.';
+        showMsg(_st.staffLinkError, 'error');
+      } finally {
+        setNavBusy('', '');
+        renderAndBind();
       }
-      _st.copiedTrackId = tid;
-      showMsg('Track ID copied.', 'info');
-      renderAndBind();
       return;
     }
-    if (target.closest('#ags-dismiss-conflict-btn')) {
-      _st.concurrencyConflict = false;
+    if (_st.step === 4) {
+      setNavBusy('fwd', 'Running auto tests…');
       renderAndBind();
-      return;
+      var results = (_st.run && _st.run.classResults) || [];
+      results.forEach(function (cr) {
+        var rCid = String(cr.classId);
+        if (!_st.selections[rCid]) _st.selections[rCid] = pickBestOptionForClass(cr);
+      });
+      setTimeout(function () {
+        setNavBusy('', '');
+        _st.step = 5;
+        renderAndBind();
+        startStep5Tests();
+      }, 120);
     }
-    if (target.closest('#ags-dismiss-val-btn')) {
-      _st.runTabState = null;
-      _st.validationResult = null;
-      _st.clashPlan = null;
-      _st.applyError = '';
-      renderAndBind();
-      return;
-    }
-    if (target.closest('#ags-dismiss-edits-btn')) {
-      _st.editedClasses = [];
+  }
+
+  function onRootClick(e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+
+    var viewBtn = t.closest('[data-awf-view]');
+    if (viewBtn) {
+      var mode = viewBtn.getAttribute('data-awf-view');
+      _st.viewMode = mode === 'runs' ? 'runs' : 'studio';
+      if (_st.viewMode === 'runs') loadHistoryRuns();
       renderAndBind();
       return;
     }
 
-    var pickClass = target.closest('[data-ags-pick-class]');
-    if (pickClass) {
-      _st.activePickClassId = pickClass.getAttribute('data-ags-pick-class') || '';
+    if (t.closest('#awf-new-run-btn')) {
+      stopPolling();
+      clearStep5Timers();
+      clearLastSessionTrack();
+      _lastSavedSig = '';
+      var keepWs = _st.workspaces;
+      var keepRef = _st.refWorkspaceId;
+      var keepCat = _st.conditionsCatalog;
+      var keepConds = _st.selectedConditions;
+      var keepHist = _st.historyRuns;
+      _st = createInitialState();
+      _st.workspaces = keepWs;
+      _st.refWorkspaceId = keepRef;
+      _st.conditionsCatalog = keepCat;
+      _st.selectedConditions = keepConds;
+      _st.historyRuns = keepHist;
+      syncRunIdToUrl('', '');
       renderAndBind();
       return;
     }
 
-    var optBtn = target.closest('.ags-pick-opt-btn');
-    if (optBtn && !optBtn.disabled) {
-      var pickCid = optBtn.getAttribute('data-class-id');
-      var pickOpt = Number(optBtn.getAttribute('data-option'));
-      if (pickCid && (pickOpt === 1 || pickOpt === 2)) {
-        _st.selections[pickCid] = pickOpt;
-        _st.bulkPickMode = 'custom';
-        _st.validationResult = null;
-        _st.applyError = '';
+    var jumpBtn = t.closest('[data-awf-jump]');
+    if (jumpBtn && !jumpBtn.disabled) {
+      var targetStep = Number(jumpBtn.getAttribute('data-awf-jump'));
+      if (targetStep >= 1 && targetStep <= 5) {
+        _st.step = targetStep;
+        if (targetStep === 2 && !_st.verifyData) runVerifyMatrices();
         renderAndBind();
       }
       return;
     }
 
-    if (target.closest('#ags-pick-best-all-btn')) {
-      ((_st.run && _st.run.classResults) || []).forEach(function (cr) {
+    var batchBtn = t.closest('[data-awf-batch]');
+    if (batchBtn) {
+      _st.batch = batchBtn.getAttribute('data-awf-batch') || '';
+      _st.selectedClassIds = [];
+      _st.accountedClassIds = null;
+      _st.verifyData = null;
+      renderAndBind();
+      return;
+    }
+
+    var clsBtn = t.closest('[data-awf-pick-cls]');
+    if (clsBtn) {
+      var cid = clsBtn.getAttribute('data-awf-pick-cls');
+      var idx = _st.selectedClassIds.indexOf(cid);
+      _st.selectedClassIds = idx > -1
+        ? _st.selectedClassIds.filter(function (x) { return x !== cid; })
+        : _st.selectedClassIds.concat(cid);
+      _st.verifyData = null;
+      renderAndBind();
+      return;
+    }
+
+    var stratBtn = t.closest('[data-awf-strategy]');
+    if (stratBtn && !stratBtn.disabled) {
+      var strat = stratBtn.getAttribute('data-awf-strategy');
+      _st.strategy = strat === 'fix' ? 'fix' : 'overwrite';
+      _st.wsMode = _st.strategy === 'fix' ? 'existing' : 'new';
+      if (_st.wsMode === 'existing' && !_st.workspaceId && _st.workspaces.length) {
+        _st.workspaceId = String(_st.workspaces[0]._id);
+      }
+      renderAndBind();
+      return;
+    }
+
+    var staffBtn = t.closest('[data-awf-staff]');
+    if (staffBtn) {
+      _st.staffingMode = staffBtn.getAttribute('data-awf-staff') === 'restaff' ? 'restaff' : 'keep';
+      renderAndBind();
+      return;
+    }
+
+    if (t.closest('[data-awf-day-toggle]')) {
+      _st.saturdayMode = _st.saturdayMode === 'Mode 2' ? 'Mode 1' : 'Mode 2';
+      _st.verifyData = null;
+      renderAndBind();
+      return;
+    }
+
+    var fixTile = t.closest('[data-awf-fix-cid]');
+    if (fixTile) {
+      var fcid = fixTile.getAttribute('data-awf-fix-cid');
+      var curList = Array.isArray(_st.accountedClassIds) ? _st.accountedClassIds.slice() : [];
+      var fi = curList.indexOf(fcid);
+      if (fi > -1) curList.splice(fi, 1);
+      else curList.push(fcid);
+      _st.accountedClassIds = curList;
+      runVerifyMatrices();
+      return;
+    }
+
+    var laneBtn = t.closest('[data-awf-lane-bulk]');
+    if (laneBtn) {
+      var laneKey = laneBtn.getAttribute('data-awf-lane-bulk');
+      var makeFixed = laneBtn.getAttribute('data-awf-lane-next') === '1';
+      var md = getMasterData();
+      var clsById = {};
+      (md.classes || []).forEach(function (c) { clsById[String(c._id || c.id)] = c; });
+      var set = new Set(Array.isArray(_st.accountedClassIds) ? _st.accountedClassIds : []);
+      ((_st.verifyData && _st.verifyData.departments) || []).forEach(function (d) {
+        (d.classes || []).forEach(function (c) {
+          var full = clsById[String(c.classId)] || {};
+          var lk = 'Batch ' + formatBatchRange(full.batch || c.batch || 'General');
+          if (lk === laneKey) {
+            if (makeFixed) set.add(String(c.classId));
+            else set.delete(String(c.classId));
+          }
+        });
+      });
+      _st.accountedClassIds = Array.from(set);
+      runVerifyMatrices();
+      return;
+    }
+
+    var ftabBtn = t.closest('[data-awf-ftab]');
+    if (ftabBtn) {
+      _st.ftab = ftabBtn.getAttribute('data-awf-ftab') === 'rm' ? 'rm' : 'wl';
+      renderAndBind();
+      return;
+    }
+
+    var voBtn = t.closest('[data-awf-vo]');
+    if (voBtn) {
+      _st.vo = Number(voBtn.getAttribute('data-awf-vo')) === 2 ? 2 : 1;
+      renderAndBind();
+      return;
+    }
+
+    var ciBtn = t.closest('[data-awf-ci]');
+    if (ciBtn) {
+      _st.ci = Math.max(0, Number(ciBtn.getAttribute('data-awf-ci')) || 0);
+      var cResults = (_st.run && Array.isArray(_st.run.classResults)) ? _st.run.classResults : [];
+      var targetCr = cResults[_st.ci];
+      if (targetCr) {
+        var tCid = String(targetCr.classId);
+        _st.vo = Number(_st.selections[tCid] || pickBestOptionForClass(targetCr));
+      }
+      renderAndBind();
+      return;
+    }
+
+    var pickClsOptBtn = t.closest('[data-awf-pick-cls-opt]');
+    if (pickClsOptBtn && !pickClsOptBtn.disabled) {
+      var pCid = pickClsOptBtn.getAttribute('data-awf-pick-cls-opt');
+      var pOpt = Number(pickClsOptBtn.getAttribute('data-awf-opt-num'));
+      var syncCi = pickClsOptBtn.getAttribute('data-awf-ci-sync');
+      if (pCid && (pOpt === 1 || pOpt === 2)) {
+        _st.selections[pCid] = pOpt;
+        _st.bulkPickMode = 'custom';
+        if (syncCi !== null && syncCi !== '') _st.ci = Math.max(0, Number(syncCi) || 0);
+        _st.vo = pOpt;
+        _st.s5Saved = false;
+        _st.s5Validation = null;
+        renderAndBind();
+      }
+      return;
+    }
+
+    if (t.closest('#awf-pick-best-all-btn')) {
+      var bResults = (_st.run && Array.isArray(_st.run.classResults)) ? _st.run.classResults : [];
+      bResults.forEach(function (cr) {
         _st.selections[String(cr.classId)] = pickBestOptionForClass(cr);
       });
       _st.bulkPickMode = 'best';
-      _st.validationResult = null;
+      var bCurCr = bResults[_st.ci];
+      if (bCurCr) _st.vo = Number(_st.selections[String(bCurCr.classId)] || 1);
+      _st.s5Saved = false;
+      _st.s5Validation = null;
       renderAndBind();
       return;
     }
 
-    if (target.closest('#ags-pick-all-1-btn') || target.closest('#ags-pick-all-2-btn')) {
-      var allOpt = target.closest('#ags-pick-all-2-btn') ? 2 : 1;
-      ((_st.run && _st.run.classResults) || []).forEach(function (cr) {
-        var avail = (cr.options || []).find(function (o) { return Number(o.option) === allOpt && o.state !== 'failed'; });
-        if (avail) _st.selections[String(cr.classId)] = allOpt;
+    if (t.closest('#awf-pick-all-1-btn') || t.closest('#awf-pick-all-2-btn')) {
+      var allOptNum = t.closest('#awf-pick-all-2-btn') ? 2 : 1;
+      var aResults = (_st.run && Array.isArray(_st.run.classResults)) ? _st.run.classResults : [];
+      aResults.forEach(function (cr) {
+        var avail = (cr.options || []).find(function (o) { return Number(o.option) === allOptNum && o.state !== 'failed'; });
+        if (avail) _st.selections[String(cr.classId)] = allOptNum;
       });
-      _st.bulkPickMode = String(allOpt);
-      _st.validationResult = null;
+      _st.bulkPickMode = String(allOptNum);
+      var aCurCr = aResults[_st.ci];
+      if (aCurCr) _st.vo = Number(_st.selections[String(aCurCr.classId)] || allOptNum);
+      _st.s5Saved = false;
+      _st.s5Validation = null;
       renderAndBind();
       return;
     }
 
-    var previewTab = target.closest('[data-ags-preview-tab]');
-    if (previewTab) {
-      _st.previewTab = previewTab.getAttribute('data-ags-preview-tab') || 'selected';
+    var openRunBtn = t.closest('[data-awf-open-run]');
+    if (openRunBtn) {
+      openRun(openRunBtn.getAttribute('data-awf-open-run'));
+      return;
+    }
+
+    if (t.closest('#awf-stop-btn')) {
+      stopActiveRun();
+      return;
+    }
+
+    if (t.closest('#awf-save-btn')) {
+      saveToWorkspace();
+      return;
+    }
+
+    if (t.closest('#awf-export-xlsx-btn')) {
+      exportGeneratedXlsx();
+      return;
+    }
+
+    if (t.closest('#awf-repair-btn')) {
+      repairWithAutoGen();
+      return;
+    }
+
+    if (t.closest('#awf-back-btn')) {
+      if (_st.step > 1 && !_st.navBusy && !_st.runStarting) {
+        setNavBusy('back', 'Going back…');
+        renderAndBind();
+        setTimeout(function () {
+          setNavBusy('', '');
+          if (_st.step === 3.5) _st.step = 3;
+          else if (_st.step === 4) _st.step = _st.staffingMode === 'restaff' ? 3 : 3.5;
+          else _st.step -= 1;
+          renderAndBind();
+        }, 120);
+      }
+      return;
+    }
+
+    if (t.closest('#awf-fwd-btn')) {
+      handleForward();
+      return;
+    }
+
+    var rfBtn = t.closest('[data-awf-rf]');
+    if (rfBtn) {
+      _st.rf = rfBtn.getAttribute('data-awf-rf') || 'All';
       renderAndBind();
       return;
     }
 
-    var runsFilter = target.closest('[data-ags-runs-filter]');
-    if (runsFilter) {
-      _st.runsFilter = runsFilter.getAttribute('data-ags-runs-filter') || 'all';
+    if (t.closest('#awf-selall-btn')) {
+      var batchCls = getBatchClasses(_st.batch);
+      var allIds = batchCls.map(function (c) { return String(c._id || c.id); });
+      var allOn = allIds.length > 0 && allIds.every(function (id) { return _st.selectedClassIds.indexOf(id) > -1; });
+      _st.selectedClassIds = allOn ? [] : allIds;
+      _st.verifyData = null;
       renderAndBind();
       return;
     }
 
-    var toggleRun = target.closest('[data-ags-toggle-run]');
-    if (toggleRun) {
-      var rid = toggleRun.getAttribute('data-ags-toggle-run');
-      var cur = Boolean(_st.expandedRunIds[rid]);
-      _st.expandedRunIds[rid] = !cur;
+    var ddToggle = t.closest('[data-awf-dd-toggle]');
+    if (ddToggle) {
+      var dKey = ddToggle.getAttribute('data-awf-dd-toggle');
+      if (_st.openDdKey === dKey) {
+        _st.openDdKey = '';
+        _st.ddSearch = '';
+      } else {
+        _st.openDdKey = dKey;
+        _st.ddSearch = '';
+      }
+      renderAndBind();
+      if (_st.openDdKey && _mountEl) {
+        var inp = _mountEl.querySelector('.awf-dd-search');
+        if (inp && typeof inp.focus === 'function') inp.focus();
+      }
+      return;
+    }
+
+    var staffCiBtn = t.closest('[data-awf-staff-ci]');
+    if (staffCiBtn) {
+      _st.staffAssignCi = Math.max(0, Number(staffCiBtn.getAttribute('data-awf-staff-ci')) || 0);
+      _st.openDdKey = '';
+      _st.ddSearch = '';
       renderAndBind();
       return;
     }
 
-    var histOpenBtn = target.closest('.ags-history-open-run-btn');
-    if (histOpenBtn) {
-      openRun(histOpenBtn.getAttribute('data-run-id') || '');
-      return;
+    var ddPick = t.closest('[data-awf-dd-pick]');
+    if (ddPick) {
+      var pKey = ddPick.getAttribute('data-awf-dd-pick') || '';
+      var pVal = ddPick.getAttribute('data-awf-dd-val') || '';
+      if (pKey.indexOf('staff|') === 0) {
+        var parts = pKey.split('|');
+        if (parts.length >= 4) {
+          var sKey = parts[1] + '|' + parts[2] + '|' + parts[3];
+          _st.staffLinkDrafts[sKey] = pVal || '';
+          _st.openDdKey = '';
+          _st.ddSearch = '';
+          renderAndBind();
+          return;
+        }
+      }
+      var sep = pKey.indexOf(':');
+      if (sep > 0) {
+        var pCid = pKey.slice(0, sep);
+        var pField = pKey.slice(sep + 1);
+        _st.openDdKey = '';
+        _st.ddSearch = '';
+        // If assigning a Main Advisor who matches current Second Advisor, auto-clear Second Advisor
+        if (pField === 'advisorTeacherId' && pVal) {
+          var clsObj = getSelectedClasses().find(function (c) { return String(c._id || c.id) === pCid; });
+          if (clsObj) {
+            var curMeta = getEffectiveMeta(clsObj);
+            if (String(curMeta.secondaryAdvisorTeacherId || '') === String(pVal)) {
+              stageClassMetaField(pCid, 'secondaryAdvisorTeacherId', '');
+            }
+          }
+        }
+        stageClassMetaField(pCid, pField, pVal);
+        return;
+      }
     }
 
-    var histMatrixBtn = target.closest('.ags-history-open-matrix-btn');
-    if (histMatrixBtn) {
-      viewOptionMatrix(histMatrixBtn.getAttribute('data-run-id') || '', Number(histMatrixBtn.getAttribute('data-option') || 1), '');
-      return;
-    }
-
-    var openOptMatrixBtn = target.closest('.ags-open-opt-matrix-btn');
-    if (openOptMatrixBtn) {
-      viewOptionMatrix(_st.runId, Number(openOptMatrixBtn.getAttribute('data-option') || 1), openOptMatrixBtn.getAttribute('data-class-id') || '');
-      return;
-    }
-
-    var matrixOption = target.closest('[data-ags-matrix-option]');
-    if (matrixOption && _st.matrixView) {
-      _st.matrixView.option = Number(matrixOption.getAttribute('data-ags-matrix-option'));
+    if (_st.openDdKey && !t.closest('.awf-dd')) {
+      _st.openDdKey = '';
+      _st.ddSearch = '';
       renderAndBind();
-      return;
-    }
-    var matrixClass = target.closest('[data-ags-matrix-class]');
-    if (matrixClass && _st.matrixView) {
-      _st.matrixView.classId = matrixClass.getAttribute('data-ags-matrix-class') || '';
-      _st.activePickClassId = _st.matrixView.classId;
-      renderAndBind();
-      return;
-    }
-    if (target.closest('#ags-matrix-close-btn')) {
-      _st.matrixView = null;
-      renderAndBind();
-      return;
-    }
-
-    var draftArchiveBtn = target.closest('.ags-draft-archive-btn');
-    if (draftArchiveBtn) {
-      archiveDraftWorkspace(draftArchiveBtn.getAttribute('data-ws-id') || '', draftArchiveBtn);
-      return;
-    }
-
-    if (target.closest('#ags-run-clash-fix-btn')) {
-      runClashFixEngine();
-      return;
-    }
-    if (target.closest('#ags-test-clash-fix-btn')) {
-      testResolveClashes();
-      return;
-    }
-    var proceedClashBtn = target.closest('.ags-proceed-clash-btn');
-    if (proceedClashBtn) {
-      applyResolvedClashes(proceedClashBtn.getAttribute('data-clash-key') || '');
-      return;
-    }
-    if (target.closest('#ags-apply-clash-fixes-btn')) {
-      applyResolvedClashes('');
-      return;
-    }
-    if (target.closest('#ags-clash-retry-btn')) {
-      startRunTabVerification(true);
-      return;
-    }
-    if (target.closest('#ags-open-run-tab-btn')) {
-      _st.viewMode = 'studio';
-      _st.step = 'choose';
-      startRunTabVerification(true);
-      return;
-    }
-    if (target.closest('#ags-edit-in-matrix-btn')) {
-      editWorkspaceAllClassesInMatrix();
-      return;
-    }
-    if (target.closest('#ags-dismiss-run-tab-btn')) {
-      stopRunTabTimer();
-      _st.viewMode = 'studio';
-      _st.step = 'setup';
-      renderAndBind();
-      return;
-    }
-    if (target.closest('#ags-auto-align-clashes-btn')) {
-      autoAlignMixedClashes();
-      return;
-    }
-    if (target.closest('#ags-fix-all-clashes-run-btn')) {
-      fixAllClashesInOneRepairRun();
-      return;
-    }
-
-    if (target.closest('#ags-validate-sel-btn')) {
-      validateCurrentSelection();
-      return;
-    }
-    if (target.closest('#ags-apply-btn')) {
-      applySelectedOptions(false, false, true);
-      return;
-    }
-    if (target.closest('#ags-force-stale-apply-btn')) {
-      applySelectedOptions(false, true, true);
-      return;
-    }
-    if (target.closest('#ags-force-mixed-apply-btn')) {
-      applySelectedOptions(true, false);
-      return;
-    }
-    if (target.closest('#ags-replace-edits-btn')) {
-      applySelectedOptions(false, true);
-      return;
-    }
-    if (target.closest('#ags-open-ws-btn')) {
-      var openWs = (_st.run && _st.run.workspaceId) || _st.workspaceId;
-      if (openWs && typeof root.openWorkspacePage === 'function') root.openWorkspacePage(String(openWs));
-      return;
-    }
-
-    if (target.closest('#ags-autofill-rooms-btn')) {
-      autoFillPrimaryRooms();
-      return;
-    }
-    if (target.closest('#ags-save-rooms-btn')) {
-      savePrimaryRooms(false).then(function (ok) {
-        if (ok) runPreflightTest();
-      });
-      return;
-    }
-
-    var relaxBtn = target.closest('#ags-relax-rerun-btn');
-    if (relaxBtn) {
-      relaxRulesAndRerun(relaxBtn.getAttribute('data-relax-rules') || '');
-      return;
-    }
-    if (target.closest('#ags-repair-complete-btn')) {
-      repairAndCompletePartialRun();
-      return;
-    }
-    if (target.closest('#ags-rerun-5m-btn')) {
-      rerunFullBudgetSearch();
-      return;
-    }
-    if (target.closest('#ags-save-and-open-matrix-btn')) {
-      saveAndOpenMatrix();
-      return;
-    }
-
-    var gotoView = target.closest('.ags-goto-view-btn');
-    if (gotoView && typeof root.switchTab === 'function') {
-      root.switchTab(gotoView.getAttribute('data-view') || 'grid');
-      return;
-    }
-    if (target.closest('#ags-switch-dev-btn') && typeof root.switchEnv === 'function') {
-      root.switchEnv('development').then(renderAndBind).catch(renderAndBind);
-      return;
-    }
-    if (target.closest('#ags-back-matrix-btn')) {
-      syncRunIdToUrl('');
-      if (typeof root.switchTab === 'function') root.switchTab('grid');
     }
   }
 
   function onRootChange(e) {
-    var target = e.target;
-    if (!target) return;
-    if (target.classList && target.classList.contains('ags-proom-sel')) {
-      var pcid = target.getAttribute('data-ags-proom-class');
-      if (pcid) {
-        _st.primaryRoomDrafts[pcid] = target.value || '';
-        _st.roomSaveError = '';
-        _st.testResult = null;
-        renderAndBind();
-      }
+    var t = e.target;
+    if (!t) return;
+    if (t.matches('[data-awf-meta-cls]')) {
+      var cid = t.getAttribute('data-awf-meta-cls');
+      var field = t.getAttribute('data-awf-meta-field');
+      stageClassMetaField(cid, field, t.value || '');
       return;
     }
-    if (target.id === 'ags-confirm-subjset-cb') {
-      _st.subjectSetConfirmed = Boolean(target.checked);
-      return;
-    }
-    if (target.classList && target.classList.contains('ags-cat-toggle-cb')) {
-      var catKey = target.getAttribute('data-cat');
-      var info = sectionCounts(catKey);
-      var turnOn = Boolean(target.checked);
-      info.items.forEach(function (c) {
-        var idx = _st.selectedConditions.indexOf(c.id);
-        if (turnOn && idx === -1) _st.selectedConditions.push(c.id);
-        if (!turnOn && idx !== -1) _st.selectedConditions.splice(idx, 1);
-      });
-      _st.testResult = null;
-      renderAndBind();
-      return;
-    }
-    if (target.classList && target.classList.contains('ags-cond-cb')) {
-      var id = target.value;
-      var idx = _st.selectedConditions.indexOf(id);
-      if (target.checked && idx === -1) _st.selectedConditions.push(id);
-      else if (!target.checked && idx !== -1) _st.selectedConditions.splice(idx, 1);
-      _st.testResult = null;
-      renderAndBind();
+    if (t.id === 'awf-ws-select') {
+      _st.workspaceId = t.value || '';
+      _st.pendingClassMetaMap = {};
+      _st.metaDrafts = {};
+      loadPendingClassMeta(_st.workspaceId).then(renderAndBind);
     }
   }
 
   function onRootInput(e) {
-    var target = e.target;
-    if (!target) return;
-    if (target.id === 'ags-new-name') {
-      _st.newName = target.value || '';
+    var t = e.target;
+    if (!t) return;
+    if (t.id === 'awf-ws-name') {
+      _st.newName = t.value || '';
       return;
     }
-    if (target.id === 'ags-rb-search') {
-      _st.ruleBookSearch = target.value || '';
+    if (t.matches && t.matches('[data-awf-dd-search]')) {
+      _st.ddSearch = t.value || '';
       renderAndBind();
-      var inp = _mountEl && _mountEl.querySelector('#ags-rb-search');
-      if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
-      return;
     }
-    if (target.id === 'ags-ref-search') {
-      _st.refVerifyModal.search = target.value || '';
-      syncRefVerifyModalPortal();
-      var rInp = (typeof document !== 'undefined' && document.getElementById('ags-ref-search'))
-        || (_mountEl && _mountEl.querySelector('#ags-ref-search'));
-      if (rInp) { rInp.focus(); rInp.setSelectionRange(rInp.value.length, rInp.value.length); }
-      return;
-    }
-    if (target.id === 'ags-history-search') {
-      _st.historySearch = target.value || '';
+  }
+
+  function onDocKeydown(e) {
+    if (e && e.key === 'Escape' && _st.openDdKey) {
+      _st.openDdKey = '';
+      _st.ddSearch = '';
       renderAndBind();
-      var hInp = _mountEl && _mountEl.querySelector('#ags-history-search');
-      if (hInp) { hInp.focus(); hInp.setSelectionRange(hInp.value.length, hInp.value.length); }
     }
   }
 
@@ -4803,123 +3776,131 @@
     _boundEl = el;
   }
 
-  function syncAutogenGlider() {
-    if (!_mountEl || typeof window === 'undefined') return;
-    var rail = _mountEl.querySelector('.ags-view-pills.tt-hub-pills');
-    var glider = rail ? rail.querySelector('.tt-hub-pill-glider') : null;
-    var activeBtn = rail ? rail.querySelector('.tt-hub-filter-btn.is-active') : null;
-    if (!rail || !glider || !activeBtn) return;
-    var x = activeBtn.offsetLeft;
-    var w = activeBtn.offsetWidth;
-    if (!w) return;
-    _lastAgsGliderRect = { x: x, w: w };
-    rail.style.setProperty('--tt-glider-x', x + 'px');
-    rail.style.setProperty('--tt-glider-w', w + 'px');
-    glider.style.opacity = '1';
+  // Minimal zero-dependency DOM morpher so CSS transitions (.vp, .tgl, .tsw, .op, .pb, .awf-bar)
+  // animate smoothly in place instead of being destroyed by innerHTML replacement.
+  function syncAttrs(oldEl, newEl) {
+    var oldAttrs = oldEl.attributes;
+    var newAttrs = newEl.attributes;
+    for (var i = oldAttrs.length - 1; i >= 0; i--) {
+      var an = oldAttrs[i].name;
+      if (!newEl.hasAttribute(an)) oldEl.removeAttribute(an);
+    }
+    for (var j = 0; j < newAttrs.length; j++) {
+      var name = newAttrs[j].name;
+      var val = newAttrs[j].value;
+      if (oldEl.getAttribute(name) !== val) oldEl.setAttribute(name, val);
+    }
   }
 
-  var _portalEl = null;
+  function morphChildren(oldParent, newParent) {
+    var oldList = oldParent.childNodes;
+    var newList = newParent.childNodes;
+    var max = Math.max(oldList.length, newList.length);
+    for (var i = 0; i < max; i++) {
+      var o = oldParent.childNodes[i];
+      var n = newParent.childNodes[i];
+      if (!n) {
+        if (o) oldParent.removeChild(o);
+        i--; max--;
+        continue;
+      }
+      if (!o) {
+        oldParent.appendChild(n.cloneNode(true));
+        continue;
+      }
+      morphNode(o, n);
+    }
+  }
 
-  function syncRefVerifyModalPortal() {
-    if (typeof document === 'undefined' || !document.body) return false;
-    var modalHtml = renderReferenceVerifyModal();
-    if (!modalHtml) {
-      if (_portalEl) {
-        _portalEl.removeEventListener('click', onRootClick);
-        _portalEl.removeEventListener('input', onRootInput);
-        _portalEl.remove();
-        _portalEl = null;
-      }
-      return true;
+  function morphNode(oldNode, newNode) {
+    if (oldNode.nodeType !== newNode.nodeType) {
+      oldNode.parentNode.replaceChild(newNode.cloneNode(true), oldNode);
+      return;
     }
-    var prevList = _portalEl ? _portalEl.querySelector('#ags-ref-list') : null;
-    var savedListScroll = prevList ? prevList.scrollTop : 0;
-    if (!_portalEl || !_portalEl.parentNode) {
-      _portalEl = document.getElementById('ags-ref-modal-host');
-      if (!_portalEl) {
-        _portalEl = document.createElement('div');
-        _portalEl.id = 'ags-ref-modal-host';
-        _portalEl.className = 'ags-portal-host';
-        document.body.appendChild(_portalEl);
-      }
-      _portalEl.removeEventListener('click', onRootClick);
-      _portalEl.removeEventListener('input', onRootInput);
-      _portalEl.addEventListener('click', onRootClick);
-      _portalEl.addEventListener('input', onRootInput);
+    if (oldNode.nodeType === 3) {
+      if (oldNode.nodeValue !== newNode.nodeValue) oldNode.nodeValue = newNode.nodeValue;
+      return;
     }
-    _portalEl.innerHTML = modalHtml;
-    if (savedListScroll > 0) {
-      var nextList = _portalEl.querySelector('#ags-ref-list');
-      if (nextList) nextList.scrollTop = savedListScroll;
+    if (oldNode.nodeType !== 1) return;
+    if (oldNode.tagName !== newNode.tagName || oldNode.getAttribute('data-awf-key') !== newNode.getAttribute('data-awf-key')) {
+      oldNode.parentNode.replaceChild(newNode.cloneNode(true), oldNode);
+      return;
     }
-    return true;
+    var tag = oldNode.tagName.toUpperCase();
+    var isFocused = typeof document !== 'undefined' && document.activeElement === oldNode;
+    syncAttrs(oldNode, newNode);
+    if (tag === 'INPUT' || tag === 'TEXTAREA') {
+      if (!isFocused && oldNode.value !== newNode.value) oldNode.value = newNode.value;
+      if (oldNode.checked !== newNode.checked) oldNode.checked = newNode.checked;
+      return;
+    }
+    if (tag === 'OPTION') {
+      var sel = newNode.hasAttribute('selected');
+      if (oldNode.selected !== sel) oldNode.selected = sel;
+    }
+    morphChildren(oldNode, newNode);
+    if (tag === 'SELECT' && !isFocused) {
+      var selOpt = Array.prototype.find.call(newNode.options || [], function (op) { return op.hasAttribute('selected'); });
+      if (selOpt && oldNode.value !== selOpt.value) oldNode.value = selOpt.value;
+    }
   }
 
   function renderAndBind() {
     if (!_mountEl) return;
-    var prevRbList = _mountEl.querySelector('#ags-rb-list');
-    var savedRbScroll = prevRbList ? prevRbList.scrollTop : 0;
-    var canPortal = typeof document !== 'undefined' && Boolean(document.body);
-    _mountEl.innerHTML = render({ skipPortalModal: canPortal });
-    if (canPortal) syncRefVerifyModalPortal();
-    attachListeners(_mountEl);
-    syncTopbarViewsSlot(false);
-    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-      window.requestAnimationFrame(syncAutogenGlider);
+    var html = render();
+    if (!_mountEl.querySelector('.awf') || typeof document === 'undefined' || !document.createElement) {
+      _mountEl.innerHTML = html;
     } else {
-      syncAutogenGlider();
+      var temp = document.createElement('div');
+      temp.innerHTML = html;
+      morphChildren(_mountEl, temp);
     }
-    if (savedRbScroll > 0) {
-      var nextRbList = _mountEl.querySelector('#ags-rb-list');
-      if (nextRbList) nextRbList.scrollTop = savedRbScroll;
-    }
+    attachListeners(_mountEl);
+    syncTopbarViewsSlot();
+    scheduleSessionSave();
   }
 
   function mount(containerEl, opts) {
     _mountEl = containerEl || (typeof document !== 'undefined' ? document.getElementById('tt-full-page-container') : null);
-    if (opts && opts.fresh) {
-      resetToSetup();
-      _st.workspaceId = opts.workspaceId ? String(opts.workspaceId) : '';
-      _st.wsMode = _st.workspaceId ? 'existing' : 'new';
-      if (opts.classId) {
-        _st.targetClassId = String(opts.classId);
-        _st.selectedClassIds = [String(opts.classId)];
-        _st.scope = 'single_class';
-      }
-    } else {
-      if (opts && opts.workspaceId) {
+    var isFresh = Boolean(opts && opts.fresh);
+    if (isFresh) {
+      stopPolling();
+      clearStep5Timers();
+      clearLastSessionTrack();
+      _lastSavedSig = '';
+      _st = createInitialState();
+    }
+    if (opts && opts.workspaceId) {
+      _st.refWorkspaceId = String(opts.workspaceId);
+      if (opts.explicitWorkspace) {
         _st.workspaceId = String(opts.workspaceId);
         _st.wsMode = 'existing';
       }
-      if (opts && opts.classId) {
-        _st.targetClassId = String(opts.classId);
-        _st.selectedClassIds = [String(opts.classId)];
-      }
     }
     if (_mountEl) attachListeners(_mountEl);
-    syncTopbarViewsSlot(true);
-    bootstrapData(opts && opts.runId ? String(opts.runId) : '');
+    syncTopbarViewsSlot();
+    bootstrapData(
+      opts && opts.runId ? String(opts.runId) : '',
+      opts && opts.sessionTrackId ? String(opts.sessionTrackId) : '',
+      isFresh
+    );
   }
 
   function unmount() {
     stopPolling();
-    stopRunTabTimer();
-    syncRunIdToUrl('');
-    syncTopbarViewsSlot(false);
-    _st.runId = '';
+    clearStep5Timers();
+    if (_sessionSaveTimer) {
+      clearTimeout(_sessionSaveTimer);
+      _sessionSaveTimer = null;
+      if (hasMeaningfulProgress()) persistSessionDb();
+    }
+    syncRunIdToUrl('', '');
     if (_boundEl) {
       _boundEl.removeEventListener('click', onRootClick);
       _boundEl.removeEventListener('change', onRootChange);
       _boundEl.removeEventListener('input', onRootInput);
       _boundEl = null;
     }
-    if (_portalEl) {
-      _portalEl.removeEventListener('click', onRootClick);
-      _portalEl.removeEventListener('input', onRootInput);
-      _portalEl.remove();
-      _portalEl = null;
-    }
-    _st.refVerifyModal.open = false;
     _mountEl = null;
   }
 
@@ -4927,21 +3908,14 @@
     if (typeof document === 'undefined') return;
     if (document.visibilityState === 'hidden') {
       stopPolling();
-    } else if (_mountEl && _st.runId && (!_st.run || !isTerminalStatus(_st.run.status))) {
+    } else if (_mountEl && _st.runId && _st.run && !isTerminalStatus(_st.run.status)) {
       schedulePoll(_st.runId);
-    }
-  }
-
-  function onRootKeydown(e) {
-    if (e && e.key === 'Escape' && _st.refVerifyModal && _st.refVerifyModal.open) {
-      e.preventDefault();
-      closeReferenceVerifyModal();
     }
   }
 
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', onVisibilityChange);
-    document.addEventListener('keydown', onRootKeydown);
+    document.addEventListener('keydown', onDocKeydown);
   }
   if (typeof root.addEventListener === 'function') {
     root.addEventListener('pagehide', stopPolling);
@@ -4959,7 +3933,7 @@
     _setStateForTest: function (patch) {
       if (patch && typeof patch === 'object') Object.assign(_st, patch);
     },
-    _renderMiniGridForTest: renderMiniGrid
+    _renderMiniGridForTest: function () { return renderStep4(); }
   };
 
   if (typeof module === 'object' && module.exports) {

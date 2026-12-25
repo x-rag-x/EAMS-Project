@@ -32,9 +32,7 @@ async function driveFetch(url, options = {}) {
   }
   const token = await getDriveAccessToken();
   if (!token) {
-    const err = new Error('Google Drive OAuth is not configured or token refresh failed.');
-    err.status = 503;
-    throw err;
+    throw Object.assign(new Error('Google Drive OAuth is not configured or token refresh failed.'), { status: 503 });
   }
 
   const res = await fetch(url, {
@@ -51,9 +49,7 @@ async function driveFetch(url, options = {}) {
       const payload = await res.json();
       if (payload?.error?.message) msg = payload.error.message;
     } catch (_) { /* ignore non-JSON */ }
-    const err = new Error(msg);
-    err.status = res.status >= 400 && res.status < 500 ? res.status : 502;
-    throw err;
+    throw Object.assign(new Error(msg), { status: res.status >= 400 && res.status < 500 ? res.status : 502 });
   }
 
   return res;
@@ -115,9 +111,7 @@ async function getStorageOverview() {
  */
 async function getItemMeta(fileId) {
   if (!isValidDriveId(fileId)) {
-    const err = new Error('Invalid Google Drive ID.');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('Invalid Google Drive ID.'), { status: 400 });
   }
   const fields = 'id,name,mimeType,size,parents,webViewLink,modifiedTime,createdTime,trashed';
   const res = await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=${encodeURIComponent(fields)}`);
@@ -222,9 +216,7 @@ async function listFolder({ folderId = 'root', q = '', pageToken = '', pageSize 
 async function createFolder({ name, parentId = 'root' }) {
   const cleanName = String(name || '').trim();
   if (!cleanName) {
-    const err = new Error('Folder name is required.');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('Folder name is required.'), { status: 400 });
   }
   const targetParent = isValidDriveId(parentId) ? parentId : 'root';
   const fields = 'id,name,mimeType,parents,webViewLink,modifiedTime';
@@ -251,15 +243,11 @@ async function createFolder({ name, parentId = 'root' }) {
  */
 async function renameItem({ fileId, name }) {
   if (!isValidDriveId(fileId) || fileId === 'root') {
-    const err = new Error('A valid Drive item ID is required.');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('A valid Drive item ID is required.'), { status: 400 });
   }
   const cleanName = String(name || '').trim();
   if (!cleanName) {
-    const err = new Error('New name is required.');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('New name is required.'), { status: 400 });
   }
 
   const fields = 'id,name,mimeType,modifiedTime,webViewLink,parents';
@@ -276,14 +264,10 @@ async function renameItem({ fileId, name }) {
  */
 async function moveItem({ fileId, targetParentId }) {
   if (!isValidDriveId(fileId) || fileId === 'root' || !isValidDriveId(targetParentId)) {
-    const err = new Error('Valid source and target folder IDs are required.');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('Valid source and target folder IDs are required.'), { status: 400 });
   }
   if (fileId === targetParentId) {
-    const err = new Error('Cannot move a folder into itself.');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('Cannot move a folder into itself.'), { status: 400 });
   }
 
   const meta = await getItemMeta(fileId);
@@ -307,9 +291,7 @@ async function moveItem({ fileId, targetParentId }) {
  */
 async function setTrashed({ fileId, trashed = true }) {
   if (!isValidDriveId(fileId) || fileId === 'root') {
-    const err = new Error('A valid Drive item ID is required.');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('A valid Drive item ID is required.'), { status: 400 });
   }
   const res = await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,name,trashed`, {
     method: 'PATCH',
@@ -324,9 +306,7 @@ async function setTrashed({ fileId, trashed = true }) {
  */
 async function deletePermanent({ fileId }) {
   if (!isValidDriveId(fileId) || fileId === 'root') {
-    const err = new Error('A valid Drive item ID is required.');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('A valid Drive item ID is required.'), { status: 400 });
   }
   await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`, {
     method: 'DELETE'
@@ -343,9 +323,7 @@ async function uploadFile({ buffer, fileName, mimeType = 'application/octet-stre
   }
   const token = await getDriveAccessToken();
   if (!token) {
-    const err = new Error('Google Drive OAuth is not configured.');
-    err.status = 503;
-    throw err;
+    throw Object.assign(new Error('Google Drive OAuth is not configured.'), { status: 503 });
   }
   const targetParent = isValidDriveId(parentId) ? parentId : 'root';
   const boundary = '-------muster_drive_mgr_' + Date.now();
@@ -382,9 +360,7 @@ async function uploadFile({ buffer, fileName, mimeType = 'application/octet-stre
 
   const data = await res.json();
   if (!res.ok || !data.id) {
-    const err = new Error(data?.error?.message || `Upload failed (${res.status})`);
-    err.status = 502;
-    throw err;
+    throw Object.assign(new Error(data?.error?.message || `Upload failed (${res.status})`), { status: 502 });
   }
 
   return {
@@ -401,9 +377,7 @@ async function uploadFile({ buffer, fileName, mimeType = 'application/octet-stre
 async function downloadFile({ fileId }) {
   const meta = await getItemMeta(fileId);
   if (meta.mimeType === FOLDER_MIME) {
-    const err = new Error('Folders cannot be downloaded directly.');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('Folders cannot be downloaded directly.'), { status: 400 });
   }
   const res = await driveFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`);
   const buffer = Buffer.from(await res.arrayBuffer());
@@ -498,9 +472,7 @@ async function updateAssignments(updates, updatedBy = 'Sudo Admin') {
     if (Object.prototype.hasOwnProperty.call(updates, field)) {
       const val = String(updates[field] || '').trim();
       if (val && !isValidDriveId(val)) {
-        const err = new Error(`Invalid Drive folder ID for ${field}.`);
-        err.status = 400;
-        throw err;
+        throw Object.assign(new Error(`Invalid Drive folder ID for ${field}.`), { status: 400 });
       }
       current[field] = val;
     }

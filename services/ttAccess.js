@@ -10,24 +10,17 @@
 'use strict';
 
 const crypto = require('crypto');
-const mongoose = require('mongoose');
 const M = require('../models');
+const { isModelQueryable } = require('../utils/dbQuery');
 const { getCoordinator } = require('../utils/departmentCoordinator');
 const { isSudo, isSudoAdmin, isSuperAdmin } = require('../utils/access');
 const { logAction } = require('../utils/logAction');
 const { escapeRegex } = require('../utils/sanitizeQuery');
 const TTBlocks = require('../utils/spanBlocks');
-const { getTimetable, getBatchTimetables } = require('./timetableEffective');
+const { getTimetable } = require('./timetableEffective');
 
 const OBJECT_ID_RE = /^[0-9a-f]{24}$/i;
 const NINETY_DAYS_MS = 90 * 24 * 60 * 60 * 1000;
-
-function isModelQueryable(model, method = 'findOne') {
-  if (!model || typeof model[method] !== 'function') return false;
-  if (mongoose.connection && mongoose.connection.readyState === 1) return true;
-  return Object.prototype.hasOwnProperty.call(model, method) ||
-    (mongoose.Model && model[method] !== mongoose.Model[method]);
-}
 
 async function safeExec(q) {
   if (!q) return null;

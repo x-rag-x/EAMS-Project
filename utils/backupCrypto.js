@@ -103,7 +103,48 @@ function decryptBackupPayload({ salt, iv, authTag, ciphertext }, backupPassword 
   }
 }
 
+// ── Recovery: the one-time password travels inside the backup, locked with BACKUP_RECOVERY_KEY ──
+// So a backup opens when its email never arrived. The key is kept in the environment and on paper, never in the database.
+const recoveryKey = () => String(process.env.BACKUP_RECOVERY_KEY || '').trim();
+const lockKey = salt => crypto.pbkdf2Sync(`muster:backup-recovery-v1:${recoveryKey()}`, salt, 100000, 32, 'sha256');
+
+/** The locked password for a backup's manifest, or null when no recovery key is set. */
+function lockPassword(password, backupId) {
+  if (!recoveryKey()) return null;
+  const salt = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', lockKey(salt), iv);
+  cipher.setAAD(Buffer.from(String(backupId)));
+  const data = Buffer.concat([cipher.update(String(password), 'utf8'), cipher.final()]);
+  return { v: 1, salt: salt.toString('hex'), iv: iv.toString('hex'), authTag: cipher.getAuthTag().toString('hex'), data: data.toString('hex') };
+}
+
+/** The password from a manifest, or '' when it has none or this server's recovery key is not the one that locked it. */
+function unlockPassword(manifest) {
+  const r = manifest && manifest.recovery;
+  if (!r || !recoveryKey()) return '';
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', lockKey(Buffer.from(r.salt, 'hex')), Buffer.from(r.iv, 'hex'), { authTagLength: 16 });
+    decipher.setAAD(Buffer.from(String(manifest.backupId)));
+    decipher.setAuthTag(Buffer.from(r.authTag, 'hex'));
+    return Buffer.concat([decipher.update(Buffer.from(r.data, 'hex')), decipher.final()]).toString('utf8');
+  } catch (_) {
+    return '';
+  }
+}
+
+/** Opens an archive with the typed password, or with the locked one when nothing was typed. */
+function openBackup(manifest, ciphertext, typedPassword = '') {
+  return decryptBackupPayload(
+    { salt: manifest.salt, iv: manifest.iv, authTag: manifest.authTag, ciphertext },
+    typedPassword || unlockPassword(manifest)
+  );
+}
+
 module.exports = {
   encryptBackupPayload,
-  decryptBackupPayload
+  decryptBackupPayload,
+  lockPassword,
+  unlockPassword,
+  openBackup
 };

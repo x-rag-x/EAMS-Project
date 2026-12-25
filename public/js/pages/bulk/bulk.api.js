@@ -32,7 +32,7 @@
       return res && res.data && typeof res.data === 'object' ? Object.assign({}, res, res.data) : res;
     }
 
-    return fetch(path, config).then(function (res) {
+    return root.confirmFetch(path, config).then(function (res) {
       return res.json().catch(function () {
         return { error: 'The server sent an unreadable response (HTTP ' + res.status + ').' };
       }).then(function (data) {

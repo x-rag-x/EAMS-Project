@@ -16,34 +16,19 @@
 
 const mongoose = require('mongoose');
 const M = require('../models');
-const { sendNotice } = require('./notify/legacy');
+const { gridToSlotsObj } = require('./timetableEffective');
+const { isModelQueryable } = require('../utils/dbQuery');
+const { sendNotice, alreadySent } = require('./notify/legacy');
 const { diffGrids, applyChangedSlotsToGrid } = require('./timetableDiff');
 const TTBlocks = require('../utils/spanBlocks');
 const { invalidateProductionCache } = require('../utils/teacherSchedule');
 const bellScheduler = require('./bellScheduler');
 const { logAction } = require('../utils/logAction');
-const { resolveHodTeacher } = require('../utils/timetableResolver');
 const { todayInInstitutionTz } = require('../utils/institutionTime');
 const { detectConflictsV2 } = require('./timetableConflicts');
 const { productionIdFor } = require('./devDrafts');
 const ttRulebook = require('./ttRulebook');
 const { syncClassSubjectSet } = require('./subjectSetService');
-
-const isModelQueryable = (model, method = 'find') => {
-  if (!model || typeof model[method] !== 'function') return false;
-  if (mongoose.connection && mongoose.connection.readyState === 1) return true;
-  return model[method] !== mongoose.Model[method];
-};
-
-/**
- * Convert a timetable grid array into a SectionTimetable.slots object
- */
-function gridToSlotsObj(grid = [], className = '') {
-  // One expansion for every writer: collapses first, so continuation cells already in the grid are
-  // never expanded a second time (the old loop turned a P7 lab into P7-P9 plus P8-P10 plus P9-P11)
-  // and a double is never marked as a lab.
-  return TTBlocks.toSlotsObj(grid);
-}
 
 /**
  * Execute the 8-stage deployment pipeline for a TimetableCommit
@@ -903,7 +888,7 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
 
       for (const tId of teacherIds) {
         const dedupeKey = `${commit.trackId}:teacher:${tId}`;
-        const existing = await M.Notification.findOne({ dedupeKey });
+        const existing = await alreadySent(dedupeKey);
         if (!existing) {
           const teacherDoc = await M.Teacher.findById(tId).lean();
           await sendNotice('tt.deployed', {
@@ -917,7 +902,7 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
             message: `Timetable updated for ${className} (${commit.trackId}): Schedule has been deployed to production.`,
             priority: 'Normal',
             status: 'Delivered'
-          }, { reason: 'chosen' }).catch(err => console.warn('[notify] failed', 'timetable-deploy', err.name));
+          }, { reason: 'chosen', once: true }).catch(err => console.warn('[notify] failed', 'timetable-deploy', err.name));
           teachersNotified++;
         }
       }
@@ -926,7 +911,7 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
       const advisorIds = [cls?.advisorTeacherId, cls?.secondaryAdvisorTeacherId].filter(Boolean).map(String);
       for (const advId of advisorIds) {
         const dedupeKey = `${commit.trackId}:advisor:${advId}`;
-        const existing = await M.Notification.findOne({ dedupeKey });
+        const existing = await alreadySent(dedupeKey);
         if (!existing) {
           const advDoc = await M.Teacher.findById(advId).lean();
           await sendNotice('tt.deployed', {
@@ -940,7 +925,7 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
             message: `Official timetable ${commit.trackId} published for your advised class ${className}. Check updated schedule.`,
             priority: 'Normal',
             status: 'Delivered'
-          }, { reason: 'chosen' }).catch(err => console.warn('[notify] failed', 'timetable-deploy', err.name));
+          }, { reason: 'chosen', once: true }).catch(err => console.warn('[notify] failed', 'timetable-deploy', err.name));
         }
       }
 
@@ -950,7 +935,7 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
           const deptDoc = await M.Department.findById(cls.deptId).lean();
           if (deptDoc?.hodId) {
             const dedupeKey = `${commit.trackId}:classHod:${deptDoc.hodId}`;
-            const existing = await M.Notification.findOne({ dedupeKey });
+            const existing = await alreadySent(dedupeKey);
             if (!existing) {
               const hodDoc = await M.Teacher.findById(deptDoc.hodId).lean();
               await sendNotice('tt.deployed', {
@@ -964,7 +949,7 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
                 message: `Production timetable deployed for ${className} in department ${deptDoc.name || ''}.`,
                 priority: 'Normal',
                 status: 'Delivered'
-              }, { reason: 'chosen' }).catch(err => console.warn('[notify] failed', 'timetable-deploy', err.name));
+              }, { reason: 'chosen', once: true }).catch(err => console.warn('[notify] failed', 'timetable-deploy', err.name));
             }
           }
         } catch (_) {}
@@ -974,7 +959,7 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
       const students = await M.Student.find({ classId: cId }).select('_id trackId fullName registerNo').lean();
       for (const st of students) {
         const dedupeKey = `${commit.trackId}:student:${st._id}`;
-        const existing = await M.Notification.findOne({ dedupeKey });
+        const existing = await alreadySent(dedupeKey);
         if (!existing) {
           await sendNotice('tt.deployed', {
             type: 'timetable-deploy',
@@ -987,7 +972,7 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
             message: `Official timetable ${commit.trackId} published for ${className}. Check your updated weekly schedule.`,
             priority: 'Normal',
             status: 'Delivered'
-          }, { reason: 'chosen' }).catch(err => console.warn('[notify] failed', 'timetable-deploy', err.name));
+          }, { reason: 'chosen', once: true }).catch(err => console.warn('[notify] failed', 'timetable-deploy', err.name));
           studentsNotified++;
         }
       }
@@ -1005,7 +990,7 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
         for (const share of (activeShares || [])) {
           if (!share.toDeptId) continue;
           const dedupeKey = `${commit.trackId}:sharee:${share.toDeptId}`;
-          const existing = await M.Notification.findOne({ dedupeKey });
+          const existing = await alreadySent(dedupeKey);
           if (!existing) {
             const deptDoc = await M.Department.findById(share.toDeptId).lean();
             if (deptDoc?.hodId) {
@@ -1018,7 +1003,7 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
                 message: `Timetable ${commit.trackId} has been deployed to production. Slots shared with ${share.toDeptName || deptDoc.name} are now live.`,
                 priority: 'Normal',
                 status: 'Delivered'
-              }, { reason: 'chosen' }).catch(err => console.warn('[notify] failed', 'timetable-deploy', err.name));
+              }, { reason: 'chosen', once: true }).catch(err => console.warn('[notify] failed', 'timetable-deploy', err.name));
               supportingHodsNotified++;
             }
           }
@@ -1030,7 +1015,7 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
     if (commit.author?.id) {
       const coordId = String(commit.author.id);
       const dedupeKey = `${commit.trackId}:coordinator:${coordId}`;
-      const existing = await M.Notification.findOne({ dedupeKey });
+      const existing = await alreadySent(dedupeKey);
       if (!existing) {
         await sendNotice('tt.deployed', {
           type: 'timetable-deploy',
@@ -1041,7 +1026,7 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
           message: `Your committed timetable push ${commit.trackId} has been successfully deployed to Production.`,
           priority: 'Normal',
           status: 'Delivered'
-        }, { reason: 'chosen' }).catch(err => console.warn('[notify] failed', 'timetable-deploy', err.name));
+        }, { reason: 'chosen', once: true }).catch(err => console.warn('[notify] failed', 'timetable-deploy', err.name));
       }
     }
 
@@ -1445,6 +1430,117 @@ async function runStage7_Finalize(commit, deployRun, actor) {
         }
       );
     } catch (_) {}
+  }
+
+  // Promote staged workspace advisor & home-hall edits globally to M.Class + Teacher.specials on Production deploy
+  if (commit.workspaceId && M.TimetableWorkspace && typeof M.TimetableWorkspace.findById === 'function' && M.Class && M.Teacher) {
+    try {
+      const wsDoc = await M.TimetableWorkspace.findById(commit.workspaceId);
+      const pendingList = Array.isArray(wsDoc && wsDoc.pendingClassMeta) ? wsDoc.pendingClassMeta : [];
+      if (pendingList.length > 0) {
+        const deployedIds = new Set((commit.classIds || []).map(String));
+        const remaining = [];
+        for (const pm of pendingList) {
+          const cid = String(pm.classId || '');
+          if (!cid || !deployedIds.has(cid)) {
+            remaining.push(pm);
+            continue;
+          }
+          const cls = await M.Class.findById(cid);
+          if (!cls) continue;
+          const classTrackId = cls.trackId || String(cls._id);
+          const className = cls.name || '';
+          const syncAdvisorSpecial = async (specialOpt, prevTeacherId, nextTeacherId) => {
+            const prevTeachers = await M.Teacher.find({
+              $or: [
+                ...(className ? [{ 'specials.key': className }, { 'specials.value': className }] : []),
+                { 'specials.key': classTrackId },
+                { 'specials.value': classTrackId },
+                ...(prevTeacherId ? [{ _id: prevTeacherId }] : [])
+              ]
+            });
+            for (const pt of prevTeachers) {
+              if (!Array.isArray(pt.specials)) continue;
+              const nextSpecs = pt.specials.filter(s => {
+                if (s && s.option === specialOpt) {
+                  if (s.key === className || s.key === classTrackId || s.value === className || s.value === classTrackId || (prevTeacherId && String(pt._id) === String(prevTeacherId))) {
+                    return false;
+                  }
+                }
+                return true;
+              });
+              if (nextSpecs.length !== pt.specials.length) {
+                pt.specials = nextSpecs;
+                await pt.save();
+              }
+            }
+            if (nextTeacherId) {
+              const tDoc = await M.Teacher.findById(nextTeacherId);
+              if (tDoc) {
+                if (!Array.isArray(tDoc.specials)) tDoc.specials = [];
+                tDoc.specials = tDoc.specials.filter(s => !(s && s.option === specialOpt && (s.key === className || s.key === classTrackId)));
+                tDoc.specials.push({ option: specialOpt, key: className || classTrackId, value: true });
+                await tDoc.save();
+              }
+            }
+          };
+
+          const changes = [];
+          if (pm.hasAdvisorChange) {
+            const prevAdvId = cls.advisorTeacherId;
+            await syncAdvisorSpecial('isClassAdvisor', prevAdvId, pm.advisorTeacherId || null);
+            cls.advisorTeacherId = pm.advisorTeacherId || null;
+            cls.advisorTeacherName = pm.advisorTeacherName || '';
+            cls.advisorTeacherTrackId = pm.advisorTeacherTrackId || '';
+            changes.push(`advisor→${cls.advisorTeacherName || 'None'}`);
+          }
+          if (pm.hasSecondaryAdvisorChange) {
+            const prevSecId = cls.secondaryAdvisorTeacherId;
+            await syncAdvisorSpecial('isSecondaryClassAdvisor', prevSecId, pm.secondaryAdvisorTeacherId || null);
+            cls.secondaryAdvisorTeacherId = pm.secondaryAdvisorTeacherId || null;
+            cls.secondaryAdvisorTeacherName = pm.secondaryAdvisorTeacherName || '';
+            cls.secondaryAdvisorTeacherTrackId = pm.secondaryAdvisorTeacherTrackId || '';
+            changes.push(`advisor2→${cls.secondaryAdvisorTeacherName || 'None'}`);
+          }
+          let newRoomId = null;
+          if (pm.hasRoomChange) {
+            cls.roomId = pm.roomId || null;
+            cls.hallNo = pm.hallNo || '';
+            newRoomId = cls.roomId;
+            changes.push(`hall→${cls.hallNo || 'None'}`);
+          }
+          if (changes.length > 0) {
+            await cls.save();
+            if (newRoomId) {
+              try {
+                const { pushContextToRoomBoards } = require('./board.socket');
+                pushContextToRoomBoards(newRoomId).catch(() => {});
+              } catch (_) {}
+            }
+            await logAction(
+              actor?.trackId || commit.author?.trackId || 'System',
+              actor?.name || commit.author?.name || 'System',
+              actor?.role || 'admin',
+              'Class Meta Promoted on Deploy',
+              `Applied staged edits for ${className || cid} (${changes.join(', ')}) via commit ${commit.trackId}`,
+              'data',
+              'info',
+              undefined,
+              actor?.sessionId,
+              { module: 'timetable', subType: 'deploy-class-meta', commitTrackId: commit.trackId, classId: cid }
+            ).catch(() => {});
+          }
+        }
+        if (remaining.length !== pendingList.length) {
+          await M.TimetableWorkspace.updateOne(
+            { _id: wsDoc._id },
+            { $set: { pendingClassMeta: remaining } }
+          );
+        }
+      }
+    } catch (metaErr) {
+      console.warn('[timetableDeploy] pendingClassMeta promotion warning:', metaErr && metaErr.message ? metaErr.message : metaErr);
+    }
   }
 
   deployRun.status = hasWarnings ? 'success_with_warnings' : 'success';

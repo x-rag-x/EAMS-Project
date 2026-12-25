@@ -19,11 +19,29 @@
     return node;
   }
 
+  // During a background refresh the screen keeps what it shows until the new data replaces it.
+  var _quiet = false;
+
+  function _target(elOrId) {
+    if (_quiet) return null;
+    return typeof elOrId === 'string' ? document.getElementById(elOrId) : elOrId;
+  }
+
   var CtrlSkeleton = {
+    isQuiet: function () { return _quiet; },
+
+    quietly: function (load) {
+      var was = _quiet;
+      _quiet = true;
+      try { load(); } finally { _quiet = was; }
+    },
+
     tableRows: function (tbodyOrId, cols, rows) {
-      var el = typeof tbodyOrId === 'string' ? document.getElementById(tbodyOrId) : tbodyOrId;
+      var el = _target(tbodyOrId);
       if (!el) return;
-      cols = Math.max(1, cols || 6);
+      // As many columns as the table really has.
+      var head = el.closest('table') && el.closest('table').querySelector('thead tr');
+      cols = Math.max(1, (head && head.cells.length) || cols || 6);
       rows = Math.max(1, rows || 6);
       var frag = document.createDocumentFragment();
       var widths = ['82%', '68%', '56%', '74%', '48%', '64%', '78%', '52%', '60%', '70%'];
@@ -43,11 +61,13 @@
     },
 
     cards: function (containerOrId, count) {
-      var el = typeof containerOrId === 'string' ? document.getElementById(containerOrId) : containerOrId;
+      var el = _target(containerOrId);
       if (!el) return;
       count = Math.max(1, count || 6);
+      var wrap = _el('div', 'ctrl-skel-wrap');
+      wrap.setAttribute('aria-hidden', 'true');
+      wrap.appendChild(_el('div', 'ctrl-ldb'));
       var grid = _el('div', 'ctrl-skel-card-grid');
-      grid.setAttribute('aria-hidden', 'true');
       for (var i = 0; i < count; i++) {
         var card = _el('div', 'ctrl-skel-card');
         var head = _el('div', 'ctrl-skel-card-head');
@@ -58,16 +78,18 @@
         card.appendChild(_el('div', 'ctrl-skel-line ctrl-skel-line--sm'));
         grid.appendChild(card);
       }
+      wrap.appendChild(grid);
       el.textContent = '';
-      el.appendChild(grid);
+      el.appendChild(wrap);
     },
 
     list: function (containerOrId, count) {
-      var el = typeof containerOrId === 'string' ? document.getElementById(containerOrId) : containerOrId;
+      var el = _target(containerOrId);
       if (!el) return;
       count = Math.max(1, count || 5);
       var wrap = _el('div', 'ctrl-skel-list');
       wrap.setAttribute('aria-hidden', 'true');
+      wrap.appendChild(_el('div', 'ctrl-ldb'));
       for (var i = 0; i < count; i++) {
         var item = _el('div', 'ctrl-skel-list-item');
         item.appendChild(_el('div', 'ctrl-skel-avatar'));
@@ -83,7 +105,7 @@
     },
 
     chart: function (containerOrId) {
-      var el = typeof containerOrId === 'string' ? document.getElementById(containerOrId) : containerOrId;
+      var el = _target(containerOrId);
       if (!el) return;
       var wrap = _el('div', 'ctrl-skel-chart');
       wrap.setAttribute('aria-hidden', 'true');
@@ -96,7 +118,7 @@
     },
 
     form: function (containerOrId, fields) {
-      var el = typeof containerOrId === 'string' ? document.getElementById(containerOrId) : containerOrId;
+      var el = _target(containerOrId);
       if (!el) return;
       fields = Math.max(2, fields || 4);
       var wrap = _el('div', 'ctrl-skel-form');
@@ -113,7 +135,7 @@
     },
 
     kpiStart: function (ids) {
-      if (!Array.isArray(ids)) return;
+      if (_quiet || !Array.isArray(ids)) return;
       ids.forEach(function (id) {
         var node = document.getElementById(id);
         if (node) node.classList.add('ctrl-kpi-loading');
@@ -126,6 +148,77 @@
         var node = document.getElementById(id);
         if (node) node.classList.remove('ctrl-kpi-loading');
       });
+    },
+
+    // A row of numbers with their labels
+    numbers: function (containerOrId, count) {
+      var el = _target(containerOrId);
+      if (!el) return;
+      var frag = document.createDocumentFragment();
+      for (var i = 0; i < count; i++) {
+        var cell = _el('div', 'cx-num ctrl-skel-num');
+        cell.setAttribute('aria-hidden', 'true');
+        cell.appendChild(_el('div', 'ctrl-skel-line ctrl-skel-line--lg', { width: '46px' }));
+        cell.appendChild(_el('div', 'ctrl-skel-line ctrl-skel-line--sm', { width: '70%' }));
+        frag.appendChild(cell);
+      }
+      el.textContent = '';
+      el.appendChild(frag);
+    },
+
+    // A person's record: picture and name, four tiles, a graph
+    record: function (containerOrId) {
+      var el = _target(containerOrId);
+      if (!el) return;
+      var wrap = _el('div', 'ctrl-skel-record');
+      wrap.setAttribute('aria-hidden', 'true');
+      wrap.appendChild(_el('div', 'ctrl-ldb'));
+      var head = _el('div', 'ctrl-skel-record-head');
+      head.appendChild(_el('div', 'ctrl-skel-avatar'));
+      var name = _el('div', 'ctrl-skel-list-body');
+      name.appendChild(_el('div', 'ctrl-skel-line ctrl-skel-line--lg', { width: '220px' }));
+      name.appendChild(_el('div', 'ctrl-skel-line ctrl-skel-line--sm', { width: '300px' }));
+      head.appendChild(name);
+      wrap.appendChild(head);
+      var tiles = _el('div', 'ctrl-skel-record-tiles');
+      for (var i = 0; i < 4; i++) tiles.appendChild(_el('div', 'ctrl-skel-line'));
+      wrap.appendChild(tiles);
+      var graph = _el('div');
+      this.chart(graph);
+      wrap.appendChild(graph);
+      el.textContent = '';
+      el.appendChild(wrap);
+    },
+
+    chips: function (containerOrId, count) {
+      var el = _target(containerOrId);
+      if (!el) return;
+      count = Math.max(2, count || 5);
+      var wrap = _el('div', 'ctrl-skel-chips');
+      wrap.setAttribute('aria-hidden', 'true');
+      var widths = ['58px', '74px', '50px', '68px', '62px', '80px'];
+      for (var i = 0; i < count; i++) {
+        wrap.appendChild(_el('span', 'ctrl-skel-chip', { width: widths[i % widths.length] }));
+      }
+      el.textContent = '';
+      el.appendChild(wrap);
+    },
+
+    modal: function (containerOrId, rows) {
+      var el = _target(containerOrId);
+      if (!el) return;
+      rows = Math.max(2, rows || 4);
+      var wrap = _el('div', 'ctrl-skel-modal');
+      wrap.setAttribute('aria-hidden', 'true');
+      wrap.appendChild(_el('div', 'ctrl-ldb'));
+      for (var i = 0; i < rows; i++) {
+        var row = _el('div', 'ctrl-skel-field');
+        row.appendChild(_el('div', 'ctrl-skel-line ctrl-skel-line--sm', { width: (36 + (i * 11) % 30) + '%' }));
+        row.appendChild(_el('div', 'ctrl-skel-line', { width: (78 + (i * 7) % 18) + '%' }));
+        wrap.appendChild(row);
+      }
+      el.textContent = '';
+      el.appendChild(wrap);
     }
   };
 
@@ -252,7 +345,7 @@
     } else if (typeof global.openClassDrawer === 'function') {
       global.openClassDrawer(classId);
     } else if (typeof global.nav === 'function') {
-      global.nav('timetable', 'view');
+      global.nav('live', 'now');
     }
   }
 
@@ -271,7 +364,7 @@
     }
   }
 
-  function downloadAuditedExport(kind) {
+  function downloadAuditedExport(kind, format, btnArg) {
     var typeMap = {
       defaulters: 'controller-defaulters',
       daily: 'controller-daily-report',
@@ -280,19 +373,20 @@
     var rt = typeMap[kind];
     if (!rt) return;
     if (!global.MusterExport || typeof global.MusterExport.trigger !== 'function') {
-      if (typeof global.dbToast === 'function') global.dbToast('Export authorization service is unavailable.', 'error');
+      if (typeof global.dbToast === 'function') global.dbToast('Export authorization service is unavailable right now.', 'error');
       return;
     }
-    var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
+    var fmt = (format === 'csv' || format === 'pdf' || format === 'xlsx') ? format : 'xlsx';
+    var btn = btnArg || null;
     global.MusterExport.trigger({
       button: btn,
       reportType: rt,
-      format: 'xlsx',
+      format: fmt,
       sourcePortal: 'controller',
       sourcePage: window.location.pathname,
       title: 'Controller ' + kind + ' Report'
     }).catch(function (err) {
-      if (typeof global.dbToast === 'function') global.dbToast(err && err.message ? err.message : 'Export failed', 'error');
+      if (typeof global.dbToast === 'function') global.dbToast('Could not start the export right now. Please try again.', 'error', err);
     });
   }
 

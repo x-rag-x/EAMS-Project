@@ -7,19 +7,25 @@
 
 const mongoose = require('mongoose');
 const M = require('../models');
+const { isModelQueryable } = require('./dbQuery');
 const TTBlocks = require('./spanBlocks');
 const { nowParts, getUtcDayBounds, todayInInstitutionTz } = require('./institutionTime');
 const { getTimetable, getBatchTimetables } = require('../services/timetableEffective');
 const { logAction } = require('./logAction');
+const { calendarForClass } = require('../services/deptHolidays');
 
 const loggedRoomConflicts = new Set();
 
-function isModelQueryable(model, method = 'find') {
-  if (!model || typeof model[method] !== 'function') return false;
-  if (mongoose.connection && mongoose.connection.readyState === 1) return true;
-  if (Object.prototype.hasOwnProperty.call(model, method)) return true;
-  if (mongoose.Model && model[method] !== mongoose.Model[method]) return true;
-  return false;
+/** '14:05' as '2:05 PM'. */
+function to12h(timeStr) {
+  if (!timeStr) return '';
+  const parts = String(timeStr).split(':');
+  let h = parseInt(parts[0], 10);
+  if (isNaN(h)) return timeStr;
+  const m = (parts[1] || '00').slice(0, 2);
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  h = h % 12 || 12;
+  return `${h}:${m} ${ampm}`;
 }
 
 async function execQuery(q) {
@@ -70,8 +76,11 @@ async function getTimingSetForClass(classDoc) {
     }
   }
 
-  // Check by applicableYears matching classDoc.year
-  const sets = await M.TimingSet.find({}).lean();
+  return timingSetForYear(classDoc, await M.TimingSet.find({}).lean());
+}
+
+/** The timing set for the year of a class, or the default one */
+function timingSetForYear(classDoc, sets) {
   if (!sets || !sets.length) return null;
   if (classDoc && classDoc.year) {
     const yrStr = String(classDoc.year).trim();
@@ -88,86 +97,18 @@ async function getTimingSetForClass(classDoc) {
   return sets.find(ts => ts.isDefault) || sets[0] || null;
 }
 
-/**
- * Get the published WeekInstance for a room/date (per-week snapshot with modifications)
- * Priority: Published WeekInstance → Published Template
- */
-async function getPublishedWeekInstanceSlot(roomId, hallNo, dayName, periodNumber, dateStr) {
-  // Find the week start date for the given date
-  const { start: weekStart } = await getUtcDayBounds(dateStr);
-  const dayOfWeek = new Date(weekStart).getUTCDay();
-  const weekStartDate = new Date(weekStart);
-  weekStartDate.setUTCDate(weekStartDate.getUTCDate() - dayOfWeek); // Start of week (Sunday)
-
-  // Find published WeekInstance for this week
-  const weekInstance = await M.WeekInstance.findOne({
-    weekStartDate: weekStartDate,
-    status: 'Published'
-  }).populate('semesterTemplateId').lean();
-
-  if (!weekInstance) return null;
-
-  // Check modifiedSlots first (week-specific modifications)
-  const modifiedSlot = weekInstance.modifiedSlots?.find(g => {
-    if (g.day !== dayName) return false;
-    const roomMatch = (String(g.roomId) === String(roomId) || g.room === hallNo);
-    if (!roomMatch) return false;
-    const span = Math.max(1, Number(g.span || 1));
-    return g.period === periodNumber || (g.period <= periodNumber && periodNumber < g.period + span);
-  });
-
-  if (modifiedSlot) {
-    const template = weekInstance.semesterTemplateId;
-    return {
-      template,
-      slot: modifiedSlot,
-      classId: template.classId?._id,
-      className: template.classId?.name || modifiedSlot.section || '',
-      subjectId: modifiedSlot.subjectId,
-      subjectName: modifiedSlot.subject,
-      teacherTrackId: modifiedSlot.teacherTrackId,
-      teacherName: modifiedSlot.teacher,
-      type: modifiedSlot.type || 'Theory',
-      isLab: modifiedSlot.isLab || false,
-      span: modifiedSlot.span || 1,
-      combinedWith: modifiedSlot.combinedWith || [],
-      originalRoom: modifiedSlot.room,
-      originalRoomId: modifiedSlot.roomId,
-      fromWeekInstance: true
-    };
+/** getTimingSetForClass for many classes with one query instead of two per class: classId -> timing set */
+async function getTimingSetsForClasses(classDocs, sets) {
+  const templates = await M.SemesterTemplate.find({ classId: { $in: classDocs.map(c => c._id) }, timingSetId: { $ne: null } })
+    .select('classId timingSetId').sort({ status: 1, updatedAt: -1 }).lean();
+  const own = new Map(); // the first template of a class counts
+  for (const t of templates) {
+    if (!own.has(String(t.classId))) own.set(String(t.classId), String(t.timingSetId));
   }
-
-  // Fall back to the base template's slots for this week instance
-  const template = weekInstance.semesterTemplateId;
-  if (!template) return null;
-
-  const slot = template.grid?.find(g => {
-    if (g.day !== dayName) return false;
-    const roomMatch = (String(g.roomId) === String(roomId) || g.room === hallNo);
-    if (!roomMatch) return false;
-    const span = Math.max(1, Number(g.span || 1));
-    return g.period === periodNumber || (g.period <= periodNumber && periodNumber < g.period + span);
-  });
-
-  if (!slot) return null;
-
-  return {
-    template,
-    slot,
-    classId: template.classId?._id,
-    className: template.classId?.name || slot.section || '',
-    subjectId: slot.subjectId,
-    subjectName: slot.subject,
-    teacherTrackId: slot.teacherTrackId,
-    teacherName: slot.teacher,
-    type: slot.type || 'Theory',
-    isLab: slot.isLab || false,
-    span: slot.span || 1,
-    combinedWith: slot.combinedWith || [],
-    originalRoom: slot.room,
-    originalRoomId: slot.roomId,
-    fromWeekInstance: true
-  };
+  return new Map(classDocs.map((c) => {
+    const id = own.get(String(c._id));
+    return [String(c._id), (id && sets.find(ts => String(ts._id) === id)) || timingSetForYear(c, sets)];
+  }));
 }
 
 /**
@@ -506,17 +447,6 @@ function buildResolvedSlot(baseSlot, timingSet, classDoc, overrideApplied = fals
     else if (pStartObj?.label) label = pStartObj.label;
   }
 
-  const to12h = (timeStr) => {
-    if (!timeStr) return '';
-    const parts = String(timeStr).split(':');
-    let h = parseInt(parts[0], 10);
-    if (isNaN(h)) return timeStr;
-    const m = (parts[1] || '00').slice(0, 2);
-    const ampm = h >= 12 ? 'PM' : 'AM';
-    h = h % 12 || 12;
-    return `${h}:${m} ${ampm}`;
-  };
-
   return {
     classId: baseSlot.classId ? String(baseSlot.classId) : '',
     className: baseSlot.className || '',
@@ -714,12 +644,15 @@ async function resolveRoomDaySchedule(roomId, dateStr = null) {
     } catch (_) {}
   }
 
-  // Cache timing set per class
-  const timingSetCache = new Map();
+  // Timing set per class, all at once: a smart board asks for this every minute (tests that stub the lookup keep it)
+  const isStubbed = ['find', 'findOne'].some(m => Object.prototype.hasOwnProperty.call(M.SemesterTemplate, m));
+  const timingSetCache = mongoose.connection.readyState === 1 && !isStubbed
+    ? await getTimingSetsForClasses([...classMap.values()], timingSets)
+    : new Map();
   async function timingFor(cls) {
     if (!cls || !cls._id) return applicableTimingSet;
     const key = String(cls._id);
-    if (timingSetCache.has(key)) return timingSetCache.get(key);
+    if (timingSetCache.has(key)) return timingSetCache.get(key) || applicableTimingSet;
     const ts = (await getTimingSetForClass(cls)) || applicableTimingSet;
     timingSetCache.set(key, ts);
     return ts;
@@ -782,7 +715,7 @@ async function resolveRoomDaySchedule(roomId, dateStr = null) {
         if (ov) base = applyOverride(base, ov, wiTiming);
         if (!slotMatchesRoom(base, roomId, hallNo, linkedClass, wiClassId)) continue;
 
-        const hChk = checkClassHoliday(calDay, wiClass, wiTiming);
+        const hChk = checkClassHoliday(await calendarForClass(calDay, wiClass, targetDateStr), wiClass, wiTiming);
         if (hChk.isHoliday) continue;
         if (hChk.isHalfDay && ((hChk.maxPeriod && pNum > hChk.maxPeriod))) {
           base = { ...base, status: 'cancelled', note: 'Half-day schedule: afternoon classes cancelled' };
@@ -801,7 +734,7 @@ async function resolveRoomDaySchedule(roomId, dateStr = null) {
     if (weekClassIds.has(cid)) continue;
     const cls = classMap.get(cid);
     const clsTiming = await timingFor(cls);
-    const hChk = checkClassHoliday(calDay, cls, clsTiming);
+    const hChk = checkClassHoliday(await calendarForClass(calDay, cls, targetDateStr), cls, clsTiming);
 
     const classOverrides = allDayOverrides.filter(ov =>
       String(ov.classId) === cid || String(ov.originalSlot?.classId) === cid
@@ -975,18 +908,7 @@ async function resolveRoomDaySchedule(roomId, dateStr = null) {
     allPeriods.add(pNum);
   }
 
-  const to12h = (timeStr) => {
-    if (!timeStr) return '';
-    const parts = String(timeStr).split(':');
-    let h = parseInt(parts[0], 10);
-    if (isNaN(h)) return timeStr;
-    const m = (parts[1] || '00').slice(0, 2);
-    const ampm = h >= 12 ? 'PM' : 'AM';
-    h = h % 12 || 12;
-    return `${h}:${m} ${ampm}`;
-  };
-
-  const linkedHoliday = linkedClass ? checkClassHoliday(calDay, linkedClass, applicableTimingSet) : { isHoliday: dayIndex === 0 };
+  const linkedHoliday = linkedClass ? checkClassHoliday(await calendarForClass(calDay, linkedClass, targetDateStr), linkedClass, applicableTimingSet) : { isHoliday: dayIndex === 0 };
   const periods = [];
   const sortedPeriodNums = Array.from(allPeriods).sort((a, b) => a - b);
 
@@ -1112,25 +1034,15 @@ async function resolveRoomCurrentContext(roomId, customTime = null) {
   let applicableTimingSet = schedule.timingSet || defaultTimingSet;
   let periods = applicableTimingSet?.periods || [];
 
-  const to12h = (timeStr) => {
-    if (!timeStr) return '';
-    const parts = String(timeStr).split(':');
-    let h = parseInt(parts[0], 10);
-    if (isNaN(h)) return timeStr;
-    const m = (parts[1] || '00').slice(0, 2);
-    const ampm = h >= 12 ? 'PM' : 'AM';
-    h = h % 12 || 12;
-    return `${h}:${m} ${ampm}`;
-  };
-
   // First check if an occupied room slot covers currentTime24 under its occupant class's timing set
   let currentSlot = null;
   let currentPeriod = null;
   let scheduleStatus = 'free';
 
+  // A period ends when the next one starts: at 11:30 the 11:30 class is on, not the one before it
   const activePeriodMatch = schedule.periods.find(p =>
     p.slot && p.slot.status !== 'cancelled' && p.slot.start && p.slot.end &&
-    currentTime24 >= p.slot.start && currentTime24 <= p.slot.end
+    currentTime24 >= p.slot.start && currentTime24 < p.slot.end
   );
 
   if (activePeriodMatch) {
@@ -1158,11 +1070,11 @@ async function resolveRoomCurrentContext(roomId, customTime = null) {
     if (firstSlot && currentTime24 < firstSlot.start) {
       scheduleStatus = 'pre_class';
       currentPeriod = firstSlot;
-    } else if (lastSlot && currentTime24 > lastSlot.end) {
+    } else if (lastSlot && currentTime24 >= lastSlot.end) {
       scheduleStatus = 'day_ended';
     } else {
       for (const p of periods) {
-        if (currentTime24 >= p.start && currentTime24 <= p.end) {
+        if (currentTime24 >= p.start && currentTime24 < p.end) {
           currentPeriod = p;
           scheduleStatus = p.isBreak ? 'break' : 'free';
           break;
@@ -1170,10 +1082,11 @@ async function resolveRoomCurrentContext(roomId, customTime = null) {
       }
     }
 
-    if (currentPeriod && !currentPeriod.isBreak) {
+    // Only a class without its own times is found by period number. One with times is not on now, or it had matched above.
+    if (currentPeriod && !currentPeriod.isBreak && scheduleStatus !== 'pre_class') {
       const pNum = currentPeriod.periodNumber || currentPeriod.number;
       const pEntry = schedule.periods.find(p => p.period === pNum);
-      if (pEntry && pEntry.slot) {
+      if (pEntry && pEntry.slot && pEntry.slot.status !== 'cancelled' && !(pEntry.slot.start && pEntry.slot.end)) {
         currentSlot = pEntry.slot;
         scheduleStatus = 'in_class';
       }
@@ -1206,8 +1119,7 @@ async function resolveRoomCurrentContext(roomId, customTime = null) {
 
   // Find next time this room is actually occupied today (after current period, or from start if pre_class)
   const nextOccupiedEntry = schedule.periods.find(p =>
-    p.slot && p.slot.status !== 'cancelled' &&
-    (curPeriodNum == null || scheduleStatus === 'pre_class' ? p.period >= (curPeriodNum || 1) : p.period > curPeriodNum)
+    p.slot && p.slot.status !== 'cancelled' && (p.slot.start ? p.slot.start > currentTime24 : p.period > (curPeriodNum || 0))
   ) || null;
   const nextRoomUse = nextOccupiedEntry ? {
     period: nextOccupiedEntry.period,
@@ -1363,7 +1275,7 @@ async function resolveClassDaySchedule(classId, dateStr = null, dateBounds = nul
   }
 
   const holidayCheck = cls
-    ? checkClassHoliday(calDay, cls, timingSet)
+    ? checkClassHoliday(await calendarForClass(calDay, cls, targetDateStr), cls, timingSet)
     : { isHoliday: dayOfWeekIndex === 0, reason: dayOfWeekIndex === 0 ? 'Sunday' : null };
 
   const resolvedSlots = new Map();
@@ -1718,6 +1630,7 @@ module.exports = {
   resolveRoomDaySchedule,
   resolveRoomCurrentContext,
   getTimingSetForClass,
+  getTimingSetsForClasses,
   getPublishedTemplateSlot,
   getOverridesForRoomDate,
   getCalendarDay,

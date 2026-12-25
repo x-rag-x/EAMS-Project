@@ -5,8 +5,9 @@ const { registerParamChecks } = require('../middleware/paramChecks');
 registerParamChecks(router);
 const mongoose = require('mongoose');
 const M = require('../models');
-const { authMiddleware, requirePage, scopeFilter, assertInScope, isSudo } = require('../middleware/auth');
+const { authMiddleware, requirePage, assertInScope, isSudo } = require('../middleware/auth');
 const { logAction } = require('../utils/logAction');
+const { assignClassReps } = require('../services/classReps');
 const countService = require('../services/countService');
 const { sanitizeToString, escapeRegex } = require('../utils/sanitizeQuery');
 const { normalizeYearRange } = require('../utils/yearFormat');
@@ -29,64 +30,62 @@ async function findDuplicateClassByName(name, excludeId = null) {
   return typeof query.lean === 'function' ? query.lean() : query;
 }
 
-router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res, next) => {
-  try {
-    const filter = {};
-    if (req.query.deptId) filter.deptId = sanitizeToString(req.query.deptId);
-    if (req.query.batch) {
-      const b = sanitizeToString(req.query.batch);
-      const normB = normalizeYearRange(b);
-      const altB = normB.includes('-') && normB.length === 9
-        ? normB.replace(/-(\d{4})$/, function (_, y) { return '-' + y.slice(-2); })
-        : normB;
-      filter.batch = { $in: [normB, b, altB].filter(Boolean) };
+router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res) => {
+  const filter = {};
+  if (req.query.deptId) filter.deptId = sanitizeToString(req.query.deptId);
+  if (req.query.batch) {
+    const b = sanitizeToString(req.query.batch);
+    const normB = normalizeYearRange(b);
+    const altB = normB.includes('-') && normB.length === 9
+      ? normB.replace(/-(\d{4})$/, function (_, y) { return '-' + y.slice(-2); })
+      : normB;
+    filter.batch = { $in: [normB, b, altB].filter(Boolean) };
+  }
+  const classes = await M.Class.find(filter)
+    .populate({
+      path: 'roomId',
+      populate: { path: 'buildingId' }
+    })
+    .sort({ name: 1 })
+    .lean();
+  // Attach studentCount per class via aggregate to avoid client-side full scan
+  const classIds = classes.map(function (c) { return c._id; });
+  const counts = classIds.length
+    ? await M.Student.aggregate([
+        { $match: { classId: { $in: classIds } } },
+        { $group: { _id: '$classId', count: { $sum: 1 } } }
+      ])
+    : [];
+  const countMap = {};
+  counts.forEach(function (c) { countMap[String(c._id)] = c.count; });
+  classes.forEach(function (cls) {
+    if (!cls.section && cls.name) {
+      const m = cls.name.match(/(?:SEC\s*|[- ])([A-Za-z0-9]{1,3})$/i);
+      if (m) cls.section = m[1].toUpperCase();
     }
-    const classes = await M.Class.find(filter)
-      .populate({
-        path: 'roomId',
-        populate: { path: 'buildingId' }
-      })
-      .sort({ name: 1 })
+    cls.studentCount = countMap[String(cls._id)] || 0;
+  });
+
+  // Populate board on roomId so class views immediately know the linked smart board
+  const roomIds = classes.map(function (c) { return c.roomId && (c.roomId._id || c.roomId); }).filter(Boolean);
+  if (roomIds.length) {
+    const boards = await M.SmartBoard.find({ roomId: { $in: roomIds }, status: { $ne: 'Inactive' } })
+      .select('_id deviceId boardName roomId status connectionStatus networkStatus lastSeenAt')
       .lean();
-    // Attach studentCount per class via aggregate to avoid client-side full scan
-    const classIds = classes.map(function (c) { return c._id; });
-    const counts = classIds.length
-      ? await M.Student.aggregate([
-          { $match: { classId: { $in: classIds } } },
-          { $group: { _id: '$classId', count: { $sum: 1 } } }
-        ])
-      : [];
-    const countMap = {};
-    counts.forEach(function (c) { countMap[String(c._id)] = c.count; });
+    const boardMap = new Map();
+    boards.forEach(function (b) { boardMap.set(String(b.roomId), b); });
     classes.forEach(function (cls) {
-      if (!cls.section && cls.name) {
-        const m = cls.name.match(/(?:SEC\s*|[- ])([A-Za-z0-9]{1,3})$/i);
-        if (m) cls.section = m[1].toUpperCase();
+      if (cls.roomId && typeof cls.roomId === 'object') {
+        cls.roomId.board = boardMap.get(String(cls.roomId._id)) || null;
       }
-      cls.studentCount = countMap[String(cls._id)] || 0;
     });
+  }
 
-    // Populate board on roomId so class views immediately know the linked smart board
-    const roomIds = classes.map(function (c) { return c.roomId && (c.roomId._id || c.roomId); }).filter(Boolean);
-    if (roomIds.length) {
-      const boards = await M.SmartBoard.find({ roomId: { $in: roomIds }, status: { $ne: 'Inactive' } })
-        .select('_id deviceId boardName roomId status connectionStatus networkStatus lastSeenAt')
-        .lean();
-      const boardMap = new Map();
-      boards.forEach(function (b) { boardMap.set(String(b.roomId), b); });
-      classes.forEach(function (cls) {
-        if (cls.roomId && typeof cls.roomId === 'object') {
-          cls.roomId.board = boardMap.get(String(cls.roomId._id)) || null;
-        }
-      });
-    }
+  // Enrich class representatives with live student details (omit email/phone for non-staff)
+  const canSeeRepPii = Boolean(req.user && req.user.role !== 'student');
+  await enrichClassRepresentatives(classes, { includeContact: canSeeRepPii });
 
-    // Enrich class representatives with live student details (omit email/phone for non-staff)
-    const canSeeRepPii = Boolean(req.user && req.user.role !== 'student');
-    await enrichClassRepresentatives(classes, { includeContact: canSeeRepPii });
-
-    res.json(classes);
-  } catch (err) { return next(err); }
+  res.json(classes);
 }));
 
 async function enrichClassRepresentatives(classes, { includeContact = false } = {}) {
@@ -206,35 +205,33 @@ async function enrichClassRepresentatives(classes, { includeContact = false } = 
   });
 }
 
-router.get('/:id', authMiddleware, validate(S['GET /:id']), asyncHandler(async (req, res, next) => {
-  try {
-    const classId = req.params.id;
-    let cls = null;
-    if (mongoose.isValidObjectId(classId)) {
-      cls = await M.Class.findById(classId)
-        .populate({ path: 'roomId', populate: { path: 'buildingId' } })
-        .lean();
-    }
-    if (!cls) {
-      cls = await M.Class.findOne({ $or: [{ trackId: classId }, { classTrackId: classId }] })
-        .populate({ path: 'roomId', populate: { path: 'buildingId' } })
-        .lean();
-    }
-    if (!cls) return res.status(404).json({ error: 'Class not found' });
+router.get('/:id', authMiddleware, validate(S['GET /:id']), asyncHandler(async (req, res) => {
+  const classId = req.params.id;
+  let cls = null;
+  if (mongoose.isValidObjectId(classId)) {
+    cls = await M.Class.findById(classId)
+      .populate({ path: 'roomId', populate: { path: 'buildingId' } })
+      .lean();
+  }
+  if (!cls) {
+    cls = await M.Class.findOne({ $or: [{ trackId: classId }, { classTrackId: classId }] })
+      .populate({ path: 'roomId', populate: { path: 'buildingId' } })
+      .lean();
+  }
+  if (!cls) return res.status(404).json({ error: 'Class not found' });
 
-    if (!cls.section && cls.name) {
-      const m = cls.name.match(/(?:SEC\s*|[- ])([A-Za-z0-9]{1,3})$/i);
-      if (m) cls.section = m[1].toUpperCase();
-    }
-    cls.studentCount = await M.Student.countDocuments({ classId: cls._id }).catch(() => 0);
+  if (!cls.section && cls.name) {
+    const m = cls.name.match(/(?:SEC\s*|[- ])([A-Za-z0-9]{1,3})$/i);
+    if (m) cls.section = m[1].toUpperCase();
+  }
+  cls.studentCount = await M.Student.countDocuments({ classId: cls._id }).catch(() => 0);
 
-    await enrichClassRepresentatives([cls]);
-    if (cls.roomId) {
-      const board = await M.SmartBoard.findOne({ roomId: cls.roomId._id, status: { $ne: 'Inactive' } }).lean();
-      if (board) cls.roomId.board = board;
-    }
-    res.json(cls);
-  } catch (err) { return next(err); }
+  await enrichClassRepresentatives([cls]);
+  if (cls.roomId) {
+    const board = await M.SmartBoard.findOne({ roomId: cls.roomId._id, status: { $ne: 'Inactive' } }).lean();
+    if (board) cls.roomId.board = board;
+  }
+  res.json(cls);
 }));
 
 const allowedClassFields = [
@@ -636,86 +633,9 @@ router.put('/:id/representatives', authMiddleware, validate(S['PUT /:id/represen
       if (req.body.rep2Id) repIds.push(req.body.rep2Id);
     }
 
-    // Validation 1: At least 1 representative is required
-    if (!repIds.length || !repIds[0]) {
-      return res.status(400).json({ error: 'At least 1 class representative is required.' });
-    }
-
-    // Validation 2: Maximum 2 representatives allowed per class
-    if (repIds.length > 2) {
-      return res.status(400).json({ error: 'Maximum 2 class representatives allowed per class.' });
-    }
-
-    // Validation 3: Cannot select the same student twice
-    if (repIds.length === 2 && String(repIds[0]) === String(repIds[1])) {
-      return res.status(400).json({ error: 'Representative 1 and Representative 2 must be different students.' });
-    }
-
-    // Query selected students
-    const validObjIds = repIds.filter(id => mongoose.isValidObjectId(id));
-    const foundStudents = await M.Student.find({
-      $or: [
-        { _id: { $in: validObjIds } },
-        { trackId: { $in: repIds } }
-      ]
-    });
-
-    if (foundStudents.length < repIds.length) {
-      return res.status(404).json({ error: 'One or more selected students could not be found.' });
-    }
-
-    // Verify all selected students belong to this class
-    const classMatch = foundStudents.every(s => 
-      (s.classId && String(s.classId) === String(cls._id)) ||
-      (s.class && s.class.toLowerCase() === cls.name.toLowerCase())
-    );
-    if (!classMatch) {
-      return res.status(400).json({ error: 'Selected representatives must be enrolled in this class.' });
-    }
-
-    // Order students matching repIds order (primary first)
-    const orderedStudents = repIds.map(id => 
-      foundStudents.find(s => String(s._id) === String(id) || String(s.trackId) === String(id))
-    ).filter(Boolean);
-
-    const prevReps = (cls.classRepresentatives || []).map(r => r.studentName).join(', ') || 'None';
-
-    const repArray = orderedStudents.map((s, idx) => ({
-      studentId: s._id,
-      studentTrackId: s.trackId || '',
-      studentName: s.fullName || s.name || '',
-      registerNo: s.registerNo || '',
-      rollNo: s.rollNo || '',
-      isPrimary: idx === 0
-    }));
-
-    cls.classRepresentatives = repArray;
-    cls.repTrackId = repArray[0]?.studentTrackId || '';
-    cls.repTrackIds = repArray.map(r => r.studentTrackId).filter(Boolean);
-    cls.rep1TrackId = repArray[0]?.studentTrackId || '';
-    cls.representative1Id = repArray[0]?.studentId || null;
-    cls.representative1Name = repArray[0]?.studentName || '';
-    cls.representative1TrackId = repArray[0]?.studentTrackId || '';
-    cls.representative1RegisterNo = repArray[0]?.registerNo || '';
-    cls.representative2Id = repArray[1]?.studentId || null;
-    cls.representative2Name = repArray[1]?.studentName || '';
-    cls.representative2TrackId = repArray[1]?.studentTrackId || '';
-    cls.rep2TrackId = repArray[1]?.studentTrackId || '';
-    cls.representative2RegisterNo = repArray[1]?.registerNo || '';
-    await cls.save();
-
-    // Synchronize M.Student.isRep for all students in this class
-    const selectedObjIds = orderedStudents.map(s => s._id);
-    await M.Student.updateMany(
-      { classId: cls._id, _id: { $nin: selectedObjIds } },
-      { $set: { isRep: false } }
-    );
-    await M.Student.updateMany(
-      { _id: { $in: selectedObjIds } },
-      { $set: { isRep: true } }
-    );
-
-    const newReps = repArray.map(r => `${r.studentName} (${r.registerNo || 'No Reg'})`).join(', ');
+    const done = await assignClassReps(cls, repIds);
+    if (done.error) return res.status(done.status).json({ error: done.error });
+    const { before: prevReps, after: newReps, reps: repArray } = done;
 
     await logAction(
       req.user.trackId || req.user._id,
@@ -751,42 +671,40 @@ router.put('/:id/representatives', authMiddleware, validate(S['PUT /:id/represen
   }
 }));
 
-router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'struct' }), validate(S['DELETE /:id']), asyncHandler(async (req, res, next) => {
-  try {
-    const cls = await M.Class.findById(req.params.id).lean();
-    if (cls) {
-      if (!assertInScope(req, cls.deptId)) {
-        return res.status(403).json({ error: 'Access denied: class is outside your department scope' });
-      }
-      await M.UndoLog.create({
-        collectionName: 'classes', label: `Class: ${cls.name}`,
-        snapshot: cls, deletedBy: req.user.name, expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
-      });
-      const deletedCls = await M.Class.findByIdAndDelete(req.params.id);
-      if (deletedCls !== null) {
-        await Promise.resolve(countService.modifyCount && countService.modifyCount('classes', -1)).catch(() => {});
-      }
+router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'struct' }), validate(S['DELETE /:id']), asyncHandler(async (req, res) => {
+  const cls = await M.Class.findById(req.params.id).lean();
+  if (cls) {
+    if (!assertInScope(req, cls.deptId)) {
+      return res.status(403).json({ error: 'Access denied: class is outside your department scope' });
     }
-    await logAction(
-      req.user.trackId || req.user._id,
-      req.user.name,
-      req.user.role,
-      'Class Deleted',
-      cls?.name || '',
-      'data',
-      'warning',
-      req.ip,
-      req.user.sessionId,
-      {
-        module: 'admin',
-        subType: 'entry-delete',
-        trackId: req.user.trackId,
-        actingWithAdminRights: req.user.actingWithAdminRights,
-        changes: { before: cls, after: null }
-      }
-    );
-    res.json({ deleted: true });
-  } catch (err) { return next(err); }
+    await M.UndoLog.create({
+      collectionName: 'classes', label: `Class: ${cls.name}`,
+      snapshot: cls, deletedBy: req.user.name, expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
+    });
+    const deletedCls = await M.Class.findByIdAndDelete(req.params.id);
+    if (deletedCls !== null) {
+      await Promise.resolve(countService.modifyCount && countService.modifyCount('classes', -1)).catch(() => {});
+    }
+  }
+  await logAction(
+    req.user.trackId || req.user._id,
+    req.user.name,
+    req.user.role,
+    'Class Deleted',
+    cls?.name || '',
+    'data',
+    'warning',
+    req.ip,
+    req.user.sessionId,
+    {
+      module: 'admin',
+      subType: 'entry-delete',
+      trackId: req.user.trackId,
+      actingWithAdminRights: req.user.actingWithAdminRights,
+      changes: { before: cls, after: null }
+    }
+  );
+  res.json({ deleted: true });
 }));
 
 module.exports = router;

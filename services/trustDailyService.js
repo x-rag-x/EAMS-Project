@@ -2,7 +2,6 @@ const mongoose = require('mongoose');
 const M = require('../models');
 const { getSettings } = require('../utils/settingsCache');
 const { applyTrustEvent } = require('../utils/trustEngine');
-const { logAction } = require('../utils/logAction');
 const { todayInInstitutionTzSync, todayIST } = require('../utils/institutionTime');
 
 /**
@@ -113,8 +112,8 @@ async function runDailyTrustJob(targetDateStr) {
       continue; // Student had informed leave or OD
     }
 
-    // Uninformed full-day absence confirmed! (-4)
-    const penalty = trustSettings.uninformedAbsencePenalty || 4;
+    // Uninformed full-day absence confirmed! (-2)
+    const penalty = trustSettings.uninformedAbsencePenalty ?? 2;
     const refKey = `UNINFORMED_ABSENCE:${dateStr}`;
 
     const res = await applyTrustEvent({

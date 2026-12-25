@@ -64,7 +64,7 @@ function getGoogleDriveClient() {
 }
 
 /**
- * Upload a file buffer to Google Drive Shared Drive or local fallback.
+ * Upload a file buffer to Google Drive. Throws when it was not kept there.
  * @param {Object} params
  * @param {Buffer} params.buffer - File buffer
  * @param {string} params.originalName - Name of the file
@@ -95,7 +95,7 @@ async function uploadEvidenceFile({
       : 'Duplicate file detected: identical content already exists in the system.';
   }
 
-  const { isDriveSyncEnabled, DRIVE_DISABLED_MSG } = require('./googleDrive');
+  const { isDriveSyncEnabled } = require('./googleDrive');
   const driveEnabled = await isDriveSyncEnabled();
   const drive = driveEnabled ? getGoogleDriveClient() : null;
   const settings = await getSettings(['evidence']);
@@ -158,11 +158,8 @@ async function uploadEvidenceFile({
     }
   }
 
-  if (!driveFileId) {
-    driveFileId = `doc_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
-    storageProvider = 'local';
-    webViewLink = '';
-  }
+  // The server keeps no files of its own, so a file Drive did not take is not recorded
+  if (!driveFileId) throw require('./googleDrive').makeNotSavedError(driveEnabled);
 
   const evidenceDoc = await M.ActivityEvidence.create({
     driveFileId,
@@ -181,9 +178,7 @@ async function uploadEvidenceFile({
 
   return {
     evidence: evidenceDoc,
-    duplicateWarning,
-    driveDisabled: !driveEnabled,
-    warning: !driveEnabled ? DRIVE_DISABLED_MSG : null
+    duplicateWarning
   };
 }
 
@@ -240,9 +235,7 @@ async function getFileStream(driveFileId) {
     throw new Error('File not found');
   }
   if (record.source === 'external_link') {
-    const err = new Error('External Drive links cannot be streamed via server credentials');
-    err.status = 403;
-    throw err;
+    throw Object.assign(new Error('External Drive links cannot be streamed via server credentials'), { status: 403 });
   }
 
   const drive = getGoogleDriveClient();
@@ -257,6 +250,12 @@ async function getFileStream(driveFileId) {
       mimeType: sanitizeMimeType(record.mimeType),
       size: record.size
     };
+  }
+
+  // Uploaded with the Drive sign-in instead of a service account
+  const buffer = await require('./googleDrive').downloadDriveFile(driveFileId);
+  if (buffer) {
+    return { stream: require('stream').Readable.from([buffer]), originalName: record.originalName, mimeType: sanitizeMimeType(record.mimeType), size: buffer.length };
   }
 
   throw new Error('Storage provider unavailable or credentials missing');

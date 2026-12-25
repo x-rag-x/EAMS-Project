@@ -12,7 +12,8 @@ const logFilterFields = {
   role: z.enum(['student', 'teacher', 'admin', 'sudo', 'hod', 'principal', 'system', 'all']).optional(),
   from: f.dateYmd.optional(),
   to: f.dateYmd.optional(),
-  search: f.search.optional()
+  search: f.search.optional(),
+  person: f.ref.optional()
 };
 
 const isoOrDate = z.string().trim().min(4).max(64).refine(v => !/[\u0000-\u001F\u007F]/.test(v) && !Number.isNaN(Date.parse(v)), {

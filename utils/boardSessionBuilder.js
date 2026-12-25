@@ -11,19 +11,7 @@ const {
   encryptQid
 } = require('./qrCrypto');
 const { maskRegNo } = require('./sessionRoomResolver');
-
-async function countClassStudents(classId) {
-  if (!classId || !M.Student || typeof M.Student.countDocuments !== 'function') return 0;
-  try {
-    return await M.Student.countDocuments({ classId, active: { $ne: false } });
-  } catch (_) {
-    try {
-      return await M.Student.countDocuments({ classId });
-    } catch (__) {
-      return 0;
-    }
-  }
-}
+const { countSessionStudents, getSessionClassesInfo } = require('./combinedClasses');
 
 async function buildBoardSessionPayload(roomId) {
   if (!roomId) return null;
@@ -41,10 +29,10 @@ async function buildBoardSessionPayload(roomId) {
     const codeObj = Array.isArray(qp.codes) && qp.codes.length ? qp.codes[qp.codes.length - 1] : null;
     const isExhausted = codeObj && now > new Date(codeObj.expiresAt) && qp.currentRotation >= qp.rotationCount;
     if (!isExhausted && codeObj) {
-      const [cls, sub, totalStudents] = await Promise.all([
-        qp.classId ? M.Class.findById(qp.classId).select('name').lean() : null,
+      const [clsInfo, sub, totalStudents] = await Promise.all([
+        getSessionClassesInfo(M, qp),
         qp.subjectId ? M.Subject.findById(qp.subjectId).select('name').lean() : null,
-        countClassStudents(qp.classId)
+        countSessionStudents(M, qp)
       ]);
       const completed = (qp.records || []).filter(r => r.status === 'completed');
       return {
@@ -52,7 +40,8 @@ async function buildBoardSessionPayload(roomId) {
         sessionId: String(qp._id),
         sessionTrackId: qp.sessionTrackId,
         classId: String(qp.classId),
-        className: cls?.name || '',
+        combinedClassIds: clsInfo.classIds.length > 1 ? clsInfo.classIds : [],
+        className: clsInfo.combinedLabel || '',
         subjectId: String(qp.subjectId),
         subjectName: sub?.name || '',
         currentCode: codeObj.code,
@@ -82,10 +71,10 @@ async function buildBoardSessionPayload(roomId) {
 
   if (!ls) return null;
 
-  const [cls, sub, totalStudents] = await Promise.all([
-    ls.classId ? M.Class.findById(ls.classId).select('name').lean() : null,
+  const [clsInfo, sub, totalStudents] = await Promise.all([
+    getSessionClassesInfo(M, ls),
     ls.subjectId ? M.Subject.findById(ls.subjectId).select('name').lean() : null,
-    countClassStudents(ls.classId)
+    countSessionStudents(M, ls)
   ]);
 
   if (ls.attendanceMode === 'qr') {
@@ -102,17 +91,14 @@ async function buildBoardSessionPayload(roomId) {
 
     const intervalMs = intervalSec * 1000;
     const encSid = encryptSid(ls.trackId);
-    let baseUrl = cfg.PRODUCTION_DOMAIN || `http://localhost:${cfg.PORT || 3000}`;
-    if (baseUrl && !baseUrl.startsWith('http://') && !baseUrl.startsWith('https://')) {
-      baseUrl = 'http://' + baseUrl;
-    }
+    const baseUrl = require('./siteUrl').siteUrl();
 
     const windows = [];
     const firstWinStart = Math.floor(nowMs / intervalMs) * intervalMs;
     for (let t = firstWinStart; t < effectiveEndMs && windows.length < 20; t += intervalMs) {
       const wInfo = getQrWindowInfo(ls.qrSecret, intervalSec, DEFAULT_GRACE_PERIOD_SEC, t + 1);
       const encQid = encryptQid(wInfo.currentQrTrackId);
-      const qrPath = `/index.html?method=att&sid=${encodeURIComponent(encSid)}&qid=${encodeURIComponent(encQid)}`;
+      const qrPath = `/attendance?sid=${encodeURIComponent(encSid)}&qid=${encodeURIComponent(encQid)}`;
       const fullQrUrl = baseUrl + qrPath;
       let qrDataUrl = '';
       try {
@@ -150,7 +136,8 @@ async function buildBoardSessionPayload(roomId) {
       sessionId: String(ls._id),
       sessionTrackId: ls.trackId,
       classId: String(ls.classId),
-      className: cls?.name || '',
+      combinedClassIds: clsInfo.classIds.length > 1 ? clsInfo.classIds : [],
+      className: clsInfo.combinedLabel || '',
       subjectId: String(ls.subjectId),
       subjectName: sub?.name || '',
       intervalSec,
@@ -189,7 +176,8 @@ async function buildBoardSessionPayload(roomId) {
     sessionId: String(ls._id),
     sessionTrackId: ls.trackId,
     classId: String(ls.classId),
-    className: cls?.name || '',
+    combinedClassIds: clsInfo.classIds.length > 1 ? clsInfo.classIds : [],
+    className: clsInfo.combinedLabel || '',
     subjectId: String(ls.subjectId),
     subjectName: sub?.name || '',
     currentCode: ls.passcode || '',

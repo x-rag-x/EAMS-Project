@@ -1,24 +1,25 @@
 /**
- * EAMS Smart Board Kiosk Engine
- * Autonomous classroom display controller:
- * - Device key authentication & WebSocket transport (/ws/board)
- * - Heartbeat telemetry (ping/pong latency, screen resolution, uptime)
- * - Real-time timetable slot resolution (bell timing, substitutions)
- * - Remote command execution (identify banner, audio chime, reload, resync)
- * - Interactive Diagnostics modal (Ctrl+D)
+ * Classroom board: sign-in and pairing, the WebSocket connection (/ws/board), remote commands and notices.
+ * What is on screen is drawn by board.stage.js and board.cast.js.
+ *
+ * /board.html?mirror=1 is the live view inside the teacher page. It has no connection of its own: the teacher page
+ * passes on the frames of the room, so it shows what the board shows.
  */
 
 (function () {
   'use strict';
 
+  const { BoardStage, BoardCast, BoardFiles } = window;
+
   // ── Global State & Credentials ──
   const params = new URLSearchParams(window.location.search);
-  const queryDevice = params.get('device') || params.get('deviceId');
+  const isMirror = params.get('mirror') === '1' && window.parent !== window;
+  const queryDevice = isMirror ? '' : (params.get('device') || params.get('deviceId'));
 
   // Migrate any legacy URL parameters to localStorage and scrub URL immediately (Fix F15)
   if (queryDevice) localStorage.setItem('eams_board_deviceId', queryDevice.trim().toUpperCase());
-  localStorage.removeItem('eams_board_key'); // Scrub any plain text password from localStorage
-  if (window.location.search) {
+  if (!isMirror) localStorage.removeItem('eams_board_key'); // Scrub any plain text password from localStorage
+  if (window.location.search && !isMirror) {
     try {
       window.history.replaceState({}, document.title, window.location.pathname);
     } catch (e) { /* ignore */ }
@@ -31,100 +32,28 @@
 
   let ws = null;
   let reconnectTimer = null;
+  let failedTries = 0;
   let heartbeatTimer = null;
   let contextRefreshTimer = null;
-  let heartbeatCount = 0;
   let lastPingTimestamp = null;
   let latencyMs = 0;
   const startTime = Date.now();
-  let boardData = null;
   let activeContext = null;
   let serverTimeOffsetMs = 0;
-  let activeSession = null;
-  let activeSessionMarks = [];
-  let activeSessionTotalMarked = 0;
-  let activeSessionTotalStudents = 0;
   let smartBoardPolicy = { displayStartTime: '08:00', displayEndTime: '17:00', chimeEnabled: true, burnInIntervalMin: 15, showLiveAttendanceList: true };
   let standbyWakeUntilMs = 0;
-  let lastChimePeriodKey = '';
   let lastBurnInShiftMs = Date.now();
   let burnInStep = 0;
   let activeBroadcastEndsAtMs = 0;
-  let currentQrWindowIndex = null;
-  let lastLocalPeriodKey = '';
-  let lastRenderedSignature = '';
 
   // DOM Elements
-  const el = {
-    roomName: document.getElementById('roomName'),
-    buildingName: document.getElementById('buildingName'),
-    clockTime: document.getElementById('clockTime'),
-    clockAmPm: document.getElementById('clockAmPm'),
-    clockDate: document.getElementById('clockDate'),
-    netPill: document.getElementById('netPill'),
-    netDot: document.getElementById('netDot'),
-    netStatusText: document.getElementById('netStatusText'),
-    heroCard: document.getElementById('heroCard'),
-    periodBadge: document.getElementById('periodBadge'),
-    periodTiming: document.getElementById('periodTiming'),
-    classTag: document.getElementById('classTag'),
-    subjectKicker: document.getElementById('subjectKicker'),
-    subjectTitle: document.getElementById('subjectTitle'),
-    subjectType: document.getElementById('subjectType'),
-    facultyRow: document.getElementById('facultyRow'),
-    facultyAvatar: document.getElementById('facultyAvatar'),
-    facultyName: document.getElementById('facultyName'),
-    facultyTitle: document.getElementById('facultyTitle'),
-    substituteBadge: document.getElementById('substituteBadge'),
-    deviceTag: document.getElementById('deviceTag'),
-    attStatusHeadline: document.getElementById('attStatusHeadline'),
-    attStatusSub: document.getElementById('attStatusSub'),
-    nextPeriodLabel: document.getElementById('nextPeriodLabel'),
-    nextSubjectTitle: document.getElementById('nextSubjectTitle'),
-    nextFacultyName: document.getElementById('nextFacultyName'),
-    identifyOverlay: document.getElementById('identifyOverlay'),
-    identifyDeviceId: document.getElementById('identifyDeviceId'),
-    identifyRoomName: document.getElementById('identifyRoomName'),
-    diagModal: document.getElementById('diagModal'),
-    diagDeviceId: document.getElementById('diagDeviceId'),
-    diagWsState: document.getElementById('diagWsState'),
-    diagIp: document.getElementById('diagIp'),
-    diagResolution: document.getElementById('diagResolution'),
-    diagHeartbeats: document.getElementById('diagHeartbeats'),
-    diagUptime: document.getElementById('diagUptime'),
-    diagLogs: document.getElementById('diagLogs'),
-    diagCloseBtn: document.getElementById('diagCloseBtn'),
-    classBadge: document.getElementById('classBadge'),
-    boardClassName: document.getElementById('boardClassName'),
-    boardClassSub: document.getElementById('boardClassSub'),
-    scheduleTimelineWrap: document.getElementById('scheduleTimelineWrap'),
-    scheduleTimeline: document.getElementById('scheduleTimeline'),
-    timingSetLabel: document.getElementById('timingSetLabel'),
-    attStandbyBox: document.getElementById('attStandbyBox'),
-    liveSessionBox: document.getElementById('liveSessionBox'),
-    sessionModePill: document.getElementById('sessionModePill'),
-    sessionCountdown: document.getElementById('sessionCountdown'),
-    sessionMetaText: document.getElementById('sessionMetaText'),
-    sessionCodeWrap: document.getElementById('sessionCodeWrap'),
-    sessionCodeGrid: document.getElementById('sessionCodeGrid'),
-    sessionQrWrap: document.getElementById('sessionQrWrap'),
-    sessionQrImg: document.getElementById('sessionQrImg'),
-    sessionQrWindowLbl: document.getElementById('sessionQrWindowLbl'),
-    sessionMarksCount: document.getElementById('sessionMarksCount'),
-    sessionMarksList: document.getElementById('sessionMarksList')
-  };
+  const el = {};
+  ['roomName', 'boardClassName', 'clockTime', 'clockAmPm', 'clockDate', 'netPill', 'netStatusText', 'identifyOverlay',
+    'identifyDeviceId', 'identifyRoomName', 'diagModal', 'diagDeviceId', 'diagWsState', 'diagIp', 'diagResolution',
+    'diagHeartbeats', 'diagUptime', 'diagLogs'].forEach(id => { el[id] = document.getElementById(id); });
 
-  if (el.deviceTag) el.deviceTag.textContent = `DEV: ${deviceId}`;
   if (el.diagDeviceId) el.diagDeviceId.textContent = deviceId;
-  if (el.diagResolution) el.diagResolution.textContent = `${window.innerWidth} x ${window.innerHeight} (${window.devicePixelRatio || 1}x)`;
-
-  function pulseStageTransition() {
-    const box = el.subjectTitle ? el.subjectTitle.closest('.subject-box') : null;
-    if (!box) return;
-    box.classList.remove('stage-refresh');
-    void box.offsetWidth;
-    box.classList.add('stage-refresh');
-  }
+  if (el.diagResolution) el.diagResolution.textContent = `${window.innerWidth} x ${window.innerHeight} (${Math.round((window.devicePixelRatio || 1) * 100) / 100}x)`;
 
   // ── Logging System ──
   function logDiag(message, level = 'INFO') {
@@ -144,8 +73,8 @@
   }
 
   // ── Digital Clock, Session Countdown & Self-Transition ──
-  function serverNowDate() {
-    return new Date(Date.now() + serverTimeOffsetMs);
+  function serverNowMs() {
+    return Date.now() + serverTimeOffsetMs;
   }
 
   function loadSmartBoardPolicy() {
@@ -154,6 +83,7 @@
       .then(pub => {
         if (pub && pub.models && pub.models.smartBoard) {
           smartBoardPolicy = Object.assign({}, smartBoardPolicy, pub.models.smartBoard);
+          BoardStage.setShowNames(smartBoardPolicy.showLiveAttendanceList !== false);
         }
       })
       .catch(() => {});
@@ -198,67 +128,20 @@
     } catch (_) {}
   }
 
-  function updatePeriodProgressAndNextUp(now) {
-    const ppCard = document.getElementById('periodProgressCard');
-    const ppFill = document.getElementById('periodProgressFill');
-    const ppRem = document.getElementById('periodRemainingText');
-    const ppLabel = document.getElementById('periodProgressLabel');
-    const nub = document.getElementById('nextUpBanner');
-    const nubText = document.getElementById('nextUpBannerText');
-    if (!ppCard || !activeContext) return;
-
-    const period = activeContext.period || activeContext.currentPeriod;
-    const state = activeContext.state || activeContext.scheduleStatus || 'free';
-    const startMin = parseHhmmToMin(period?.startTime || period?.start);
-    const endMin = parseHhmmToMin(period?.endTime || period?.end);
-    const curMin = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
-
-    if (state === 'in_class' && startMin !== null && endMin !== null && endMin > startMin) {
-      const total = endMin - startMin;
-      const elapsed = Math.max(0, Math.min(total, curMin - startMin));
-      const pct = Math.round((elapsed / total) * 100);
-      const remMin = Math.max(0, Math.ceil(endMin - curMin));
-      ppCard.style.display = 'block';
-      if (ppFill) ppFill.style.width = `${pct}%`;
-      if (ppRem) ppRem.textContent = remMin <= 1 ? '< 1 min left' : `${remMin} min left`;
-      if (ppLabel) ppLabel.textContent = `${period.label || ('Period ' + (period.periodNumber || ''))} · ${pct}% elapsed`;
-
-      const next = activeContext.next || activeContext.nextSlot;
-      if (nub && nubText) {
-        if (remMin <= 5 && next && (next.subjectName || next.subject)) {
-          const nextSub = next.subjectName || next.subject;
-          const nextFac = next.teacherName || next.teacher || next.facultyName || '';
-          nubText.textContent = `${nextSub}${nextFac ? ' · ' + nextFac : ''} starts in ${remMin}m`;
-          nub.style.display = 'flex';
-        } else {
-          nub.style.display = 'none';
-        }
-      }
-    } else {
-      ppCard.style.display = 'none';
-      if (nub) nub.style.display = 'none';
-    }
-  }
-
-  function updateStandbyAndBurnIn(now) {
+  function updateStandbyAndBurnIn(nowMs) {
     const overlay = document.getElementById('standbyOverlay');
     const startMin = parseHhmmToMin(smartBoardPolicy.displayStartTime);
     const endMin = parseHhmmToMin(smartBoardPolicy.displayEndTime);
-    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const nowMin = BoardStage.minutesOf(nowMs);
     const outsideHours = (startMin !== null && endMin !== null && endMin > startMin)
       ? (nowMin < startMin || nowMin >= endMin)
       : false;
-    const awakeTemp = Date.now() < standbyWakeUntilMs;
-
+    const asleep = outsideHours && Date.now() >= standbyWakeUntilMs && !BoardStage.isBusy();
     if (overlay) {
-      if (outsideHours && !awakeTemp && !activeSession) {
-        overlay.style.display = 'flex';
-        const sc = document.getElementById('standbyClock');
-        const sr = document.getElementById('standbyRoom');
-        if (sc) sc.textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        if (sr) sr.textContent = (el.roomName && el.roomName.textContent) || 'Smart Board Kiosk';
-      } else {
-        overlay.style.display = 'none';
+      overlay.style.display = asleep ? 'flex' : 'none';
+      if (asleep) {
+        document.getElementById('standbyClock').textContent = BoardStage.clock12(Math.floor(nowMin));
+        document.getElementById('standbyRoom').textContent = el.roomName.textContent;
       }
     }
 
@@ -268,64 +151,58 @@
       burnInStep = (burnInStep + 1) % 4;
       const offsets = [[0, 0], [2, 1], [-2, 2], [1, -2]];
       const [dx, dy] = offsets[burnInStep];
-      const shell = document.getElementById('kioskShell') || document.querySelector('.kiosk-shell');
+      const shell = document.getElementById('kioskShell');
       if (shell) shell.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
     }
   }
 
+  // The timetable of today stays on screen while the board is offline. Codes are never kept.
+  const cacheKey = () => `eams_board_cached_ctx_${deviceId || 'default'}`;
+  const dayOf = (ms) => BoardStage.ist(ms).toISOString().slice(0, 10);
+
   function cacheBoardContext(ctx) {
     try {
-      const devId = (boardData && boardData.deviceId) || sessionStorage.getItem('eams_board_device_id') || 'default';
-      localStorage.setItem('eams_board_cached_ctx_' + devId, JSON.stringify({ savedAt: Date.now(), ctx }));
+      localStorage.setItem(cacheKey(), JSON.stringify({ savedAt: serverNowMs(), ctx: { ...ctx, session: null } }));
     } catch (_) {}
   }
 
   function restoreCachedBoardContext() {
     try {
-      const devId = (boardData && boardData.deviceId) || sessionStorage.getItem('eams_board_device_id') || 'default';
-      const raw = localStorage.getItem('eams_board_cached_ctx_' + devId);
-      if (!raw) return false;
-      const parsed = JSON.parse(raw);
-      if (parsed && parsed.ctx) {
-        renderContext(parsed.ctx);
-        return true;
-      }
+      const saved = JSON.parse(localStorage.getItem(cacheKey()) || 'null');
+      if (!saved || !saved.ctx || dayOf(saved.savedAt) !== dayOf(serverNowMs())) return;
+      activeContext = saved.ctx;
+      BoardStage.setContext(saved.ctx);
     } catch (_) {}
-    return false;
   }
 
   (function bindStandbyWake() {
     const overlay = document.getElementById('standbyOverlay');
     if (overlay && !overlay.dataset.bound) {
       overlay.dataset.bound = '1';
-      overlay.addEventListener('click', () => {
+      const wake = () => {
         standbyWakeUntilMs = Date.now() + 15 * 60 * 1000;
         overlay.style.display = 'none';
-      });
+      };
+      overlay.addEventListener('click', wake);
+      overlay.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') wake(); });
     }
   })();
 
   function updateClock() {
-    const now = serverNowDate();
-    let hours = now.getHours();
-    const minutes = String(now.getMinutes()).padStart(2, '0');
-    const seconds = String(now.getSeconds()).padStart(2, '0');
-    const hhmm = `${String(hours).padStart(2, '0')}:${minutes}`;
-    const ampm = hours >= 12 ? 'PM' : 'AM';
-    hours = hours % 12 || 12;
+    const nowMs = serverNowMs();
+    const [time, ampm] = BoardStage.clock12(Math.floor(BoardStage.minutesOf(nowMs))).split(' ');
+    el.clockTime.textContent = time;
+    el.clockAmPm.textContent = ampm;
+    el.clockDate.textContent = BoardStage.ist(nowMs)
+      .toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 
-    if (el.clockTime) el.clockTime.textContent = `${String(hours).padStart(2, '0')}:${minutes}:${seconds}`;
-    if (el.clockAmPm) el.clockAmPm.textContent = ampm;
-
-    if (el.clockDate) {
-      const options = { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' };
-      el.clockDate.textContent = now.toLocaleDateString(undefined, options);
+    BoardStage.tick(nowMs);
+    if (!isMirror) {
+      updateStandbyAndBurnIn(nowMs);
+      openAlone();
     }
-
-    updatePeriodProgressAndNextUp(now);
-    updateStandbyAndBurnIn(now);
     if (activeBroadcastEndsAtMs > 0) {
-      const remSec = Math.max(0, Math.floor((activeBroadcastEndsAtMs - now.getTime()) / 1000));
+      const remSec = Math.max(0, Math.floor((activeBroadcastEndsAtMs - nowMs) / 1000));
       const metaEl = document.getElementById('boardBroadcastMeta');
       const barEl = document.getElementById('boardBroadcastBar');
       if (remSec <= 0) {
@@ -344,55 +221,42 @@
     const s = elapsedSec % 60;
     if (el.diagUptime) el.diagUptime.textContent = `${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
 
-    tickLiveSession(now.getTime());
-    checkLocalPeriodTransition(hhmm);
   }
 
-  function checkLocalPeriodTransition(hhmm) {
-    if (!activeContext || !Array.isArray(activeContext.schedule) || !activeContext.schedule.length) return;
-    const occupied = activeContext.schedule.find(p =>
-      p.slot && p.slot.status !== 'cancelled' && p.slot.start && p.slot.end &&
-      hhmm >= p.slot.start && hhmm <= p.slot.end
-    );
-    const tpPeriods = activeContext.timingSet?.periods || [];
-    const tpMatch = !occupied ? tpPeriods.find(p => p.start && p.end && hhmm >= p.start && hhmm <= p.end) : null;
-    const newKey = occupied
-      ? `in:${occupied.period}:${occupied.slot.classId || ''}`
-      : (tpMatch ? `tp:${tpMatch.periodNumber || tpMatch.number}:${tpMatch.isBreak ? 'b' : 'f'}` : 'idle');
+  // A new period: a short chime, and the latest timetable in case it changed
+  BoardStage.on({
+    moment: (now) => {
+      if (isMirror) return;
+      playPeriodChime();
+      // The bell rings on every board at once, so they ask one after the other. A file that opens by itself does not wait.
+      setTimeout(askServer, BoardFiles.hasAuto(now.block, dayOf(serverNowMs())) ? 500 : Math.random() * 10000);
+    },
+    sessionOver: () => fetchTimetableContext()
+  });
 
-    if (!lastLocalPeriodKey) {
-      lastLocalPeriodKey = newKey;
-      return;
-    }
-    if (newKey !== lastLocalPeriodKey) {
-      lastLocalPeriodKey = newKey;
-      if (occupied) {
-        const nextOcc = activeContext.schedule.find(p => p.slot && p.slot.status !== 'cancelled' && p.period > occupied.period);
-        renderContext({
-          ...activeContext,
-          state: 'in_class',
-          period: {
-            periodNumber: occupied.period,
-            label: occupied.periodLabel || `Period ${occupied.period}`,
-            start: occupied.slot.start,
-            end: occupied.slot.end,
-            time12: occupied.slot.time12,
-            isBreak: false
-          },
-          slot: occupied.slot,
-          next: nextOcc ? {
-            period: nextOcc.period,
-            time12: nextOcc.slot.time12,
-            subject: nextOcc.slot.subjectName,
-            teacher: nextOcc.slot.teacherName,
-            className: nextOcc.slot.className,
-            room: nextOcc.slot.room,
-            type: nextOcc.slot.type
-          } : null
-        });
-      }
-      fetchTimetableContext();
-    }
+  /** The latest timetable, today's files, and what is on this board now. */
+  function askServer() {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'request_context' }));
+    else fetchTimetableContext();
+  }
+
+  // ── A class started and the server does not answer: the board opens the file it stored for this class ──
+  const ANSWER_WAIT_MS = 8000;
+  let isOpeningAlone = false;
+
+  async function openAlone() {
+    const now = BoardStage.now();
+    const nowMs = serverNowMs();
+    const today = dayOf(nowMs);
+    if (isOpeningAlone || !now || now.state !== 'class' || BoardStage.isBusy() || !BoardFiles.hasAuto(now.block, today)) return;
+    const sinceStart = (BoardStage.minutesOf(nowMs) - now.block.start) * 60000;
+    if (sinceStart < ANSWER_WAIT_MS || BoardFiles.heardSince(nowMs - sinceStart)) return;
+    isOpeningAlone = true;
+    const cast = await BoardFiles.autoFile(now.block, today).catch(() => null);
+    isOpeningAlone = false;
+    if (!cast || BoardStage.isBusy()) return;
+    logDiag(`No answer from the server. Opening the stored file "${cast.title}"`, 'WARN');
+    BoardCast.startCast(cast);
   }
 
   setInterval(updateClock, 1000);
@@ -443,12 +307,14 @@
     if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
 
     deviceId = localStorage.getItem('eams_board_deviceId') || deviceId;
     boardApiKey = localStorage.getItem('eams_board_key') || boardApiKey;
     boardToken = sessionStorage.getItem('eams_board_token') || localStorage.getItem('eams_board_token') || boardToken;
 
-    if (!deviceId || (!boardApiKey && !boardToken)) {
+    // An approved board has only its httpOnly cookie after a restart of the browser: the server checks it with the ticket
+    if (!deviceId) {
       logDiag('No board credentials available for WebSocket connection', 'ERROR');
       if (window.openSetupModal) window.openSetupModal();
       return;
@@ -456,53 +322,72 @@
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     let wsUrl = null;
+    let isRefused = false; // the server said no; anything else (no network, server restarting, too busy) passes by itself
+    let reason = '';
 
-    // S5.3: Authenticate with single-use WebSocket ticket (valid 30s) via API key OR httpOnly board cookie
-    if (boardApiKey || !boardToken) {
-      try {
-        logDiag('Requesting one-time WebSocket ticket...');
-        const ticketBody = boardApiKey ? { deviceId, boardApiKey } : { deviceId: deviceId || '' };
-        const ticketRes = await fetch('/api/timetable/boards/ws-ticket', {
+    // S5.3: Always authenticate WebSocket with a single-use ticket (valid 30s) via API key OR httpOnly board cookie
+    try {
+      logDiag('Requesting one-time WebSocket ticket...');
+      const requestTicket = async (bodyObj) => {
+        const res = await fetch('/api/timetable/boards/ws-ticket', {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(ticketBody)
+          body: JSON.stringify(bodyObj)
         });
-        const ticketData = await ticketRes.json().catch(() => ({}));
-        if (ticketRes.ok && ticketData.ticket) {
-          wsUrl = `${protocol}//${window.location.host}/ws/board?ticket=${encodeURIComponent(ticketData.ticket)}`;
-          if (ticketData.deviceId) {
-            deviceId = ticketData.deviceId;
-            localStorage.setItem('eams_board_deviceId', deviceId);
-            if (el.deviceTag) el.deviceTag.textContent = `DEV: ${deviceId}`;
-            if (el.diagDeviceId) el.diagDeviceId.textContent = deviceId;
-          }
-          if (ticketData.token) {
-            boardToken = ticketData.token;
-            sessionStorage.setItem('eams_board_token', boardToken);
-          }
-          hideAwaitingOverlay();
-          logDiag('Obtained one-time WS ticket.');
-        } else if (ticketData.code === 'BOARD_AWAITING') {
-          showAwaitingOverlay(ticketData.deviceId || deviceId);
-          return;
-        } else {
-          logDiag(`Failed to obtain WS ticket: ${ticketData.error || 'Unauthorized'}`, 'WARN');
-        }
-      } catch (ticketErr) {
-        logDiag(`Ticket request error: ${ticketErr.message}`, 'WARN');
+        const data = await res.json().catch(() => ({}));
+        return { res, data };
+      };
+
+      let { res: ticketRes, data: ticketData } = await requestTicket(
+        boardApiKey ? { deviceId, boardApiKey } : { deviceId: deviceId || '' }
+      );
+      // If a single-use 6-digit temp code was already consumed during handshake, fall back to the httpOnly board cookie
+      if (!ticketRes.ok && ticketRes.status === 401 && boardApiKey) {
+        boardApiKey = '';
+        ({ res: ticketRes, data: ticketData } = await requestTicket({ deviceId: deviceId || '' }));
       }
+
+      if (ticketRes.ok && ticketData.ticket) {
+        wsUrl = `${protocol}//${window.location.host}/ws/board?ticket=${encodeURIComponent(ticketData.ticket)}`;
+        if (ticketData.deviceId) {
+          deviceId = ticketData.deviceId;
+          localStorage.setItem('eams_board_deviceId', deviceId);
+          if (el.diagDeviceId) el.diagDeviceId.textContent = deviceId;
+        }
+        if (ticketData.token) {
+          boardToken = ticketData.token;
+          sessionStorage.setItem('eams_board_token', boardToken);
+        }
+        hideAwaitingOverlay();
+        logDiag('Obtained one-time WS ticket.');
+      } else if (ticketData.code === 'BOARD_AWAITING') {
+        showAwaitingOverlay(ticketData.deviceId || deviceId);
+        return;
+      } else {
+        isRefused = !isPassing(ticketRes.status);
+        logDiag(`Failed to obtain WS ticket: ${ticketData.error || `error ${ticketRes.status}`}`, 'WARN');
+        if (ticketData.code === 'BOARD_INACTIVE') {
+          reason = ticketData.error;
+          startAwaitingPoll(); // it comes back by itself when an administrator makes it active again
+        }
+      }
+    } catch (ticketErr) {
+      logDiag(`Ticket request error: ${ticketErr.message}`, 'WARN');
     }
 
     // Do not fall back to placing boardToken in the WebSocket URL query string (prevents log leakage).
     // Requires a short-lived single-use ticket obtained from /api/timetable/boards/ws-ticket.
 
     if (!wsUrl) {
-      logDiag('Authentication failed. Opening pairing modal...', 'ERROR');
       setConnectionStatus('disconnected');
-      const ocp = document.getElementById('offlineCachePill'); if (ocp) ocp.style.display = 'inline-flex';
       if (!activeContext) restoreCachedBoardContext();
-      if (window.openSetupModal) window.openSetupModal();
+      if (!isRefused) {
+        scheduleReconnect();
+        return;
+      }
+      logDiag('Authentication failed. Opening pairing modal...', 'ERROR');
+      if (window.openSetupModal) window.openSetupModal(reason);
       return;
     }
 
@@ -520,7 +405,6 @@
     ws.onopen = function () {
       logDiag('WebSocket connection established. Sending handshake/registration...');
       setConnectionStatus('connected');
-          const ocp = document.getElementById('offlineCachePill'); if (ocp) ocp.style.display = 'none';
 
       // Start heartbeat loop (every 20s)
       sendHeartbeat();
@@ -537,24 +421,29 @@
         const msg = JSON.parse(event.data);
         handleIncomingMessage(msg);
       } catch (err) {
-        logDiag(`Malformed message payload: ${event.data}`, 'WARN');
+        logDiag(`A message from the server could not be used: ${err.message}`, 'WARN'); // not the message: its file links need no sign-in
       }
     };
 
+    const socket = ws;
     ws.onclose = function (event) {
+      if (ws !== socket) return; // a newer connection of this page is on already
       logDiag(`WebSocket closed (code: ${event.code}, reason: ${event.reason || 'None'})`, 'WARN');
       setConnectionStatus('disconnected');
       if (heartbeatTimer) clearInterval(heartbeatTimer);
       if (contextRefreshTimer) clearInterval(contextRefreshTimer);
       if (event.code === 4003) {
+        // An administrator disabled or deleted this board, so nothing of its room stays here. The next ticket says which it was.
         sessionStorage.removeItem('eams_board_token');
         localStorage.removeItem('eams_board_token');
         boardToken = '';
         boardApiKey = '';
-        if (window.openSetupModal) window.openSetupModal();
+        clearRoom();
+        connectWebSocket();
         return;
       }
-      scheduleReconnect();
+      if (event.code === 4000) waitForOtherPage();
+      else scheduleReconnect();
     };
 
     ws.onerror = function (err) {
@@ -563,30 +452,47 @@
     };
   }
 
-  function scheduleReconnect() {
+  const isPassing = (status) => status === 429 || status >= 500;
+
+  // About 4 s, then slower, up to half a minute. The random part keeps 70 boards from coming back in the same second.
+  function scheduleReconnect(run = connectWebSocket) {
     if (reconnectTimer) clearTimeout(reconnectTimer);
+    const wait = Math.min(30000, 4000 * 2 ** failedTries) * (0.75 + Math.random() / 2);
+    failedTries++;
     reconnectTimer = setTimeout(() => {
       logDiag('Attempting reconnection...');
-      connectWebSocket();
-    }, 4000);
+      run();
+    }, wait);
+  }
+
+  // This board was opened in another window or on another device, and the newest page has the connection. Taking it back at once
+  // would make the two throw each other out without end, so this page asks now and then whether the other one is gone.
+  function waitForOtherPage() {
+    el.netStatusText.textContent = 'In another window';
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    const timer = setTimeout(async () => {
+      let isTaken = true;
+      try {
+        const res = await fetch('/api/timetable/boards/self-status', { credentials: 'same-origin', headers: getBoardPairingHeaders() });
+        if (!isPassing(res.status)) {
+          const data = await res.json();
+          isTaken = Boolean(res.ok && data.connected && data.status === 'Active');
+        }
+      } catch { /* no network: ask again */ }
+      if (reconnectTimer !== timer) return; // signed out, or connecting already
+      if (isTaken) waitForOtherPage();
+      else connectWebSocket();
+    }, 15000 * (0.75 + Math.random() / 2));
+    reconnectTimer = timer;
   }
 
   function setConnectionStatus(status) {
-    if (el.diagWsState) el.diagWsState.textContent = status.toUpperCase();
-
-    if (status === 'connected') {
-      el.netDot.className = 'net-dot';
-      el.netStatusText.textContent = latencyMs > 0 ? `Online (${latencyMs}ms)` : 'Online';
-      el.netPill.style.borderColor = 'rgba(74, 222, 128, 0.48)';
-    } else if (status === 'connecting') {
-      el.netDot.className = 'net-dot reconnecting';
-      el.netStatusText.textContent = 'Connecting…';
-      el.netPill.style.borderColor = 'rgba(251, 191, 36, 0.5)';
-    } else {
-      el.netDot.className = 'net-dot offline';
-      el.netStatusText.textContent = 'Offline';
-      el.netPill.style.borderColor = 'rgba(248, 113, 113, 0.5)';
-    }
+    const label = { connected: 'Online', connecting: 'Connecting', disconnected: 'Offline' }[status] || 'Offline';
+    if (el.diagWsState) el.diagWsState.textContent = label;
+    if (el.diagHeartbeats) el.diagHeartbeats.textContent = status === 'connected' && latencyMs ? `${latencyMs} ms` : '--';
+    el.netPill.dataset.net = status;
+    el.netStatusText.textContent = label;
+    if (status === 'disconnected' && !activeContext) restoreCachedBoardContext();
   }
 
   // ── Heartbeat Telemetry ──
@@ -594,7 +500,6 @@
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
 
     lastPingTimestamp = performance.now();
-    heartbeatCount++;
 
     const payload = {
       type: 'heartbeat',
@@ -612,31 +517,31 @@
     };
 
     ws.send(JSON.stringify(payload));
-    if (el.diagHeartbeats) el.diagHeartbeats.textContent = `${heartbeatCount} sent`;
   }
 
   // ── Message Dispatcher ──
   function handleIncomingMessage(msg) {
     switch (msg.type) {
       case 'init_ack':
-        logDiag(`Handshake acknowledged by server. Board ID: ${msg.board?._id || 'Registered'}`);
-        boardData = msg.board;
-        if (msg.board?.currentIp && el.diagIp) {
-          el.diagIp.textContent = `${msg.board.currentIp} (${msg.board.ipType || 'DHCP'})`;
-        }
-        if (msg.activeBroadcast && msg.activeBroadcast.active) {
-          handleIncomingMessage(msg.activeBroadcast);
-        }
-        if (msg.roomContext || msg.context) {
-          renderContext(msg.roomContext || msg.context);
-        } else {
-          fetchTimetableContext();
-        }
+        failedTries = 0;
+        if (msg.serverTime) setServerTime(msg.serverTime);
+        if (!isMirror) logDiag(`Connected as ${msg.deviceId || deviceId}`);
+        if (msg.ip && el.diagIp) el.diagIp.textContent = `${msg.ip}${msg.ipType ? ` (${msg.ipType})` : ''}`;
+        if (msg.activeBroadcast && msg.activeBroadcast.active) handleIncomingMessage(msg.activeBroadcast);
+        if (msg.context) renderContext(msg.context);
+        else fetchTimetableContext();
+        BoardFiles.setList(msg.files, serverNowMs());
+        showCast(msg.activeCast);
         break;
 
+      case 'heartbeat_request':
+        sendHeartbeat();
+        break;
+
+      case 'heartbeat_ack':
       case 'pong':
         if (lastPingTimestamp) {
-          latencyMs = Math.round(performance.now() - lastPingTimestamp);
+          latencyMs = Math.max(1, Math.round(performance.now() - lastPingTimestamp));
           setConnectionStatus('connected');
         }
         break;
@@ -644,29 +549,30 @@
       case 'context_update':
         logDiag('Real-time timetable context push received');
         renderContext(msg.context);
+        BoardFiles.setList(msg.files, serverNowMs());
+        if ('activeCast' in msg) showCast(msg.activeCast);
+        break;
+
+      case 'room_files':
+        logDiag('Files of today received');
+        BoardFiles.setList(msg.files, serverNowMs());
         break;
 
       case 'attendance_mark':
         if (msg.mark) {
           logDiag(`Mark received: ${msg.mark.studentName || 'Student'} (${msg.mark.maskedRegNo || '***'})`);
-          appendLiveMark(msg.mark);
+          BoardStage.addMark(msg.mark);
         }
         break;
 
       case 'board_unlinked':
         logDiag('Smart board unlinked from room. Switching to pairing mode...', 'WARN');
-        activeContext = null;
-        if (el.classBadge) el.classBadge.style.display = 'none';
+        clearRoom();
         checkBoardPairingStatus();
         break;
 
       case 'board_deleted':
-        logDiag('Smart board was deregistered by administrator.', 'ERROR');
-        sessionStorage.removeItem('eams_board_token');
-        localStorage.removeItem('eams_board_token');
-        boardToken = '';
-        boardApiKey = '';
-        if (window.openSetupModal) window.openSetupModal();
+        logDiag('Smart board was deregistered by administrator.', 'ERROR'); // the server closes the connection next
         break;
 
       case 'command':
@@ -679,8 +585,8 @@
           const textEl = document.getElementById('boardBroadcastMsg');
           const metaEl = document.getElementById('boardBroadcastMeta');
           if (barEl && textEl) {
-            const prefix = msg.kind === 'hall_shift' ? '[HALL SHIFT] ' : '[SUBSTITUTION] ';
-            textEl.textContent = prefix + (msg.message || msg.title || 'Schedule updated');
+            document.getElementById('boardBroadcastPill').textContent = msg.kind === 'hall_shift' ? 'Room change' : 'Substitute';
+            textEl.textContent = msg.message || msg.title || 'The timetable changed';
             barEl.classList.add('vis');
             if (msg.endsAt) {
               const endMs = new Date(msg.endsAt).getTime();
@@ -688,7 +594,7 @@
                 activeBroadcastEndsAtMs = endMs;
               }
             }
-            if (metaEl && !activeBroadcastEndsAtMs) metaEl.textContent = msg.title || 'Live Update';
+            if (metaEl && !activeBroadcastEndsAtMs) metaEl.textContent = '';
           }
         } catch (_) {}
         break;
@@ -714,12 +620,7 @@
           bar.dataset.bcEmergency = isEmg ? 'true' : 'false';
           bar.dataset.bcStatus = st;
           var pillEl = document.getElementById('boardBroadcastPill');
-          if (pillEl) pillEl.textContent = isEmg ? 'EMERGENCY' : String(msg.label || cat).toUpperCase();
-          var stEl = document.getElementById('boardBroadcastStatus');
-          if (stEl) {
-            stEl.dataset.bcStatus = st;
-            stEl.textContent = st.toUpperCase();
-          }
+          if (pillEl) pillEl.textContent = isEmg ? 'Emergency' : String(msg.label || cat).replace(/^./, c => c.toUpperCase());
           var msgEl = document.getElementById('boardBroadcastMsg');
           if (msgEl) msgEl.textContent = msg.message;
           var metaEl = document.getElementById('boardBroadcastMeta');
@@ -773,9 +674,27 @@
         }
         break;
 
+      case 'material_cast':
+        logDiag('Live classroom material cast received');
+        if (msg.payload) showCast(msg.payload);
+        break;
+      case 'material_control':
+        if (msg.payload) BoardCast.applyControl(msg.payload);
+        break;
+      case 'material_stop':
+        logDiag('Live classroom material cast stopped');
+        showCast(null);
+        break;
       default:
         logDiag(`Unhandled message type: ${msg.type}`);
     }
+  }
+
+  /** The server knows what is on this board. A cast that was stopped while the board was offline must go. */
+  function showCast(cast) {
+    BoardFiles.heard(serverNowMs());
+    if (cast) BoardCast.startCast(cast);
+    else BoardCast.stopCast();
   }
 
   // ── Remote Commands Dispatcher ──
@@ -823,6 +742,7 @@
 
   // ── HTTP Context Fetcher (Fallback / Direct Sync) ──
   async function fetchTimetableContext() {
+    if (isMirror) return;
     try {
       const token = sessionStorage.getItem('eams_board_token') ||
                     localStorage.getItem('eams_board_token');
@@ -835,8 +755,7 @@
       });
       const data = await res.json();
       if (data.unlinked) {
-        activeContext = null;
-        if (el.classBadge) el.classBadge.style.display = 'none';
+        clearRoom();
         checkBoardPairingStatus();
         return;
       }
@@ -848,435 +767,27 @@
     }
   }
 
-  // ── Context Renderer (Frozen Contract) ──
+  function setServerTime(iso) {
+    const ms = new Date(iso).getTime();
+    if (!Number.isNaN(ms)) serverTimeOffsetMs = ms - Date.now();
+  }
+
   function renderContext(ctx) {
-    activeContext = ctx;
     if (!ctx) return;
-    cacheBoardContext(ctx);
-
-    if (ctx.serverTime) {
-      const srvMs = new Date(ctx.serverTime).getTime();
-      if (!isNaN(srvMs)) serverTimeOffsetMs = srvMs - Date.now();
-    }
-
-    const state = ctx.state || ctx.scheduleStatus || 'free';
-    const linkedClass = ctx.linkedClass || ctx.room?.linkedClass || null;
-    const period = ctx.period || ctx.currentPeriod;
-    const slot = ctx.slot || ctx.currentSlot;
-    const next = ctx.next || ctx.nextSlot;
-    const occupantName = (state === 'in_class' && slot?.className) ? slot.className : (linkedClass?.name || '');
-
-    const renderSig = `${state}|${period?.periodNumber || period?.label || ''}|${slot?.subjectName || ''}|${slot?.teacherName || ''}`;
-    if (renderSig !== lastRenderedSignature) {
-      lastRenderedSignature = renderSig;
-      pulseStageTransition();
-      const chimeKey = `${period?.periodNumber || period?.label || ''}|${state}`;
-      if (lastChimePeriodKey && lastChimePeriodKey !== chimeKey) {
-        playPeriodChime();
-      }
-      lastChimePeriodKey = chimeKey;
-    }
-
-    const subBanner = document.getElementById('subCalloutBanner');
-    const subBannerText = document.getElementById('subCalloutText');
-    if (subBanner && subBannerText) {
-      const subReasons = [];
-      if (slot && (slot.isSubstitution || slot.substitutedBy || slot.substituteName)) {
-        const subBy = slot.substituteName || slot.substitutedBy || slot.teacherName || 'Substitute Faculty';
-        const orig = slot.originalTeacherName || slot.originalFaculty || '';
-        subReasons.push(orig ? `Substitution: ${subBy} covering for ${orig}` : `Substitution: ${subBy}`);
-      }
-      if (slot && (slot.roomChanged || slot.relocatedFrom)) {
-        subReasons.push(slot.relocatedFrom ? `Room Change: Relocated from ${slot.relocatedFrom}` : 'Room Change Active');
-      }
-      if (subReasons.length) {
-        subBannerText.textContent = subReasons.join(' · ');
-        subBanner.style.display = 'flex';
-      } else {
-        subBanner.style.display = 'none';
-      }
-    }
-
-    if (occupantName) {
-      if (el.classBadge) {
-        el.classBadge.style.display = 'flex';
-        if (el.boardClassName) el.boardClassName.textContent = occupantName;
-        if (el.boardClassSub) {
-          el.boardClassSub.textContent = state === 'in_class' ? 'Active Occupant' : 'Home Class';
-        }
-      }
-    } else {
-      if (el.classBadge) el.classBadge.style.display = 'none';
-    }
-
-    // Room info
-    if (ctx.room) {
-      if (el.roomName) el.roomName.textContent = `${ctx.room.name || ctx.room.hallNo || 'Room'} · ${ctx.room.hallNo || ''}`;
-      let bldgTxt = ctx.room.buildingName ? `${ctx.room.buildingName} (Floor ${ctx.room.floor ?? 0})` : 'Campus Building';
-      if (occupantName) {
-        bldgTxt += ` · ${state === 'in_class' ? 'Occupant' : 'Home'}: ${occupantName}`;
-      }
-      if (el.buildingName) el.buildingName.textContent = bldgTxt;
-    }
-
-    // Reset state classes
-    el.heroCard.classList.remove('state-break', 'state-free', 'state-ended', 'state-pre_class');
-
-    if (state === 'in_class' && period && slot) {
-      el.periodBadge.textContent = period.label || `Period ${period.periodNumber}`;
-      el.periodTiming.textContent = period.time12 || (period.start && period.end ? `${period.start} – ${period.end}` : '');
-      el.classTag.textContent = slot.className || linkedClass?.name || slot.section || '';
-
-      el.subjectKicker.textContent = `Academic Session · ${slot.className || occupantName || ''}`;
-      el.subjectTitle.textContent = slot.subjectName || slot.subject || 'Academic Subject';
-      el.subjectType.textContent = slot.type || 'Theory';
-
-      if (el.facultyRow) el.facultyRow.style.display = 'flex';
-      const fName = slot.teacherName || slot.teacher || 'Faculty Instructor';
-      el.facultyName.textContent = fName;
-      el.facultyTitle.textContent = 'Class Instructor';
-
-      const initials = fName.split(' ').map(n => n[0]).filter(Boolean).slice(0, 2).join('').toUpperCase();
-      el.facultyAvatar.textContent = initials || 'FAC';
-
-      if (slot.isSubstitute || slot.originalTeacherName) {
-        el.substituteBadge.style.display = 'flex';
-      } else {
-        el.substituteBadge.style.display = 'none';
-      }
-
-      el.attStatusHeadline.textContent = 'Awaiting Teacher Verification';
-      el.attStatusSub.textContent = 'Faculty will initiate attendance verification from the Faculty Portal. The live QR & PIN token will appear here.';
-    } else if (state === 'break' && period) {
-      el.heroCard.classList.add('state-break');
-      el.periodBadge.textContent = period.label || 'Break';
-      el.periodTiming.textContent = period.time12 || (period.start && period.end ? `${period.start} – ${period.end}` : '');
-      el.classTag.textContent = 'Intermission';
-      el.subjectKicker.textContent = 'Classroom Idle';
-      el.subjectTitle.textContent = 'Academic Recess / Lunch';
-      el.subjectType.textContent = ctx.nextRoomUse ? `Next used: ${ctx.nextRoomUse.time12} · ${ctx.nextRoomUse.className}` : 'No Class in Session';
-      if (el.facultyRow) el.facultyRow.style.display = 'none';
-      el.attStatusHeadline.textContent = 'Classroom in Recess';
-      el.attStatusSub.textContent = 'Attendance verification is suspended during break intervals.';
-    } else if (state === 'day_ended') {
-      el.heroCard.classList.add('state-ended');
-      el.periodBadge.textContent = 'Day Concluded';
-      el.periodTiming.textContent = 'After Hours';
-      el.classTag.textContent = 'Closed';
-      el.subjectKicker.textContent = 'Timetable Complete';
-      el.subjectTitle.textContent = 'Academic Day Completed';
-      el.subjectType.textContent = 'Classroom Standby';
-      if (el.facultyRow) el.facultyRow.style.display = 'none';
-      el.attStatusHeadline.textContent = 'Standby Mode';
-      el.attStatusSub.textContent = 'All academic periods for today have finished.';
-    } else if (state === 'pre_class') {
-      el.heroCard.classList.add('state-pre_class');
-      el.periodBadge.textContent = period ? (period.label || `Period ${period.periodNumber}`) : 'Upcoming';
-      el.periodTiming.textContent = period ? (period.time12 || (period.start && period.end ? `${period.start} – ${period.end}` : '')) : 'Before First Period';
-      el.classTag.textContent = 'Room Free';
-      el.subjectKicker.textContent = 'Classroom Ready';
-      el.subjectTitle.textContent = 'Room free';
-      el.subjectType.textContent = ctx.nextRoomUse ? `Next used: ${ctx.nextRoomUse.time12} · ${ctx.nextRoomUse.className} (${ctx.nextRoomUse.subject})` : 'No Classes Scheduled Today';
-      if (el.facultyRow) el.facultyRow.style.display = 'none';
-      el.attStatusHeadline.textContent = 'Pre-Class';
-      el.attStatusSub.textContent = ctx.nextRoomUse ? `Next class: ${ctx.nextRoomUse.subject} at ${ctx.nextRoomUse.time12}` : 'The first period has not started yet.';
-    } else if (state === 'holiday') {
-      el.heroCard.classList.add('state-free');
-      el.periodBadge.textContent = 'Holiday';
-      el.periodTiming.textContent = 'No Classes Today';
-      el.classTag.textContent = 'Closed';
-      el.subjectKicker.textContent = 'Institutional Holiday';
-      el.subjectTitle.textContent = 'Academic Activities Suspended';
-      el.subjectType.textContent = 'Holiday Schedule';
-      if (el.facultyRow) el.facultyRow.style.display = 'none';
-      el.attStatusHeadline.textContent = 'Holiday';
-      el.attStatusSub.textContent = 'No classes scheduled for today.';
-    } else {
-      el.heroCard.classList.add('state-free');
-      el.periodBadge.textContent = period ? (period.label || 'Room Free') : 'Room Free';
-      el.periodTiming.textContent = period ? (period.time12 || (period.start && period.end ? `${period.start} – ${period.end}` : '')) : 'Available';
-      el.classTag.textContent = 'Room Free';
-      el.subjectKicker.textContent = 'Room Status';
-      el.subjectTitle.textContent = 'Room free';
-      if (ctx.nextRoomUse) {
-        const nextT = ctx.nextRoomUse.time12 || '';
-        const nextC = ctx.nextRoomUse.className || '';
-        const nextS = ctx.nextRoomUse.subject || '';
-        el.subjectType.textContent = 'Next used: ' + nextT + ' · ' + nextC + ' (' + nextS + ')';
-      } else {
-        el.subjectType.textContent = 'No more classes scheduled today';
-      }
-      if (el.facultyRow) el.facultyRow.style.display = 'none';
-      el.attStatusHeadline.textContent = 'Room free';
-      el.attStatusSub.textContent = ctx.nextRoomUse
-        ? `Next class: ${ctx.nextRoomUse.subject} by ${ctx.nextRoomUse.teacher} at ${ctx.nextRoomUse.time12}.`
-        : 'No active attendance requirement for this period slot.';
-    }
-
-    if (el.scheduleTimelineWrap && el.scheduleTimeline) {
-      const occUpcoming = (state === 'in_class' && Array.isArray(ctx.occupantUpcoming) && ctx.occupantUpcoming.length > 0)
-        ? ctx.occupantUpcoming
-        : null;
-
-      if (occUpcoming) {
-        el.scheduleTimelineWrap.style.display = 'block';
-        if (el.timingSetLabel) {
-          el.timingSetLabel.textContent = `${slot?.className || 'Class'} Schedule · ${ctx.timingSet?.name || 'Timing'}`;
-        }
-        const esc = (txt) => typeof window.escapeHtml === 'function' ? window.escapeHtml(txt) : txt;
-        const htmlParts = [];
-        occUpcoming.slice(0, 3).forEach(function (item, idx) {
-          if (idx > 0) htmlParts.push('<div class="timeline-flow-arrow" aria-hidden="true">➔</div>');
-          const badgeLabel = idx === 0 ? 'Current Slot' : 'Next Slot';
-          const badgeClass = idx === 0 ? 'current' : (idx === 1 ? 'next' : 'later');
-          const metaParts = [item.type, item.teacherName, item.room ? `Room ${item.room}` : ''].filter(Boolean);
-          htmlParts.push(
-            '<div class="timeline-slot ' + (idx === 0 ? 'current' : (idx === 1 ? 'next' : '')) + '">' +
-              '<div class="timeline-slot-top">' +
-                '<span class="timeline-slot-badge ' + badgeClass + '">' + badgeLabel + '</span>' +
-                '<span class="timeline-slot-num">' + esc(item.label || ('Period ' + item.period)) + '</span>' +
-              '</div>' +
-              (item.time12 ? '<div class="timeline-slot-time">' + esc(item.time12) + '</div>' : '') +
-              '<div class="timeline-slot-subj" title="' + esc(item.subjectName) + '">' + esc(item.subjectName || 'Scheduled') + '</div>' +
-              (metaParts.length ? '<div class="timeline-slot-meta">' + esc(metaParts.join(' · ')) + '</div>' : '') +
-            '</div>'
-          );
-        });
-        el.scheduleTimeline.innerHTML = htmlParts.join('');
-      } else if (ctx.timingSet && Array.isArray(ctx.timingSet.periods) && ctx.timingSet.periods.length > 0) {
-        el.scheduleTimelineWrap.style.display = 'block';
-        if (el.timingSetLabel) {
-          el.timingSetLabel.textContent = `Room Timing: ${ctx.timingSet.name || ctx.timingSet.code || 'Default'}`;
-        }
-
-        const to12 = (t) => {
-          if (!t) return '';
-          const parts = String(t).split(':').map(Number);
-          if (isNaN(parts[0])) return t;
-          const ampm = parts[0] >= 12 ? 'PM' : 'AM';
-          const h12 = parts[0] % 12 || 12;
-          return `${h12}:${String(parts[1] || 0).padStart(2, '0')} ${ampm}`;
-        };
-
-        const allPeriods = ctx.timingSet.periods;
-        const schedList = Array.isArray(ctx.schedule) ? ctx.schedule : [];
-
-        let curIdx = -1;
-        if (period) {
-          curIdx = allPeriods.findIndex(function (p) {
-            if (period.start && period.end && p.start === period.start && p.end === period.end) return true;
-            const pNum = p.periodNumber || p.number;
-            const curNum = period.periodNumber || period.number;
-            return pNum === curNum && Boolean(p.isBreak) === Boolean(period.isBreak);
-          });
-        }
-        if (curIdx < 0) curIdx = state === 'day_ended' ? allPeriods.length : 0;
-
-        const progressionSlots = [];
-        if (state === 'day_ended' || curIdx >= allPeriods.length) {
-          progressionSlots.push({
-            isEnd: true, badge: 'DAY CONCLUDED', badgeClass: 'upcoming',
-            title: 'Academic Day Completed', time: 'After Hours',
-            subj: 'All scheduled sessions for today have concluded', meta: 'Classroom in Standby Mode',
-            isBreak: false, isCurrent: false
-          });
-        } else {
-          for (let step = 0; step < 3; step++) {
-            const slotIdx = curIdx + step;
-            if (slotIdx >= allPeriods.length) break;
-            const p = allPeriods[slotIdx];
-            const pNum = p.periodNumber || p.number;
-            const isBrk = Boolean(p.isBreak);
-            const isCur = step === 0;
-            const matchingSchedule = schedList.find(function (s) { return s.period === pNum; });
-            const slotData = matchingSchedule ? matchingSchedule.slot : null;
-
-            let badgeLabel = isCur ? 'Current Slot' : 'Next Slot';
-            let badgeClass = isCur ? (isBrk ? 'current-break' : 'current') : (step === 1 ? 'next' : 'later');
-            const pTitle = p.label || (isBrk ? 'Break' : ('Period ' + pNum));
-            const timeStr = (p.start && p.end) ? (to12(p.start) + ' – ' + to12(p.end)) : '';
-
-            let subjText = 'Room free';
-            let metaText = 'No class scheduled in this room';
-            if (isBrk) {
-              subjText = p.label || 'Academic Recess';
-              metaText = 'Break Interval';
-            } else if (slotData && slotData.subjectName) {
-              subjText = slotData.subjectName;
-              const parts = [];
-              if (slotData.className) parts.push(slotData.className);
-              if (slotData.teacherName) parts.push(slotData.teacherName);
-              metaText = parts.join(' · ') || 'Academic Class';
-            }
-            progressionSlots.push({ badge: badgeLabel, badgeClass, title: pTitle, time: timeStr, subj: subjText, meta: metaText, isBreak: isBrk, isCurrent: isCur });
-          }
-        }
-
-        const esc = (txt) => typeof window.escapeHtml === 'function' ? window.escapeHtml(txt) : txt;
-        const htmlParts = [];
-        progressionSlots.forEach(function (slotItem, idx) {
-          if (idx > 0) htmlParts.push('<div class="timeline-flow-arrow" aria-hidden="true">➔</div>');
-          const slotClasses = ['timeline-slot', slotItem.isCurrent ? 'current' : (slotItem.badgeClass === 'next' ? 'next' : ''), slotItem.isBreak ? 'break' : '', slotItem.isEnd ? 'concluded' : ''].filter(Boolean).join(' ');
-          htmlParts.push(
-            '<div class="' + slotClasses + '">' +
-              '<div class="timeline-slot-top">' +
-                '<span class="timeline-slot-badge ' + esc(slotItem.badgeClass) + '">' + esc(slotItem.badge) + '</span>' +
-                '<span class="timeline-slot-num">' + esc(slotItem.title) + '</span>' +
-              '</div>' +
-              (slotItem.time ? '<div class="timeline-slot-time">' + esc(slotItem.time) + '</div>' : '') +
-              '<div class="timeline-slot-subj" title="' + esc(slotItem.subj) + '">' + esc(slotItem.subj) + '</div>' +
-              (slotItem.meta ? '<div class="timeline-slot-meta">' + esc(slotItem.meta) + '</div>' : '') +
-            '</div>'
-          );
-        });
-        el.scheduleTimeline.innerHTML = htmlParts.join('');
-      } else {
-        el.scheduleTimelineWrap.style.display = 'none';
-      }
-    }
-
-    if (next) {
-      el.nextPeriodLabel.textContent = `Period ${next.period} · ${next.time12 || ''}`;
-      el.nextSubjectTitle.textContent = next.isFree ? 'Room free' : (next.subject || 'Upcoming Subject');
-      el.nextFacultyName.textContent = next.isFree
-        ? (next.teacher || 'Available')
-        : ([next.className || next.section, next.teacher].filter(Boolean).join(' · ') || 'Scheduled Faculty');
-    } else if (ctx.nextRoomUse) {
-      el.nextPeriodLabel.textContent = `Period ${ctx.nextRoomUse.period} · ${ctx.nextRoomUse.time12 || ''}`;
-      el.nextSubjectTitle.textContent = ctx.nextRoomUse.subject || 'Upcoming Class';
-      el.nextFacultyName.textContent = [ctx.nextRoomUse.className, ctx.nextRoomUse.teacher].filter(Boolean).join(' · ');
-    } else {
-      el.nextPeriodLabel.textContent = state === 'day_ended' ? 'First Period Tomorrow' : 'Following Slot';
-      el.nextSubjectTitle.textContent = state === 'day_ended' ? 'First Period Tomorrow' : 'Room free';
-      el.nextFacultyName.textContent = 'No further classes today';
-    }
-
-    renderBoardSession(ctx.session || null);
+    activeContext = ctx;
+    if (ctx.serverTime) setServerTime(ctx.serverTime);
+    if (!isMirror) cacheBoardContext(ctx);
+    BoardStage.tick(serverNowMs());
+    BoardStage.setContext(ctx);
   }
 
-  function renderBoardSession(sess) {
-    activeSession = sess || null;
-    currentQrWindowIndex = null;
-    if (!sess) {
-      activeSessionMarks = [];
-      activeSessionTotalMarked = 0;
-      if (el.attStandbyBox) el.attStandbyBox.style.display = 'flex';
-      if (el.liveSessionBox) el.liveSessionBox.style.display = 'none';
-      return;
-    }
-
-    if (el.attStandbyBox) el.attStandbyBox.style.display = 'none';
-    if (el.liveSessionBox) el.liveSessionBox.style.display = 'flex';
-
-    activeSessionMarks = Array.isArray(sess.recentMarks) ? sess.recentMarks.slice(0, 60) : [];
-    activeSessionTotalMarked = Number(sess.totalMarked || activeSessionMarks.length || 0);
-    activeSessionTotalStudents = Number(sess.totalStudents || 0);
-
-    if (sess.type === 'quickpass' || sess.type === 'code') {
-      if (el.sessionModePill) el.sessionModePill.textContent = sess.type === 'quickpass' ? 'Quick Pass' : 'Live Passcode';
-      if (el.sessionMetaText) {
-        el.sessionMetaText.textContent = sess.type === 'quickpass'
-          ? `${sess.subjectName || 'Attendance'} · Rotation ${sess.currentRotation || 1} of ${sess.rotationCount || 1}${sess.extraPass?.used ? ' (Extra)' : ''}`
-          : `${sess.subjectName || 'Attendance'} · Passcode Active`;
-      }
-      if (el.sessionCodeWrap) el.sessionCodeWrap.style.display = 'flex';
-      if (el.sessionQrWrap) el.sessionQrWrap.style.display = 'none';
-      if (el.sessionCodeGrid) {
-        const clean = String(sess.currentCode || '').trim();
-        const groups = clean.match(/.{1,4}/g) || [clean];
-        const esc = (t) => typeof window.escapeHtml === 'function' ? window.escapeHtml(t) : String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-        el.sessionCodeGrid.innerHTML = groups.map(g => `<span>${esc(g)}</span>`).join('');
-      }
-    } else if (sess.type === 'scanlive') {
-      if (el.sessionModePill) el.sessionModePill.textContent = 'Scan Live QR';
-      if (el.sessionMetaText) {
-        el.sessionMetaText.textContent = `${sess.subjectName || 'Attendance'} · Rotation ${sess.currentRotation || 1} of ${sess.totalRotations || 1}${sess.extraPass?.used ? ' (Extra)' : ''}`;
-      }
-      if (el.sessionCodeWrap) el.sessionCodeWrap.style.display = 'none';
-      if (el.sessionQrWrap) el.sessionQrWrap.style.display = 'flex';
-    }
-
-    renderSessionMarks();
-    tickLiveSession(serverNowDate().getTime());
-  }
-
-  function renderSessionMarks(highlightFirst = false) {
-    const totalStu = Number(activeSessionTotalStudents || 0);
-    if (el.sessionMarksCount) {
-      el.sessionMarksCount.textContent = totalStu > 0
-        ? `${activeSessionTotalMarked} / ${totalStu} Marked`
-        : `${activeSessionTotalMarked} Marked`;
-    }
-    const progWrap = document.getElementById('sessionProgressWrap');
-    const progFill = document.getElementById('sessionProgressFill');
-    const progPct = document.getElementById('sessionProgressPct');
-    if (progWrap && progFill && progPct) {
-      if (totalStu > 0) {
-        const pct = Math.min(100, Math.round((activeSessionTotalMarked / totalStu) * 100));
-        progWrap.style.display = 'flex';
-        progFill.style.width = `${pct}%`;
-        progPct.textContent = `${pct}%`;
-      } else {
-        progWrap.style.display = 'none';
-      }
-    }
-    if (!el.sessionMarksList) return;
-    if (smartBoardPolicy.showLiveAttendanceList === false) {
-      el.sessionMarksList.style.display = 'none';
-      return;
-    }
-    el.sessionMarksList.style.display = 'block';
-    const esc = (t) => typeof window.escapeHtml === 'function' ? window.escapeHtml(t) : String(t == null ? '' : t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    if (!activeSessionMarks.length) {
-      el.sessionMarksList.innerHTML = '<li><span class="sm-name" style="color:var(--text-on-dark-muted);font-weight:500;">Waiting for students to mark attendance…</span></li>';
-      return;
-    }
-    el.sessionMarksList.innerHTML = activeSessionMarks.slice(0, 60).map((m, idx) => {
-      const t = m.markedAt ? new Date(m.markedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '--:--:--';
-      const cls = highlightFirst && idx === 0 ? ' class="mark-enter"' : '';
-      return `<li${cls}><span class="sm-name">${esc(m.studentName || 'Student')}</span><span class="sm-time-badge">${esc(t)}</span></li>`;
-    }).join('');
-  }
-
-  function appendLiveMark(mark) {
-    if (!activeSession) return;
-    activeSessionMarks.unshift(mark);
-    if (activeSessionMarks.length > 60) activeSessionMarks = activeSessionMarks.slice(0, 60);
-    activeSessionTotalMarked = Number(mark.totalMarked || (activeSessionTotalMarked + 1));
-    if (mark.totalStudents) activeSessionTotalStudents = Number(mark.totalStudents);
-    renderSessionMarks(true);
-  }
-
-  function tickLiveSession(nowMs) {
-    if (!activeSession) return;
-
-    if (activeSession.type === 'scanlive') {
-      const endMs = activeSession.rotationsEndAt ? new Date(activeSession.rotationsEndAt).getTime() : 0;
-      if (endMs && nowMs >= endMs) {
-        renderBoardSession(null);
-        fetchTimetableContext();
-        return;
-      }
-      const wins = Array.isArray(activeSession.windows) ? activeSession.windows : [];
-      const curWin = wins.find(w => nowMs >= w.startsAtMs && nowMs < w.endsAtMs) || wins[wins.length - 1] || null;
-      if (curWin) {
-        const leftSec = Math.max(0, Math.ceil((curWin.endsAtMs - nowMs) / 1000));
-        if (el.sessionCountdown) el.sessionCountdown.textContent = `${leftSec}s`;
-        if (currentQrWindowIndex !== curWin.windowIndex) {
-          currentQrWindowIndex = curWin.windowIndex;
-          if (el.sessionQrImg && curWin.qrDataUrl) el.sessionQrImg.src = curWin.qrDataUrl;
-          if (el.sessionQrWindowLbl) el.sessionQrWindowLbl.textContent = `QR Window ${curWin.qrTrackId || ''} · Scan in Muster`;
-        }
-      }
-    } else {
-      const expMs = activeSession.expiresAt ? new Date(activeSession.expiresAt).getTime() : 0;
-      const leftSec = expMs ? Math.max(0, Math.ceil((expMs - nowMs) / 1000)) : 0;
-      if (el.sessionCountdown) el.sessionCountdown.textContent = `${leftSec}s`;
-      if (expMs && nowMs >= expMs && (activeSession.currentRotation || 1) >= (activeSession.rotationCount || 1)) {
-        renderBoardSession(null);
-        fetchTimetableContext();
-      }
-    }
+  /** The board no longer belongs to a room. */
+  function clearRoom() {
+    activeContext = null;
+    el.boardClassName.hidden = true;
+    BoardCast.stopCast();
+    BoardFiles.clear();
+    BoardStage.setSession(null);
   }
 
   // ── Diagnostics Modal Interactions (Ctrl+D) ──
@@ -1301,10 +812,6 @@
       toggleDiagnostics(false);
     }
   });
-
-  if (el.diagCloseBtn) {
-    el.diagCloseBtn.addEventListener('click', () => toggleDiagnostics(false));
-  }
 
   if (el.netPill) {
     el.netPill.addEventListener('click', () => toggleDiagnostics(true));
@@ -1375,17 +882,18 @@
   })();
 
   // ── Hardware Setup & 6-Digit Login Modal ──
-  window.openSetupModal = function() {
+  window.openSetupModal = function(reason = '') {
     const modal = document.getElementById('setupModal');
     const inpId = document.getElementById('setupDeviceId');
     const errBox = document.getElementById('setupErr');
     if (!modal) return;
-    if (errBox) errBox.style.display = 'none';
+    if (errBox) { errBox.textContent = reason; errBox.style.display = reason ? 'block' : 'none'; }
     if (inpId) inpId.value = deviceId || localStorage.getItem('eams_board_deviceId') || '';
     clearSetupPinInputs();
     modal.style.display = 'flex';
     modal.classList.add('open');
     setTimeout(() => {
+      if (modal.contains(document.activeElement)) return; // somebody is typing already
       const firstPin = document.getElementById('setupPin0');
       if (inpId && !inpId.value) inpId.focus();
       else if (firstPin) firstPin.focus();
@@ -1428,6 +936,7 @@
       }, async () => {
         const res = await fetch('/api/timetable/boards/auth/handshake', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             deviceId: inpId,
@@ -1451,14 +960,13 @@
         }
 
         deviceId = inpId;
-        boardApiKey = inpKey;
+        boardApiKey = ''; // Handshake sets httpOnly board cookie (avoids re-sending consumed single-use temp code)
         if (data.token) boardToken = data.token;
 
         try {
           window.history.replaceState({}, document.title, window.location.pathname);
         } catch (e) { /* ignore */ }
 
-        if (el.deviceTag) el.deviceTag.textContent = `DEV: ${deviceId}`;
         if (el.diagDeviceId) el.diagDeviceId.textContent = deviceId;
 
         logDiag(`Board paired successfully as ${deviceId}. Connecting...`);
@@ -1472,33 +980,30 @@
     }
   };
 
-  // ── Auto Fullscreen Handlers ──
-  window.enterKioskFullscreen = function() {
+  // ── Full screen: a prompt until somebody taps it (browsers only allow it after a tap) ──
+  const fsPrompt = document.getElementById('fsPrompt');
+  const isFullscreen = () => Boolean(document.fullscreenElement) || window.innerHeight >= window.screen.height;
+
+  function toggleFullscreen() {
     const docEl = document.documentElement;
-    if (docEl.requestFullscreen) {
-      docEl.requestFullscreen().catch(() => {});
-    } else if (docEl.webkitRequestFullscreen) {
-      docEl.webkitRequestFullscreen();
-    }
-    const overlay = document.getElementById('fsLaunchOverlay');
-    if (overlay) overlay.style.display = 'none';
-  };
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else if (docEl.requestFullscreen) docEl.requestFullscreen().catch(() => {});
+    else if (docEl.webkitRequestFullscreen) docEl.webkitRequestFullscreen();
+    fsPrompt.hidden = true;
+  }
 
-  window.toggleKioskFullscreen = function() {
-    if (!document.fullscreenElement) {
-      window.enterKioskFullscreen();
-    } else {
-      if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
-    }
-  };
+  fsPrompt.addEventListener('click', toggleFullscreen);
+  document.getElementById('fsToggleBtn').addEventListener('click', toggleFullscreen);
+  document.addEventListener('fullscreenchange', () => { fsPrompt.hidden = true; });
 
-  // Attempt auto-fullscreen on first user interaction
-  document.addEventListener('click', () => {
-    const overlay = document.getElementById('fsLaunchOverlay');
-    if (overlay && overlay.style.display !== 'none') {
-      window.enterKioskFullscreen();
-    }
-  }, { once: true });
+  const ACTIONS = {
+    'logout': () => window.logoutBoard(),
+    'setup': () => window.openSetupModal(),
+    'setup-close': () => window.closeSetupModal(),
+    'setup-submit': () => window.submitBoardSetup(),
+    'diag-close': () => toggleDiagnostics(false)
+  };
+  document.querySelectorAll('[data-act]').forEach(btn => btn.addEventListener('click', () => ACTIONS[btn.dataset.act]()));
 
   // ── Unlinked Smart Board 6-Digit Pairing Flow ──
   let pairingCountdownTimer = null;
@@ -1529,16 +1034,7 @@
       const overlay = document.getElementById('pairingCodeOverlay');
       if (data.linked) {
         if (overlay) overlay.style.display = 'none';
-        if (el.roomName && data.roomHallNo) {
-          el.roomName.textContent = data.roomName ? `${data.roomHallNo} (${data.roomName})` : data.roomHallNo;
-        }
-        if (el.buildingName && data.buildingName) {
-          el.buildingName.textContent = data.buildingName;
-        }
-        if (data.linkedClass && el.classBadge && el.boardClassName) {
-          el.classBadge.style.display = 'flex';
-          el.boardClassName.textContent = data.linkedClass.name;
-        }
+        if (data.roomHallNo) el.roomName.textContent = data.roomHallNo;
         fetchTimetableContext();
       } else if (data.pairingCode) {
         if (overlay) overlay.style.display = 'flex';
@@ -1618,7 +1114,7 @@
 
   function startAwaitingPoll() {
     if (awaitingPollTimer) return;
-    awaitingPollTimer = setInterval(async () => {
+    const timer = setInterval(async () => {
       try {
         const res = await fetch('/api/timetable/boards/self-status', {
           credentials: 'same-origin',
@@ -1626,18 +1122,21 @@
         });
         if (!res.ok) return;
         const data = await res.json();
+        if (awaitingPollTimer !== timer) return; // on a slow network an earlier answer, or somebody with a code, was faster
         if (data.deviceId) {
           deviceId = data.deviceId;
           localStorage.setItem('eams_board_deviceId', deviceId);
         }
         if (data.status === 'Active') {
           hideAwaitingOverlay();
+          window.closeSetupModal();
           logDiag(`Board ${deviceId} approved by administrator! Connecting...`);
           await connectWebSocket();
           checkBoardPairingStatus();
         }
       } catch (_) {}
     }, 4000);
+    awaitingPollTimer = timer;
   }
 
   async function selfRegisterBoardOnLoad() {
@@ -1657,6 +1156,12 @@
           }
         })
       });
+      if (isPassing(res.status)) {
+        logDiag(`The server is busy (${res.status}). Trying again soon.`, 'WARN');
+        setConnectionStatus('disconnected');
+        scheduleReconnect(selfRegisterBoardOnLoad);
+        return;
+      }
       const data = await res.json();
       if (!res.ok || !data.ok || !data.board?.deviceId) {
         throw new Error(data.error || 'Self-registration failed.');
@@ -1666,24 +1171,23 @@
       localStorage.setItem('eams_board_deviceId', deviceId);
       sessionStorage.removeItem('eams_board_logged_out');
 
-      if (el.deviceTag) el.deviceTag.textContent = `DEV: ${deviceId}`;
       if (el.diagDeviceId) el.diagDeviceId.textContent = deviceId;
 
       if (data.board.status === 'Awaiting' || data.isAwaiting) {
         logDiag(`Self-registered as ${deviceId} (Awaiting administrator approval).`, 'WARN');
         showAwaitingOverlay(deviceId);
-      } else if (data.board.status === 'Active') {
-        logDiag(`Board ${deviceId} is Active. Connecting via ticket...`);
-        hideAwaitingOverlay();
-        await connectWebSocket();
-        checkBoardPairingStatus();
       } else {
-        logDiag(`Board ${deviceId} status is ${data.board.status}.`, 'WARN');
-        if (window.openSetupModal) window.openSetupModal();
+        logDiag(`Board ${deviceId} is ${data.board.status}. Connecting via ticket...`);
+        hideAwaitingOverlay();
+        await connectWebSocket(); // a board that is not active hears why
+        checkBoardPairingStatus();
       }
     } catch (err) {
       logDiag(`Self-registration skipped: ${err.message}`, 'WARN');
-      if (window.openSetupModal) window.openSetupModal();
+      if (err instanceof TypeError) { // fetch could not reach the server
+        setConnectionStatus('disconnected');
+        scheduleReconnect(selfRegisterBoardOnLoad);
+      } else if (window.openSetupModal) window.openSetupModal();
     }
   }
 
@@ -1728,9 +1232,8 @@
     toggleDiagnostics(false);
     setConnectionStatus('disconnected');
 
-    if (el.roomName) el.roomName.textContent = 'Session Logged Out';
-    if (el.buildingName) el.buildingName.textContent = 'Pair device to reconnect';
-    if (el.classBadge) el.classBadge.style.display = 'none';
+    clearRoom();
+    el.roomName.textContent = 'Signed out';
 
     logDiag(`Board session logged out for device: ${activeDeviceId}`, 'WARN');
     if (typeof dbToast === 'function') dbToast('Smart Board logged out.', 'info');
@@ -1738,6 +1241,18 @@
   };
 
   // ── Initialize ──
+  if (isMirror) {
+    document.body.classList.add('is-mirror');
+    BoardCast.setMirror();
+    window.addEventListener('message', (e) => {
+      if (e.origin !== window.location.origin || e.source !== window.parent || !e.data || !e.data.boardFrame) return;
+      if (e.data.boardFrame.type !== 'command') handleIncomingMessage(e.data.boardFrame);
+    });
+    window.parent.postMessage({ boardMirror: 'ready' }, window.location.origin);
+    return;
+  }
+
+  fsPrompt.hidden = isFullscreen();
   logDiag(`Muster Smart Board initialized${deviceId ? ' for device: ' + deviceId : ''}`);
   if (sessionStorage.getItem('eams_board_logged_out') === '1') {
     logDiag('Board is logged out. Opening pairing modal.', 'WARN');

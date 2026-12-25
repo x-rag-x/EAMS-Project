@@ -1,30 +1,38 @@
 /**
  * public/js/core/notifications.page.js
- * The Notifications page, shared by every portal (muster-features Notifications §7).
+ * The Notifications page (list on the left, reading pane on the right) and the bell, shared by every portal.
  * It reads only /api/inbox (the signed-in user's own rows) and writes every value with textContent.
  *
  *   MusterNotifications.mount({ el, portal })   build the page inside `el`
  *   MusterNotifications.unmount()               stop it and clear what it holds
+ *   MusterNotifications.openNext(id)            the next mount opens this notice
  *   MusterNotifications.watchBell({ badgeId })  keep a portal's bell count current
+ *
+ * A page without its own Notifications screen only needs <a data-muster-bell>: the link finds the reader's portal.
  */
 (function (global) {
   'use strict';
 
+  var doc = global.document;
+  var PAGE = 50;
+  var MAX = 200; // the most rows one request may ask for
+  var FILTER_DELAY = 300;
+  var OWN_TITLE = ['controller', 'student', 'timetable']; // these portals already show the page title in their top bar
+
   var CATS = [
-    { id: '', label: 'Everything', icon: 'bell' },
     { id: 'leave', label: 'Leave and OD', icon: 'send' },
     { id: 'att', label: 'Attendance', icon: 'check-circle' },
     { id: 'tt', label: 'Timetable', icon: 'calendar' },
-    { id: 'grv', label: 'Grievances', icon: 'ticket' },
     { id: 'sub', label: 'Substitutions', icon: 'repeat' },
     { id: 'ann', label: 'Announcements', icon: 'info' },
+    { id: 'grv', label: 'Grievances', icon: 'ticket' },
     { id: 'acc', label: 'Access', icon: 'key' },
     { id: 'sec', label: 'Security', icon: 'lock' },
-    { id: 'sys', label: 'System', icon: 'settings' },
-    { id: 'bulk', label: 'Bulk uploads', icon: 'upload' }
+    { id: 'bulk', label: 'Bulk uploads', icon: 'upload' },
+    { id: 'sys', label: 'System', icon: 'settings' }
   ];
+  var STUDENT_CATS = ['leave', 'att', 'tt', 'ann', 'sec'];
   var ANN_TYPES = [
-    { type: '', label: 'All Broadcasts', bcType: '', emergency: false },
     { type: 'ann.emergency', label: 'Emergency', bcType: 'alert', emergency: true },
     { type: 'ann.alert', label: 'Alert', bcType: 'alert', emergency: false },
     { type: 'ann.circular', label: 'Circular', bcType: 'circular', emergency: false },
@@ -32,35 +40,59 @@
     { type: 'ann.reminder', label: 'Reminder', bcType: 'reminder', emergency: false },
     { type: 'ann.update', label: 'Update', bcType: 'update', emergency: false }
   ];
-  var ANN_META = {};
-  ANN_TYPES.forEach(function (a) { if (a.type) ANN_META[a.type] = a; });
-  var ROLE_NAMES = { sudo: 'Sudo Admin', prin: 'Principal', adm: 'Admin', hod: 'HOD', tt: 'TT coordinator', fac: 'Faculty', stu: 'Student', sys: 'System', sec: 'Security' };
+  var ROLE_NAMES = { sudo: 'Sudo Admin', prin: 'Principal', adm: 'Admin', hod: 'HOD', tt: 'Timetable coordinator', fac: 'Faculty', stu: 'Student' };
   var WHY = {
-    own_request: 'It’s about your own request.',
-    class_advisor: 'You are the class advisor of {className}, so its students’ requests come to you.',
+    own_request: 'It is about your own request.',
+    class_advisor: 'You are the class advisor of {className}.',
     hod_of: 'You are the HOD of {dept}.',
+    coordinator_of: 'You are the timetable coordinator of {dept}.',
     teaches_class: 'You teach {className}.',
-    free_slot: 'You teach {className} and Muster found you free at that time.',
-    grievance_filer: 'You filed this grievance. Only you and the admins handling it get its updates.',
+    free_slot: 'You teach {className} and are free at that time.',
+    grievance_filer: 'You filed this grievance. Only you and the people handling it get its updates.',
     grievance_handler: 'You handle grievances for {dept}.',
     broadcast: 'It was sent to a group you belong to.',
+    emergency: 'It is an emergency notice, sent to everyone it concerns.',
+    low_attendance: 'Your attendance is below the limit.',
+    falling_attendance: 'Your attendance fell and is close to the limit or below it.',
+    approver: 'This request needs your decision.',
+    approver_sla: 'This request has been waiting for your decision.',
     own_access: 'It changes your own access.',
-    security: 'It’s about your own account. You can’t turn these off.',
+    security: 'It is about your own account. These notices cannot be turned off.',
     sudo_admin: 'You are a Sudo Admin.',
     chosen: 'It was addressed to you.'
   };
-  var ACTION_LABEL = { approve: 'Approve', decline: 'Decline', accept: 'Accept', confirm: 'Confirm it’s fixed', reopen: 'It’s not fixed' };
-  var NEEDS_NOTE = { reopen: true };
+  var ACTIONS = {
+    approve: { label: 'Approve', done: 'You approved this' },
+    decline: { label: 'Decline', done: 'You declined this', ask: 'Reason for declining', send: 'Decline' },
+    accept: { label: 'Accept', done: 'You accepted this' },
+    confirm: { label: 'Confirm it’s fixed', done: 'You confirmed it’s fixed' },
+    cancel: { label: 'Cancel the swap', done: 'You cancelled this swap', ask: 'Reason for cancelling', send: 'Cancel the swap' },
+    reopen: { label: 'It’s not fixed', done: 'You said it’s not fixed', ask: 'What is still wrong?', send: 'Send' }
+  };
+  var RESULT_TEXT = { stale: 'Already handled elsewhere', settled: 'Already handled elsewhere', resolved: 'No longer a problem', pending: 'Being processed' };
+  var ROLE_KEYS_IN_TEXT = {
+    principal: 'Principal', hod: 'Head of Department', secondaryHod: 'Secondary HOD', superAdmin: 'Super Administrator',
+    ttCoordinator: 'Timetable Coordinator', secondaryTtCoordinator: 'Secondary TT Coordinator', placementCoordinator: 'Placement Coordinator',
+    classAdvisor: 'Class Advisor', secondaryClassAdvisor: 'Secondary Class Advisor', warden: 'Hostel Warden', sudoAdmin: 'Sudo Administrator'
+  };
+  var EMPTY = {
+    action: ['Nothing needs your answer', 'Requests that wait for you appear here.'],
+    unread: ['You’re all caught up', 'New notices appear here.'],
+    all: ['No notices yet', 'Notices addressed to you appear here.'],
+    circulars: ['No circulars yet', 'Official circulars stay here permanently.']
+  };
 
   var state = null;
-  var bell = { timer: null, socket: null, badgeId: null, retry: 1000, last: null };
+  var next = null; // the notice the next mount opens
+  var ui = null; // the page's fixed parts; only their contents are redrawn
+  var bell = { timer: null, socket: null, badgeId: null, home: null, retry: 1000 };
 
   // ── helpers ──
   function token() {
     return typeof global.getToken === 'function' ? global.getToken() : (global.sessionStorage.getItem('eams_token') || '');
   }
   function call(method, path, body) {
-    return global.fetch('/api/inbox' + path, {
+    return (global.confirmFetch || global.fetch)('/api/inbox' + path, {
       method: method,
       cache: 'no-store',
       headers: { 'Authorization': 'Bearer ' + token(), 'Content-Type': 'application/json', 'X-Background-Request': method === 'GET' ? 'true' : 'false' },
@@ -78,7 +110,7 @@
     });
   }
   function h(tag, attrs) {
-    var el = global.document.createElement(tag);
+    var el = doc.createElement(tag);
     Object.keys(attrs || {}).forEach(function (key) {
       var value = attrs[key];
       if (value === null || value === undefined || value === false) return;
@@ -90,542 +122,601 @@
     for (var i = 2; i < arguments.length; i++) {
       [].concat(arguments[i]).forEach(function (child) {
         if (child === null || child === undefined || child === false) return;
-        el.appendChild(typeof child === 'string' ? global.document.createTextNode(child) : child);
+        el.appendChild(typeof child === 'string' ? doc.createTextNode(child) : child);
       });
     }
     return el;
   }
   function icon(name, size) { return h('re-icon', { icon: name, size: String(size || 16), 'aria-hidden': 'true' }); }
-  function initials(name) {
-    var parts = String(name || '?').trim().split(/\s+/);
-    return ((parts[0] || '?').charAt(0) + (parts.length > 1 ? parts[parts.length - 1].charAt(0) : '')).toUpperCase();
+  function button(cls, label, onclick, iconName, attrs) {
+    return h('button', Object.assign({ type: 'button', class: cls, onclick: onclick }, attrs), iconName ? icon(iconName, 15) : null, label);
   }
-  function roleKeyOf(user, portal) {
-    if (portal === 'student') return 'stu';
-    if (!user) return 'fac';
-    var has = function (option) { return (user.specials || []).some(function (s) { return s.option === option && s.value !== false; }); };
-    if (user.isSudoAdmin) return 'sudo';
-    if (user.isPrincipal || has('isPrincipal')) return 'prin';
-    if (user.isAdmin) return 'adm';
-    if (user.isHod || has('isHod')) return 'hod';
-    return 'fac';
+  function say(text, kind) {
+    if (typeof global.dbToast === 'function') global.dbToast(text, kind || 'info');
   }
-  function timeText(iso) {
-    var d = new Date(iso);
-    var today = new Date();
-    if (d.toDateString() === today.toDateString()) return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-  }
-  function dayGroup(iso) {
+  function daysAgo(iso) {
     var start = function (d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
-    var days = Math.round((start(new Date()) - start(new Date(iso))) / 86400000);
-    if (days <= 0) return 'Today';
-    if (days === 1) return 'Yesterday';
-    return days < 7 ? 'Earlier this week' : 'Older';
+    return Math.round((start(new Date()) - start(new Date(iso))) / 86400000);
   }
+  function timeOf(iso) { return new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }
+  function shortTime(iso) {
+    return daysAgo(iso) <= 0 ? timeOf(iso) : new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  }
+  function longTime(iso) {
+    var days = daysAgo(iso);
+    var day = days <= 0 ? 'Today' : days === 1 ? 'Yesterday'
+      : new Date(iso).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    return day + ', ' + timeOf(iso);
+  }
+  function dayName(iso) {
+    var days = daysAgo(iso);
+    return days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : days < 7 ? 'Earlier this week' : 'Older';
+  }
+  function category(id) { return CATS.filter(function (c) { return c.id === id; })[0] || { id: id, label: 'Notice', icon: 'bell' }; }
   function whyText(reason) {
     var text = WHY[reason && reason.code] || WHY.chosen;
-    return text.replace(/\{(\w+)\}/g, function (_, key) { return (reason.params && reason.params[key]) || 'your class'; });
+    return text.replace(/\{(\w+)\}/g, function (_, key) {
+      return (reason.params && reason.params[key]) || (key === 'dept' ? 'your department' : 'your class');
+    });
   }
-  function category(id) { return CATS.filter(function (c) { return c.id === id; })[0] || CATS[0]; }
+  function bodyText(text) {
+    return String(text || '').replace(/\b(appointed as|appointment as)\s+([a-zA-Z]+)\b/g, function (_, prefix, key) {
+      return prefix + ' ' + (ROLE_KEYS_IN_TEXT[key] || key);
+    });
+  }
+  function idsOf(item) { return item.rows.map(function (r) { return r.id; }); }
+  function isUnread(item) { return item.rows.some(function (r) { return r.state === 'unread'; }); }
+
+  /**
+   * One list entry per notice. Repeats of the same notice (same type and title) share an entry, newest first.
+   * A request that waits for an answer always stands alone, and so does every announcement: their texts differ.
+   */
+  function groupRows(rows) {
+    var items = [];
+    var byKey = {};
+    rows.forEach(function (row) {
+      var alone = row.actions.length || row.category === 'ann' || !row.type;
+      var key = alone ? row.id : row.type + '|' + row.title;
+      if (byKey[key]) { byKey[key].rows.push(row); return; }
+      byKey[key] = { key: key, rows: [row] };
+      items.push(byKey[key]);
+    });
+    return items;
+  }
 
   // ── data ──
-  function load(quiet) {
+  function query(page, limit) {
     var s = state;
-    if (!s) return Promise.resolve();
-    if (!quiet) { s.loading = true; s.error = false; draw(); }
-    var qs = '?tab=' + s.tab + '&limit=' + s.limit + (s.cat ? '&cat=' + s.cat : '') + (s.cat === 'ann' && s.noticeType ? '&noticeType=' + encodeURIComponent(s.noticeType) : '') + (s.q ? '&q=' + encodeURIComponent(s.q) : '');
-    var seq = ++s.seq;
-    return Promise.all([call('GET', qs), call('GET', '/summary')]).then(function (out) {
-      if (state !== s || seq !== s.seq) return;
-      var rows = out[0].data || [];
-      var pending = s.pendingRead || {};
-      var pendingUnreadAdjust = 0;
-      rows.forEach(function (r) {
-        if (pending[r.id] && r.state === 'unread') {
-          r.state = 'read';
-          pendingUnreadAdjust += 1;
-        }
-      });
-      s.rows = rows;
-      s.total = out[0].meta.total;
-      s.summary = out[1].data;
-      if (s.summary && pendingUnreadAdjust > 0) {
-        s.summary.unread = Math.max(0, (s.summary.unread || 0) - pendingUnreadAdjust);
-      }
-      s.loading = false;
-      s.fresh = 0;
-      if (s.open) {
-        var openRow = rows.filter(function (r) { return r.id === s.open; })[0];
-        if (openRow && openRow.state === 'unread') {
-          markRead(openRow);
-        }
-      }
-      setBadge(s.summary.unread);
-      draw();
-    }).catch(function () {
-      if (state !== s || seq !== s.seq) return;
-      s.loading = false;
-      s.error = true;
-      draw();
-    });
+    var parts = s.filter.split(':'); // "ann" or "ann:ann.alert"
+    return '?tab=' + s.tab + '&page=' + page + '&limit=' + limit +
+      (parts[0] ? '&cat=' + parts[0] : '') + (parts[1] ? '&noticeType=' + encodeURIComponent(parts[1]) : '') +
+      (s.q ? '&q=' + encodeURIComponent(s.q) : '');
   }
-  function loadPrefs() {
+  function setSummary(data) {
+    state.summary = data;
+    setBadge(data.unread);
+  }
+  function refreshSummary() {
     var s = state;
-    return call('GET', '/prefs').then(function (out) {
-      if (state !== s) return;
-      s.prefs = out.data;
-      draw();
-    }).catch(function () { s.prefs = null; });
-  }
-  function loadCirculars() {
-    var s = state;
-    if (!s) return Promise.resolve();
-    s.circularsLoading = true;
-    s.circularsError = false;
-    draw();
-    return call('GET', '/circulars?limit=100').then(function (out) {
-      if (state !== s) return;
-      s.circulars = out.data || [];
-      s.circularsLoading = false;
-      draw();
-    }).catch(function () {
-      if (state !== s) return;
-      s.circularsLoading = false;
-      s.circularsError = true;
-      draw();
-    });
-  }
-  function savePrefs(patch) {
-    call('PUT', '/prefs', patch).then(function (out) {
-      if (!state) return;
-      state.prefs = out.data;
-      say('Saved');
-      draw();
-    }).catch(function () { say('Could not save that. Try again.'); loadPrefs(); });
-  }
-  function say(text) {
-    if (typeof global.dbToast === 'function') global.dbToast(text);
-  }
-
-  function applySummaryUnreadDelta(delta) {
-    if (!state || !state.summary) return;
-    state.summary.unread = Math.max(0, (state.summary.unread || 0) + delta);
-    setBadge(state.summary.unread);
-  }
-  function refreshSummaryOnly() {
-    var s = state;
-    if (!s) return Promise.resolve();
     return call('GET', '/summary').then(function (out) {
       if (state !== s) return;
-      s.summary = out.data;
-      setBadge(s.summary.unread);
-      draw();
+      setSummary(out.data);
+      drawHead();
     }).catch(function () {});
   }
-
-  // ── row actions ──
-  function markRead(row) {
-    if (!row || row.state !== 'unread') return;
+  /** quiet: keep the current list on screen while the new one loads. */
+  function load(quiet) {
     var s = state;
-    if (!s) return;
-    s.pendingRead = s.pendingRead || {};
-    if (s.pendingRead[row.id]) return;
-    row.state = 'read';
-    s.pendingRead[row.id] = true;
-    applySummaryUnreadDelta(-1);
-    call('POST', '/read', { ids: [row.id] }).then(function () {
-      if (state !== s) return;
-      delete s.pendingRead[row.id];
-      if (s.tab === 'unread' && s.open === row.id) {
-        refreshSummaryOnly();
-      } else {
-        load(true);
-      }
+    var seq = ++s.seq;
+    s.error = false;
+    if (!quiet) { s.loading = true; s.rows = []; s.total = 0; }
+    drawHead();
+    drawList();
+    var ask = s.tab === 'circulars'
+      ? call('GET', '/circulars?limit=100')
+      : call('GET', query(1, Math.min(MAX, Math.max(PAGE, Math.ceil(s.rows.length / PAGE) * PAGE))));
+    return Promise.all([ask, call('GET', '/summary')]).then(function (out) {
+      if (state !== s || seq !== s.seq) return;
+      s.rows = out[0].data || [];
+      s.total = (out[0].meta && out[0].meta.total) || s.rows.length;
+      s.fresh = 0;
+      setSummary(out[1].data);
     }).catch(function () {
-      if (state !== s) return;
-      delete s.pendingRead[row.id];
-      row.state = 'unread';
-      applySummaryUnreadDelta(1);
-      draw();
-      say('Could not mark that read. Try again.');
+      if (state === s && seq === s.seq) s.error = true;
+    }).then(function () {
+      if (state !== s || seq !== s.seq) return;
+      s.loading = false;
+      if (s.wanted) openWanted();
+      drawHead();
+      drawList();
+      drawPane();
     });
   }
-  function toggle(row) {
-    state.open = state.open === row.id ? null : row.id;
-    state.noteFor = null;
-    if (state.open) markRead(row);
-    draw();
-    var btn = state.el.querySelector('[data-row="' + row.id + '"]');
-    if (btn) btn.focus({ preventScroll: true });
+  function loadOlder() {
+    var s = state;
+    var seq = s.seq;
+    s.more = true;
+    drawList();
+    call('GET', query(Math.floor(s.rows.length / PAGE) + 1, PAGE)).then(function (out) {
+      if (state !== s || seq !== s.seq) return;
+      var have = {};
+      s.rows.forEach(function (r) { have[r.id] = true; });
+      s.rows = s.rows.concat((out.data || []).filter(function (r) { return !have[r.id]; }));
+      s.total = out.meta.total;
+    }).catch(function () { say('Could not load older notices. Try again.', 'error'); }).then(function () {
+      if (state !== s) return;
+      s.more = false;
+      drawList();
+    });
+  }
+  /** The first screen is the first tab that has something in it. */
+  function start() {
+    var s = state;
+    call('GET', '/summary').then(function (out) {
+      if (state !== s) return;
+      if (!s.wanted) s.tab = out.data.needsYou ? 'action' : out.data.unread ? 'unread' : 'all';
+      return load();
+    }).catch(function () {
+      if (state !== s) return;
+      s.loading = false;
+      s.error = true;
+      drawList();
+    });
+  }
+  function openWanted() {
+    var id = state.wanted;
+    state.wanted = null;
+    var item = groupRows(state.rows).filter(function (it) { return idsOf(it).indexOf(id) !== -1; })[0];
+    if (item) select(item);
+  }
+
+  // ── what the reader does ──
+  function goTab(tab) {
+    state.tab = tab;
+    state.current = null;
+    state.settings = false;
+    load();
+    drawPane();
+  }
+  function select(item) {
+    var s = state;
+    s.current = item;
+    s.asking = null;
+    s.archived = false;
+    var unread = item.circular ? [] : item.rows.filter(function (r) { return r.state === 'unread'; });
+    if (unread.length) {
+      unread.forEach(function (r) { r.state = 'read'; });
+      if (s.summary) setSummary(Object.assign({}, s.summary, { unread: Math.max(0, s.summary.unread - unread.length) }));
+      // The entry stays where it is: on the Unread tab it leaves at the next refresh, not under the reader's hand.
+      call('POST', '/read', { ids: unread.slice(0, MAX).map(function (r) { return r.id; }) }).then(refreshSummary).catch(function () {
+        unread.forEach(function (r) { r.state = 'unread'; });
+        say('Could not mark that as read.', 'error');
+        if (state === s) { drawList(); refreshSummary(); }
+      });
+    }
+    drawHead();
+    drawList();
+    drawPane();
+    ui.paneBody.scrollTop = 0;
   }
   function act(row, action, note) {
-    state.busy = row.id;
-    draw();
-    call('POST', '/' + row.id + '/act', note ? { action: action, note: note } : { action: action }).then(function () {
-      say(ACTION_LABEL[action] + ': done');
+    var s = state;
+    s.busy = true;
+    drawPane();
+    call('POST', '/' + row.id + '/act', note ? { action: action, note: note } : { action: action }).then(function (out) {
+      row.actionDone = { action: action, at: new Date().toISOString(), result: out.data.result };
+      say(ACTIONS[action].done, 'success');
     }).catch(function (err) {
-      say(err.code === 'STALE' || err.code === 'ALREADY_DONE' || err.status === 403 ? err.message : 'That did not go through. Try again.');
+      if (err.code === 'STALE' || err.code === 'ALREADY_DONE') row.actionDone = { action: action, at: new Date().toISOString(), result: 'stale' };
+      say(err.status && err.status < 500 ? err.message : 'That did not go through. Try again.', 'error');
     }).then(function () {
-      if (!state) return;
-      state.busy = null;
-      state.noteFor = null;
+      if (state !== s) return;
+      if (row.actionDone) { row.actions = []; s.asking = null; }
+      s.busy = false;
+      drawPane();
       load(true);
     });
   }
   function openRecord(row) {
-    if (row && row.state === 'unread') {
-      row.state = 'read';
-      applySummaryUnreadDelta(-1);
-      draw();
-    }
-    call('GET', '/' + encodeURIComponent(row.id) + '/open').then(function (out) {
-      var target = out && out.data && out.data.path;
-      var safeTarget = (global.MusterRoute && typeof global.MusterRoute.safeReturn === 'function')
-        ? global.MusterRoute.safeReturn(target)
-        : (typeof global.safeHref === 'function' ? global.safeHref(target) : null);
-      if (safeTarget && safeTarget !== '#') global.location.assign(safeTarget);
-    })
-      .catch(function (err) { say(err.status === 404 ? 'That record is no longer there or is out of your reach.' : 'Could not open it.'); });
+    call('GET', '/' + row.id + '/open').then(function (out) {
+      var target = out.data.path;
+      var safe = global.MusterRoute && typeof global.MusterRoute.safeReturn === 'function' ? global.MusterRoute.safeReturn(target) : null;
+      if (safe && safe !== '#') global.location.assign(safe);
+    }).catch(function (err) {
+      say(err.status === 404 ? 'That record is no longer there, or you can no longer open it.' : 'Could not open it. Try again.', 'error');
+    });
   }
-  function move(row, how) {
-    call('POST', '/' + row.id + '/' + how, {}).then(function () {
-      if (how === 'archive') say('Archived');
-      state.open = null;
+  function move(item, to) {
+    var s = state;
+    call('POST', '/move', { ids: idsOf(item).slice(0, MAX), to: to }).then(function () {
+      if (state !== s) return;
+      item.rows.forEach(function (r) { r.state = to === 'unread' ? 'unread' : to === 'archive' ? 'archived' : 'read'; });
+      s.archived = to === 'archive';
+      if (to === 'unread') s.current = null;
+      drawPane();
       load(true);
-    }).catch(function () { say('Could not do that. Try again.'); });
+    }).catch(function () { say('Could not do that. Try again.', 'error'); });
+  }
+  function readAll() {
+    var s = state;
+    var cat = s.filter.split(':')[0];
+    call('POST', '/read', cat ? { cat: cat } : {}).then(function () {
+      if (state === s) load(true);
+    }).catch(function () { say('Could not mark them as read. Try again.', 'error'); });
+  }
+  function savePrefs(patch) {
+    var s = state;
+    call('PUT', '/prefs', patch).then(function (out) {
+      if (state !== s) return;
+      s.prefs = out.data;
+      say('Saved', 'success');
+      drawSettings();
+    }).catch(function () { say('Could not save that. Try again.', 'error'); if (state === s) drawSettings(); });
+  }
+  function toggleSettings() {
+    var s = state;
+    s.settings = !s.settings;
+    drawHead();
+    if (!s.settings) { fit(); return; }
+    drawSettings();
+    call('GET', '/prefs').then(function (out) {
+      if (state !== s) return;
+      s.prefs = out.data;
+      drawSettings();
+    }).catch(function () {
+      if (state !== s || s.prefs) return;
+      ui.settings.replaceChildren(message('Could not load your settings', 'Check your connection and try again.', button('nt-btn', 'Try again', function () { s.settings = false; toggleSettings(); })));
+    });
   }
 
   // ── drawing ──
-  function actionButtons(row) {
-    if (row.actionDone) {
-      var word = row.actionDone.result === 'stale' ? 'Already handled elsewhere' : (ACTION_LABEL[row.actionDone.action] || 'Done') + ' by you';
-      return h('div', { class: 'nt-acts' }, h('span', { class: 'nt-done' }, icon('check', 13), word + ', ' + timeText(row.actionDone.at)));
+  function message(title, text, extra, iconName) {
+    return h('div', { class: 'nt-empty' }, iconName ? h('span', { class: 'nt-eic' }, icon(iconName, 24)) : null, h('b', { text: title }), h('span', { text: text }), extra);
+  }
+
+  function drawHead() {
+    var s = state;
+    var sum = s.summary || { unread: 0, needsYou: 0 };
+    var counts = { action: sum.needsYou, unread: sum.unread };
+    ui.tabs.forEach(function (t) {
+      t.el.setAttribute('aria-pressed', String(!s.settings && s.tab === t.id));
+      t.count.textContent = counts[t.id] ? String(counts[t.id]) : '';
+      t.count.hidden = !counts[t.id];
+    });
+    ui.readAll.disabled = !sum.unread;
+    ui.readAll.hidden = s.settings || s.tab === 'circulars';
+    ui.settingsBtn.replaceChildren(icon(s.settings ? 'arrow-left' : 'settings', 15), s.settings ? 'Back to notices' : 'Settings');
+    ui.tabs.forEach(function (t) { t.el.hidden = s.settings; });
+    ui.card.hidden = s.settings;
+    ui.settings.hidden = !s.settings;
+    ui.tools.hidden = s.tab === 'circulars';
+    ui.fresh.hidden = !s.fresh;
+    ui.freshText.textContent = s.fresh + ' new notice' + (s.fresh === 1 ? '' : 's');
+    drawFilter(sum.byCategory || {});
+  }
+
+  function drawFilter(counts) {
+    var chosen = state.filter;
+    var options = [['', 'All categories']];
+    CATS.forEach(function (c) {
+      if (!counts[c.id] && chosen.split(':')[0] !== c.id) return;
+      options.push([c.id, c.label + (counts[c.id] ? ' (' + counts[c.id] + ')' : '')]);
+      if (c.id === 'ann') ANN_TYPES.forEach(function (a) { options.push(['ann:' + a.type, '\u2003' + a.label]); });
+    });
+    var signature = JSON.stringify(options);
+    if (ui.filter.dataset.options !== signature) {
+      ui.filter.dataset.options = signature;
+      ui.filter.replaceChildren.apply(ui.filter, options.map(function (o) { return h('option', { value: o[0], text: o[1] }); }));
+    }
+    ui.filter.value = chosen;
+  }
+
+  function entry(item) {
+    var s = state;
+    var row = item.rows[0];
+    var unread = !item.circular && isUnread(item);
+    var on = Boolean(s.current && s.current.key === item.key);
+    var cat = category(row.category);
+    var asks = row.asks && state.tab !== 'action'; // on Needs you every row asks
+    return h('li', {}, h('button', { type: 'button', class: 'nt-item' + (unread ? ' unread' : '') + (on ? ' on' : ''), 'data-key': item.key, 'aria-current': on ? 'true' : null, onclick: function () { select(item); } },
+      h('span', { class: 'nt-ic' }, icon(item.circular ? 'bookmark' : cat.icon, 16)),
+      h('span', { class: 'nt-mid' },
+        h('span', { class: 'nt-line' },
+          h('b', { class: 'nt-title', text: row.title }),
+          item.rows.length > 1 ? h('span', { class: 'nt-n', text: String(item.rows.length), title: item.rows.length + ' notices' }) : null),
+        row.body ? h('span', { class: 'nt-prev', text: bodyText(row.body) }) : null,
+        row.priority === 'Urgent' || asks ? h('span', { class: 'nt-tags' },
+          row.priority === 'Urgent' ? h('span', { class: 'nt-tag u', text: 'Urgent' }) : null,
+          asks ? h('span', { class: 'nt-tag a', text: 'Needs you' }) : null) : null),
+      h('span', { class: 'nt-when' }, shortTime(row.createdAt), unread ? h('span', { class: 'nt-dot' }, h('span', { class: 'nt-sr', text: 'Unread' })) : null)));
+  }
+
+  function items() {
+    if (state.tab !== 'circulars') return groupRows(state.rows);
+    return state.rows.map(function (c) {
+      // A circular is one text: its first line is the title, unless that line is a whole paragraph.
+      var text = String(c.message || '').trim();
+      var first = text.split('\n')[0].trim();
+      var isTitle = first.length <= 120;
+      return { key: c.id, circular: c, rows: [{
+        id: c.id, title: isTitle ? first : first.slice(0, 117) + '…', body: isTitle ? text.slice(first.length).trim() : text, category: 'ann', type: 'ann.circular',
+        actions: [], priority: 'Normal', createdAt: c.dispatchedAt, actor: { name: c.senderName, roleKey: '' }
+      }] };
+    });
+  }
+
+  function drawList() {
+    var s = state;
+    var focused = ui.list.contains(doc.activeElement) && doc.activeElement.getAttribute('data-key');
+    var top = ui.list.scrollTop;
+    ui.list.setAttribute('aria-busy', String(s.loading));
+    if (s.loading) {
+      ui.list.replaceChildren.apply(ui.list, [1, 2, 3, 4, 5, 6].map(function () { return h('div', { class: 'nt-skel' }, h('i'), h('span', {}, h('i'), h('i'))); }));
+      return;
+    }
+    if (s.error) {
+      ui.list.replaceChildren(message('Could not load your notices', 'Check your connection and try again.', button('nt-btn', 'Try again', function () { load(); })));
+      return;
+    }
+    var list = items();
+    if (!list.length) {
+      var filtered = s.tab !== 'circulars' && (s.q || s.filter);
+      ui.list.replaceChildren(filtered
+        ? message('Nothing matches', 'Try another word or category.', button('nt-btn', 'Clear search', clearFilters))
+        : message(EMPTY[s.tab][0], EMPTY[s.tab][1], null, 'check'));
+      return;
+    }
+    var out = [];
+    var day = null;
+    var ul = null;
+    list.forEach(function (item) {
+      var name = dayName(item.rows[0].createdAt);
+      if (name !== day) {
+        day = name;
+        ul = h('ul', {});
+        out.push(h('h2', { class: 'nt-day', text: name }), ul);
+      }
+      ul.appendChild(entry(item));
+    });
+    if (s.tab !== 'circulars' && s.rows.length < s.total) {
+      out.push(button('nt-btn nt-older', s.more ? 'Loading…' : 'Show older', loadOlder, null, { disabled: s.more }));
+    } else if (s.tab === 'all') {
+      out.push(h('p', { class: 'nt-foot', text: 'Notices are kept for 90 days after you read them.' }));
+    }
+    ui.list.replaceChildren.apply(ui.list, out);
+    ui.list.scrollTop = top;
+    if (focused) {
+      var again = ui.list.querySelector('[data-key="' + global.CSS.escape(focused) + '"]');
+      if (again) again.focus({ preventScroll: true });
+    }
+  }
+  function clearFilters() {
+    state.q = '';
+    state.filter = '';
+    ui.search.value = '';
+    load();
+  }
+
+  function answerBar(row) {
+    var s = state;
+    var done = row.actionDone;
+    if (done) {
+      return h('span', { class: 'nt-done' }, icon('check', 14), (RESULT_TEXT[done.result] || (ACTIONS[done.action] || { done: 'Done' }).done) + ', ' + longTime(done.at));
+    }
+    if (s.asking) {
+      var action = s.asking;
+      var box = h('textarea', { class: 'nt-note', id: 'nt-note', rows: '2', maxlength: '500', disabled: s.busy });
+      box.value = s.note;
+      box.addEventListener('input', function () { s.note = box.value; });
+      return h('div', { class: 'nt-ask' }, h('label', { for: 'nt-note', text: ACTIONS[action].ask }), box,
+        h('div', { class: 'nt-acts' },
+          button('nt-btn pri', ACTIONS[action].send, function () {
+            if (!box.value.trim()) { box.focus(); return; }
+            act(row, action, box.value.trim());
+          }, null, { disabled: s.busy }),
+          button('nt-btn', 'Cancel', function () { s.asking = null; drawPane(); }, null, { disabled: s.busy })));
     }
     if (!row.actions.length) return null;
-    if (state.noteFor && state.noteFor.id === row.id) {
-      var action = state.noteFor.action;
-      var box = h('textarea', { class: 'nt-note', rows: '2', maxlength: '500', 'aria-label': 'Message', placeholder: 'Say what is still wrong' });
-      return h('div', { class: 'nt-acts' }, box,
-        h('button', { type: 'button', class: 'nt-btn pri sm', onclick: function () {
-          if (!box.value.trim()) { box.focus(); return; }
-          act(row, action, box.value.trim());
-        } }, 'Send'),
-        h('button', { type: 'button', class: 'nt-btn ghost sm', onclick: function () { state.noteFor = null; draw(); } }, 'Cancel'));
-    }
-    return h('div', { class: 'nt-acts' }, row.actions.map(function (name, i) {
-      return h('button', { type: 'button', class: 'nt-btn sm ' + (i === 0 ? 'pri' : 'sec'), disabled: state.busy === row.id, onclick: function () {
-        if (NEEDS_NOTE[name]) { state.noteFor = { id: row.id, action: name }; draw(); return; }
-        act(row, name);
-      } }, ACTION_LABEL[name] || name);
+    return h('div', { class: 'nt-acts' }, row.actions.filter(function (name) { return ACTIONS[name]; }).map(function (name, i) {
+      return button('nt-btn' + (i === 0 && name !== 'cancel' ? ' pri' : ''), ACTIONS[name].label, function () {
+        if (!ACTIONS[name].ask) { act(row, name); return; }
+        s.asking = name;
+        s.note = '';
+        drawPane();
+        ui.pane.querySelector('.nt-note').focus();
+      }, null, { disabled: s.busy });
     }));
   }
 
-  var ROLE_TEXT_MAP = {
-    principal: 'Principal',
-    hod: 'Head of Department',
-    secondaryHod: 'Secondary HOD',
-    superAdmin: 'Super Administrator',
-    ttCoordinator: 'Timetable Coordinator',
-    secondaryTtCoordinator: 'Secondary TT Coordinator',
-    placementCoordinator: 'Placement Coordinator',
-    classAdvisor: 'Class Advisor',
-    secondaryClassAdvisor: 'Secondary Class Advisor',
-    warden: 'Hostel Warden',
-    sudoAdmin: 'Sudo Administrator'
-  };
-
-  function formatNoticeBody(text) {
-    if (!text) return '';
-    return String(text).replace(/\b(appointed as|appointment as)\s+([a-zA-Z]+)\b/g, function (_, prefix, key) {
-      return prefix + ' ' + (ROLE_TEXT_MAP[key] || key);
-    });
-  }
-
-  function rowNode(row, index) {
-    var open = state.open === row.id;
-    var cat = category(row.category);
-    var roleKey = row.actor.roleKey || 'sys';
-    var annMeta = row.type && ANN_META[row.type] ? ANN_META[row.type] : null;
-    var annChip = annMeta
-      ? h('span', { class: 'nt-bc-chip', 'data-bc-type': annMeta.bcType, 'data-bc-emergency': annMeta.emergency ? 'true' : 'false', text: annMeta.label })
-      : null;
-    var head = h('button', { type: 'button', class: 'nt-head', 'aria-expanded': String(open), 'data-row': row.id, onclick: function () { toggle(row); } },
-      row.state === 'unread' ? h('span', { class: 'nt-dot', 'aria-hidden': 'true' }) : null,
-      h('span', { class: 'av r-' + roleKey, 'aria-hidden': 'true' }, roleKey === 'sys' ? icon('bell', 18) : initials(row.actor.name)),
-      h('span', { class: 'nt-mid' },
-        h('span', { class: 'nt-l1' },
-          h('b', { text: row.actor.name || 'Muster' }),
-          h('span', { class: 'rp r-' + roleKey, text: ROLE_NAMES[roleKey] || 'System' }),
-          h('span', { class: 'nt-cat' }, icon(cat.icon, 13), cat.label),
-          annChip,
-          row.priority === 'Urgent' ? h('span', { class: 'nt-tag u', text: 'Urgent' }) : null,
-          row.priority === 'High' ? h('span', { class: 'nt-tag h', text: 'High' }) : null,
-          row.state === 'unread' ? h('span', { class: 'nt-sr', text: 'Unread' }) : null),
-        h('span', { class: 'nt-title', text: row.title }),
-        open ? null : h('span', { class: 'nt-prev', text: formatNoticeBody(row.body) })),
-      h('span', { class: 'nt-right' }, h('span', { text: timeText(row.createdAt) }), h('span', { class: 'nt-chev', 'aria-hidden': 'true' })));
-
-    var details = open ? h('div', { class: 'nt-body' },
-      h('p', { text: formatNoticeBody(row.body) }),
-      h('div', { class: 'nt-why' }, icon('info', 16), h('span', {}, h('b', { text: 'Why you got this. ' }), whyText(row.reason))),
-      row.subject && row.subject.kind ? h('div', { class: 'nt-link' },
-        h('span', { class: 'nt-lic' }, icon(cat.icon, 16)),
-        h('span', { class: 'nt-fill' }, h('small', { text: cat.label }), h('b', { text: row.subject.label || row.title })),
-        h('button', { type: 'button', class: 'nt-btn sec xs', onclick: function () { openRecord(row); } }, 'Open', icon('external-link', 13))) : null,
-      h('div', { class: 'nt-meta' },
-        h('span', {}, icon('bell', 13), 'Delivered in Muster, ' + timeText(row.createdAt)),
-        h('span', { class: 'nt-fill' }),
-        h('button', { type: 'button', onclick: function () { move(row, 'unread'); } }, 'Mark as unread'),
-        h('button', { type: 'button', onclick: function () { move(row, row.state === 'archived' ? 'restore' : 'archive'); } }, 'Archive'))) : null;
-
-    return h('li', { class: 'nt-row' + (row.state === 'unread' ? ' unread' : '') + (open ? ' open' : '') + (row.priority === 'Urgent' ? ' urg' : ''), style: '--i:' + Math.min(index, 12) },
-      head, details, actionButtons(row));
-  }
-
-  function feed() {
-    if (state.loading) {
-      return h('div', { class: 'nt-feed', 'aria-busy': 'true' }, [1, 2, 3, 4].map(function () { return h('div', { class: 'nt-skel' }); }));
-    }
-    if (state.error) {
-      return h('div', { class: 'nt-empty', role: 'alert' }, h('b', { text: 'Could not load your notifications' }),
-        h('span', { text: 'Check your connection and try again.' }),
-        h('button', { type: 'button', class: 'nt-btn pri', onclick: function () { load(); } }, 'Retry'));
-    }
-    if (!state.rows.length) {
-      return h('div', { class: 'nt-empty' }, h('span', { class: 'nt-eic' }, icon('check', 34)),
-        h('b', { text: 'You’re all caught up' }),
-        h('span', { text: state.q || state.cat ? 'Nothing matches that search or category.' : 'New notices addressed to you appear here.' }));
-    }
-    var groups = [];
-    var byName = {};
-    state.rows.forEach(function (row) {
-      var name = row.actions.length ? 'Needs you' : dayGroup(row.createdAt);
-      if (!byName[name]) { byName[name] = []; groups.push(name); }
-      byName[name].push(row);
-    });
-    groups.sort(function (a, b) { return (b === 'Needs you') - (a === 'Needs you'); });
-    var index = 0;
-    var out = groups.map(function (name) {
-      return h('section', {},
-        h('h2', { class: 'nt-grp' + (name === 'Needs you' ? ' need' : ''), text: name === 'Needs you' ? name + ' · ' + byName[name].length : name }),
-        h('ul', { class: 'nt-feed' }, byName[name].map(function (row) { return rowNode(row, index++); })));
-    });
-    if (state.rows.length < state.total && state.limit < 200) {
-      out.push(h('button', { type: 'button', class: 'nt-btn sec', onclick: function () { state.limit = Math.min(200, state.limit + 50); load(true); } }, 'Load more'));
-    }
-    return h('div', {}, out);
-  }
-
-  function count(cat) {
-    var by = (state.summary && state.summary.byCategory) || {};
-    if (cat) return by[cat] || 0;
-    return Object.keys(by).reduce(function (sum, key) { return sum + by[key]; }, 0);
-  }
-  function usedCats() { return CATS.filter(function (c) { return !c.id || count(c.id) || state.cat === c.id; }); }
-  function pickCat(id) { state.cat = id; if (id !== 'ann') state.noticeType = ''; state.open = null; draw(); load(true); }
-  function pickNoticeType(t) { state.noticeType = t; state.open = null; draw(); load(true); }
-
-  function circularsView() {
+  function drawPane() {
     var s = state;
-    if (s.circularsLoading) {
-      return h('div', { class: 'nt-feed', 'aria-busy': 'true' }, [1, 2, 3].map(function () { return h('div', { class: 'nt-skel' }); }));
+    var item = s.current;
+    ui.card.classList.toggle('reading', Boolean(item));
+    ui.paneFoot.hidden = true;
+    if (!item) {
+      ui.paneBody.replaceChildren(message('Choose a notice to read it', 'It opens here, with everything you can do about it.', null, 'inbox'));
+      return;
     }
-    if (s.circularsError) {
-      return h('div', { class: 'nt-empty', role: 'alert' }, h('b', { text: 'Could not load Circulars Archive' }),
-        h('button', { type: 'button', class: 'nt-btn pri', onclick: function () { loadCirculars(); } }, 'Retry'));
-    }
-    if (!s.circulars || !s.circulars.length) {
-      return h('div', { class: 'nt-empty' }, h('span', { class: 'nt-eic' }, icon('bookmark', 32)),
-        h('b', { text: 'No official circulars archived yet' }),
-        h('span', { text: 'Formal and policy circulars are stored here permanently and are not auto-purged after 90 days.' }));
-    }
-    return h('div', { class: 'muster-bc-archive' }, s.circulars.map(function (c) {
-      var dtStr = c.dispatchedAt ? new Date(c.dispatchedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '';
-      return h('div', { class: 'muster-bc-card', 'data-bc-type': 'circular' },
-        h('div', { class: 'muster-bc-card-head' },
-          h('div', { class: 'muster-bc-card-tags' },
-            h('span', { class: 'muster-bc-pill', 'data-bc-type': 'circular', text: 'CIRCULAR' }),
-            h('span', { class: 'muster-bc-status', 'data-bc-status': c.statusTier || 'normal', text: String(c.statusTier || 'normal').toUpperCase() }),
-            c.deptCode ? h('span', { class: 'muster-bc-chip', 'data-bc-type': 'circular', text: c.deptCode }) : null,
-            h('b', { text: c.senderName || 'Muster Administration' })),
-          h('span', { class: 'muster-bc-meta', text: dtStr })),
-        h('div', { class: 'muster-bc-card-msg', text: c.message }));
-    }));
+    var row = item.rows[0];
+    var cat = category(row.category);
+    var ann = ANN_TYPES.filter(function (a) { return a.type === row.type; })[0];
+    var actorRole = ROLE_NAMES[row.actor.roleKey];
+    var from = row.actor.name && row.actor.name !== 'Muster' ? row.actor.name + (actorRole ? ', ' + actorRole : '') : 'Muster';
+
+    ui.paneBody.replaceChildren(
+      h('div', { class: 'nt-top' },
+        button('nt-btn nt-btn-sm nt-back', 'All notices', function () { s.current = null; drawList(); drawPane(); }, 'arrow-left'),
+        h('span', { class: 'nt-cat' }, icon(cat.icon, 14), item.circular ? 'Circular' : cat.label),
+        ann && !item.circular ? h('span', { class: 'nt-bc-chip', 'data-bc-type': ann.bcType, 'data-bc-emergency': String(ann.emergency), text: ann.label }) : null,
+        row.priority === 'Urgent' ? h('span', { class: 'nt-tag u', text: 'Urgent' }) : null,
+        h('span', { class: 'nt-fill' }),
+        item.circular || s.archived ? null : button('nt-btn nt-btn-sm', 'Mark as unread', function () { move(item, 'unread'); }, 'mail'),
+        item.circular || s.archived ? null : button('nt-btn nt-btn-sm', 'Archive', function () { move(item, 'archive'); }, 'archive')),
+      s.archived ? h('p', { class: 'nt-archived', role: 'status' }, item.rows.length > 1 ? 'Archived ' + item.rows.length + ' notices.' : 'Archived.', button('nt-btn nt-btn-sm', 'Undo', function () { move(item, 'restore'); }, 'rotate-ccw')) : '',
+      h('h2', { class: 'nt-h', text: row.title }),
+      h('p', { class: 'nt-from', text: (item.rows.length > 1 ? item.rows.length + ' notices, latest ' : '') + longTime(row.createdAt) + ' from ' + from }),
+      row.body ? h('div', { class: 'nt-text', text: bodyText(row.body) }) : '',
+      item.rows.length > 1 ? h('section', { class: 'nt-same' }, h('h3', { text: 'Earlier' }), h('ol', {}, item.rows.slice(1).map(function (r) {
+        return h('li', {}, h('time', { datetime: r.createdAt, text: longTime(r.createdAt) }), h('span', { text: bodyText(r.body) }));
+      }))) : '',
+      item.circular ? '' : h('p', { class: 'nt-why' }, h('b', { text: 'Why you got this' }), whyText(row.reason)));
+
+    var answer = item.circular ? null : answerBar(row);
+    var open = row.canOpen ? button('nt-btn', 'Open', function () { openRecord(row); }, 'external-link') : null;
+    if (!answer && !open) return;
+    ui.paneFoot.hidden = false;
+    ui.paneFoot.replaceChildren(answer || '', h('span', { class: 'nt-fill' }), s.asking ? '' : open || '');
   }
 
-  function inboxView() {
-    var sum = state.summary || { unread: 0, needsYou: 0, week: 0 };
-    var tabs = [['all', 'All', count('')], ['action', 'Needs you', sum.needsYou], ['unread', 'Unread', sum.unread]];
-    var search = h('input', { type: 'search', maxlength: '80', placeholder: 'Search your notifications', 'aria-label': 'Search your notifications', value: state.q });
-    search.addEventListener('input', function () {
-      state.q = search.value.trim();
-      global.clearTimeout(state.searchTimer);
-      state.searchTimer = global.setTimeout(function () { state.focusSearch = true; load(true); }, 300);
-    });
-    return h('div', { class: 'nt-lay' },
-      h('div', {},
-        h('div', { class: 'nt-tool' },
-          h('div', { class: 'nt-tabs', role: 'group', 'aria-label': 'Filter' }, tabs.map(function (t) {
-            return h('button', { type: 'button', class: t[0] === 'action' ? 'need' : '', 'aria-pressed': String(state.tab === t[0]), onclick: function () { state.tab = t[0]; state.open = null; draw(); load(true); } },
-              t[1], h('em', { text: String(t[2]) }));
-          })),
-          h('label', { class: 'nt-search' }, icon('search', 15), search)),
-        h('div', { class: 'nt-chips' }, usedCats().map(function (c) {
-          return h('button', { type: 'button', 'aria-pressed': String(state.cat === c.id), onclick: function () { pickCat(c.id); } }, icon(c.icon, 13), c.label, h('em', { text: String(count(c.id)) }));
-        })),
-        state.cat === 'ann' ? h('div', { class: 'nt-chips' }, ANN_TYPES.map(function (at) {
-          return h('button', {
-            type: 'button',
-            'data-bc-type': at.bcType || null,
-            'data-bc-emergency': at.emergency ? 'true' : null,
-            'aria-pressed': String(state.noticeType === at.type),
-            onclick: function () { pickNoticeType(at.type); }
-          }, at.label);
-        })) : null,
-        state.fresh ? h('button', { type: 'button', class: 'nt-live', onclick: function () { load(true); } }, h('span', { class: 'nt-pulse', 'aria-hidden': 'true' }),
-          state.fresh + ' new notice' + (state.fresh === 1 ? '' : 's'), h('span', { class: 'nt-show', text: 'Show' })) : null,
-        feed()),
-      h('aside', { class: 'nt-side' },
-        h('div', { class: 'nt-card nt-sum', style: '--i:0' },
-          h('div', { class: 'n' }, h('b', { text: String(sum.unread) }), h('span', { text: 'new' })),
-          h('div', { class: 'a' }, h('b', { text: String(sum.needsYou) }), h('span', { text: 'need you' })),
-          h('div', {}, h('b', { text: String(sum.week) }), h('span', { text: 'this week' }))),
-        h('div', { class: 'nt-card', style: '--i:1' }, h('div', { class: 'nt-ch', text: 'Categories' }), h('div', { class: 'nt-cl' }, usedCats().map(function (c) {
-          return h('button', { type: 'button', class: 'nt-co' + (state.cat === c.id ? ' on' : ''), onclick: function () { pickCat(c.id); } },
-            h('span', { class: 'nt-cic' }, icon(c.icon, 14)), c.label, h('em', { text: String(count(c.id)) }));
-        }))),
-        h('div', { class: 'nt-card nt-priv', style: '--i:2' },
-          h('div', { class: 'nt-r1' }, h('span', { class: 'av av-m r-' + state.roleKey, 'aria-hidden': 'true', text: initials(state.name) }),
-            h('span', {}, h('b', { text: 'Private to you' }), h('small', { text: state.name + ' · ' + ROLE_NAMES[state.roleKey] }))),
-          h('ul', {}, ['Muster decides who gets each notice. Your browser can’t ask for anyone else’s.',
-            'Approve and decline are checked again when you press them.',
-            'Signing out clears this page from the device.'].map(function (line) { return h('li', {}, icon('check', 13), line); }))),
-        state.prefs ? h('div', { class: 'nt-card', style: '--i:3' }, h('div', { class: 'nt-ch', text: 'Quick settings' }), h('div', { class: 'nt-qs' },
-          h('div', { class: 'nt-qr' }, h('span', { class: 'nt-fill' }, h('b', { text: 'Quiet hours' }), h('small', { text: state.prefs.quietHours.from + ' to ' + state.prefs.quietHours.to })),
-            switchNode('Quiet hours', state.prefs.quietHours.on, function (on) { savePrefs({ quietHours: Object.assign({}, state.prefs.quietHours, { on: on }) }); })),
-          h('div', { class: 'nt-qr' }, h('span', { class: 'nt-fill' }, h('b', { text: 'Daily digest' }), h('small', { text: 'One summary a day' })),
-            switchNode('Daily digest', state.prefs.digest === 'daily', function (on) { savePrefs({ digest: on ? 'daily' : 'off' }); })))) : null));
-  }
-
-  function switchNode(label, on, change, disabled) {
-    return h('button', { type: 'button', class: 'nt-sw', role: 'switch', 'aria-checked': String(Boolean(on)), 'aria-label': label, disabled: disabled,
-      onclick: function () { if (!disabled && change) change(!on); } });
+  // ── settings ──
+  function switchNode(label, on, change) {
+    return h('button', { type: 'button', class: 'nt-sw', role: 'switch', 'aria-checked': String(Boolean(on)), 'aria-label': label, disabled: !change,
+      onclick: function () { if (change) change(!on); } });
   }
   function timeInput(label, value, change) {
     var input = h('input', { type: 'time', class: 'nt-tp', value: value, 'aria-label': label });
     input.addEventListener('change', function () { if (input.value) change(input.value); });
     return input;
   }
-
-  function settingsView() {
-    var p = state.prefs;
+  function setting(title, text, control) {
+    return h('div', { class: 'nt-set' }, h('span', { class: 'nt-fill' }, h('b', { text: title }), text ? h('small', { text: text }) : null), control);
+  }
+  function drawSettings() {
+    var s = state;
+    var p = s.prefs;
     if (!p) {
-      var skWrap = h('div', { class: 'nt-st ui-skeleton-form', 'aria-busy': 'true', 'aria-label': 'Loading your settings' });
-      for (var si = 0; si < 4; si++) {
-        skWrap.appendChild(h('div', { class: 'ui-skeleton-row' },
-          h('div', { class: 'ui-skeleton ui-skeleton-avatar', style: 'width:32px;height:32px;border-radius:8px;' }),
-          h('div', { style: 'flex:1;min-width:0;' },
-            h('div', { class: 'ui-skeleton ui-skeleton-title', style: 'width:' + (42 + (si % 3) * 14) + '%;height:13px;' }),
-            h('div', { class: 'ui-skeleton ui-skeleton-line', style: 'width:' + (28 + (si % 2) * 16) + '%;height:10px;' })),
-          h('div', { class: 'ui-skeleton ui-skeleton-line', style: 'width:44px;height:24px;border-radius:99px;' })));
-      }
-      return skWrap;
+      ui.settings.replaceChildren(h('div', { class: 'nt-panel', 'aria-busy': 'true' }, [1, 2, 3, 4, 5].map(function () { return h('div', { class: 'nt-skel' }, h('i'), h('span', {}, h('i'), h('i'))); })));
+      return;
     }
     var quiet = function (patch) { savePrefs({ quietHours: Object.assign({}, p.quietHours, patch) }); };
-    var rows = CATS.filter(function (c) { return c.id; }).map(function (c, i) {
-      var channel = p.channels[c.id] || {};
-      var locked = c.id === 'sec';
-      return h('div', { class: 'nt-pt', style: '--i:' + i },
-        h('span', { class: 'nt-nm' }, h('span', { class: 'nt-cic' }, icon(locked ? 'lock' : c.icon, 15)),
-          h('span', {}, h('b', { text: c.label }), locked ? h('small', { text: 'Always on: they protect your account.' }) : null)),
-        h('span', { class: 'nt-cell' }, switchNode(c.label + ' in Muster', true, null, true)),
-        h('span', { class: 'nt-cell' }, switchNode(c.label + ' by email', locked || channel.email, function (on) {
-          var patch = {};
-          patch[c.id] = { email: on };
-          savePrefs({ channels: patch });
-        }, locked)),
-        h('span', { class: 'nt-cell' }, switchNode(c.label + ' on phone, coming soon', false, null, true)));
-    });
-    return h('div', { class: 'nt-st' },
-      h('div', { class: 'nt-card', style: '--i:0' },
-        h('div', { class: 'nt-pt nt-th' }, h('span', { text: 'Category' }), h('span', { text: 'In Muster' }), h('span', { text: 'Email' }), h('span', { text: 'Phone (soon)' })), rows),
-      h('div', {},
-        h('div', { class: 'nt-card nt-side2', style: '--i:1' }, h('h3', { text: 'Quiet hours' }), h('p', { text: 'No email copies in these hours. Muster still shows the notice.' }),
-          h('div', { class: 'nt-row2' }, h('span', { class: 'nt-fill', text: 'On' }), switchNode('Quiet hours', p.quietHours.on, function (on) { quiet({ on: on }); })),
-          h('div', { class: 'nt-row2' }, h('span', { class: 'nt-fill', text: 'From' }), timeInput('Quiet from', p.quietHours.from, function (v) { quiet({ from: v }); })),
-          h('div', { class: 'nt-row2' }, h('span', { class: 'nt-fill', text: 'To' }), timeInput('Quiet to', p.quietHours.to, function (v) { quiet({ to: v }); }))),
-        h('div', { class: 'nt-card nt-side2', style: '--i:2' }, h('h3', { text: 'Daily digest' }),
-          h('div', { class: 'nt-row2' }, h('span', { class: 'nt-fill', text: 'Send one summary a day' }), switchNode('Daily digest', p.digest === 'daily', function (on) { savePrefs({ digest: on ? 'daily' : 'off' }); }))),
-        h('div', { class: 'nt-card nt-side2', style: '--i:3' }, h('h3', { text: 'Phone alerts' }), h('p', { text: 'Coming soon. Muster has no phone alerts yet.' }))));
+    var cats = CATS.filter(function (c) { return s.portal !== 'student' || STUDENT_CATS.indexOf(c.id) !== -1; });
+    ui.settings.replaceChildren(
+      h('section', { class: 'nt-panel' }, h('h2', { text: 'Email copies' }),
+        h('p', { text: 'Every notice shows in Muster. Choose the ones you also want by email. An email carries the title only.' }),
+        cats.map(function (c) {
+          var locked = c.id === 'sec';
+          return setting(c.label, locked ? 'Always emailed, to protect your account.' : '', switchNode(c.label + ' by email', locked || (p.channels[c.id] || {}).email, locked ? null : function (on) {
+            var patch = {};
+            patch[c.id] = { email: on };
+            savePrefs({ channels: patch });
+          }));
+        })),
+      h('section', { class: 'nt-panel' }, h('h2', { text: 'When emails come' }),
+        setting('Daily summary', 'One email after 18:00 with the titles of that day’s unread notices. None on a day without any.', switchNode('Daily summary', p.digest === 'daily', function (on) { savePrefs({ digest: on ? 'daily' : 'off' }); })),
+        setting('Quiet hours', 'No email copies in these hours, except security notices.', switchNode('Quiet hours', p.quietHours.on, function (on) { quiet({ on: on }); })),
+        p.quietHours.on ? h('div', { class: 'nt-hours' }, 'From', timeInput('Quiet from', p.quietHours.from, function (v) { quiet({ from: v }); }), 'to', timeInput('Quiet to', p.quietHours.to, function (v) { quiet({ to: v }); })) : null));
   }
 
-  function draw() {
-    var s = state;
-    if (!s) return;
-    var sum = s.summary || { unread: 0, needsYou: 0 };
-    var root = h('div', { class: 'ntf' },
-      h('div', { class: 'nt-hd' },
-        h('div', {}, h('h1', { text: 'Notifications' }),
-          h('div', { class: 'nt-sub' }, h('span', {}, h('b', { text: String(sum.unread) }), ' new'), h('span', { class: 'nt-sep' }),
-            h('span', {}, h('b', { text: String(sum.needsYou) }), ' need you'), h('span', { class: 'nt-sep' }), h('span', { text: 'Kept for 90 days after you read them' }))),
-        h('span', { class: 'nt-fill' }),
-        h('div', { class: 'nt-seg', role: 'group', 'aria-label': 'View' },
-          h('button', { type: 'button', 'aria-pressed': String(s.view === 'inbox'), onclick: function () { s.view = 'inbox'; draw(); } }, icon('inbox', 15), 'Inbox'),
-          h('button', { type: 'button', 'aria-pressed': String(s.view === 'circulars'), onclick: function () { s.view = 'circulars'; draw(); loadCirculars(); } }, icon('bookmark', 15), 'Circulars'),
-          h('button', { type: 'button', 'aria-pressed': String(s.view === 'settings'), onclick: function () { s.view = 'settings'; draw(); loadPrefs(); } }, icon('settings', 15), 'Settings')),
-        h('button', { type: 'button', class: 'nt-btn sec', disabled: !sum.unread, onclick: function () {
-          var s0 = state;
-          call('POST', '/read', s0.cat ? { cat: s0.cat } : {}).then(function () {
-            if (state !== s0) return;
-            s0.rows.forEach(function (r) {
-              if (!s0.cat || r.category === s0.cat) r.state = 'read';
-            });
-            if (!s0.cat && s0.summary) {
-              s0.summary.unread = 0;
-              setBadge(0);
-            }
-            load(true);
-          }).catch(function () { say('Could not mark them read.'); });
-        } }, icon('check', 15), 'Mark all read')),
-      h('div', { class: 'nt-mine' }, icon('shield', 16), h('span', {}, 'Only notices addressed to ', h('b', { text: s.name })),
-        h('span', { class: 'rp r-' + s.roleKey, text: ROLE_NAMES[s.roleKey] }), h('span', { class: 'nt-fill' }), h('span', { text: s.scope })),
-      h('div', { class: 'nt-sr', 'aria-live': 'polite', text: s.fresh ? s.fresh + ' new notices' : '' }),
-      s.view === 'settings' ? settingsView() : (s.view === 'circulars' ? circularsView() : inboxView()));
-    // Entry animations only for the first paint and for rows arriving after the skeleton.
-    var animate = !s.drawn || (s.wasLoading && !s.loading);
-    if (s.drawn) root.classList.add('hd-still');
-    s.drawn = true;
-    s.wasLoading = s.loading;
-    if (!animate) root.classList.add('still');
-    var keepFocus = s.focusSearch || (global.document.activeElement && global.document.activeElement.type === 'search' && s.el.contains(global.document.activeElement));
-    s.el.replaceChildren(root);
-    if (keepFocus) {
-      var input = s.el.querySelector('input[type="search"]');
-      if (input) { input.focus({ preventScroll: true }); input.setSelectionRange(input.value.length, input.value.length); }
-      s.focusSearch = false;
+  // ── the page ──
+  /** The list and the pane scroll on their own, so the card fills what is left of the window. */
+  function fit() {
+    if (!ui || ui.card.hidden) return;
+    var narrow = global.matchMedia('(max-width: 980px)').matches;
+    var top = ui.card.getBoundingClientRect().top + (global.scrollY || 0);
+    var below = 0; // the space the portal keeps under the card
+    for (var el = ui.card.parentElement; el; el = el.parentElement) below += parseFloat(global.getComputedStyle(el).paddingBottom) || 0;
+    var height = narrow || top <= 0 ? '' : Math.max(420, global.innerHeight - top - Math.max(24, below)) + 'px';
+    if (ui.card.style.height !== height) ui.card.style.height = height;
+  }
+  function moveFocus(event) {
+    var step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    var all = [].slice.call(ui.list.querySelectorAll('.nt-item'));
+    if (!all.length || (!step && event.key !== 'Home' && event.key !== 'End')) return;
+    event.preventDefault();
+    var at = all.indexOf(doc.activeElement);
+    var next = step ? Math.min(all.length - 1, Math.max(0, at + step)) : event.key === 'Home' ? 0 : all.length - 1;
+    all[next].focus();
+  }
+  function build() {
+    ui = {};
+    ui.tabs = [['action', 'Needs you'], ['unread', 'Unread'], ['all', 'All'], ['circulars', 'Circulars']].map(function (t) {
+      var count = h('em', { hidden: true });
+      return { id: t[0], count: count, el: h('button', { type: 'button', onclick: function () { goTab(t[0]); } }, t[1], count) };
+    });
+    ui.readAll = button('nt-btn', 'Mark all read', readAll, 'check');
+    ui.settingsBtn = button('nt-btn', 'Settings', toggleSettings);
+    ui.tabBar = h('div', { class: 'nt-tabs', role: 'group', 'aria-label': 'Show' },
+      ui.tabs.map(function (t) { return t.el; }), h('span', { class: 'nt-fill' }), ui.readAll, ui.settingsBtn);
+    ui.search = h('input', { type: 'search', maxlength: '80', placeholder: 'Search notices', 'aria-label': 'Search notices' });
+    ui.search.addEventListener('input', function () {
+      var s = state;
+      global.clearTimeout(s.timer);
+      s.timer = global.setTimeout(function () { if (state === s) { s.q = ui.search.value.trim(); load(true); } }, FILTER_DELAY);
+    });
+    ui.filter = h('select', { 'aria-label': 'Category' });
+    ui.filter.addEventListener('change', function () { state.filter = ui.filter.value; load(); });
+    ui.tools = h('div', { class: 'nt-tools' }, h('label', { class: 'nt-search' }, icon('search', 15), ui.search), ui.filter);
+    ui.freshText = h('span', {});
+    ui.fresh = h('button', { type: 'button', class: 'nt-fresh', hidden: true, onclick: function () { load(true); } }, ui.freshText, h('b', { text: 'Show' }));
+    ui.list = h('div', { class: 'nt-list' });
+    ui.list.addEventListener('keydown', moveFocus);
+    ui.paneBody = h('div', { class: 'nt-read' });
+    ui.paneFoot = h('div', { class: 'nt-bar', hidden: true });
+    ui.pane = h('section', { class: 'nt-pane', 'aria-label': 'Notice' }, ui.paneBody, ui.paneFoot);
+    ui.card = h('div', { class: 'nt-card' }, h('div', { class: 'nt-side' }, ui.tools, ui.fresh, ui.list), ui.pane);
+    ui.settings = h('div', { class: 'nt-settings', hidden: true });
+    state.el.replaceChildren(h('div', { class: 'ntf' },
+      h('h1', { class: OWN_TITLE.indexOf(state.portal) === -1 ? 'nt-h1' : 'nt-sr', text: 'Notifications' }),
+      ui.tabBar, ui.card, ui.settings));
+    if (typeof global.ResizeObserver === 'function') {
+      ui.observer = new global.ResizeObserver(fit); // also runs when the portal first shows this screen
+      ui.observer.observe(state.el);
     }
+    global.addEventListener('resize', fit);
+    fit();
+  }
+  function mount(opts) {
+    unmount();
+    state = {
+      el: opts.el, portal: opts.portal, tab: 'all', filter: '', q: '', seq: 0,
+      rows: [], total: 0, summary: null, prefs: null, current: null, asking: null, note: '', archived: false, busy: false, more: false,
+      loading: true, error: false, settings: false, fresh: 0, wanted: null, timer: null
+    };
+    var wanted = next || new URLSearchParams(global.location.search).get('n');
+    next = null;
+    if (wanted && /^[a-f0-9]{24}$/.test(wanted)) state.wanted = wanted;
+    build();
+    drawHead();
+    drawList();
+    drawPane();
+    start();
+  }
+  function unmount() {
+    if (!state) return;
+    global.clearTimeout(state.timer);
+    if (ui.observer) ui.observer.disconnect();
+    global.removeEventListener('resize', fit);
+    state.el.replaceChildren();
+    state = null;
+    ui = null;
   }
 
   // ── bell and live updates ──
   function setBadge(count) {
-    var badge = bell.badgeId && global.document.getElementById(bell.badgeId);
-    if (!badge) return;
-    badge.textContent = String(count);
-    badge.style.display = count ? 'flex' : 'none';
-    if (global.MusterSidebar && typeof global.MusterSidebar.sync === 'function') {
-      global.MusterSidebar.sync();
+    var badge = bell.badgeId && doc.getElementById(bell.badgeId);
+    if (badge) {
+      badge.textContent = String(count);
+      badge.style.display = count ? 'flex' : 'none';
     }
+    [].forEach.call(doc.querySelectorAll('[data-muster-bell]'), function (link) {
+      if (bell.home) link.setAttribute('href', bell.home);
+      link.setAttribute('aria-label', count ? 'Notifications, ' + count + ' unread' : 'Notifications');
+      var number = link.querySelector('.mbell-n');
+      if (!number) return;
+      number.textContent = count > 99 ? '99+' : String(count);
+      number.hidden = !count;
+    });
+    if (global.MusterSidebar && typeof global.MusterSidebar.sync === 'function') global.MusterSidebar.sync();
   }
   function refreshBell() {
     if (!token()) return;
     call('GET', '/summary').then(function (out) {
-      var unread = out.data.unread;
-      setBadge(unread);
+      bell.home = out.data.home || bell.home;
+      setBadge(out.data.unread);
       // New rows never push the list down while someone is reading: offer them instead.
-      if (state && !state.loading && state.summary && unread > state.summary.unread) {
-        state.fresh = unread - state.summary.unread;
-        draw();
+      if (state && !state.loading && state.summary && out.data.unread > state.summary.unread) {
+        state.fresh = out.data.unread - state.summary.unread;
+        drawHead();
       }
     }).catch(function () {});
   }
@@ -653,41 +744,35 @@
       if (bell.socket !== ws) return;
       bell.socket = null;
       if (event.code === 4401) return; // the session ended
-      global.setTimeout(function () { if (!bell.socket && bell.badgeId) connect(); }, bell.retry);
+      global.setTimeout(function () { if (!bell.socket && bell.timer) connect(); }, bell.retry);
       bell.retry = Math.min(bell.retry * 2, 60000);
     };
   }
   function watchBell(opts) {
-    bell.badgeId = opts.badgeId;
+    if (opts && opts.badgeId) bell.badgeId = opts.badgeId;
     if (bell.timer) return;
-    bell.timer = global.setInterval(refreshBell, 60000);
+    bell.timer = global.setInterval(function () { if (!doc.hidden) refreshBell(); }, 60000);
+    doc.addEventListener('visibilitychange', function () { if (!doc.hidden) refreshBell(); });
     refreshBell();
     connect();
-  }
-
-  function mount(opts) {
-    unmount();
-    var user = typeof global.getUser === 'function' ? global.getUser() : null;
-    state = {
-      el: opts.el, portal: opts.portal, view: 'inbox', tab: 'all', cat: '', noticeType: '', q: '', limit: 50, seq: 0,
-      rows: [], total: 0, summary: null, prefs: null, circulars: [], circularsLoading: false, circularsError: false, open: null, loading: true, error: false, fresh: 0,
-      name: (user && (user.fullName || user.name || user.username)) || 'you',
-      roleKey: roleKeyOf(user, opts.portal),
-      scope: (user && (user.department || user.deptName || user.className)) || ''
-    };
-    var wanted = new URLSearchParams(global.location.search).get('n');
-    if (wanted && /^[a-f0-9]{24}$/.test(wanted)) state.open = wanted;
-    load();
-    loadPrefs();
-  }
-  function unmount() {
-    if (!state) return;
-    state.el.replaceChildren();
-    state = null;
   }
   global.addEventListener('pagehide', function () {
     if (bell.socket) { var ws = bell.socket; bell.socket = null; ws.close(); }
   });
+  function wireLinks() {
+    if (!doc.querySelector('[data-muster-bell]')) return;
+    watchBell();
+    // A click before the first answer: ask which portal is the reader's own, then go.
+    doc.addEventListener('click', function (event) {
+      var link = event.target.closest && event.target.closest('[data-muster-bell]');
+      if (!link || bell.home) return;
+      event.preventDefault();
+      call('GET', '/summary').then(function (out) { return out.data.home; }).catch(function () { return ''; })
+        .then(function (home) { global.location.href = home || link.getAttribute('href'); });
+    });
+  }
+  if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', wireLinks);
+  else wireLinks();
 
-  global.MusterNotifications = { mount: mount, unmount: unmount, watchBell: watchBell };
+  global.MusterNotifications = { mount: mount, unmount: unmount, openNext: function (id) { next = id; }, watchBell: watchBell };
 })(window);

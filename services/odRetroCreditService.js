@@ -12,16 +12,12 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
  */
 function expandDateRange(startDate, endDate) {
   if (!DATE_RE.test(String(startDate || '')) || !DATE_RE.test(String(endDate || ''))) {
-    const err = new Error('startDate and endDate must be valid YYYY-MM-DD dates');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('startDate and endDate must be valid YYYY-MM-DD dates'), { status: 400 });
   }
   const start = new Date(`${startDate}T00:00:00.000Z`);
   const end = new Date(`${endDate}T00:00:00.000Z`);
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
-    const err = new Error('endDate must be on or after startDate');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('endDate must be on or after startDate'), { status: 400 });
   }
   const dates = [];
   const cur = new Date(start.getTime());
@@ -29,9 +25,7 @@ function expandDateRange(startDate, endDate) {
     dates.push(cur.toISOString().slice(0, 10));
     cur.setUTCDate(cur.getUTCDate() + 1);
     if (dates.length > 31) {
-      const err = new Error('A single bulk claim cannot span more than 31 days');
-      err.status = 400;
-      throw err;
+      throw Object.assign(new Error('A single bulk claim cannot span more than 31 days'), { status: 400 });
     }
   }
   return dates;
@@ -281,9 +275,9 @@ async function applyRetroactiveCredit({ claim, actorTrackId, actorName, actorRol
     await logAction({
       action: 'RETRO_CREDIT_CLAIM_APPROVED',
       category: 'attendance',
-      actorTrackId: actorTrackId || 'system',
-      actorName: actorName || 'Approver',
-      actorRole: actorRole || 'hod',
+      userId: actorTrackId || 'system',
+      userName: actorName || 'Approver',
+      role: actorRole || 'hod',
       targetId: claim.claimId,
       targetType: 'OdRetroClaim',
       deptCode: claim.deptCode || '',

@@ -5,7 +5,13 @@
  */
 
 const M = require('../models');
-const { isSudoAdmin } = require('./access');
+const { isSudoAdmin, isSuperAdmin, isAdminUser } = require('./access');
+
+const SUDO_STAYS = 'The Sudo Admin role cannot be removed, and a Sudo Admin account cannot be deleted. Pause or close the account instead.';
+const USERNAME_LOCKED = 'The username of an admin account cannot be changed';
+
+/** Sudo Admin, Super Admin or older admin account: its username is fixed. */
+const isAdminAccount = t => isSudoAdmin(t) || isSuperAdmin(t) || isAdminUser(t);
 
 /**
  * Checks whether modifying/deleting/deactivating target user(s) would leave
@@ -75,5 +81,8 @@ async function assertNotLastSudoAdmin(targetIdentifiers) {
 }
 
 module.exports = {
-  assertNotLastSudoAdmin
+  assertNotLastSudoAdmin,
+  isAdminAccount,
+  SUDO_STAYS,
+  USERNAME_LOCKED
 };

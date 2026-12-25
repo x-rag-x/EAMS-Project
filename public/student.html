@@ -2,26 +2,30 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Muster – Student Portal</title>
 <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=Libre+Baskerville:wght@700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=Libre+Baskerville:wght@700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet" media="(min-width:769px)">
+  <script src="/js/core/netStore.js?v=3.11.3"></script>
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/escape.js" defer></script>
-  <script src="/js/core/icons.js" defer></script>
-  <link rel="stylesheet" href="/css/base.css?v=20261217">
-  <link rel="stylesheet" href="/css/student.css?v=3.0.0-sb1">
-  <link rel="stylesheet" href="/css/mxm.css?v=3.0.0-sb1">
+  <script src="/js/shared/disabledTip.shared.js" defer></script>
+  <script src="/js/core/errorReport.js"></script>
+  <script src="/js/icons/student.js" defer></script>
+  <link rel="stylesheet" href="/css/base.css?v=20261223">
+  <link rel="stylesheet" href="/css/student.css?v=3.0.1-sb1">
+  <link rel="stylesheet" href="/css/mxm.css?v=3.0.1-sb1">
   <link rel="stylesheet" href="/css/requestTracker.css">
   <link rel="stylesheet" href="/css/student-redesign.css?v=3.0.0-sb1">
-  <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/sidebar.css?v=5.1.1-head">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
   <link rel="stylesheet" href="/css/role-colours.css">
-  <link rel="stylesheet" href="/css/notifications.css">
+  <link rel="stylesheet" href="/css/notifications.css?v=20261224c">
+  <link rel="stylesheet" href="/css/accountSecurity.css?v=3.11.0">
 </head>
 <body class="sxr">
 
@@ -47,24 +51,24 @@
         <span class="msb-pill msb-pill--off" aria-hidden="true"></span>
         <div class="msb-sec"><span class="msb-sec-text">Main Menu</span><span class="msb-sec-line" aria-hidden="true"></span></div>
         <div class="msb-group">
-          <a class="nv on sb-item msb-item" id="nav-dashboard" href="#dashboard" aria-current="page">
+          <a class="nv on sb-item msb-item" id="nav-dashboard" href="/student/dashboard" aria-current="page">
             <span class="msb-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Dashboard</span></span>
           </a>
-          <a class="nv sb-item msb-item" id="nav-attendance" href="#attendance">
+          <a class="nv sb-item msb-item" id="nav-attendance" href="/student/attendance">
             <span class="msb-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"></rect><path d="M4 10h16M9 3v4M15 3v4"></path></svg></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Attendance</span></span>
           </a>
-          <a class="nv sb-item msb-item" id="nav-requests" href="#requests/leave">
+          <a class="nv sb-item msb-item" id="nav-requests" href="/student/requests/leave">
             <span class="msb-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path d="M14 3v5h5M9 13h6M9 17h4"></path></svg></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Leave &amp; OD</span></span>
             <span class="sb-badge msb-badge" id="st-od-badge" hidden></span>
           </a>
-          <a class="nv sb-item msb-item" id="nav-timetable" href="#timetable">
+          <a class="nv sb-item msb-item" id="nav-timetable" href="/student/timetable">
             <span class="msb-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Timetable</span></span>
           </a>
-          <a class="nv sb-item msb-item" id="nav-rep-att" href="#rep-att" style="display:none;">
+          <a class="nv sb-item msb-item" id="nav-rep-att" href="/student/rep-att" style="display:none;">
             <span class="msb-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"></rect><path d="M9 4V3h6v1M9 11h6M9 15h4"></path></svg></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Rep Attendance</span></span>
             <span class="sb-badge msb-badge" id="rep-badge" hidden></span>
@@ -91,7 +95,7 @@
       </div>
     </aside>
 
-<div class="main">
+<div class="main" role="main">
 
   <header class="top">
     <button class="msb-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar">
@@ -100,7 +104,7 @@
     </button>
     <h1 id="tb-page-label">Dashboard</h1>
     <span class="sp"></span>
-    <span class="trust" id="st-trust-chip" style="display:none;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z"></path><path d="M12 10v5M12 18h.01"></path></svg><span id="st-trust-icon" hidden></span><span id="st-trust-text">Loading…</span></span>
+    <span class="trust" id="st-trust-chip" style="display:none;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z"></path><path d="M12 10v5M12 18h.01"></path></svg><span id="st-trust-icon" hidden></span><span id="st-trust-text"><span class="ui-skeleton ui-skeleton-inline" style="width:68px;height:13px;" aria-hidden="true"></span></span></span>
     <div style="position:relative;">
       <button type="button" class="bell" id="st-notif-btn" data-action="toggle-notifs" aria-label="Notifications" title="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21a2 2 0 0 0 4 0"></path></svg><em id="st-nbadge" style="display:none;">0</em></button>
     </div>
@@ -132,16 +136,29 @@
           <div style="font-size:12px;color:#b45309;margin-top:2px;" id="st-banner-desc">Live attendance session is ongoing. Click to mark your presence.</div>
         </div>
       </div>
-      <button class="btn-pri" data-action="navigate" data-url="/attendance.html" style="background:#d97706;padding:8px 18px;font-size:12.5px;"><re-icon icon="bolt" size="14"></re-icon> Mark Attendance <re-icon icon="arrow-right"></re-icon></button>
+      <button class="btn-pri" data-action="navigate" data-url="/attendance" style="background:#d97706;padding:8px 18px;font-size:12.5px;"><re-icon icon="bolt" size="14"></re-icon> Mark Attendance <re-icon icon="arrow-right"></re-icon></button>
     </div>
 
     
     <div id="st-current-slot-banner" style="margin:18px 24px 0 24px;"></div>
 
     <div class="main" id="main-content">
-      <div class="loading-screen" id="loading-screen">
-        <div class="spinner"></div>
-        <div style="font-size:13px;color:var(--tmu);">Loading your attendance data…</div>
+      <div class="ui-skeleton-page" id="loading-screen" aria-busy="true" aria-label="Loading your attendance data">
+        <div class="ui-ldb" aria-hidden="true"></div>
+        <div class="ui-skeleton-hero" aria-hidden="true">
+          <div class="ui-skeleton-hero-copy">
+            <div class="ui-skeleton dk" style="width:160px;height:11px;"></div>
+            <div class="ui-skeleton dk" style="width:220px;max-width:90%;height:26px;"></div>
+          </div>
+          <div class="ui-skeleton-hero-kpis">
+            <div class="ui-skeleton-hero-kpi"><div class="ui-skeleton dk" style="width:42px;height:22px;"></div><div class="ui-skeleton dk" style="width:56px;height:10px;"></div></div>
+            <div class="ui-skeleton-hero-kpi"><div class="ui-skeleton dk" style="width:42px;height:22px;"></div><div class="ui-skeleton dk" style="width:56px;height:10px;"></div></div>
+          </div>
+        </div>
+        <div class="ui-skeleton-list" aria-hidden="true">
+          <div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:48%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:32%;height:10px;"></div></div><div class="ui-skeleton ui-skeleton-line" style="width:72px;height:22px;border-radius:99px;"></div></div>
+          <div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:56%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:36%;height:10px;"></div></div><div class="ui-skeleton ui-skeleton-line" style="width:72px;height:22px;border-radius:99px;"></div></div>
+        </div>
       </div>
     </div>
   </div>
@@ -150,9 +167,10 @@
   <div class="pg" id="view-notifications"></div>
   <div class="pg" id="view-profile">
     <div class="profile-page" id="profile-content">
-      <div class="loading-screen">
-        <div class="spinner"></div>
-        <div style="font-size:13px;color:var(--tmu);">Loading profile…</div>
+      <div class="ui-skeleton-form" aria-busy="true" aria-label="Loading profile" style="padding:18px;">
+        <div class="ui-ldb" aria-hidden="true"></div>
+        <div class="ui-skeleton-field"><div class="ui-skeleton ui-skeleton-line" style="width:34%;height:11px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:100%;height:38px;border-radius:10px;"></div></div>
+        <div class="ui-skeleton-field"><div class="ui-skeleton ui-skeleton-line" style="width:28%;height:11px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:100%;height:38px;border-radius:10px;"></div></div>
       </div>
     </div>
   </div>
@@ -160,9 +178,12 @@
   
   <div class="pg" id="view-attendance">
     <div class="attendance-page" id="attendance-content">
-      <div class="loading-screen">
-        <div class="spinner"></div>
-        <div style="font-size:13px;color:var(--tmu);">Loading attendance details…</div>
+      <div class="ui-skeleton-page" aria-busy="true" aria-label="Loading attendance details">
+        <div class="ui-ldb" aria-hidden="true"></div>
+        <div class="ui-skeleton-list" aria-hidden="true">
+          <div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:52%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:34%;height:10px;"></div></div></div>
+          <div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:44%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:30%;height:10px;"></div></div></div>
+        </div>
       </div>
     </div>
   </div>
@@ -217,7 +238,7 @@
           <form id="form-apply-leave" >
             
             <div style="margin-bottom:14px;">
-              <label class="fl">Leave Category</label>
+              <label for="input-leave-category" class="fl">Leave Category</label>
               <select class="fc2" id="input-leave-category" data-change="leave-category">
                 <option value="Personal">Personal Leave</option>
                 <option value="Medical">Medical / Sick Leave</option>
@@ -231,11 +252,11 @@
             <div id="leave-policy-text" style="font-size:11.5px;color:var(--tdi);background:#f8fafc;border:1px solid var(--br);border-radius:8px;padding:7px 10px;margin-bottom:12px;">Policy: Max 3 days per application · Max 3 days backdating</div>
             <div id="group-leave-dates" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">
               <div>
-                <label class="fl">From Date</label>
+                <label for="input-from-date" class="fl">From Date</label>
                 <input type="date" class="fc2" id="input-from-date" data-change="leave-from-date" required>
               </div>
               <div id="wrap-to-date">
-                <label class="fl" id="lbl-to-date">To Date</label>
+                <label for="input-to-date" class="fl" id="lbl-to-date">To Date</label>
                 <input type="date" class="fc2" id="input-to-date" data-change="calc-leave-days" required>
               </div>
             </div>
@@ -276,7 +297,7 @@
             </div>
 
             <div style="margin-bottom:16px;">
-              <label class="fl">Reason for Leave</label>
+              <label for="input-leave-reason" class="fl">Reason for Leave</label>
               <textarea class="fc2" id="input-leave-reason" rows="3" placeholder="Please describe the reason for your leave request in detail..." required style="resize:vertical;"></textarea>
             </div>
 
@@ -413,7 +434,7 @@
             
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">
               <div>
-                <label class="fl">Category</label>
+                <label for="input-od-type" class="fl">Category</label>
                 <select class="fc2" id="input-od-type" data-change="od-type">
                   <option value="Academic">Academic</option>
                   <option value="Sports">Sports</option>
@@ -422,7 +443,7 @@
                 </select>
               </div>
               <div>
-                <label class="fl">Subtype</label>
+                <label for="input-od-subtype" class="fl">Subtype</label>
                 <select class="fc2" id="input-od-subtype">
                   <option value="Symposium / Conference">Symposium / Conference</option>
                   <option value="Paper / Project Presentation">Paper / Project Presentation</option>
@@ -439,7 +460,7 @@
 
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">
               <div>
-                <label class="fl">Level</label>
+                <label for="input-od-level" class="fl">Level</label>
                 <select class="fc2" id="input-od-level" data-change="od-level">
                   <option value="department">Department</option>
                   <option value="college">College</option>
@@ -451,7 +472,7 @@
                 </select>
               </div>
               <div>
-                <label class="fl">Event Selection</label>
+                <label for="input-od-event-select" class="fl">Event Selection</label>
                 <select class="fc2" id="input-od-event-select" data-change="od-event-select">
                   <option value="">+ Enter New Event Details</option>
                 </select>
@@ -461,17 +482,17 @@
             
             <div id="group-custom-event" style="background:#f8fafc;border:1px solid var(--br);border-radius:10px;padding:12px;margin-bottom:14px;">
               <div style="margin-bottom:10px;">
-                <label class="fl">Event Title</label>
+                <label for="input-od-event-title" class="fl">Event Title</label>
                 <input type="text" class="fc2" id="input-od-event-title" placeholder="e.g. National Web Hackathon 2026" required>
               </div>
               <div id="wrap-host-college" style="display:none;margin-bottom:10px;">
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
                   <div>
-                    <label class="fl">Host College / Institution <span style="color:#ef4444;">*</span></label>
+                    <label for="input-od-host-college" class="fl">Host College / Institution <span style="color:#ef4444;">*</span></label>
                     <input type="text" class="fc2" id="input-od-host-college" placeholder="e.g. IIT Madras">
                   </div>
                   <div>
-                    <label class="fl">Host City / Venue <span style="color:#ef4444;">*</span></label>
+                    <label for="input-od-host-city" class="fl">Host City / Venue <span style="color:#ef4444;">*</span></label>
                     <input type="text" class="fc2" id="input-od-host-city" placeholder="e.g. Chennai">
                   </div>
                 </div>
@@ -496,11 +517,11 @@
             
             <div id="group-od-dates" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">
               <div>
-                <label class="fl">From Date</label>
+                <label for="input-od-from-date" class="fl">From Date</label>
                 <input type="date" class="fc2" id="input-od-from-date" data-change="od-from-date" required>
               </div>
               <div id="wrap-od-to-date">
-                <label class="fl">To Date</label>
+                <label for="input-od-to-date" class="fl">To Date</label>
                 <input type="date" class="fc2" id="input-od-to-date" data-change="calc-od-days" required>
               </div>
             </div>
@@ -527,7 +548,7 @@
 
             
             <div style="margin-bottom:14px;">
-              <label class="fl">Faculty Mentor (Internal Muster Teacher)</label>
+              <label for="input-od-mentor" class="fl">Faculty Mentor (Internal Muster Teacher)</label>
               <select class="fc2" id="input-od-mentor">
                 <option value="">Select Mentor Teacher…</option>
               </select>
@@ -535,13 +556,13 @@
 
             
             <div style="margin-bottom:14px;">
-              <label class="fl">Evidence / Invitation Letter Link</label>
+              <label for="input-od-evidence-link" class="fl">Evidence / Invitation Letter Link</label>
               <input type="text" class="fc2" id="input-od-evidence-link" placeholder="Drive file ID, web link, or registration email copy">
             </div>
 
             
             <div style="margin-bottom:16px;">
-              <label class="fl">Purpose / Participation Role</label>
+              <label for="input-od-reason" class="fl">Purpose / Participation Role</label>
               <textarea class="fc2" id="input-od-reason" rows="2" placeholder="Describe your participation, presentation title, or team role..." required style="resize:vertical;"></textarea>
             </div>
 
@@ -707,9 +728,11 @@
 
   <div class="pg" id="view-timetable">
     <div class="main" id="timetable-main-content">
-      <div class="loading-screen">
-        <div class="spinner"></div>
-        <div style="font-size:13px;color:var(--tmu);">Loading your class timetable…</div>
+      <div class="ui-skeleton-tt-card" aria-busy="true" aria-label="Loading your class timetable">
+        <div class="ui-ldb" aria-hidden="true"></div>
+        <div class="ui-skeleton-tt-hd"><div class="ui-skeleton" style="width:180px;height:22px;"></div><div class="ui-skeleton" style="width:92px;height:30px;border-radius:999px;"></div></div>
+        <div class="ui-skeleton-tt-grid"><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div></div>
+        <div class="ui-skeleton-tt-grid"><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div><div class="ui-skeleton ui-skeleton-tt-cell"></div></div>
       </div>
     </div>
   </div>
@@ -726,11 +749,11 @@
     </div>
     <div id="chpw-err" class="err-msg"></div>
     <div class="fg">
-      <label class="fl">Current Password</label>
+      <label for="chpw-old" class="fl">Current Password</label>
       <div class="pw-wrap"><input type="password" class="fc2" id="chpw-old" placeholder="Current password" autocomplete="current-password"><button type="button" class="pw-eye" data-action="toggle-pw" data-target="chpw-old"><re-icon icon="eye" size="16"></re-icon></button></div>
     </div>
     <div class="fg">
-      <label class="fl">New Password</label>
+      <label for="chpw-new" class="fl">New Password</label>
       <div class="pw-wrap">
         <input type="password" class="fc2" id="chpw-new" placeholder="Min. 6 characters" autocomplete="new-password" 
           data-input="update-strength" data-target="chpw-strength">
@@ -741,7 +764,7 @@
       </div>
     </div>
     <div class="fg">
-      <label class="fl">Confirm New Password</label>
+      <label for="chpw-confirm" class="fl">Confirm New Password</label>
       <div class="pw-wrap">
         <input type="password" class="fc2" id="chpw-confirm" placeholder="Repeat new password" autocomplete="new-password">
         <button type="button" class="pw-eye" data-action="toggle-pw" data-target="chpw-confirm"><re-icon icon="eye" size="16"></re-icon></button>
@@ -751,6 +774,7 @@
       <button type="button" class="btn-out" data-action="close-modal" data-modal="m-chpw" style="flex:1;">Cancel</button>
       <button type="button" class="btn-pri" data-action="change-password" style="flex:2;">Update Password</button>
     </div>
+    <button type="button" class="fp-link" data-action="forgot-password">Forgot your current password?</button>
   </div>
 </div>
 
@@ -758,55 +782,13 @@
 <div class="modal-bg" id="m-activity">
   <div class="modal modal-lg">
     <div class="modal-hd">
-      <div class="modal-title"><re-icon icon="lock" size="18"></re-icon> Login Activity</div>
+      <div class="modal-title"><re-icon icon="lock" size="18"></re-icon> Recent sign-ins</div>
       <div class="modal-close" data-action="close-modal" data-modal="m-activity"><re-icon icon="x" size="18"></re-icon></div>
     </div>
-    <div id="activity-table-container">
-      <div style="font-size:12px;color:var(--tmu);margin-bottom:14px;">All recent login sessions for your account.</div>
-      <div style="overflow-x:auto;">
-        <table class="tbl">
-          <thead><tr>
-            <th>Date &amp; Time</th>
-            <th>Device</th>
-            <th>IP Address</th>
-            <th>Type</th>
-            <th>Status</th>
-          </tr></thead>
-          <tbody id="activity-tbody">
-            
-          </tbody>
-        </table>
-      </div>
-    </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:18px;padding-top:14px;border-top:1px solid var(--brl);">
-      <button class="btn-warn" data-action="report-unknown-login"><re-icon icon="alert-triangle" size="14"></re-icon> ️ Unknown Login?</button>
-      <button class="btn-danger" data-action="logout-all-devices" style="margin-left:auto;"><span class="status-dot red"></span> Logout from All Devices</button>
-    </div>
-  </div>
-</div>
-
-
-<div class="modal-bg" id="m-unknown">
-  <div class="modal" style="max-width:420px;">
-    <div class="modal-hd">
-      <div class="modal-title"><re-icon icon="alert-triangle" size="18"></re-icon> ️ Report Unknown Login</div>
-      <div class="modal-close" data-action="close-modal" data-modal="m-unknown"><re-icon icon="x" size="18"></re-icon></div>
-    </div>
-    <div style="font-size:13px;color:var(--tmu);line-height:1.7;margin-bottom:18px;">
-      If you didn't authorize a login shown in your activity, your account may be compromised. We recommend changing your password immediately.
-    </div>
-    <div style="background:#fffbeb;border:1.5px solid #f59e0b;border-radius:10px;padding:12px 14px;margin-bottom:18px;font-size:12px;color:#92400e;">
-      <re-icon icon="shield-lock"></re-icon> After submitting, your password will be reset and all other sessions will be terminated.
-    </div>
-    <div class="fg">
-      <label class="fl">Which session looks suspicious?</label>
-      <select class="fc2" id="unknown-session-select">
-        <option value="">Select a session…</option>
-      </select>
-    </div>
-    <div style="display:flex;gap:10px;">
-      <button class="btn-out" data-action="close-modal" data-modal="m-unknown" style="flex:1;">Cancel</button>
-      <button class="btn-danger" data-action="submit-unknown-report" style="flex:2;">Report &amp; Secure Account</button>
+    <p style="font-size:13px;color:var(--tmu);margin-bottom:12px;">Your last 5 sign-ins. If one was not you, open its menu and choose Unknown login.</p>
+    <div id="recent-logins"></div>
+    <div style="display:flex;margin-top:18px;padding-top:14px;border-top:1px solid var(--brl);">
+      <button class="btn-danger" data-action="logout-all-devices" style="margin-left:auto;">Log out on all devices</button>
     </div>
   </div>
 </div>
@@ -839,7 +821,7 @@
     </div>
 
     <div class="fg" style="margin-bottom:16px;">
-      <label class="fl" style="font-size:12px;font-weight:700;">Physical Headcount in Classroom:</label>
+      <label for="input-rep-headcount" class="fl" style="font-size:12px;font-weight:700;">Physical Headcount in Classroom:</label>
       <input type="number" min="0" class="fc2" id="input-rep-headcount" placeholder="e.g. 42" 
         data-input="validate-rep-headcount" style="font-size:18px;font-weight:800;text-align:center;padding:10px;border-color:var(--br);">
       <div id="rep-headcount-err" style="display:none;color:#dc2626;font-size:11.5px;font-weight:700;margin-top:6px;text-align:center;"></div>
@@ -945,17 +927,17 @@
     </div>
 
     <div class="fg" style="margin-bottom:14px;">
-      <label class="fl">Outcome Summary / Achievements</label>
+      <label for="input-od-outcome-summary" class="fl">Outcome Summary / Achievements</label>
       <input type="text" class="fc2" id="input-od-outcome-summary" placeholder="e.g. Won 1st Prize / Participated / Paper Published" required>
     </div>
 
     <div class="fg" style="margin-bottom:14px;">
-      <label class="fl">Certificates Earned (Count)</label>
+      <label for="input-od-outcome-cert-count" class="fl">Certificates Earned (Count)</label>
       <input type="number" min="0" class="fc2" id="input-od-outcome-cert-count" value="1">
     </div>
 
     <div class="fg" style="margin-bottom:18px;">
-      <label class="fl">Evidence Link / Certificate Drive ID <span style="color:#ef4444;">*</span></label>
+      <label for="input-od-outcome-evidence" class="fl">Evidence Link / Certificate Drive ID <span style="color:#ef4444;">*</span></label>
       <input type="text" class="fc2" id="input-od-outcome-evidence" placeholder="Drive file ID or direct web link to certificate" required>
       <div style="font-size:11px;color:var(--tdi);margin-top:4px;">Anti-fraud duplicate file detection will inspect submitted evidence.</div>
     </div>
@@ -983,7 +965,7 @@
     </div>
 
     <div class="fg" style="margin-bottom:14px;">
-      <label class="fl">Reason for Replacement <span style="color:#ef4444;">*</span></label>
+      <label for="input-replacement-reason" class="fl">Reason for Replacement <span style="color:#ef4444;">*</span></label>
       <select class="fc2" id="input-replacement-reason">
         <option value="new_phone" selected>New Phone / Upgraded Device</option>
         <option value="lost">Lost or Stolen Phone</option>
@@ -994,7 +976,7 @@
     </div>
 
     <div class="fg" style="margin-bottom:18px;">
-      <label class="fl">Explanation &amp; New Phone Model <span style="font-size:11px;color:var(--tmu);font-weight:normal;">(Optional)</span></label>
+      <label for="input-replacement-note" class="fl">Explanation &amp; New Phone Model <span style="font-size:11px;color:var(--tmu);font-weight:normal;">(Optional)</span></label>
       <textarea class="fc2" id="input-replacement-note" rows="3" placeholder="e.g. Bought a new Samsung Galaxy M34, need to register it for attendance..." style="resize:vertical;font-size:13px;line-height:1.4;"></textarea>
     </div>
 
@@ -1023,7 +1005,7 @@
     <div class="modal-body" style="padding:4px 0 16px;">
       
       <div class="fg" style="margin-bottom:14px;">
-        <label class="fl">Date *</label>
+        <label for="sa-date" class="fl">Date *</label>
         <input type="date" id="sa-date" class="fc2" style="font-family:Poppins,sans-serif;" data-change="change-sa-date">
       </div>
 
@@ -1045,7 +1027,7 @@
 
       
       <div class="fg" style="margin-bottom:14px;">
-        <label class="fl">Reason / Cause *</label>
+        <label for="sa-reason-preset" class="fl">Reason / Cause *</label>
         <select id="sa-reason-preset" class="fc2" style="margin-bottom:8px;font-family:Poppins,sans-serif;" data-change="change-sa-preset">
           <option value="Medical / Health indisposition">Medical / Health indisposition</option>
           <option value="Doctor Appointment / Clinic visit">Doctor Appointment / Clinic visit</option>
@@ -1089,14 +1071,16 @@
 <script src="/js/shared/requestTracker.js"></script>
 <script src="/js/shared/studentDay.shared.js"></script>
 <script src="/js/shared/ttNotice.shared.js"></script>
-<script src="/js/shared/mxmReadOnly.shared.js"></script>
-<script src="/js/pages/student.page.js?v=3.0.0-sb1"></script>
+<script src="/js/shared/mxmReadOnly.shared.js?v=20261223b"></script>
+<script src="/js/core/notifications.page.js?v=20261224b"></script>
+<script src="/js/core/forgotPw.js?v=3.11.0"></script>
+<script src="/js/shared/recentLogins.shared.js?v=3.11.1"></script>
+<script src="/js/pages/student.page.js?v=20261225a"></script>
 <script src="/js/pages/student/sx.core.js"></script>
-<script src="/js/pages/student/sx.dashboard.js"></script>
+<script src="/js/pages/student/sx.dashboard.js?v=20261223b"></script>
 <script src="/js/pages/student/sx.attendance.js"></script>
-<script src="/js/pages/student/sx.requests.js"></script>
+<script src="/js/pages/student/sx.requests.js?v=20261223b"></script>
 <script src="/js/pages/student.routes.js"></script>
 
-<script src="/js/core/notifications.page.js" defer></script>
 </body>
 </html>

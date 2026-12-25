@@ -164,5 +164,7 @@ async function findFreeRoomSlotsByClock(params = {}, deps = {}) {
 }
 
 module.exports = {
+  failClosedDb,
+  isModelStubbed,
   findFreeRoomSlotsByClock
 };

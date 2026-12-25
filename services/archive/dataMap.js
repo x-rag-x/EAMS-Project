@@ -50,6 +50,8 @@ const MAP = [
   also('remove', del('LiveSessionsAtt', 'Attendance', 20, 'Day-by-day QR marks.', leavingByEither)),
   also('class', del('ClassAttendance', 'Attendance', 30, 'Daily registers of the batch’s classes.', byClassRef('classId'))),
   also('class', del('ClassSession', 'Attendance', 31, 'Scheduled periods of those classes.', byClassRef('classId'))),
+  also('class', del('SlotMaterialLink', 'Attendance', 32, 'Classroom session material links attached to those classes.', byClassRef('classId'))),
+  also('class', del('SlotPlan', 'Attendance', 32, 'Topic and private teaching notes planned for those classes.', byClassRef('classId'))),
   also('class', del('QuickPassSession', 'Attendance', 30, 'Quick Pass runs of those classes.', byClass('classId'))),
   also('class', del('ScanLiveSession', 'Attendance', 30, 'Scan Live runs of those classes.', byClass('classId'))),
   also('class', del('LiveSession', 'Attendance', 30, 'Live QR sessions of those classes.', byClass('classId'))),
@@ -131,6 +133,7 @@ const MAP = [
   // ── Staff records and audit ──
   keep('Log', 'Logs', 'Encrypted audit log stays in Muster.'),
   keep('TeacherLeaveRequest', 'Staff records', 'A teacher’s own record; the class still resolves: the class stays.'),
+  keep('ClassSwap', 'Staff records', 'Two teachers swapped a class once; it says nothing about a student.'),
   keep('ScratchpadShare', 'Staff records', 'Shares between staff.'),
   keep('ExportHistory', 'Staff records', 'Export history; stores filters only.'),
   keep('ExportTemplate', 'Staff records', 'Saved filters.'),

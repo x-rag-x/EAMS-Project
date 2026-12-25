@@ -17,6 +17,13 @@ module.exports = {
       _t: z.union([z.string(), z.number()]).optional(),
     }).strict(),
   },
+  'POST /page-error': {
+    body: z.object({
+      message: z.string().trim().min(1).max(300),
+      where: z.string().trim().regex(/^[\w./-]{1,150}:\d{1,6}$/),
+      page: z.string().trim().max(200).regex(/^\/[^\s?#]*$/),
+    }).strict(),
+  },
   'POST /devtools-detected': {
     body: z.object({
       deviceId: safeOptString(120, 'deviceId'),

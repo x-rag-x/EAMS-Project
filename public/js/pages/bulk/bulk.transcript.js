@@ -241,7 +241,7 @@
 
   function render() {
     var c = S.chat;
-    if (!c || c.loading) return '<div class="loadp" role="status"><span class="spin" aria-hidden="true"></span>Opening the import…</div>';
+    if (!c || c.loading) return window.MusterSkeleton ? window.MusterSkeleton.page(2, 4) : '<div class="loadp" role="status"><span class="spin" aria-hidden="true"></span>Opening the import…</div>';
     if (c.error && !c.batch) return '<div class="noacc">' + B.ic('alert', 'l') + '<b>This import could not be opened.</b><span>' + esc(c.error) + '</span></div>';
     var b = c.batch;
     return topBar(b) + '<div class="body"><div class="conv" data-key="conv-' + esc(b._id) + '"><div class="scroll"><div class="thread">' + feed(b) + '</div></div>' + composer(b) + '</div></div>';
@@ -252,7 +252,7 @@
     var b = S.chat && S.chat.batch;
     if (!b) return;
     var schema = S.schema[b.type];
-    if (!schema || typeof root.XLSX === 'undefined') { B.toast('The template is still loading. Try again in a moment.'); return; }
+    if (!schema) { B.toast('The template is still loading. Try again in a moment.'); return; }
     var sc = H().scopeOf(b);
     var locked = (S.caps && S.caps.lockedColumns) || [];
     var cols = schema.columns.filter(function (col) { return !(sc && sc.locked && locked.indexOf(col.key) >= 0); });
@@ -267,27 +267,23 @@
         return ex;
       });
     });
-    var wb = root.XLSX.utils.book_new();
-    var ws = root.XLSX.utils.aoa_to_sheet([header].concat(rows));
-    ws['!cols'] = header.map(function (x) { return { wch: Math.max(x.length + 4, 16) }; });
-    root.XLSX.utils.book_append_sheet(wb, ws, (cfg.TYPES[b.type] || {}).label || 'Sheet1');
     var notes = [['Column', 'Needed', 'What to put']].concat(cols.map(function (col) { return [col.label, col.required ? 'Required' : 'Optional', col.help || '']; }));
     if (sc && sc.locked) notes.push(['', '', ''], ['Note', '', 'Department, class and batch are filled in for you: ' + esc(sc.className) + ', ' + sc.batch + '. Rows for any other class are skipped.']);
-    var ns = root.XLSX.utils.aoa_to_sheet(notes);
-    ns['!cols'] = [{ wch: 18 }, { wch: 10 }, { wch: 70 }];
-    root.XLSX.utils.book_append_sheet(wb, ns, 'Notes');
     var name = ((cfg.TYPES[b.type] || {}).singular || 'Import') + '_Template' + (sc && sc.className ? '_' + encodeURIComponent(sc.className.replace(/[^A-Za-z0-9-]+/g, '_')) : '') + '.xlsx';
-    root.XLSX.writeFile(wb, name);
+    root.MusterLibs.saveSheets(name, [
+      { name: (cfg.TYPES[b.type] || {}).label || 'Sheet1', rows: [header].concat(rows), widths: header.map(function (x) { return Math.max(x.length + 4, 16); }) },
+      { name: 'Notes', rows: notes, widths: [18, 10, 70] }
+    ]).catch(function (err) { B.toast(err.message); });
   }
 
   // ── import report (created, edited, skipped, rejected; never passwords) ──
   function downloadReport() {
     var b = S.chat && S.chat.batch;
-    if (!b || typeof root.XLSX === 'undefined') return;
+    if (!b) return;
     var rows = (S.chat.rows || []);
     var ch = S.chat.changes || { edits: [], skipped: [], returned: [] };
-    var wb = root.XLSX.utils.book_new();
-    var add = function (name, data) { root.XLSX.utils.book_append_sheet(wb, root.XLSX.utils.aoa_to_sheet(data), name); };
+    var sheets = [];
+    var add = function (name, data) { sheets.push({ name: name, rows: data }); };
     add('Created', [['Row', 'Name', 'Register / ID', 'Email', 'Approved by']].concat(rows.filter(function (r) { return !r.returned; }).map(function (r) {
       var d = r.data || {};
       return [r.rowNumber, d.fullName || d.name || '', d.registerNo || d.employeeNo || d.code || '', d.email || '', r.verifiedBy || ''];
@@ -295,7 +291,7 @@
     add('Edited', [['Row', 'Name', 'Field', 'From', 'To', 'By']].concat((ch.edits || []).map(function (e) { return [e.rowNumber, e.name, e.label, e.from, e.to, e.by]; })));
     add('Skipped', [['Row', 'Name', 'Reason']].concat((ch.skipped || []).map(function (s) { return [s.rowNumber, s.name, s.reason]; })));
     add('Rejected', [['Row', 'Name', 'Reason']].concat((ch.returned || []).map(function (s) { return [s.rowNumber, s.name, s.reason]; })));
-    root.XLSX.writeFile(wb, (b.batchTrackId || 'Import') + '_report.xlsx');
+    root.MusterLibs.saveSheets((b.batchTrackId || 'Import') + '_report.xlsx', sheets).catch(function (err) { B.toast(err.message); });
   }
 
   // ── actions ──

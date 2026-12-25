@@ -49,7 +49,6 @@ window.addEventListener('muster:settings-updated', function (e) {
 });
 
 async function initHostelPage() {
-  const loader = document.getElementById('page-loader');
   try {
     const res = await apiCall('GET', '/hostel/rollcalls/today');
     if (res && res.data) {
@@ -61,7 +60,7 @@ async function initHostelPage() {
   } catch (err) {
     if (typeof dbToast === 'function') dbToast('Unable to load the roll call right now', 'error', err);
   } finally {
-    if (loader) loader.style.display = 'none';
+    if (window.MusterLoader) window.MusterLoader.done();
   }
 }
 
@@ -422,6 +421,7 @@ async function loadPendingLeavesCount() {
 
 async function loadPendingLeaves() {
   const container = document.getElementById('leaves-container');
+  if (container && window.MusterSkeleton) container.innerHTML = window.MusterSkeleton.list(4);
   try {
     const res = await apiCall('GET', '/hostel/leaves');
     if (res && res.data) {
@@ -493,6 +493,8 @@ async function decideLeave(leaveId, action) {
 async function loadRoomsOccupancy() {
   const container = document.getElementById('rooms-grid-container');
   const allocContainer = document.getElementById('pending-allocations-container');
+  if (allocContainer && window.MusterSkeleton) allocContainer.innerHTML = window.MusterSkeleton.list(2);
+  if (container && window.MusterSkeleton) container.innerHTML = window.MusterSkeleton.cards(4, false);
   try {
     // 1. Pending allocations
     const allocRes = await apiCall('GET', '/hostel/allocations?status=pending');

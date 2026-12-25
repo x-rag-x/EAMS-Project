@@ -5,17 +5,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Muster – System Settings &amp; Security Hub</title>
   <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
-  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=JetBrains+Mono:wght@400;600&family=Gabarito:wght@600;700&display=swap" rel="stylesheet">
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js"></script>
+  <script src="/js/shared/disabledTip.shared.js" defer></script>
+  <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js"></script>
-  <link rel="stylesheet" href="/css/base.css?v=20261217">
+  <link rel="stylesheet" href="/css/base.css?v=20261223">
+  <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
+  <link rel="stylesheet" href="/css/bell.css?v=20261223n">
   <link rel="stylesheet" href="/css/settings.css?v=3.0.0-sb1">
-  <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/sidebar.css?v=5.1.1-head">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
 </head>
 <body>
+  <!-- Page loader: drawn at once by the script below it, closed by MusterLoader.done() when the page is ready -->
+  <div id="page-loader" class="plr pl-load pl-settings ws-settings" data-portal="settings" role="status" aria-label="Opening System Settings"></div>
+  <script src="/js/shared/pageLoader.shared.js?v=1.0.0"></script>
 
   
   <div id="app-shell">
@@ -134,7 +141,7 @@
     </nav>
 
   
-  <div class="mc">
+  <div class="mc" role="main">
 
     
     <div class="topbar">
@@ -143,7 +150,7 @@
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect class="pn-fill" x="3" y="3" width="6" height="18" rx="2"></rect><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M9 3v18"></path></svg>
           <span class="msb-tip msb-tip--below" aria-hidden="true">Collapse sidebar</span>
         </button>
-        <div class="topbar-title">
+        <div class="topbar-title" role="heading" aria-level="1">
           <re-icon icon="settings"></re-icon> Settings &amp; Security Hub
         </div>
       </div>
@@ -155,6 +162,7 @@
         </span>
         <span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#16a34a;margin-right:6px;"></span>System Online</span>
         <span id="top-time" style="font-family:'JetBrains Mono',monospace;font-size:11.5px;"></span>
+        <a class="mbell" href="/teacher/notifications" data-muster-bell aria-label="Notifications" title="Notifications"><re-icon icon="bell" size="18"></re-icon><span class="mbell-n" hidden></span></a>
       </div>
     </div>
 
@@ -177,43 +185,43 @@
         </div>
         <div class="settings-grid">
           <div class="form-group full">
-            <label class="form-label">Full Institution Name <span class="key-label">institutionName</span></label>
+            <label for="inst-name" class="form-label">Full Institution Name <span class="key-label">institutionName</span></label>
             <input type="text" class="form-input" id="inst-name" placeholder="">
           </div>
           <div class="form-group">
-            <label class="form-label">Short Name / Acronym <span class="key-label">institutionShort</span></label>
+            <label for="inst-short" class="form-label">Short Name / Acronym <span class="key-label">institutionShort</span></label>
             <input type="text" class="form-input" id="inst-short" placeholder="">
           </div>
           <div class="form-group">
-            <label class="form-label">Accreditation Tagline <span class="key-label">institutionTagline</span></label>
+            <label for="inst-tagline" class="form-label">Accreditation Tagline <span class="key-label">institutionTagline</span></label>
             <input type="text" class="form-input" id="inst-tagline" placeholder="">
           </div>
           <div class="form-group full">
-            <label class="form-label">Campus Address <span class="key-label">institutionAddress</span></label>
+            <label for="inst-addr" class="form-label">Campus Address <span class="key-label">institutionAddress</span></label>
             <input type="text" class="form-input" id="inst-addr" placeholder="">
           </div>
           <div class="form-group">
-            <label class="form-label">Official Contact Email <span class="key-label">institutionEmail</span></label>
+            <label for="inst-email" class="form-label">Official Contact Email <span class="key-label">institutionEmail</span></label>
             <input type="email" class="form-input" id="inst-email" placeholder="">
           </div>
           <div class="form-group">
-            <label class="form-label">Contact Phone <span class="key-label">institutionPhone</span></label>
+            <label for="inst-phone" class="form-label">Contact Phone <span class="key-label">institutionPhone</span></label>
             <input type="text" class="form-input" id="inst-phone" placeholder="">
           </div>
           <div class="form-group full">
-            <label class="form-label">Website URL <span class="key-label">institutionWebsite</span></label>
+            <label for="inst-web" class="form-label">Website URL <span class="key-label">institutionWebsite</span></label>
             <input type="url" class="form-input" id="inst-web" placeholder="">
           </div>
           <div class="form-group">
-            <label class="form-label">Institution Logo 1 URL <span class="key-label">institutionLogoUrl</span></label>
+            <label for="inst-logo-url" class="form-label">Institution Logo 1 URL <span class="key-label">institutionLogoUrl</span></label>
             <input type="url" class="form-input" id="inst-logo-url" placeholder="/img/brand/muster-mark.svg, https://..., or data:image/...">
           </div>
           <div class="form-group">
-            <label class="form-label">Institution Logo 2 URL <span class="key-label">institutionLogoUrl2</span></label>
+            <label for="inst-logo-url-2" class="form-label">Institution Logo 2 URL <span class="key-label">institutionLogoUrl2</span></label>
             <input type="url" class="form-input" id="inst-logo-url-2" placeholder="Optional second logo (URL or data:image/...)">
           </div>
           <div class="form-group">
-            <label class="form-label">Institution Logo 3 URL <span class="key-label">institutionLogoUrl3</span></label>
+            <label for="inst-logo-url-3" class="form-label">Institution Logo 3 URL <span class="key-label">institutionLogoUrl3</span></label>
             <input type="url" class="form-input" id="inst-logo-url-3" placeholder="Optional third logo (URL or data:image/...)">
           </div>
           <div class="form-group full">
@@ -235,11 +243,11 @@
             </div>
           </div>
           <div class="form-group">
-            <label class="form-label">Principal Name (Executive Exports) <span class="key-label">principalName</span></label>
+            <label for="inst-principal-name" class="form-label">Principal Name (Executive Exports) <span class="key-label">principalName</span></label>
             <input type="text" class="form-input" id="inst-principal-name" placeholder="Printed under Principal signature block">
           </div>
           <div class="form-group">
-            <label class="form-label">Institution Timezone <span class="key-label">timezone</span></label>
+            <label for="inst-timezone" class="form-label">Institution Timezone <span class="key-label">timezone</span></label>
             <input type="text" class="form-input" id="inst-timezone" placeholder="Asia/Kolkata">
             <span class="field-hint">IANA timezone used for day boundaries, clocks, and attendance windows (e.g. Asia/Kolkata).</span>
           </div>
@@ -295,14 +303,24 @@
           </div>
         </div>
 
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="clock"></re-icon> Late Marks Without Network <span class="key-label">lateMarks</span></div>
+            <div class="toggle-hint">A registered phone with no network signs the code, time and place, and sends it when the network is back, or a classmate's phone sends it. It always waits for the teacher's check and never counts as present by itself.</div>
+          </div>
+          <div class="toggle-wrap">
+            <label class="toggle"><input type="checkbox" id="att-late-marks"><div class="toggle-track"></div><div class="toggle-thumb"></div></label>
+          </div>
+        </div>
+
         <div class="settings-grid" style="grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--brl);">
           <div class="form-group">
-            <label class="form-label">Max Allowed Geofence Radius (m) <span class="key-label">attendanceMaxRadiusM</span></label>
+            <label for="att-max-radius" class="form-label">Max Allowed Geofence Radius (m) <span class="key-label">attendanceMaxRadiusM</span></label>
             <input type="number" class="form-input" id="att-max-radius" min="10" max="2000" step="10" value="200">
             <div class="form-hint">Maximum distance in meters permitted from classroom center. Default: 200m.</div>
           </div>
           <div class="form-group">
-            <label class="form-label">Max GPS Inaccuracy Allowed (m) <span class="key-label">attendanceMaxAccuracyM</span></label>
+            <label for="att-max-accuracy" class="form-label">Max GPS Inaccuracy Allowed (m) <span class="key-label">attendanceMaxAccuracyM</span></label>
             <input type="number" class="form-input" id="att-max-accuracy" min="10" max="500" step="5" value="100">
             <div class="form-hint">Rejects low-precision or spoofed coarse GPS fixes exceeding this margin. Default: 100m.</div>
           </div>
@@ -374,28 +392,33 @@
 
         <div class="settings-grid" style="margin-top:20px;border-top:1px solid var(--brl);padding-top:20px;">
           <div class="form-group">
-            <label class="form-label">Max Attendance Backdate (Days) <span class="key-label">maxAttendanceBackdateDays</span></label>
+            <label for="att-backdate" class="form-label">Max Attendance Backdate (Days) <span class="key-label">maxAttendanceBackdateDays</span></label>
             <input type="number" class="form-input" id="att-backdate" min="0" max="30" placeholder="3">
             <span style="font-size:11px;color:var(--tmu);">0 = same day only, 3 = allows marking up to 3 days in the past.</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Auto-Lock Period (Hours) <span class="key-label">autoLockAttendanceHours</span></label>
+            <label for="att-autolock" class="form-label">Auto-Lock Period (Hours) <span class="key-label">autoLockAttendanceHours</span></label>
             <input type="number" class="form-input" id="att-autolock" min="0" max="72" placeholder="24">
             <span style="font-size:11px;color:var(--tmu);">Hours after period end when attendance is permanently locked.</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Live Session Rotations <span class="key-label">rotationCount</span></label>
+            <label for="att-rotation-count" class="form-label">Live Session Rotations <span class="key-label">rotationCount</span></label>
             <input type="number" class="form-input" id="att-rotation-count" min="1" max="10" placeholder="2">
             <span style="font-size:11px;color:var(--tmu);">Number of code/QR cycles per session (default: 2 rotations).</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Rotation Duration (Seconds) <span class="key-label">rotationTimeSec</span></label>
+            <label for="att-rotation-time" class="form-label">Rotation Duration (Seconds) <span class="key-label">rotationTimeSec</span></label>
             <input type="number" class="form-input" id="att-rotation-time" min="15" max="300" placeholder="60">
             <span style="font-size:11px;color:var(--tmu);">Countdown duration per rotation cycle for Quick Pass &amp; QR Scan.</span>
             <input type="hidden" id="att-qr-interval" value="60">
           </div>
+          <div class="form-group">
+            <label for="att-late-minutes" class="form-label">Late Mark Limit (Minutes) <span class="key-label">lateMarkMinutes</span></label>
+            <input type="number" class="form-input" id="att-late-minutes" min="1" max="60" placeholder="15">
+            <span style="font-size:11px;color:var(--tmu);">How long after the code was entered a mark without network is still taken.</span>
+          </div>
           <div class="form-group full">
-            <label class="form-label">System Default Roster State <span class="key-label">defaultAttendanceStatus</span></label>
+            <label for="att-default-status" class="form-label">System Default Roster State <span class="key-label">defaultAttendanceStatus</span></label>
             <select class="form-input" id="att-default-status">
               <option value="Present">All Students Default to Present</option>
               <option value="Absent">All Students Default to Absent</option>
@@ -425,32 +448,32 @@
         </div>
         <div class="settings-grid">
           <div class="form-group">
-            <label class="form-label">Annual Total Leave Quota (Days) <span class="key-label">annualLeaveQuota</span></label>
+            <label for="tch-leave-quota" class="form-label">Annual Total Leave Quota (Days) <span class="key-label">annualLeaveQuota</span></label>
             <input type="number" class="form-input" id="tch-leave-quota" min="0" max="60" placeholder="15">
             <span class="field-hint">Total annual paid leave days displayed as Remaining Leaves on Teacher Portal.</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Casual Leave (CL) Allowance <span class="key-label">casualLeaveAllowance</span></label>
+            <label for="tch-cl-quota" class="form-label">Casual Leave (CL) Allowance <span class="key-label">casualLeaveAllowance</span></label>
             <input type="number" class="form-input" id="tch-cl-quota" min="0" max="30" placeholder="12">
             <span class="field-hint">Standard casual leave entitlement per academic calendar year.</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Medical Leave (ML) Allowance <span class="key-label">medicalLeaveAllowance</span></label>
+            <label for="tch-ml-quota" class="form-label">Medical Leave (ML) Allowance <span class="key-label">medicalLeaveAllowance</span></label>
             <input type="number" class="form-input" id="tch-ml-quota" min="0" max="30" placeholder="10">
             <span class="field-hint">Medical leave quota requiring proof document when exceeding threshold.</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Earned Leave (EL) Allowance <span class="key-label">earnedLeaveAllowance</span></label>
+            <label for="tch-el-quota" class="form-label">Earned Leave (EL) Allowance <span class="key-label">earnedLeaveAllowance</span></label>
             <input type="number" class="form-input" id="tch-el-quota" min="0" max="45" placeholder="15">
             <span class="field-hint">Earned leave credit accrued for academic and institutional duties.</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Max Consecutive Leave Days <span class="key-label">maxConsecutiveLeaveDays</span></label>
+            <label for="tch-max-consecutive" class="form-label">Max Consecutive Leave Days <span class="key-label">maxConsecutiveLeaveDays</span></label>
             <input type="number" class="form-input" id="tch-max-consecutive" min="1" max="15" placeholder="3">
             <span class="field-hint">Maximum single leave stretch before mandatory HOD review.</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Medical Certificate Due (Days) <span class="key-label">medicalDocThresholdDays</span></label>
+            <label for="tch-med-threshold" class="form-label">Medical Certificate Due (Days) <span class="key-label">medicalDocThresholdDays</span></label>
             <input type="number" class="form-input" id="tch-med-threshold" min="1" max="10" placeholder="3">
             <span class="field-hint">Number of continuous medical leave days requiring a doctor certificate.</span>
           </div>
@@ -483,6 +506,16 @@
           </div>
           <div class="toggle-wrap">
             <label class="toggle"><input type="checkbox" id="tch-allow-period" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label">Allow Class Swaps <span class="key-label">allowSwaps</span></div>
+            <div class="toggle-hint">Two teachers can take each other's class once. The HOD is told and can cancel it before the class begins.</div>
+          </div>
+          <div class="toggle-wrap">
+            <label class="toggle"><input type="checkbox" id="tch-allow-swaps" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label>
           </div>
         </div>
 
@@ -837,6 +870,29 @@
           </div>
         </div>
 
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label">Limit Active Sessions per User <span class="key-label">maxActiveSessionsPerUser</span></div>
+            <div class="toggle-hint">Off: unlimited sessions. 1: one active session total (mobile &amp; website). 2: one mobile phone + one website login. New login auto-logs out the old session.</div>
+          </div>
+          <div class="toggle-wrap">
+            <div class="seg-toggle" id="sec-max-active-sessions" role="radiogroup" aria-label="Limit active sessions per user">
+              <label class="seg-toggle-opt">
+                <input type="radio" name="sec-max-active-sessions" value="off" checked>
+                <span>Off</span>
+              </label>
+              <label class="seg-toggle-opt">
+                <input type="radio" name="sec-max-active-sessions" value="1">
+                <span>1</span>
+              </label>
+              <label class="seg-toggle-opt">
+                <input type="radio" name="sec-max-active-sessions" value="2">
+                <span>2</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
       </div>
 
       
@@ -871,7 +927,7 @@
 
         <div class="settings-grid" style="grid-template-columns: 1fr; gap: 14px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--brl);">
           <div class="form-group">
-            <label class="form-label">Authorized Sudo IP Addresses <span class="key-label">sudoAllowedIps</span></label>
+            <label for="sec-sudo-ips" class="form-label">Authorized Sudo IP Addresses <span class="key-label">sudoAllowedIps</span></label>
             <input type="text" class="form-input" id="sec-sudo-ips" placeholder="e.g. 192.168.1.100, 10.0.0.1 (leave blank for any IP)">
             <div class="form-hint">Comma-separated IPv4 or IPv6 addresses permitted to authenticate as Sudo Admin.</div>
           </div>
@@ -879,17 +935,17 @@
 
         <div class="settings-grid" style="grid-template-columns: 1fr 1fr 1fr; gap: 14px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--brl);">
           <div class="form-group">
-            <label class="form-label">Sudo Inactivity Timeout (Mins) <span class="key-label">sudoSessionTimeoutMins</span></label>
+            <label for="sec-sudo-timeout" class="form-label">Sudo Inactivity Timeout (Mins) <span class="key-label">sudoSessionTimeoutMins</span></label>
             <input type="number" class="form-input" id="sec-sudo-timeout" min="1" max="480" value="30">
             <div class="form-hint">Expires inactive Sudo sessions automatically. Default: 30 minutes.</div>
           </div>
           <div class="form-group">
-            <label class="form-label">Sudo Max Session Lifetime (Hours) <span class="key-label">sudoMaxSessionLifetimeHours</span></label>
+            <label for="sec-sudo-lifetime" class="form-label">Sudo Max Session Lifetime (Hours) <span class="key-label">sudoMaxSessionLifetimeHours</span></label>
             <input type="number" class="form-input" id="sec-sudo-lifetime" min="1" max="168" value="24">
             <div class="form-hint">Hard session cutoff regardless of activity. Default: 24 hours.</div>
           </div>
           <div class="form-group">
-            <label class="form-label">Sudo Password Rotation (Days) <span class="key-label">sudoForcePasswordChangeDays</span></label>
+            <label for="sec-sudo-pw-days" class="form-label">Sudo Password Rotation (Days) <span class="key-label">sudoForcePasswordChangeDays</span></label>
             <input type="number" class="form-input" id="sec-sudo-pw-days" min="1" max="365" value="90">
             <div class="form-hint">Mandates password change every N days for root credentials. Default: 90 days.</div>
           </div>
@@ -926,42 +982,55 @@
 
         <div class="settings-grid" style="margin-top:20px;border-top:1px solid var(--brl);padding-top:20px;">
           <div class="form-group">
-            <label class="form-label">Session Timeout (Minutes) <span class="key-label">sessionTimeoutMins</span></label>
+            <label for="sec-timeout-mins" class="form-label">Session Timeout (Minutes) <span class="key-label">sessionTimeoutMins</span></label>
             <input type="number" class="form-input" id="sec-timeout-mins" min="5" max="240" placeholder="10">
           </div>
           <div class="form-group">
-            <label class="form-label">Faculty Inactivity Timeout (Minutes) <span class="key-label">teacherInactivityMins</span></label>
+            <label for="sec-teacher-inactivity" class="form-label">Faculty Inactivity Timeout (Minutes) <span class="key-label">teacherInactivityMins</span></label>
             <input type="number" class="form-input" id="sec-teacher-inactivity" min="1" max="240" placeholder="10">
             <span class="field-hint">Max idle minutes for faculty sessions before requiring re-authentication.</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Max Session Lifetime (Hours) <span class="key-label">maxSessionLifetimeHours</span></label>
+            <label for="sec-max-session-hours" class="form-label">Max Session Lifetime (Hours) <span class="key-label">maxSessionLifetimeHours</span></label>
             <input type="number" class="form-input" id="sec-max-session-hours" min="1" max="168" placeholder="24">
             <span class="field-hint">Hard ceiling on user session token duration (default 24h).</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Student Device Session Lifetime (Days) <span class="key-label">studentDeviceSessionLifetimeDays</span></label>
+            <label for="sec-student-device-days" class="form-label">Student Device Session Lifetime (Days) <span class="key-label">studentDeviceSessionLifetimeDays</span></label>
             <input type="number" class="form-input" id="sec-student-device-days" min="1" max="90" placeholder="15">
             <span class="field-hint">Cryptographic token lifetime for registered student devices (default 15 days).</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Max Failed Login Attempts <span class="key-label">maxLoginAttempts</span></label>
+            <label for="sec-maxlogin" class="form-label">Max Failed Login Attempts <span class="key-label">maxLoginAttempts</span></label>
             <input type="number" class="form-input" id="sec-maxlogin" min="3" max="20" placeholder="3">
           </div>
           <div class="form-group">
-            <label class="form-label">Account Lockout Duration (Minutes) <span class="key-label">lockoutDurationMins</span></label>
+            <label for="sec-lockout-mins" class="form-label">Account Lockout Duration (Minutes) <span class="key-label">lockoutDurationMins</span></label>
             <input type="number" class="form-input" id="sec-lockout-mins" min="5" max="60" placeholder="15">
           </div>
           <div class="form-group">
-            <label class="form-label">Audit Log Retention (Days - 0 for unlimited) <span class="key-label">logRetentionDays</span></label>
+            <label for="sec-quick-max" class="form-label">Quick Sign-ins Allowed <span class="key-label">quickLoginMax</span></label>
+            <input type="number" class="form-input" id="sec-quick-max" min="3" max="50" placeholder="5">
+            <span class="field-hint">One more than this inside the time below pauses that account's sign-in.</span>
+          </div>
+          <div class="form-group">
+            <label for="sec-quick-window" class="form-label">Quick Sign-in Time (Minutes) <span class="key-label">quickLoginWindowMins</span></label>
+            <input type="number" class="form-input" id="sec-quick-window" min="1" max="60" placeholder="5">
+          </div>
+          <div class="form-group">
+            <label for="sec-quick-block" class="form-label">Quick Sign-in Pause (Minutes) <span class="key-label">quickLoginBlockMins</span></label>
+            <input type="number" class="form-input" id="sec-quick-block" min="1" max="1440" placeholder="15">
+          </div>
+          <div class="form-group">
+            <label for="sec-log-retention" class="form-label">Audit Log Retention (Days - 0 for unlimited) <span class="key-label">logRetentionDays</span></label>
             <input type="number" class="form-input" id="sec-log-retention" min="0" max="3650" placeholder="0">
           </div>
           <div class="form-group">
-            <label class="form-label">Max Geolocation Accuracy (Meters) <span class="key-label">loginLocationMaxAccuracyM</span></label>
+            <label for="sec-loc-max-acc" class="form-label">Max Geolocation Accuracy (Meters) <span class="key-label">loginLocationMaxAccuracyM</span></label>
             <input type="number" class="form-input" id="sec-loc-max-acc" min="10" max="50000" placeholder="2000">
           </div>
           <div class="form-group">
-            <label class="form-label">Max Geolocation Age (Seconds) <span class="key-label">loginLocationMaxAgeSec</span></label>
+            <label for="sec-loc-max-age" class="form-label">Max Geolocation Age (Seconds) <span class="key-label">loginLocationMaxAgeSec</span></label>
             <input type="number" class="form-input" id="sec-loc-max-age" min="10" max="3600" placeholder="300">
           </div>
         </div>
@@ -978,15 +1047,15 @@
         </div>
         <div class="settings-grid">
           <div class="form-group">
-            <label class="form-label">Current Admin Password</label>
+            <label for="pw-cur" class="form-label">Current Admin Password</label>
             <input type="password" class="form-input" id="pw-cur" placeholder="Enter current password">
           </div>
           <div class="form-group">
-            <label class="form-label">New Password (Min 8 characters)</label>
+            <label for="pw-new" class="form-label">New Password (Min 8 characters)</label>
             <input type="password" class="form-input" id="pw-new" placeholder="Enter new password">
           </div>
           <div class="form-group full">
-            <label class="form-label">Confirm New Password</label>
+            <label for="pw-conf" class="form-label">Confirm New Password</label>
             <input type="password" class="form-input" id="pw-conf" placeholder="Confirm new password">
           </div>
         </div>
@@ -1027,37 +1096,37 @@
 
         <div class="settings-grid" style="margin-top:16px;">
           <div class="form-group">
-            <label class="form-label">Student Session Duration (Days) <span class="key-label">studentSessionDays</span></label>
+            <label for="dev-session-days" class="form-label">Student Session Duration (Days) <span class="key-label">studentSessionDays</span></label>
             <input type="number" class="form-input" id="dev-session-days" min="1" max="90" value="15">
             <span class="field-hint">Max duration before student must re-authenticate (default 15 days).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Registration Credential TTL (Minutes) <span class="key-label">credentialTtlMin</span></label>
+            <label for="dev-cred-ttl" class="form-label">Registration Credential TTL (Minutes) <span class="key-label">credentialTtlMin</span></label>
             <input type="number" class="form-input" id="dev-cred-ttl" min="1" max="60" value="10">
             <span class="field-hint">Validity window for advisor's 12-char credential (default 10 min).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Max Credential Attempts <span class="key-label">credentialMaxAttempts</span></label>
+            <label for="dev-cred-attempts" class="form-label">Max Credential Attempts <span class="key-label">credentialMaxAttempts</span></label>
             <input type="number" class="form-input" id="dev-cred-attempts" min="1" max="10" value="5">
             <span class="field-hint">Locks ticket after failed entry attempts (default 5).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">6-Digit Code TTL (Minutes) <span class="key-label">verifyCodeTtlMin</span></label>
+            <label for="dev-code-ttl" class="form-label">6-Digit Code TTL (Minutes) <span class="key-label">verifyCodeTtlMin</span></label>
             <input type="number" class="form-input" id="dev-code-ttl" min="1" max="30" value="5">
             <span class="field-hint">Validity window for phone's 6-digit verification code (default 5 min).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Max 6-Digit Verify Attempts <span class="key-label">verifyCodeMaxAttempts</span></label>
+            <label for="dev-code-attempts" class="form-label">Max 6-Digit Verify Attempts <span class="key-label">verifyCodeMaxAttempts</span></label>
             <input type="number" class="form-input" id="dev-code-attempts" min="1" max="5" value="3">
             <span class="field-hint">Locks ticket after failed advisor verification attempts (default 3).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Replacement Requests Per Day <span class="key-label">replacementRequestsPerDay</span></label>
+            <label for="dev-rep-limit" class="form-label">Replacement Requests Per Day <span class="key-label">replacementRequestsPerDay</span></label>
             <input type="number" class="form-input" id="dev-rep-limit" min="1" max="10" value="3">
             <span class="field-hint">Maximum device replacement requests a student can file per day.</span>
           </div>
@@ -1096,85 +1165,85 @@
 
         <div class="settings-grid" style="margin-top:16px;">
           <div class="form-group">
-            <label class="form-label">Initial Baseline Score <span class="key-label">startScore</span></label>
+            <label for="trust-start-score" class="form-label">Initial Baseline Score <span class="key-label">startScore</span></label>
             <input type="number" class="form-input" id="trust-start-score" min="50" max="100" value="100">
             <span class="field-hint">Starting trust score for newly enrolled students (default 100).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Normal Band Floor <span class="key-label">bands.normal</span></label>
+            <label for="trust-band-normal" class="form-label">Normal Band Floor <span class="key-label">bands.normal</span></label>
             <input type="number" class="form-input" id="trust-band-normal" min="70" max="95" value="80">
             <span class="field-hint">Score ≥ this gives uninterrupted self-marking (default 80).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Monitor Band Floor <span class="key-label">bands.monitor</span></label>
+            <label for="trust-band-monitor" class="form-label">Monitor Band Floor <span class="key-label">bands.monitor</span></label>
             <input type="number" class="form-input" id="trust-band-monitor" min="50" max="75" value="60">
             <span class="field-hint">Score between this and Normal is closely monitored (default 60).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Teacher Verify Band Floor <span class="key-label">bands.verify</span></label>
+            <label for="trust-band-verify" class="form-label">Teacher Verify Band Floor <span class="key-label">bands.verify</span></label>
             <input type="number" class="form-input" id="trust-band-verify" min="20" max="55" value="40">
             <span class="field-hint">Score between this and Monitor requires teacher verification. &lt; this is High Risk (default 40).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Uninformed Absence Penalty <span class="key-label">uninformedAbsencePenalty</span></label>
-            <input type="number" class="form-input" id="trust-uninformed-pen" min="1" max="20" value="4">
-            <span class="field-hint">Points deducted per full-day uninformed absence (default -4).</span>
+            <label for="trust-uninformed-pen" class="form-label">Uninformed Absence Penalty <span class="key-label">uninformedAbsencePenalty</span></label>
+            <input type="number" class="form-input" id="trust-uninformed-pen" min="1" max="20" value="2">
+            <span class="field-hint">Points deducted per full-day uninformed absence (default -2).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Frequent Absence Threshold (Days) <span class="key-label">frequentAbsenceThreshold</span></label>
+            <label for="trust-freq-thresh" class="form-label">Frequent Absence Threshold (Days) <span class="key-label">frequentAbsenceThreshold</span></label>
             <input type="number" class="form-input" id="trust-freq-thresh" min="3" max="15" value="6">
             <span class="field-hint">Monthly absence count that triggers frequency penalty (default &gt;6 days).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Frequent Absence Penalty <span class="key-label">frequentAbsencePenalty</span></label>
+            <label for="trust-freq-pen" class="form-label">Frequent Absence Penalty <span class="key-label">frequentAbsencePenalty</span></label>
             <input type="number" class="form-input" id="trust-freq-pen" min="1" max="10" value="2">
             <span class="field-hint">Points deducted once per month when threshold is exceeded (default -2).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Teacher Denied Penalty <span class="key-label">teacherDeniedPenalty</span></label>
+            <label for="trust-denied-pen" class="form-label">Teacher Denied Penalty <span class="key-label">teacherDeniedPenalty</span></label>
             <input type="number" class="form-input" id="trust-denied-pen" min="10" max="60" value="40">
             <span class="field-hint">Penalty when teacher marks student "Not in class" (default -40).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Teacher Denied Lock Duration (Days) <span class="key-label">teacherDeniedLockDays</span></label>
+            <label for="trust-denied-lock" class="form-label">Teacher Denied Lock Duration (Days) <span class="key-label">teacherDeniedLockDays</span></label>
             <input type="number" class="form-input" id="trust-denied-lock" min="1" max="10" value="2">
             <span class="field-hint">Days self-attendance is locked after being denied (default 2).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Device Share Lock Duration (Days) <span class="key-label">deviceShareLockDays</span></label>
+            <label for="trust-share-lock" class="form-label">Device Share Lock Duration (Days) <span class="key-label">deviceShareLockDays</span></label>
             <input type="number" class="form-input" id="trust-share-lock" min="1" max="30" value="15">
             <span class="field-hint">Lockout days for confirmed proxy device sharing (default 15).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Device Share Absent Days <span class="key-label">deviceShareAbsentDays</span></label>
+            <label for="trust-share-absent" class="form-label">Device Share Absent Days <span class="key-label">deviceShareAbsentDays</span></label>
             <input type="number" class="form-input" id="trust-share-absent" min="1" max="30" value="7">
             <span class="field-hint">Past days marked Absent upon confirmed device sharing (default 7).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Device Share Attendance Adjustment (%) <span class="key-label">deviceShareAttendancePenaltyPct</span></label>
+            <label for="trust-share-pct" class="form-label">Device Share Attendance Adjustment (%) <span class="key-label">deviceShareAttendancePenaltyPct</span></label>
             <input type="number" class="form-input" id="trust-share-pct" min="1" max="20" value="5">
             <span class="field-hint">Percentage penalty on overall attendance calculation (default -5%).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Dispute Window (Days) <span class="key-label">disputeWindowDays</span></label>
+            <label for="trust-dispute-days" class="form-label">Dispute Window (Days) <span class="key-label">disputeWindowDays</span></label>
             <input type="number" class="form-input" id="trust-dispute-days" min="1" max="30" value="7">
             <span class="field-hint">Days allowed after an event for student to file a dispute (default 7).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Dispute Accepted Attendance Bonus (%) <span class="key-label">disputeBonusPct</span></label>
+            <label for="trust-dispute-bonus" class="form-label">Dispute Accepted Attendance Bonus (%) <span class="key-label">disputeBonusPct</span></label>
             <input type="number" class="form-input" id="trust-dispute-bonus" min="0" max="10" value="2">
             <span class="field-hint">One-time attendance adjustment bonus upon accepted dispute (default +2%).</span>
           </div>
@@ -1193,31 +1262,31 @@
 
         <div class="settings-grid" style="margin-top:16px;">
           <div class="form-group">
-            <label class="form-label">Cryptographic Key Signature Weight <span class="key-label">deviceWeights.key</span></label>
+            <label for="trust-wt-key" class="form-label">Cryptographic Key Signature Weight <span class="key-label">deviceWeights.key</span></label>
             <input type="number" class="form-input" id="trust-wt-key" min="10" max="35" value="25">
             <span class="field-hint">Points for valid WebCrypto ECDSA signature (default 25).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Install ID &amp; Fingerprint Match <span class="key-label">deviceWeights.match</span></label>
+            <label for="trust-wt-match" class="form-label">Install ID &amp; Fingerprint Match <span class="key-label">deviceWeights.match</span></label>
             <input type="number" class="form-input" id="trust-wt-match" min="5" max="20" value="10">
             <span class="field-hint">Points for matching client installation ID and device profile (default 10).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Classroom GPS Inside Radius <span class="key-label">deviceWeights.location</span></label>
+            <label for="trust-wt-loc" class="form-label">Classroom GPS Inside Radius <span class="key-label">deviceWeights.location</span></label>
             <input type="number" class="form-input" id="trust-wt-loc" min="5" max="20" value="10">
             <span class="field-hint">Points for verified GPS location within radius (default 10).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Campus Wi-Fi / IP Match <span class="key-label">deviceWeights.campusIp</span></label>
+            <label for="trust-wt-ip" class="form-label">Campus Wi-Fi / IP Match <span class="key-label">deviceWeights.campusIp</span></label>
             <input type="number" class="form-input" id="trust-wt-ip" min="0" max="10" value="5">
             <span class="field-hint">Points for campus intranet connection (default 5).</span>
           </div>
 
           <div class="form-group">
-            <label class="form-label">Spoofing Detection Penalty <span class="key-label">deviceWeights.spoofPenalty</span></label>
+            <label for="trust-wt-spoof" class="form-label">Spoofing Detection Penalty <span class="key-label">deviceWeights.spoofPenalty</span></label>
             <input type="number" class="form-input" id="trust-wt-spoof" min="5" max="30" value="10">
             <span class="field-hint">Deduction per spoofing indicator: jump, identical coords, 0 accuracy (default -10).</span>
           </div>
@@ -1244,7 +1313,7 @@
         </div>
         <div class="settings-grid">
           <div class="form-group">
-            <label class="form-label">
+            <label for="acad-year" class="form-label">
               Active Academic Year <span class="key-label">academicYear</span>
               <a href="/manage/years" class="btn-link-edit" style="margin-left:auto;font-size:11px;color:var(--gD);font-weight:600;display:inline-flex;align-items:center;gap:4px;text-decoration:none;" title="Open Years in manage.html">
                 <re-icon icon="external-link" size="12"></re-icon> Edit in Years
@@ -1259,7 +1328,7 @@
             <span class="field-hint">Active year is managed in <a href="/manage/years" style="color:var(--gD);font-weight:600;text-decoration:underline;">Years tab (manage.html)</a>. Click Edit to change or set current.</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Current Semester Type <span class="key-label">currentSemesterType</span></label>
+            <label for="acad-semtype" class="form-label">Current Semester Type <span class="key-label">currentSemesterType</span></label>
             <select class="form-input" id="acad-semtype">
               <option value="Odd">Odd Semesters (1, 3, 5, 7)</option>
               <option value="Even">Even Semesters (2, 4, 6, 8)</option>
@@ -1269,37 +1338,37 @@
             <span class="field-hint">Platform-wide active term type across student and teacher workspaces.</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Default Min. Attendance Requirement (%) <span class="key-label">minAttendance</span></label>
+            <label for="acad-minatt" class="form-label">Default Min. Attendance Requirement (%) <span class="key-label">minAttendance</span></label>
             <input type="number" class="form-input" id="acad-minatt" min="0" max="100" placeholder="75">
             <span class="field-hint">Global baseline attendance percentage required for exam eligibility (default 75%).</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Low Attendance Warning (%) <span class="key-label">lowAttendanceThreshold</span></label>
+            <label for="acad-lowatt" class="form-label">Low Attendance Warning (%) <span class="key-label">lowAttendanceThreshold</span></label>
             <input type="number" class="form-input" id="acad-lowatt" min="0" max="100" placeholder="65">
             <span class="field-hint">Threshold below which students and advisors receive warning notifications.</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Working Days per Week <span class="key-label">workingDays</span></label>
+            <label for="acad-workdays" class="form-label">Working Days per Week <span class="key-label">workingDays</span></label>
             <input type="number" class="form-input" id="acad-workdays" min="1" max="7" placeholder="6">
             <span class="field-hint">Standard instructional schedule days per academic week.</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Academic Periods per Day <span class="key-label">periodsPerDay</span></label>
+            <label for="acad-periods" class="form-label">Academic Periods per Day <span class="key-label">periodsPerDay</span></label>
             <input type="number" class="form-input" id="acad-periods" min="1" max="12" placeholder="9">
             <span class="field-hint">Number of regular lecture/lab periods scheduled per working day.</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Academic Year Start Month-Day <span class="key-label">academicYearStart</span></label>
+            <label for="acad-year-start" class="form-label">Academic Year Start Month-Day <span class="key-label">academicYearStart</span></label>
             <input type="text" class="form-input" id="acad-year-start" placeholder="06-01">
             <span class="field-hint">MM-DD start boundary for academic calendar heatmaps (default: 06-01).</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Forenoon (FN) Periods Count <span class="key-label">fnPeriods</span></label>
+            <label for="acad-fn-periods" class="form-label">Forenoon (FN) Periods Count <span class="key-label">fnPeriods</span></label>
             <input type="number" class="form-input" id="acad-fn-periods" min="1" max="8" placeholder="4">
             <span class="field-hint">Periods 1..N counted as Forenoon (FN); remaining periods count as Afternoon (AN).</span>
           </div>
           <div class="form-group">
-            <label class="form-label">Saturday Timetable Policy <span class="key-label">saturdayMode</span></label>
+            <label for="acad-saturday-mode" class="form-label">Saturday Timetable Policy <span class="key-label">saturdayMode</span></label>
             <select class="form-input form-select" id="acad-saturday-mode">
               <option value="odd_holiday_even_working">Odd Holiday / Even Working</option>
               <option value="all_working">All Saturdays Working</option>
@@ -1308,7 +1377,7 @@
             </select>
           </div>
           <div class="form-group">
-            <label class="form-label">Saturday Substitution Mode <span class="key-label">saturdaySubMode</span></label>
+            <label for="acad-saturday-submode" class="form-label">Saturday Substitution Mode <span class="key-label">saturdaySubMode</span></label>
             <select class="form-input form-select" id="acad-saturday-submode">
               <option value="rotation">Weekday Rotation</option>
               <option value="fixed">Fixed Weekday Schedule</option>
@@ -1363,11 +1432,11 @@
 
         <div class="settings-grid">
           <div class="form-group">
-            <label class="form-label">Default Popup Duration (Seconds) <span class="key-label">defaultPopupDurationSec</span></label>
+            <label for="bcast-duration" class="form-label">Default Popup Duration (Seconds) <span class="key-label">defaultPopupDurationSec</span></label>
             <input type="number" class="form-input" id="bcast-duration" min="3" max="120" placeholder="10">
           </div>
           <div class="form-group">
-            <label class="form-label">Auto-Expire Duration (Hours) <span class="key-label">autoExpireHours</span></label>
+            <label for="bcast-expire" class="form-label">Auto-Expire Duration (Hours) <span class="key-label">autoExpireHours</span></label>
             <input type="number" class="form-input" id="bcast-expire" min="1" max="72" placeholder="24">
           </div>
           <div class="form-group full">
@@ -1472,7 +1541,7 @@
 
         <div class="settings-grid" style="margin-top:20px;border-top:1px solid var(--brl);padding-top:20px;">
           <div class="form-group">
-            <label class="form-label">Recent Error Logs Limit <span class="key-label">errorsCount</span></label>
+            <label for="adv-errors-count" class="form-label">Recent Error Logs Limit <span class="key-label">errorsCount</span></label>
             <input type="number" class="form-input" id="adv-errors-count" min="5" max="100" placeholder="20">
           </div>
         </div>
@@ -1544,7 +1613,7 @@
 
         <div class="settings-grid" style="grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--brl);">
           <div class="form-group">
-            <label class="form-label">Backup Frequency <span class="key-label">backupSchedule</span></label>
+            <label for="drive-schedule" class="form-label">Backup Frequency <span class="key-label">backupSchedule</span></label>
             <select class="form-input form-select" id="drive-schedule">
               <option value="disabled">Disabled</option>
               <option value="daily" selected>Daily (Midnight)</option>
@@ -1554,7 +1623,7 @@
             <div class="form-hint">Frequency of automatic encrypted database backup exports.</div>
           </div>
           <div class="form-group">
-            <label class="form-label">Cloud Retention Period (Days) <span class="key-label">retentionDays</span></label>
+            <label for="drive-retention" class="form-label">Cloud Retention Period (Days) <span class="key-label">retentionDays</span></label>
             <input type="number" class="form-input" id="drive-retention" min="1" max="365" value="30">
             <div class="form-hint">Number of days to keep historical backups in Drive before purging.</div>
           </div>
@@ -1562,16 +1631,16 @@
 
         <div class="settings-grid" style="grid-template-columns: 1fr; gap: 14px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--brl);">
           <div class="form-group">
-            <label class="form-label">Target Google Drive Folder ID <span class="key-label">backupFolderId</span></label>
+            <label for="drive-folder-id" class="form-label">Target Google Drive Folder ID <span class="key-label">backupFolderId</span></label>
             <input type="text" class="form-input" id="drive-folder-id" placeholder="e.g. 1BxiMVs0XRA5nFMdKvBHKrZKx_vG645tg">
             <div class="form-hint">ID of the shared Google Drive folder where files and backups will be stored.</div>
           </div>
           <div class="form-group">
-            <label class="form-label">Evidence Upload Folder ID <span class="key-label">evidenceFolderId</span></label>
+            <label for="drive-evidence-folder-id" class="form-label">Evidence Upload Folder ID <span class="key-label">evidenceFolderId</span></label>
             <input type="text" class="form-input" id="drive-evidence-folder-id" placeholder="Optional Google Drive folder ID for student OD/leave evidence">
           </div>
           <div class="form-group">
-            <label class="form-label">Service Account Email <span class="key-label">serviceAccountEmail</span></label>
+            <label for="drive-sa-email" class="form-label">Service Account Email <span class="key-label">serviceAccountEmail</span></label>
             <input type="text" class="form-input" id="drive-sa-email" placeholder="e.g. muster-backup@project.iam.gserviceaccount.com">
             <div class="form-hint">The Google Cloud service account with editor permission on the target folder.</div>
           </div>
@@ -1659,7 +1728,7 @@
 
         <div class="settings-grid" style="grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--brl);">
           <div class="form-group">
-            <label class="form-label">Mail Delivery Provider <span class="key-label">provider</span></label>
+            <label for="mail-provider" class="form-label">Mail Delivery Provider <span class="key-label">provider</span></label>
             <select class="form-input form-select" id="mail-provider">
               <option value="gmail_api">Gmail API (OAuth2)</option>
               <option value="smtp" selected>Standard SMTP</option>
@@ -1670,27 +1739,27 @@
             </select>
           </div>
           <div class="form-group">
-            <label class="form-label">Sender Display Name <span class="key-label">fromName</span></label>
+            <label for="mail-from-name" class="form-label">Sender Display Name <span class="key-label">fromName</span></label>
             <input type="text" class="form-input" id="mail-from-name" placeholder="e.g. Muster Notifications">
           </div>
           <div class="form-group">
-            <label class="form-label">Sender Email Address <span class="key-label">fromEmail</span></label>
+            <label for="mail-from-email" class="form-label">Sender Email Address <span class="key-label">fromEmail</span></label>
             <input type="email" class="form-input" id="mail-from-email" placeholder="e.g. no-reply@college.edu">
           </div>
           <div class="form-group">
-            <label class="form-label">SMTP Host Server <span class="key-label">smtpHost</span></label>
+            <label for="mail-smtp-host" class="form-label">SMTP Host Server <span class="key-label">smtpHost</span></label>
             <input type="text" class="form-input" id="mail-smtp-host" placeholder="e.g. smtp.gmail.com">
           </div>
           <div class="form-group">
-            <label class="form-label">SMTP Port <span class="key-label">smtpPort</span></label>
+            <label for="mail-smtp-port" class="form-label">SMTP Port <span class="key-label">smtpPort</span></label>
             <input type="number" class="form-input" id="mail-smtp-port" min="1" max="65535" value="587">
           </div>
           <div class="form-group">
-            <label class="form-label">SMTP Username <span class="key-label">smtpUser</span></label>
+            <label for="mail-smtp-user" class="form-label">SMTP Username <span class="key-label">smtpUser</span></label>
             <input type="text" class="form-input" id="mail-smtp-user" placeholder="username or email">
           </div>
           <div class="form-group full">
-            <label class="form-label">SMTP Password / App Password <span class="key-label">smtpPass</span></label>
+            <label for="mail-smtp-pass" class="form-label">SMTP Password / App Password <span class="key-label">smtpPass</span></label>
             <input type="password" class="form-input" id="mail-smtp-pass" placeholder="••••••••••••••••">
           </div>
         </div>
@@ -1718,32 +1787,32 @@
       <div class="card">
         <div class="card-hd"><div class="card-icon blue"><re-icon icon="calendar"></re-icon></div><div><div class="card-title">Student Leave &amp; Evidence Policy <span class="key-label">studentLeave · evidence</span></div><div class="card-desc">Bounds enforced on Student Portal Leave &amp; upload forms</div></div></div>
         <div class="settings-grid">
-          <div class="form-group"><label class="form-label">Max Student Self-Apply Days <span class="key-label">maxDaysByStudent</span></label><input type="number" class="form-input" id="stulv-max-days" min="1" max="30" value="3"></div>
-          <div class="form-group"><label class="form-label">Allowed Backdate Days <span class="key-label">backdateDays</span></label><input type="number" class="form-input" id="stulv-backdate" min="0" max="30" value="3"></div>
-          <div class="form-group"><label class="form-label">Medical Certificate Due Days <span class="key-label">certificateDueDays</span></label><input type="number" class="form-input" id="stulv-cert-due" min="1" max="30" value="3"></div>
-          <div class="form-group"><label class="form-label">Evidence Max File Size (MB) <span class="key-label">evidence.maxMB</span></label><input type="number" class="form-input" id="evicfg-max-mb" min="1" max="25" value="5"></div>
-          <div class="form-group full"><label class="form-label">Allowed Evidence Extensions (comma-separated) <span class="key-label">evidence.types</span></label><input type="text" class="form-input" id="evicfg-types" placeholder="pdf, jpg, png"></div>
+          <div class="form-group"><label for="stulv-max-days" class="form-label">Max Student Self-Apply Days <span class="key-label">maxDaysByStudent</span></label><input type="number" class="form-input" id="stulv-max-days" min="1" max="30" value="3"></div>
+          <div class="form-group"><label for="stulv-backdate" class="form-label">Allowed Backdate Days <span class="key-label">backdateDays</span></label><input type="number" class="form-input" id="stulv-backdate" min="0" max="30" value="3"></div>
+          <div class="form-group"><label for="stulv-cert-due" class="form-label">Medical Certificate Due Days <span class="key-label">certificateDueDays</span></label><input type="number" class="form-input" id="stulv-cert-due" min="1" max="30" value="3"></div>
+          <div class="form-group"><label for="evicfg-max-mb" class="form-label">Evidence Max File Size (MB) <span class="key-label">evidence.maxMB</span></label><input type="number" class="form-input" id="evicfg-max-mb" min="1" max="25" value="5"></div>
+          <div class="form-group full"><label for="evicfg-types" class="form-label">Allowed Evidence Extensions (comma-separated) <span class="key-label">evidence.types</span></label><input type="text" class="form-input" id="evicfg-types" placeholder="pdf, jpg, png"></div>
         </div>
       </div>
 
       <div class="card" style="margin-top:16px;">
         <div class="card-hd"><div class="card-icon green"><re-icon icon="trophy"></re-icon></div><div><div class="card-title">On-Duty (OD) &amp; Score Weights <span class="key-label">od</span></div><div class="card-desc">Verification weights and outcome certificate timers</div></div></div>
         <div class="settings-grid">
-          <div class="form-group"><label class="form-label">Outcome Due Days <span class="key-label">outcomeDueDays</span></label><input type="number" class="form-input" id="odcfg-outcome-due" min="1" max="60" value="7"></div>
-          <div class="form-group"><label class="form-label">Outcome Reminder Day <span class="key-label">outcomeReminderDay</span></label><input type="number" class="form-input" id="odcfg-outcome-rem" min="1" max="60" value="5"></div>
-          <div class="form-group"><label class="form-label">Participation History Weight (%) <span class="key-label">scoreWeights.record</span></label><input type="number" class="form-input" id="odcfg-wt-record" min="0" max="100" value="40"></div>
-          <div class="form-group"><label class="form-label">Request Evidence Weight (%) <span class="key-label">scoreWeights.request</span></label><input type="number" class="form-input" id="odcfg-wt-request" min="0" max="100" value="60"></div>
+          <div class="form-group"><label for="odcfg-outcome-due" class="form-label">Outcome Due Days <span class="key-label">outcomeDueDays</span></label><input type="number" class="form-input" id="odcfg-outcome-due" min="1" max="60" value="7"></div>
+          <div class="form-group"><label for="odcfg-outcome-rem" class="form-label">Outcome Reminder Day <span class="key-label">outcomeReminderDay</span></label><input type="number" class="form-input" id="odcfg-outcome-rem" min="1" max="60" value="5"></div>
+          <div class="form-group"><label for="odcfg-wt-record" class="form-label">Participation History Weight (%) <span class="key-label">scoreWeights.record</span></label><input type="number" class="form-input" id="odcfg-wt-record" min="0" max="100" value="40"></div>
+          <div class="form-group"><label for="odcfg-wt-request" class="form-label">Request Evidence Weight (%) <span class="key-label">scoreWeights.request</span></label><input type="number" class="form-input" id="odcfg-wt-request" min="0" max="100" value="60"></div>
         </div>
       </div>
 
       <div class="card" style="margin-top:16px;">
         <div class="card-hd"><div class="card-icon amber"><re-icon icon="clock"></re-icon></div><div><div class="card-title">Approval Reminders, Faculty Escalation &amp; Substitution <span class="key-label">approvals · facultyLeave · substitution</span></div><div class="card-desc">Automated escalation windows and class coverage timeouts</div></div></div>
         <div class="settings-grid">
-          <div class="form-group"><label class="form-label">Pending Approval Reminder Lead (hrs) <span class="key-label">approvals.remindAfterHours</span></label><input type="number" class="form-input" id="appr-remind-hrs" min="1" max="720" value="24"></div>
-          <div class="form-group"><label class="form-label">Escalation Threshold (hrs) <span class="key-label">approvals.escalateAfterHours</span></label><input type="number" class="form-input" id="appr-esc-hrs" min="1" max="720" value="48"></div>
-          <div class="form-group"><label class="form-label">Principal Daily Reminder Times (comma-separated HH:MM) <span class="key-label">facultyLeave.principalReminderTimes</span></label><input type="text" class="form-input" id="faclv-rem-times" placeholder="16:00, 08:00"></div>
-          <div class="form-group"><label class="form-label">Emergency Leave Reminder Interval (min) <span class="key-label">facultyLeave.emergencyReminderEveryMin</span></label><input type="number" class="form-input" id="faclv-emerg-rem" min="1" max="720" value="30"></div>
-          <div class="form-group"><label class="form-label">Expire Substitute Request Before Period (min) <span class="key-label">substitution.expireBeforePeriodMin</span></label><input type="number" class="form-input" id="subcfg-expire-min" min="0" max="1440" value="120"></div>
+          <div class="form-group"><label for="appr-remind-hrs" class="form-label">Pending Approval Reminder Lead (hrs) <span class="key-label">approvals.remindAfterHours</span></label><input type="number" class="form-input" id="appr-remind-hrs" min="1" max="720" value="24"></div>
+          <div class="form-group"><label for="appr-esc-hrs" class="form-label">Escalation Threshold (hrs) <span class="key-label">approvals.escalateAfterHours</span></label><input type="number" class="form-input" id="appr-esc-hrs" min="1" max="720" value="48"></div>
+          <div class="form-group"><label for="faclv-rem-times" class="form-label">Principal Daily Reminder Times (comma-separated HH:MM) <span class="key-label">facultyLeave.principalReminderTimes</span></label><input type="text" class="form-input" id="faclv-rem-times" placeholder="16:00, 08:00"></div>
+          <div class="form-group"><label for="faclv-emerg-rem" class="form-label">Emergency Leave Reminder Interval (min) <span class="key-label">facultyLeave.emergencyReminderEveryMin</span></label><input type="number" class="form-input" id="faclv-emerg-rem" min="1" max="720" value="30"></div>
+          <div class="form-group"><label for="subcfg-expire-min" class="form-label">Expire Substitute Request Before Period (min) <span class="key-label">substitution.expireBeforePeriodMin</span></label><input type="number" class="form-input" id="subcfg-expire-min" min="0" max="1440" value="120"></div>
         </div>
         <div class="toggle-row" style="margin-top:10px;">
           <div><div class="toggle-label">Require Substitute Confirmation Before HOD Submit <span class="key-label">substitution.requireAcceptBeforeSubmit</span></div><div class="toggle-hint">When ON, faculty must have accepted substitute coverage before finalizing submission.</div></div>
@@ -1754,11 +1823,11 @@
       <div class="card" style="margin-top:16px;">
         <div class="card-hd"><div class="card-icon purple"><re-icon icon="ticket"></re-icon></div><div><div class="card-title">Grievances Desk SLA &amp; Lifecycle <span class="key-label">grievances</span></div><div class="card-desc">Resolution targets by priority and automatic ticket closing window</div></div></div>
         <div class="settings-grid">
-          <div class="form-group"><label class="form-label">Normal SLA (Days) <span class="key-label">slaDays.Normal</span></label><input type="number" class="form-input" id="grv-sla-normal" min="1" max="90" value="7"></div>
-          <div class="form-group"><label class="form-label">High SLA (Days) <span class="key-label">slaDays.High</span></label><input type="number" class="form-input" id="grv-sla-high" min="1" max="90" value="3"></div>
-          <div class="form-group"><label class="form-label">Urgent SLA (Hours) <span class="key-label">slaUrgentHours</span></label><input type="number" class="form-input" id="grv-sla-urgent" min="1" max="168" value="24"></div>
-          <div class="form-group"><label class="form-label">Auto-Close Resolved After (Days) <span class="key-label">autoCloseDays</span></label><input type="number" class="form-input" id="grv-autoclose" min="0" max="90" value="7"></div>
-          <div class="form-group"><label class="form-label">Due-Soon Warning Lead (Hours) <span class="key-label">dueSoonHours</span></label><input type="number" class="form-input" id="grv-duesoon" min="1" max="168" value="24"></div>
+          <div class="form-group"><label for="grv-sla-normal" class="form-label">Normal SLA (Days) <span class="key-label">slaDays.Normal</span></label><input type="number" class="form-input" id="grv-sla-normal" min="1" max="90" value="7"></div>
+          <div class="form-group"><label for="grv-sla-high" class="form-label">High SLA (Days) <span class="key-label">slaDays.High</span></label><input type="number" class="form-input" id="grv-sla-high" min="1" max="90" value="3"></div>
+          <div class="form-group"><label for="grv-sla-urgent" class="form-label">Urgent SLA (Hours) <span class="key-label">slaUrgentHours</span></label><input type="number" class="form-input" id="grv-sla-urgent" min="1" max="168" value="24"></div>
+          <div class="form-group"><label for="grv-autoclose" class="form-label">Auto-Close Resolved After (Days) <span class="key-label">autoCloseDays</span></label><input type="number" class="form-input" id="grv-autoclose" min="0" max="90" value="7"></div>
+          <div class="form-group"><label for="grv-duesoon" class="form-label">Due-Soon Warning Lead (Hours) <span class="key-label">dueSoonHours</span></label><input type="number" class="form-input" id="grv-duesoon" min="1" max="168" value="24"></div>
         </div>
       </div>
     </div>
@@ -1774,20 +1843,20 @@
       <div class="card">
         <div class="card-hd"><div class="card-icon blue"><re-icon icon="bell"></re-icon></div><div><div class="card-title">Controller &amp; Compliance Thresholds <span class="key-label">controller</span></div><div class="card-desc">Live reminder cadence and defaulter warning band</div></div></div>
         <div class="settings-grid">
-          <div class="form-group"><label class="form-label">Attendance Deadline After Period End (min) <span class="key-label">attendanceDeadlineMin</span></label><input type="number" class="form-input" id="ctrl-deadline" min="0" max="180" value="10"></div>
-          <div class="form-group"><label class="form-label">Hard Reminder Repeat (min) <span class="key-label">hardReminderEveryMin</span></label><input type="number" class="form-input" id="ctrl-hard-rem" min="1" max="120" value="5"></div>
-          <div class="form-group"><label class="form-label">Auto-Alert Baseline Drop (pts) <span class="key-label">baselineDropPts</span></label><input type="number" class="form-input" id="ctrl-baseline-drop" min="1" max="50" value="5"></div>
-          <div class="form-group"><label class="form-label">Defaulter Threshold (%) <span class="key-label">defaulterPct</span></label><input type="number" class="form-input" id="ctrl-defaulter-pct" min="1" max="100" value="75"></div>
-          <div class="form-group"><label class="form-label">Condonation Band Min (%) <span class="key-label">condonationBandPct[0]</span></label><input type="number" class="form-input" id="ctrl-cond-min" min="0" max="100" value="65"></div>
-          <div class="form-group"><label class="form-label">Condonation Band Max (%) <span class="key-label">condonationBandPct[1]</span></label><input type="number" class="form-input" id="ctrl-cond-max" min="0" max="100" value="75"></div>
+          <div class="form-group"><label for="ctrl-deadline" class="form-label">Attendance Deadline After Period End (min) <span class="key-label">attendanceDeadlineMin</span></label><input type="number" class="form-input" id="ctrl-deadline" min="0" max="180" value="10"></div>
+          <div class="form-group"><label for="ctrl-hard-rem" class="form-label">Hard Reminder Repeat (min) <span class="key-label">hardReminderEveryMin</span></label><input type="number" class="form-input" id="ctrl-hard-rem" min="1" max="120" value="5"></div>
+          <div class="form-group"><label for="ctrl-baseline-drop" class="form-label">Auto-Alert Baseline Drop (pts) <span class="key-label">baselineDropPts</span></label><input type="number" class="form-input" id="ctrl-baseline-drop" min="1" max="50" value="5"></div>
+          <div class="form-group"><label for="ctrl-defaulter-pct" class="form-label">Defaulter Threshold (%) <span class="key-label">defaulterPct</span></label><input type="number" class="form-input" id="ctrl-defaulter-pct" min="1" max="100" value="75"></div>
+          <div class="form-group"><label for="ctrl-cond-min" class="form-label">Condonation Band Min (%) <span class="key-label">condonationBandPct[0]</span></label><input type="number" class="form-input" id="ctrl-cond-min" min="0" max="100" value="65"></div>
+          <div class="form-group"><label for="ctrl-cond-max" class="form-label">Condonation Band Max (%) <span class="key-label">condonationBandPct[1]</span></label><input type="number" class="form-input" id="ctrl-cond-max" min="0" max="100" value="75"></div>
         </div>
       </div>
 
       <div class="card" style="margin-top:16px;">
         <div class="card-hd"><div class="card-icon green"><re-icon icon="home"></re-icon></div><div><div class="card-title">Hostel Operations <span class="key-label">hostel</span></div><div class="card-desc">Roll call QR timing, random verification count, and movement passes</div></div></div>
         <div class="settings-grid">
-          <div class="form-group"><label class="form-label">QR Rotation Interval (sec) <span class="key-label">qrRotateSec</span></label><input type="number" class="form-input" id="hst-qr-rotate" min="5" max="120" value="15"></div>
-          <div class="form-group"><label class="form-label">Random Spot-Check Count <span class="key-label">spotCheckCount</span></label><input type="number" class="form-input" id="hst-spot-check" min="0" max="50" value="5"></div>
+          <div class="form-group"><label for="hst-qr-rotate" class="form-label">QR Rotation Interval (sec) <span class="key-label">qrRotateSec</span></label><input type="number" class="form-input" id="hst-qr-rotate" min="5" max="120" value="15"></div>
+          <div class="form-group"><label for="hst-spot-check" class="form-label">Random Spot-Check Count <span class="key-label">spotCheckCount</span></label><input type="number" class="form-input" id="hst-spot-check" min="0" max="50" value="5"></div>
         </div>
         <div class="toggle-row" style="margin-top:10px;">
           <div><div class="toggle-label">Hostel QR Self Check-In <span class="key-label">selfCheckIn</span></div><div class="toggle-hint">Allow hostel residents to scan the roll-call QR from bound phones.</div></div>
@@ -1804,10 +1873,10 @@
       </div>
 
       <div class="card" style="margin-top:16px;">
-        <div class="card-hd"><div class="card-icon purple"><re-icon icon="shield-lock"></re-icon></div><div><div class="card-title">Trusted Campus Wi-Fi / Public IPs <span class="key-label">college_ips</span></div><div class="card-desc">Allowed IPs or CIDR ranges used for device trust weighting &amp; Quick Pass campus IP verification</div></div></div>
+        <div class="card-hd"><div class="card-icon purple"><re-icon icon="shield-lock"></re-icon></div><div><div class="card-title">Trusted Campus Wi-Fi / Public IPs <span class="key-label">college_ips</span></div><div class="card-desc">Allowed IPs or CIDR ranges used for device trust and to check that a phone is on the college network. Quick Pass, class codes and late marks refuse every phone while this list is empty; QR scanning checks it only when it has entries.</div></div></div>
         <div class="settings-grid">
           <div class="form-group full">
-            <label class="form-label">Allowed IPs / CIDRs (one per line or comma-separated)</label>
+            <label for="cip-list" class="form-label">Allowed IPs / CIDRs (one per line or comma-separated)</label>
             <textarea class="form-input" id="cip-list" rows="4" placeholder="127.0.0.1&#10;192.168.1.0/24"></textarea>
           </div>
         </div>
@@ -1815,7 +1884,6 @@
     </div>
     </div>
 
-  </div>
   </div>
 
   <div class="modal-overlay" id="reset-modal">
@@ -1827,7 +1895,7 @@
         Enter your administrator login password to confirm factory reset.
       </div>
       <div class="form-group" style="margin-bottom:18px;">
-        <label class="form-label">Admin Password</label>
+        <label for="reset-admin-pw" class="form-label">Admin Password</label>
         <input type="password" class="form-input" id="reset-admin-pw" placeholder="Enter admin password" onkeydown="if(event.key==='Enter'){event.preventDefault();executeResetSettings();}">
       </div>
       <div style="display:flex;gap:10px;">
@@ -1849,6 +1917,7 @@
 <div id="db-toast"></div>
 
   <script src="/js/core/session.js?v=3.0.0-sb1"></script>
+  <script src="/js/core/notifications.page.js?v=20261224a"></script>
   <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js"></script>
   <script src="/js/core/toast.js?v=20261217"></script>

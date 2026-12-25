@@ -53,12 +53,12 @@ router.use((req, res, next) => {
 
 router.get('/', authMiddleware, readLimit, validate(S['GET /']), staffOrStudent, asyncHandler(async (req, res) => {
   const { tab, cat, noticeType, q, page, limit } = req.query;
-  const out = await notify.list(mine(req), { tab, cat, noticeType, q, page: Number(page) || 1, limit: Number(limit) || 50 });
+  const out = await notify.list(mine(req), { tab, cat, noticeType, q, page: Number(page) || 1, limit: Number(limit) || 50 }, { access: req.access });
   res.json({ ok: true, data: out.data, meta: out.meta });
 }));
 
 router.get('/summary', authMiddleware, readLimit, validate(S['GET /summary']), staffOrStudent, asyncHandler(async (req, res) => {
-  res.json({ ok: true, data: await notify.summary(mine(req)) });
+  res.json({ ok: true, data: Object.assign(await notify.summary(mine(req)), { home: actions.homeFor(req.access) }) });
 }));
 
 /**
@@ -159,6 +159,11 @@ router.put('/prefs', authMiddleware, writeLimit, validate(S['PUT /prefs']), staf
 router.post('/read', authMiddleware, writeLimit, validate(S['POST /read']), staffOrStudent, asyncHandler(async (req, res) => {
   const changed = await notify.markRead(mine(req), { ids: req.body.ids, cat: req.body.cat });
   res.json({ ok: true, data: { changed } });
+}));
+
+// A group of repeated notices moves together.
+router.post('/move', authMiddleware, writeLimit, validate(S['POST /move']), staffOrStudent, asyncHandler(async (req, res) => {
+  res.json({ ok: true, data: { changed: await notify.setStates(mine(req), req.body.ids, req.body.to) } });
 }));
 
 for (const move of ['unread', 'archive', 'restore']) {

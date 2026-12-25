@@ -1,6 +1,38 @@
 const M = require('../models');
 const { computeStudentAttendance } = require('./attendanceCalculator');
 
+const wholeDay = dateStr => ({ $gte: new Date(dateStr + 'T00:00:00.000Z'), $lte: new Date(dateStr + 'T23:59:59.999Z') });
+
+/** Adds the record's current status to its history, with who changed it and why. */
+function addHistory(rec, reason, by, role, note) {
+  if (!Array.isArray(rec.history)) rec.history = [];
+  rec.history.push({ status: rec.status, reason, by, role, at: new Date(), note });
+}
+
+/**
+ * Runs change(record, periodNumber, date) on the student's record in every matching period (no periods = all).
+ * A day is saved when at least one change returned true.
+ */
+async function changeRecords({ studentTrackId, classId, dates, periodNumbers }, change) {
+  for (const dateStr of dates) {
+    const classAtt = await M.ClassAttendance.findOne({ classId, date: wholeDay(dateStr) });
+    if (!classAtt || !Array.isArray(classAtt.periods)) continue;
+
+    let modified = false;
+    for (const period of classAtt.periods) {
+      const pNum = period.periodNumber || (period.periodNumbers && period.periodNumbers[0]);
+      if (periodNumbers.length > 0 && !periodNumbers.includes(pNum)) continue;
+      const rec = period.records.find(r => r.studentTrackId === studentTrackId);
+      if (rec && change(rec, pNum, dateStr)) modified = true;
+    }
+
+    if (modified) {
+      classAtt.updatedAt = new Date();
+      await classAtt.save();
+    }
+  }
+}
+
 /**
  * Reconcile attendance records when an OD Request is approved.
  * Converts absent periods to present with reason: 'od'.
@@ -23,56 +55,16 @@ async function reconcileOnODApproved({
   actorTrackId = 'system',
   actorRole = 'system'
 }) {
-  for (const dateStr of dates) {
-    const startOfDay = new Date(dateStr + 'T00:00:00.000Z');
-    const endOfDay = new Date(dateStr + 'T23:59:59.999Z');
-
-    const classAtt = await M.ClassAttendance.findOne({
-      classId,
-      date: { $gte: startOfDay, $lte: endOfDay }
-    });
-
-    if (!classAtt || !Array.isArray(classAtt.periods)) continue;
-
-    let modified = false;
-
-    for (const period of classAtt.periods) {
-      const pNum = period.periodNumber || (period.periodNumbers && period.periodNumbers[0]);
-      if (periodNumbers.length > 0 && !periodNumbers.includes(pNum)) {
-        continue;
-      }
-
-      const rec = period.records.find(r => r.studentTrackId === studentTrackId);
-      if (!rec) continue;
-
-      const previousStatus = rec.status;
-      // Convert to Present if it was Absent; keep Present if already marked Present
-      rec.status = 'P';
-      rec.reason = 'od';
-      rec.source = {
-        type: 'OD_REQUEST',
-        id: odRequestId
-      };
-      rec.locked = true;
-
-      if (!Array.isArray(rec.history)) rec.history = [];
-      rec.history.push({
-        status: 'P',
-        reason: 'od',
-        by: actorTrackId,
-        role: actorRole,
-        at: new Date(),
-        note: `Approved OD (${odRequestId}): converted from ${previousStatus} to P`
-      });
-
-      modified = true;
-    }
-
-    if (modified) {
-      classAtt.updatedAt = new Date();
-      await classAtt.save();
-    }
-  }
+  await changeRecords({ studentTrackId, classId, dates, periodNumbers }, rec => {
+    const previousStatus = rec.status;
+    // Convert to Present if it was Absent; keep Present if already marked Present
+    rec.status = 'P';
+    rec.reason = 'od';
+    rec.source = { type: 'OD_REQUEST', id: odRequestId };
+    rec.locked = true;
+    addHistory(rec, 'od', actorTrackId, actorRole, `Approved OD (${odRequestId}): converted from ${previousStatus} to P`);
+    return true;
+  });
   try {
     await computeStudentAttendance(studentTrackId, classId);
   } catch (e) {
@@ -103,54 +95,16 @@ async function reconcileOnODRejected({
   actorRole = 'system',
   reason = 'OD Rejected'
 }) {
-  for (const dateStr of dates) {
-    const startOfDay = new Date(dateStr + 'T00:00:00.000Z');
-    const endOfDay = new Date(dateStr + 'T23:59:59.999Z');
-
-    const classAtt = await M.ClassAttendance.findOne({
-      classId,
-      date: { $gte: startOfDay, $lte: endOfDay }
-    });
-
-    if (!classAtt || !Array.isArray(classAtt.periods)) continue;
-
-    let modified = false;
-
-    for (const period of classAtt.periods) {
-      const pNum = period.periodNumber || (period.periodNumbers && period.periodNumbers[0]);
-      if (periodNumbers.length > 0 && !periodNumbers.includes(pNum)) {
-        continue;
-      }
-
-      const rec = period.records.find(r => r.studentTrackId === studentTrackId);
-      if (!rec) continue;
-
-      // Only change records where source matches this OD request
-      if (rec.source && rec.source.id === odRequestId) {
-        rec.status = 'AB';
-        rec.reason = null;
-        rec.source = null;
-        rec.locked = false;
-
-        if (!Array.isArray(rec.history)) rec.history = [];
-        rec.history.push({
-          status: 'AB',
-          reason: 'od_rejected',
-          by: actorTrackId,
-          role: actorRole,
-          at: new Date(),
-          note: `OD Revoked (${odRequestId}): ${reason}`
-        });
-
-        modified = true;
-      }
-    }
-
-    if (modified) {
-      classAtt.updatedAt = new Date();
-      await classAtt.save();
-    }
-  }
+  await changeRecords({ studentTrackId, classId, dates, periodNumbers }, rec => {
+    // Only change records where source matches this OD request
+    if (!rec.source || rec.source.id !== odRequestId) return false;
+    rec.status = 'AB';
+    rec.reason = null;
+    rec.source = null;
+    rec.locked = false;
+    addHistory(rec, 'od_rejected', actorTrackId, actorRole, `OD Revoked (${odRequestId}): ${reason}`);
+    return true;
+  });
 }
 
 /**
@@ -179,63 +133,25 @@ async function reconcileOnLeaveApproved({
 }) {
   const presentConflicts = [];
 
-  for (const dateStr of dates) {
-    const startOfDay = new Date(dateStr + 'T00:00:00.000Z');
-    const endOfDay = new Date(dateStr + 'T23:59:59.999Z');
-
-    const classAtt = await M.ClassAttendance.findOne({
-      classId,
-      date: { $gte: startOfDay, $lte: endOfDay }
-    });
-
-    if (!classAtt || !Array.isArray(classAtt.periods)) continue;
-
-    let modified = false;
-
-    for (const period of classAtt.periods) {
-      const pNum = period.periodNumber || (period.periodNumbers && period.periodNumbers[0]);
-      if (periodNumbers.length > 0 && !periodNumbers.includes(pNum)) {
-        continue;
-      }
-
-      const rec = period.records.find(r => r.studentTrackId === studentTrackId);
-      if (!rec) continue;
-
-      if (rec.status === 'AB') {
-        rec.reason = 'leave';
-        rec.source = {
-          type: 'LEAVE_REQUEST',
-          id: leaveRequestId
-        };
-        rec.locked = true;
-
-        if (!Array.isArray(rec.history)) rec.history = [];
-        rec.history.push({
-          status: 'AB',
-          reason: 'leave',
-          by: actorTrackId,
-          role: actorRole,
-          at: new Date(),
-          note: `Approved Student Leave (${leaveRequestId})`
-        });
-
-        modified = true;
-      } else if (rec.status === 'P') {
-        // Invariant: Present is never changed to Absent
-        presentConflicts.push({
-          date: dateStr,
-          periodNumber: pNum,
-          studentTrackId,
-          message: `Student was marked Present in P${pNum} on a leave day (${dateStr})`
-        });
-      }
+  await changeRecords({ studentTrackId, classId, dates, periodNumbers }, (rec, pNum, dateStr) => {
+    if (rec.status === 'AB') {
+      rec.reason = 'leave';
+      rec.source = { type: 'LEAVE_REQUEST', id: leaveRequestId };
+      rec.locked = true;
+      addHistory(rec, 'leave', actorTrackId, actorRole, `Approved Student Leave (${leaveRequestId})`);
+      return true;
     }
-
-    if (modified) {
-      classAtt.updatedAt = new Date();
-      await classAtt.save();
+    if (rec.status === 'P') {
+      // Invariant: Present is never changed to Absent
+      presentConflicts.push({
+        date: dateStr,
+        periodNumber: pNum,
+        studentTrackId,
+        message: `Student was marked Present in P${pNum} on a leave day (${dateStr})`
+      });
     }
-  }
+    return false;
+  });
 
   return presentConflicts;
 }
@@ -252,52 +168,14 @@ async function reconcileOnLeaveCancelled({
   actorTrackId = 'system',
   actorRole = 'system'
 }) {
-  for (const dateStr of dates) {
-    const startOfDay = new Date(dateStr + 'T00:00:00.000Z');
-    const endOfDay = new Date(dateStr + 'T23:59:59.999Z');
-
-    const classAtt = await M.ClassAttendance.findOne({
-      classId,
-      date: { $gte: startOfDay, $lte: endOfDay }
-    });
-
-    if (!classAtt || !Array.isArray(classAtt.periods)) continue;
-
-    let modified = false;
-
-    for (const period of classAtt.periods) {
-      const pNum = period.periodNumber || (period.periodNumbers && period.periodNumbers[0]);
-      if (periodNumbers.length > 0 && !periodNumbers.includes(pNum)) {
-        continue;
-      }
-
-      const rec = period.records.find(r => r.studentTrackId === studentTrackId);
-      if (!rec) continue;
-
-      if (rec.source && rec.source.id === leaveRequestId) {
-        rec.reason = null;
-        rec.source = null;
-        rec.locked = false;
-
-        if (!Array.isArray(rec.history)) rec.history = [];
-        rec.history.push({
-          status: rec.status,
-          reason: 'leave_cancelled',
-          by: actorTrackId,
-          role: actorRole,
-          at: new Date(),
-          note: `Leave Cancelled (${leaveRequestId})`
-        });
-
-        modified = true;
-      }
-    }
-
-    if (modified) {
-      classAtt.updatedAt = new Date();
-      await classAtt.save();
-    }
-  }
+  await changeRecords({ studentTrackId, classId, dates, periodNumbers }, rec => {
+    if (!rec.source || rec.source.id !== leaveRequestId) return false;
+    rec.reason = null;
+    rec.source = null;
+    rec.locked = false;
+    addHistory(rec, 'leave_cancelled', actorTrackId, actorRole, `Leave Cancelled (${leaveRequestId})`);
+    return true;
+  });
 }
 
 /**
@@ -319,15 +197,12 @@ async function previewODRejection({
 }) {
   let affectedCount = 0;
   for (const dateStr of dates) {
-    const startOfDay = new Date(dateStr + 'T00:00:00.000Z');
-    const endOfDay = new Date(dateStr + 'T23:59:59.999Z');
-
     let classAtt = null;
     try {
       if (M.ClassAttendance) {
         classAtt = await M.ClassAttendance.findOne({
           classId,
-          date: { $gte: startOfDay, $lte: endOfDay }
+          date: wholeDay(dateStr)
         }).lean();
       }
     } catch (e) {}
@@ -377,12 +252,9 @@ async function reconcilePeriodOverride({
   actorTrackId = 'system',
   actorRole = 'system'
 }) {
-  const startOfDay = new Date(dateStr + 'T00:00:00.000Z');
-  const endOfDay = new Date(dateStr + 'T23:59:59.999Z');
-
   const classAtt = await M.ClassAttendance.findOne({
     classId,
-    date: { $gte: startOfDay, $lte: endOfDay }
+    date: wholeDay(dateStr)
   });
 
   if (!classAtt || !Array.isArray(classAtt.periods)) {

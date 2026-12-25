@@ -18,9 +18,7 @@ function getDatesInRange(startStr, endStr, options = {}) {
   const end = String(endStr || start).trim();
 
   if (!YMD_RE.test(start) || !YMD_RE.test(end)) {
-    const err = new Error('Dates must be in YYYY-MM-DD format');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('Dates must be in YYYY-MM-DD format'), { status: 400 });
   }
 
   const curr = new Date(`${start}T00:00:00.000Z`);
@@ -31,22 +29,16 @@ function getDatesInRange(startStr, endStr, options = {}) {
     curr.toISOString().slice(0, 10) !== start ||
     endDate.toISOString().slice(0, 10) !== end
   ) {
-    const err = new Error('Invalid calendar date');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('Invalid calendar date'), { status: 400 });
   }
 
   if (endDate < curr) {
-    const err = new Error('End date cannot be earlier than start date');
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error('End date cannot be earlier than start date'), { status: 400 });
   }
 
   const diffDays = Math.floor((endDate.getTime() - curr.getTime()) / 86400000) + 1;
   if (diffDays > maxDays) {
-    const err = new Error(`${label} date range cannot exceed ${maxDays} days`);
-    err.status = 400;
-    throw err;
+    throw Object.assign(new Error(`${label} date range cannot exceed ${maxDays} days`), { status: 400 });
   }
 
   const dates = [];

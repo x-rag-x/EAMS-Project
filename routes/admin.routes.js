@@ -3,7 +3,6 @@
 const express = require('express');
 const asyncHandler = require('../utils/asyncHandler');
 const router = express.Router();
-const { z } = require('zod');
 const { authMiddleware, adminOnly } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/admin.schema');

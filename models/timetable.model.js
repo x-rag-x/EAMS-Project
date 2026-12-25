@@ -293,7 +293,7 @@ const OverrideSchema = new Schema({
   approvedBy:   { type: String, maxlength: 120, trim: true },
   requestId:    { type: String, maxlength: 64, trim: true },
   source: {
-    type:      { type: String, enum: ['FACULTY_LEAVE', 'EMERGENCY', 'HOD_ASSIGN', 'MANUAL'], default: 'MANUAL', maxlength: 64, trim: true },
+    type:      { type: String, enum: ['FACULTY_LEAVE', 'EMERGENCY', 'HOD_ASSIGN', 'MANUAL', 'SWAP'], default: 'MANUAL', maxlength: 64, trim: true },
     requestId: { type: String, default: '', maxlength: 64, trim: true }
   },
   status: {

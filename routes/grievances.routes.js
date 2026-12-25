@@ -15,6 +15,7 @@ const { grievanceFileLimiter, grievanceMessageLimiter, grievanceAdminLimiter } =
 const mailer = require('../utils/mailer');
 const drive = require('../utils/googleDrive');
 const audience = require('../services/notify/audience');
+const { settle } = require('../services/notify');
 const { staffOnly, seesAll, departmentOf, departmentFilter, handlerScope, NOTHING } = require('../services/grievances/scope');
 const desk = require('../services/grievances/desk');
 const { applyMove, checkMove } = require('../services/grievances/transitions');
@@ -360,8 +361,21 @@ router.get('/export', canExport, validate(S['GET /export']), handle(async (req, 
   return res.send([header, ...lines].join('\r\n'));
 }));
 
+/** The department a ticket of the caller belongs to. */
+async function departmentOfFiler(req) {
+  const filer = await M.Teacher.findById(req.user._id).lean();
+  const deptId = (filer && filer.deptId) || req.user.deptId || null;
+  const dept = deptId ? await M.Department.findById(deptId).lean() : null;
+  return { deptId, teacherDept: (dept && (dept.code || dept.name)) || req.user.dept || req.user.deptCode || '' };
+}
+
 router.get('/link-options', validate(S['GET /link-options']), handle(async (req, res) => {
-  res.json({ ok: true, data: await desk.linkOptions(req.user.trackId) });
+  const from = await departmentOfFiler(req);
+  const [data, meta] = await Promise.all([
+    desk.linkOptions(req.user.trackId),
+    desk.filingInfo(Object.assign({ userId: req.user._id }, from))
+  ]);
+  res.json({ ok: true, data, meta });
 }));
 
 /* ── One ticket ────────────────────────────────────────────────── */
@@ -401,10 +415,7 @@ router.post('/', grievanceFileLimiter, files, validate(S['POST /']), handle(asyn
   const checked = desk.checkFiles(req.files, evCfg);
   const link = linkKind || linkId ? await desk.linkedRecord(req.user.trackId, linkKind, linkId) : undefined;
 
-  const filer = await M.Teacher.findById(req.user._id).lean();
-  const deptId = (filer && filer.deptId) || req.user.deptId || null;
-  const dept = deptId ? await M.Department.findById(deptId).lean() : null;
-  const teacherDept = (dept && (dept.code || dept.name)) || req.user.dept || req.user.deptCode || '';
+  const { deptId, teacherDept } = await departmentOfFiler(req);
 
   const attachments = await desk.storeFiles(checked);
   const created = await M.Grievance.create({
@@ -573,9 +584,6 @@ router.post('/bulk', canEdit, grievanceAdminLimiter, validate(S['POST /bulk']), 
   return res.json({ ok: true, data: { changed, skipped: unique.length - changed } });
 }));
 
-/** Mirrors the outcome onto notices raised before the notification centre. */
-const settleOldNotices = (ticket, status) => M.Notification.updateMany({ grievanceId: ticket._id }, { $set: { status } });
-
 router.post('/:id/resolve', canEdit, grievanceAdminLimiter, validate(S['POST /:id/resolve']), handle(async (req, res) => {
   const ticket = await loadHandled(req);
   const { summary } = req.body;
@@ -594,7 +602,6 @@ router.post('/:id/resolve', canEdit, grievanceAdminLimiter, validate(S['POST /:i
   await save(ticket, ticket.status, Object.assign(moveFields(changed), outcome, { updatedAt: new Date() }));
   await desk.addMessage(req, ticket, { kind: 'reply', body: summary });
   await desk.addEvent(req, ticket, 'status', current, 'resolved');
-  await settleOldNotices(ticket, 'Solved');
 
   await desk.tell(askConfirm ? 'grv.confirm_request' : 'grv.status', ticket, { actor: desk.actorOf(req), to: [desk.filerOf(ticket)], status: askConfirm ? undefined : 'resolved' });
   if ((req.body.notify || []).includes('email')) {
@@ -602,8 +609,7 @@ router.post('/:id/resolve', canEdit, grievanceAdminLimiter, validate(S['POST /:i
     if (filer && filer.email) {
       mailer.sendGenericMail({
         to: filer.email,
-        subject: `Your grievance ${ticket.ticketNo || ''} was resolved`,
-        text: `Your grievance ${ticket.ticketNo || ''} was marked resolved.\nSign in to Muster to read what was done and to confirm or reopen it.`
+        ...require('../services/mail/formats').grievanceResolved({ name: filer.name, ticketNo: ticket.ticketNo })
       }).catch(err => console.warn('[grievances] email failed', err.name));
     }
   }
@@ -628,7 +634,6 @@ router.post('/:id/decline', canEdit, grievanceAdminLimiter, validate(S['POST /:i
   await save(ticket, ticket.status, Object.assign(moveFields(changed), outcome, { updatedAt: new Date() }));
   await desk.addMessage(req, ticket, { kind: 'reply', body: message });
   await desk.addEvent(req, ticket, 'status', current, 'declined');
-  await settleOldNotices(ticket, 'Cancelled');
   await desk.tell('grv.status', ticket, { actor: desk.actorOf(req), to: [desk.filerOf(ticket)], status: 'declined' });
   await audit(req, 'Grievance Declined', changed, 'grievance-resolve');
   return res.json({ ok: true, data: await staffView(req, changed) });
@@ -642,6 +647,7 @@ router.post('/:id/confirm', grievanceMessageLimiter, validate(S['POST /:id/confi
   applyMove(changed, 'closed', { by: 'filer', cfg, tz });
   await save(ticket, ticket.status, Object.assign(moveFields(changed), { updatedAt: new Date() }));
   await desk.addEvent(req, ticket, 'status', current, 'closed');
+  await settle({ kind: 'grievance', id: ticket._id });
   await audit(req, 'Grievance Confirmed', changed, 'entry-update');
   return res.json({ ok: true, data: await filerView(changed) });
 }));
@@ -658,6 +664,7 @@ router.post('/:id/reopen', grievanceMessageLimiter, validate(S['POST /:id/reopen
   await desk.addMessage(req, ticket, { kind: 'reply', body: req.body.message });
   await desk.addEvent(req, ticket, 'status', current, 'progress');
   await desk.tell('grv.reopened', ticket, { actor: desk.actorOf(req), to: desk.handlersOf(ticket) });
+  await settle({ kind: 'grievance', id: ticket._id });
   await audit(req, 'Grievance Reopened', changed, 'entry-update');
   return res.json({ ok: true, data: await filerView(changed) });
 }));

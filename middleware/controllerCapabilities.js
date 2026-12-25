@@ -6,14 +6,17 @@
 
 'use strict';
 
-function buildControllerCapabilities(scope, controllerContext) {
+const controllerRights = require('../services/controllerRights');
+
+/** `rights` comes from controllerAuth (services/controllerRights.js). It can only take away from the role, except for the newer rights that exist only there. */
+function buildControllerCapabilities(scope, controllerContext, rights) {
   const ctxRole = controllerContext?.role || scope?.asRole || 'hod';
   const isPrincipal = ctxRole === 'principal' || Boolean(scope?.isPrincipalUser);
   const isActingHod = !isPrincipal && Boolean(scope?.isActingHod || scope?.acting);
   const isHod = !isPrincipal && (ctxRole === 'hod' || Boolean(scope?.isHodUser) || isActingHod);
   const scopeCan = scope?.can || {};
 
-  return {
+  const caps = {
     isHod,
     isActingHod,
     isPrincipal,
@@ -28,6 +31,8 @@ function buildControllerCapabilities(scope, controllerContext) {
     addExtraClass: scopeCan.addExtraClass !== false,
     // Decided: Attendance unlock approve/reject is strictly HOD-only (Principal gets 403)
     approveUnlockRequest: !isPrincipal && (isHod || isActingHod),
+    // STF-18: decided inside the department; a HOD's own slots need nobody else (services/unavailableSlots.js)
+    decideUnavailableSlots: !isPrincipal && (isHod || isActingHod),
     // Decided: Faculty leave stage 1 is HOD/Acting HOD; final approve is Principal-only
     permitFacultyLeave: !isPrincipal && (isHod || isActingHod),
     finalApproveFacultyLeave: isPrincipal,
@@ -45,6 +50,9 @@ function buildControllerCapabilities(scope, controllerContext) {
     // D1 default: Principal view only for timetable verification
     verifyTimetable: !isPrincipal && (isHod || isActingHod)
   };
+  const allowed = rights || controllerRights.resolve(isPrincipal ? 'principal' : isActingHod ? 'actingHod' : 'hod', null);
+  Object.keys(allowed).forEach(key => { caps[key] = allowed[key] ? (key in caps ? caps[key] : true) : false; });
+  return caps;
 }
 
 /**
@@ -53,11 +61,11 @@ function buildControllerCapabilities(scope, controllerContext) {
  */
 function requireCan(key) {
   return function controllerCapabilityGuard(req, res, next) {
-    const caps = req.capabilities || buildControllerCapabilities(req.scope, req.controllerContext);
+    const caps = req.capabilities || buildControllerCapabilities(req.scope, req.controllerContext, req.controllerRights);
     req.capabilities = caps;
     if (!caps[key]) {
       return res.status(403).json({
-        error: `Access denied: Your role does not have permission for '${key}'.`
+        error: `Access denied: Your role does not have permission for '${(controllerRights.BY_KEY.get(key) || {}).label || key}'.`
       });
     }
     return next();

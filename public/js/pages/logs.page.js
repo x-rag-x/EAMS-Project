@@ -13,6 +13,33 @@ var hasMoreLogs = false;
 var isLoading = false;
 var searchDebounceTimer = null;
 var serverStats = {};
+// "Open in Logs" from an account popup: show one person until the filter is taken off.
+var logsPerson = (function () {
+  try {
+    var p = JSON.parse(sessionStorage.getItem('muster_logs_person') || 'null');
+    sessionStorage.removeItem('muster_logs_person');
+    return p && p.trackId ? p : null;
+  } catch (e) { return null; }
+})();
+
+function drawLogsPerson() {
+  var box = document.getElementById('logs-person');
+  if (!box) return;
+  box.hidden = !logsPerson;
+  box.textContent = '';
+  if (!logsPerson) return;
+  var text = document.createElement('span');
+  text.textContent = 'Only ' + logsPerson.name + ': what they did and what was done to their account.';
+  var off = document.createElement('button');
+  off.type = 'button';
+  off.textContent = 'Show everyone';
+  off.addEventListener('click', function () {
+    logsPerson = null;
+    drawLogsPerson();
+    if (currentSection === 'security' && window.LogsSecurity) window.LogsSecurity.show(); else fetchLogs(true);
+  });
+  box.append(text, off);
+}
 
 // Sub-filter configuration per section
 var SECTION_CHIPS = {
@@ -77,6 +104,10 @@ var SECTION_META = {
   system: {
     title: 'System & Control Logs',
     desc: 'Automated background tasks, database backups, exports, broadcasts, and security alerts.'
+  },
+  security: {
+    title: 'Sign-in security',
+    desc: 'Every sign-in, refused sign-in, password change and unknown login report. Open a row to see who else used that device or address.'
   }
 };
 
@@ -84,6 +115,7 @@ var SECTION_META = {
 document.addEventListener('DOMContentLoaded', function () {
   checkAuthentication();
   setupEventListeners();
+  drawLogsPerson();
   loadStats();
   if (window.PageRoutes) window.PageRoutes.start(); // URL plan 7f: /logs/system
   else switchSection('overview');
@@ -107,6 +139,7 @@ function checkAuthentication() {
   // Sub-admin / Admin validation
   var isSudo = typeof isSudoAdmin === 'function' ? isSudoAdmin(currentUser) : Boolean(currentUser.isSudoAdmin || ['admin', 'sudo'].includes(role));
   if (isSudo) {
+    document.querySelector('.sb-item[data-section="security"]').hidden = false;
     var clearBtn = document.getElementById('btn-clear-all');
     if (clearBtn) clearBtn.style.display = 'inline-flex';
   }
@@ -216,6 +249,15 @@ function switchSection(sectionKey) {
   document.getElementById('page-section-title').innerHTML = meta.title;
   document.getElementById('page-section-desc').textContent = meta.desc;
 
+  // The sign-in security tab has its own list and filters (logs.security.js).
+  var onSecurity = sectionKey === 'security';
+  document.querySelector('.scroll-wrap').setAttribute('data-view', onSecurity ? 'security' : 'logs');
+  document.getElementById('security-pane').hidden = !onSecurity;
+  if (onSecurity) {
+    window.LogsSecurity.show();
+    return;
+  }
+
   // Render Section Status Cards
   renderStatusCards();
 
@@ -318,7 +360,7 @@ function fetchLogs(reset, opts) {
     logsList = [];
     var container = document.getElementById('log-feed-container');
     if (container) {
-      container.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-muted);"><re-icon icon="hourglass"></re-icon> Fetching decrypted audit trail…</div>';
+      container.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.list(6) : '<div style="text-align:center;padding:40px;color:var(--text-muted);">Loading audit trail…</div>';
     }
   }
 
@@ -337,6 +379,7 @@ function fetchLogs(reset, opts) {
   if (currentSearch) {
     params.set('search', currentSearch);
   }
+  if (logsPerson) params.set('person', logsPerson.trackId);
   if (fromDate) params.set('from', fromDate);
   if (toDate) params.set('to', toDate);
   if (currentCursor) params.set('before', currentCursor);
@@ -623,7 +666,7 @@ function openLogDetail(idOrTrackId) {
   var body = document.getElementById('modal-body-content');
   if (!modal || !body) return;
 
-  body.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-muted);"><re-icon icon="hourglass"></re-icon> Loading full audit metrics & joins…</div>';
+  body.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.modal(4) : '<div style="text-align:center;padding:40px;color:var(--text-muted);">Loading audit details…</div>';
   modal.style.display = 'flex';
   modal.classList.add('open');
 

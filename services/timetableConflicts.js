@@ -17,7 +17,8 @@
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const M = require('../models');
-const { sendNotice } = require('./notify/legacy');
+const { sendNotice, alreadySent } = require('./notify/legacy');
+const { retire } = require('./notify');
 const TTBlocks = require('../utils/spanBlocks');
 const { resolveHodTeacher } = require('../utils/timetableResolver');
 const { checkRoomEligibility } = require('./roomEligibility');
@@ -306,6 +307,20 @@ async function detectConflictsV2({
     if (ta.teacherId) teacherAvailMap.set(String(ta.teacherId), ta);
   }
 
+  // Slots the HOD approved as unavailable, from the teachers' own profiles (STF-18)
+  try {
+    if (M.Teacher && typeof M.Teacher.find === 'function') {
+      const q = M.Teacher.find({ 'unavailableSlots.hodApproved': true });
+      const picked = typeof q?.select === 'function' ? q.select('unavailableSlots') : q;
+      const owners = (typeof picked?.lean === 'function' ? await picked.lean() : await picked) || [];
+      for (const t of owners) {
+        const own = (t.unavailableSlots || []).filter(u => u && u.hodApproved);
+        const known = teacherAvailMap.get(String(t._id));
+        if (own.length) teacherAvailMap.set(String(t._id), { ...(known || {}), unavailable: [...((known && known.unavailable) || []), ...own] });
+      }
+    }
+  } catch (_) {}
+
   // Pre-load all workspace class drafts at once
   const draftMap = new Map();
   if (ws && M.WorkspaceClassDraft) {
@@ -537,10 +552,9 @@ async function detectConflictsV2({
     if (slot.teacherId && teacherAvailMap.has(String(slot.teacherId))) {
       const ta = teacherAvailMap.get(String(slot.teacherId));
       if (Array.isArray(ta.unavailable) && ta.unavailable.length > 0) {
-        const isUnavail = ta.unavailable.some(u =>
-          String(u.day || '').trim().toLowerCase() === String(interval.day || '').trim().toLowerCase() &&
-          Number(u.period) === Number(interval.period)
-        );
+        const isUnavail = TTTime.unavailableHit(ta.unavailable, {
+          day: interval.day, period: interval.period, span: slot.span || slot.duration, setCode: interval.timingSetCode
+        });
         if (isUnavail) {
           conflicts.push({
             kind: 'teacher_unavailable',
@@ -813,12 +827,7 @@ async function notifyHodOfClashes({ conflicts = [], workspace, actor = {} } = {}
     if (!clash.dedupeKey) continue;
 
     // Check 24-hr deduplication
-    const existing = await M.Notification.findOne({
-      dedupeKey: clash.dedupeKey,
-      createdAt: { $gte: cutoff }
-    }).lean();
-
-    if (existing) {
+    if (await alreadySent(clash.dedupeKey, { since: cutoff })) {
       skipped++;
       continue;
     }
@@ -842,7 +851,7 @@ async function notifyHodOfClashes({ conflicts = [], workspace, actor = {} } = {}
     const hodTeacher = otherDeptId ? await resolveHodTeacher(otherDeptId) : null;
     const entityDesc = clash.kind === 'faculty' ? `Faculty ${clash.teacherName}` : `Room ${clash.roomName}`;
 
-    await sendNotice('tt.conflict', {
+    const out = await sendNotice('tt.conflict', {
       type: 'timetable-conflict',
       priority: 'High',
       from: actor.name || 'Timetable System',
@@ -851,44 +860,26 @@ async function notifyHodOfClashes({ conflicts = [], workspace, actor = {} } = {}
       toTeacherName: hodTeacher?.name || 'Head of Department',
       classId: clash.otherClassId,
       className: otherClassName,
-      dedupeKey: clash.dedupeKey,
+      dedupeKey: `${clash.dedupeKey}#${new Date().toISOString().slice(0, 10)}`, // the same clash may be told again another day
       message: `Workspace '${workspace.name}' (${workspace.deptName || 'Department'}, by ${actor.name || 'TTC'}) clashes with ${otherClassName} on ${clash.day} P${clash.period} — ${entityDesc} is double-booked.`,
       status: 'Delivered',
       read: false
-    }, { reason: 'hod_of' });
+    }, { reason: 'hod_of', once: true });
 
-    sent++;
+    if (out.recipients) sent++;
   }
 
   return { sent, skipped };
 }
 
 /**
- * Sets previous clash notifications to 'Solved' if the clash is no longer found.
+ * Marks earlier clash notices from this workspace resolved once the clash is no longer found.
  */
 async function resolveStaleClashNotifications({ workspaceId, currentConflicts = [] } = {}) {
   if (!workspaceId) return { resolved: 0 };
 
-  const currentDedupeKeys = new Set(currentConflicts.map(c => c.dedupeKey).filter(Boolean));
-
-  // Find open conflict notifications originating from this workspace
-  const openNotifs = await M.Notification.find({
-    type: 'timetable-conflict',
-    status: { $ne: 'Solved' },
-    dedupeKey: { $regex: `^${String(workspaceId)}\\|` }
-  });
-
-  let resolved = 0;
-  for (const notif of openNotifs) {
-    if (!currentDedupeKeys.has(notif.dedupeKey)) {
-      notif.status = 'Solved';
-      notif.solvedAt = new Date();
-      await notif.save();
-      resolved++;
-    }
-  }
-
-  return { resolved };
+  const keep = new Set(currentConflicts.map(c => c.dedupeKey).filter(Boolean));
+  return { resolved: await retire({ type: 'tt.conflict', keyPrefix: `${String(workspaceId)}|`, keep }) };
 }
 
 module.exports = {

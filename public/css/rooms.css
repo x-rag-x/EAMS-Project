@@ -124,7 +124,6 @@ body {
   display: inline-block;
   background: var(--gLt, #e8f5e9);
   color: var(--gD, #1b5e20);
-  white-space: nowrap;
 }
 
 /* ── TOOLBARS, SEARCH & FILTERS ── */

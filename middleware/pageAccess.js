@@ -5,7 +5,7 @@
  */
 
 const { isSudo } = require('../utils/access');
-const { isTabAllowed, PAGE_REGISTRY } = require('../config/pageRegistry');
+const { isTabAllowed } = require('../config/pageRegistry');
 const { logAction } = require('../utils/logAction');
 
 // In-memory rate limiting map for access-denied logging (1 / min / user / page)
@@ -30,6 +30,7 @@ setInterval(() => {
  *   Attaches `req.scope = { type: 'institution' } | { type: 'department', deptId }`.
  * On failure:
  *   Emits rate-limited access-denied audit log and responds with 403.
+ *   `opts.quiet` skips only the log, for a first try that has another guard behind it.
  */
 function requirePage(page, action = 'view', opts = {}) {
   const targetPage = String(page || '').toLowerCase().trim();
@@ -96,7 +97,7 @@ function requirePage(page, action = 'view', opts = {}) {
       const lastLogged = deniedLogMap.get(rateKey) || 0;
       const now = Date.now();
 
-      if (now - lastLogged >= RATE_LIMIT_MS) {
+      if (!opts.quiet && now - lastLogged >= RATE_LIMIT_MS) {
         deniedLogMap.set(rateKey, now);
         setImmediate(() => {
           logAction(

@@ -115,14 +115,15 @@ module.exports = {
       newPassword: f.password
     }).strict()
   },
-  'POST /report-unknown': {
-    body: z.object({
-      sessionId: f.ref.optional()
-    }).strict()
-  },
   'POST /verify-password': {
     body: z.object({
       password: loginPassword
+    }).strict()
+  },
+  'POST /confirm-password': {
+    body: z.object({
+      password: loginPassword,
+      use: z.enum(['once', 'roles'])
     }).strict()
   },
   'GET /check': {

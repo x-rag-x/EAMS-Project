@@ -1,0 +1,102 @@
+/* Today's timetable dashboard on the controller Overview & Live Classes (Now), in Muster green.
+   Layout: timetable.dashboard.css (shared with the Timetable page). Only colours and the fit in this page are set here. */
+
+.wf-dash,
+.wf-layer,
+.wf-toasts {
+  --gD: #1b5e20;
+  --gK: #2e7d32;
+  --gM: #388e3c;
+  --gB: #2e7d32;
+  --gLr: #c3dfc5;
+  --gLt: #e8f5e9;
+  --gP: #f4f7f4;
+  --td: #1a2e1a;
+  --tmu: #385a38;
+  --br: rgba(27, 94, 32, .12);
+  --focus: #2e7d32;
+  --pri-bg: #dcefdd;
+  --pri-bd: #b5d9b8;
+  --pri-ink: #1b5e20;
+  --pri-hover: #cde7cf;
+  --mark: #81c784;
+  --sh: 0 8px 24px rgba(27, 94, 32, .10);
+  --shd: 0 24px 60px rgba(27, 94, 32, .18);
+  --hoverwash: rgba(46, 125, 50, .06);
+  --scrim: rgba(27, 60, 30, .28);
+  --scrim-soft: rgba(27, 94, 32, .12);
+  --cta: #2e7d32;
+  --on-cta: #ffffff;
+  --count-bg: #2e7d32;
+  --count-ink: #ffffff;
+  --prod-ink: #7a4b00;
+  --prod-bg: #fff8e1;
+  --dev-ink: #1b5e20;
+  --dev-bg: #e8f5e9;
+  --warn: #9a3412;
+  --warn-bg: #ffedd5;
+  --sk-a: #e6f0e7;
+  --toast-bg: #ffffff;
+  --toast-ink: #1a2e1a;
+  --toast-act: #2e7d32;
+  --woven: #cfe8d1;
+  --on-woven: #1b3d1e;
+  --loom-bg: #f1f6f1;
+  --loom-bg-alt: #eaf1ea;
+  --loom-bg-hover: #e1ece1;
+  --loom-axis-bg: #f6faf6;
+  --loom-name-bg: #f9fcf9;
+  --loom-grid: rgba(27, 94, 32, .11);
+  --done-bd: #9ccaa0;
+  --next-bg: #e7f1fc;
+  --next-bd: #9fc0ea;
+  --next-ink: #1c3252;
+  --next-hover-bg: #dceafa;
+  --next-lab-bg: #ebeafe;
+  --next-lab-bd: #aba7e5;
+  --next-lab-ink: #27235e;
+  --next-lab-hover-bg: #e0defd;
+  --act-bg: rgba(255, 255, 255, .66);
+  --act-bd: #7f9b80;
+  --hero: linear-gradient(115deg, #ffffff 0%, #f1f8f1 55%, #e0f2e1 100%);
+  --hero-ink: #1a2e1a;
+  --hero-mu: #385a38;
+  --hero-line: rgba(46, 125, 50, .09);
+}
+
+.slot-tip { --tip-bg: #1a2e1a; }
+
+.wf-dash { background: none; min-height: 0; }
+.wf-dash .wf-page { padding: 0 0 16px; max-width: none; }
+
+.wf-dash .hero .sk { background: rgba(46, 125, 50, .12); }
+.wf-layer { background: var(--scrim); }
+.wf-dash .ring .bg { stroke: #d5e9d6; }
+.wf-dash .ring .fg { stroke: var(--cta); }
+.wf-dash .knot { color: #fff; }
+.wf-dash .s-live { background: #a5d6a7; }
+.wf-dash .s-next { box-shadow: 0 1px 2px rgba(27, 94, 32, .06); }
+.wf-dash .s-open { border-color: #f59e0b; animation-name: ctrlDayGlow; }
+.wf-dash .loom-scroll { scrollbar-color: var(--gLr) transparent; }
+
+/* Hide the 6-tile shortcut dock on all Controller Hub views (Overview & Live Classes) */
+.wf-dash .dock { display: none; }
+#pg-board .lv-layout { grid-template-columns: minmax(0, 1fr); }
+#pg-board .lv-sessions-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 0 12px;
+}
+#pg-board .lv-sessions-hd h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -.01em;
+  color: var(--gD, #1b5e20);
+}
+
+@keyframes ctrlDayGlow {
+  50% { box-shadow: 0 0 0 3px rgba(245, 158, 11, .28); }
+}

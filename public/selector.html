@@ -8,157 +8,117 @@
   <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700;800&family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Gabarito:wght@500;600;700&family=Figtree:wght@400;500;600;700&family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js"></script>
+  <script src="/js/shared/disabledTip.shared.js" defer></script>
+  <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js"></script>
-  <link rel="stylesheet" href="/css/base.css?v=20261217">
-  <link rel="stylesheet" href="/css/selector.css">
-  <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/base.css?v=20261225">
+  <link rel="stylesheet" href="/css/bell.css?v=20261223n">
+  <link rel="stylesheet" href="/css/sidebar.css?v=5.1.1-head">
+  <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
+  <link rel="stylesheet" href="/css/selector.css?v=20261225">
 </head>
 
-<body>
-  
-  <div id="page-loader">
-    <div class="loader-brand">🌿 Muster Workspace Hub</div>
-    <div class="three-body">
-      <div class="three-body__dot"></div>
-      <div class="three-body__dot"></div>
-      <div class="three-body__dot"></div>
-    </div>
-    <div class="loader-msg" id="loader-msg">Initializing Workspace Hub...</div>
-    <div class="loader-steps">
-      <div class="loader-step active" id="lstep-0"></div>
-      <div class="loader-step" id="lstep-1"></div>
-      <div class="loader-step" id="lstep-2"></div>
-      <div class="loader-step" id="lstep-3"></div>
-    </div>
-  </div>
+<body class="hb">
 
-  
-<div id="db-toast"></div>
+  <!-- The register's two pages and its tick, drawn once and reused by the green panel and the backs of the cards -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+    <polygon id="hb-pageL" points="444,612.1 963,936.4 963,1517 444,1517" fill="currentColor" stroke="currentColor" stroke-width="56" stroke-linejoin="round"/>
+    <polygon id="hb-pageR" points="1603,612.1 1084,936.4 1084,1517 1603,1517" fill="currentColor" stroke="currentColor" stroke-width="56" stroke-linejoin="round"/>
+    <g id="hb-left"><use href="#hb-pageL" color="#E8F5E9"/><path d="M576 1108.5H831M576 1300.5H831" stroke="#66BB6A" stroke-width="74" stroke-linecap="round"/></g>
+    <g id="hb-right"><use href="#hb-pageR" color="#66BB6A"/></g>
+    <path id="hb-tick" pathLength="100" d="M1213 1212 1318 1346 1495 1085" fill="none" stroke="#0C3311" stroke-width="90" stroke-linecap="round" stroke-linejoin="round"/>
+  </defs></svg>
 
-  <div id="app-shell" class="sel-shell">
-    
-    <header class="sel-topbar">
-      <div class="sel-brand">
-        <div class="sel-logo"><svg viewBox="416 584 1215 961" width="42" height="33" aria-hidden="true"><polygon points="444,612.1 963,936.4 963,1517 444,1517" fill="#1B5E20" stroke="#1B5E20" stroke-width="56" stroke-linejoin="round"/><polygon points="1603,612.1 1084,936.4 1084,1517 1603,1517" fill="#66BB6A" stroke="#66BB6A" stroke-width="56" stroke-linejoin="round"/><path d="M576 1108.5H831M576 1300.5H831" stroke="#A5D6A7" stroke-width="74" stroke-linecap="round"/><path d="M1213 1212 1318 1346 1495 1085" fill="none" stroke="#0C3311" stroke-width="90" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-        <div class="sel-brand-text">
-          <span class="sel-brand-title">Muster Portals</span>
-          <span class="sel-brand-sub" id="sel-inst-sub">Attendance Management System</span>
-        </div>
+  <div id="db-toast"></div>
+
+  <div id="app-shell" class="hb-shell">
+
+    <header class="hb-wrap hb-head">
+      <div class="hb-brand">
+        <div class="sel-logo"><svg viewBox="416 584 1215 961" width="44" height="35" aria-hidden="true"><polygon points="444,612.1 963,936.4 963,1517 444,1517" fill="#1B5E20" stroke="#1B5E20" stroke-width="56" stroke-linejoin="round"/><polygon points="1603,612.1 1084,936.4 1084,1517 1603,1517" fill="#66BB6A" stroke="#66BB6A" stroke-width="56" stroke-linejoin="round"/><path d="M576 1108.5H831M576 1300.5H831" stroke="#A5D6A7" stroke-width="74" stroke-linecap="round"/><path d="M1213 1212 1318 1346 1495 1085" fill="none" stroke="#0C3311" stroke-width="90" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <div><span class="hb-word">Muster</span><span class="hb-inst" id="sel-inst-sub" hidden></span></div>
       </div>
-
-      <div class="sel-topbar-center">
-      </div>
-
-      <div class="sel-topbar-right">
-        <div class="msb msb-solo">
-          <div class="msb-prof msb-prof--down">
-            <button class="msb-pbtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="msb-menu">
-              <span class="msb-av" id="u-av">—</span>
-              <span class="msb-pbtn-clip"><span class="msb-pbtn-text"><b class="msb-name" id="u-name">—</b><i class="msb-role" id="u-role">—</i></span></span>
-              <svg class="msb-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
-            </button>
-            <div class="msb-menu" id="msb-menu" role="menu" aria-label="Account">
-              <div class="msb-menu-head"><span class="msb-menu-name"></span><span class="msb-menu-mail"></span></div>
-              <button class="msb-mi" type="button" role="menuitem" data-msb="profile"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M20 21a8 8 0 0 0-16 0"></path></svg>Profile</button>
-              <a class="msb-mi" role="menuitem" aria-current="page" aria-disabled="true" data-msb="home"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"></path><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>Home</a>
-              <span class="msb-sep" aria-hidden="true"></span>
-              <button class="msb-mi msb-out" type="button" role="menuitem" data-msb="logout"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><path d="m16 17 5-5-5-5"></path><path d="M21 12H9"></path></svg>Log out</button>
-            </div>
+      <button class="hb-find" id="hb-find" type="button" aria-label="Find a page or action" aria-haspopup="dialog" aria-keyshortcuts="Control+K">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l4.5 4.5"/></svg>
+        <span>Find a page or action</span><kbd>Ctrl K</kbd>
+      </button>
+      <a class="mbell" href="/teacher/notifications" data-muster-bell aria-label="Notifications" title="Notifications"><re-icon icon="bell" size="18"></re-icon><span class="mbell-n" hidden></span></a>
+      <div class="msb msb-solo">
+        <div class="msb-prof msb-prof--down">
+          <button class="msb-pbtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="msb-menu">
+            <span class="msb-av" id="u-av">—</span>
+            <span class="msb-pbtn-clip"><span class="msb-pbtn-text"><b class="msb-name" id="u-name">—</b><i class="msb-role" id="u-role">—</i></span></span>
+            <svg class="msb-chev" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <div class="msb-menu" id="msb-menu" role="menu" aria-label="Account">
+            <div class="msb-menu-head"><span class="msb-menu-name"></span><span class="msb-menu-mail"></span></div>
+            <button class="msb-mi" type="button" role="menuitem" data-msb="profile"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M20 21a8 8 0 0 0-16 0"></path></svg>Profile</button>
+            <a class="msb-mi" role="menuitem" aria-current="page" aria-disabled="true" data-msb="home"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"></path><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>Home</a>
+            <span class="msb-sep" aria-hidden="true"></span>
+            <button class="msb-mi msb-out" type="button" role="menuitem" data-msb="logout"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><path d="m16 17 5-5-5-5"></path><path d="M21 12H9"></path></svg>Log out</button>
           </div>
         </div>
       </div>
     </header>
 
-    
-    <main class="sel-main">
-      <div class="sel-hero">
-        <h1 class="sel-hero-title" id="welcome-title">Select a Workspace</h1>
-        <p class="sel-hero-desc">Access authorized academic portals, attendance dashboards, timetable scheduling, or administration tools configured for your account.</p>
-        
-        <div class="sel-tags-bar" id="role-tags-bar">
-          
+    <nav class="hb-wrap hb-roles" aria-label="Role" hidden>
+      <div class="hb-strip" id="hb-strip"></div>
+    </nav>
+
+    <main>
+      <section class="hb-wrap hb-top" aria-labelledby="welcome-title">
+        <div class="hb-hero">
+          <div class="hb-reg" id="hb-reg" aria-hidden="true">
+            <div class="hb-pgL"><svg viewBox="416 584 607.5 961"><use href="#hb-left"/></svg></div>
+            <div class="hb-pgR"><svg viewBox="1023.5 584 607.5 961"><use href="#hb-right"/><use class="hb-regtick" href="#hb-tick"/></svg></div>
+          </div>
+          <div class="hb-say">
+            <h1 id="welcome-title">Welcome</h1>
+            <p class="hb-now" id="hb-now" role="status"></p>
+            <a class="hb-btn hb-btn--go" id="hb-go" href="/home" hidden><span class="hb-lb"></span><svg class="hb-tk" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path pathLength="100" d="M5 13l4.5 5L19 6"/></svg></a>
+          </div>
         </div>
-      </div>
+        <div class="hb-quick" id="hb-quick">
+          <div class="hb-qhead"><h2>Quick actions</h2><span id="hb-keyed"></span></div>
+          <div class="hb-acts" id="hb-acts"><span class="hb-ghost"></span><span class="hb-ghost"></span><span class="hb-ghost"></span><span class="hb-ghost"></span><span class="hb-ghost"></span><span class="hb-ghost"></span><span class="hb-ghost"></span><span class="hb-ghost"></span></div>
+        </div>
+      </section>
 
-      
-      <div class="sel-grid" id="portal-cards">
-        
-      </div>
+      <section class="hb-wrap hb-spaces" aria-labelledby="hb-spaces-h">
+        <h2 id="hb-spaces-h">Workspaces</h2>
+        <div class="hb-deck" id="hb-deck"><span class="hb-ghost"></span><span class="hb-ghost"></span><span class="hb-ghost"></span><span class="hb-ghost"></span></div>
+      </section>
     </main>
-
-    <footer class="sel-footer">
-      <div class="sel-footer-content">
-        <span id="sel-footer-inst">Muster</span>
-        <span class="footer-sep">·</span>
-        <span class="footer-badge">v2.4 Enterprise</span>
-      </div>
-    </footer>
   </div>
 
-  
-  <div id="modal-request-access" class="modal-bg" style="display: none;" onclick="handleModalBgClick(event)">
-    <div class="modal-box">
-      <div class="modal-hd">
-        <div style="display:flex;align-items:center;gap:8px;">
-          <div style="width:32px;height:32px;border-radius:8px;background:var(--gLt,#e8f5e9);color:var(--gD,#1b5e20);display:flex;align-items:center;justify-content:center;">
-            <re-icon icon="key"></re-icon>
-          </div>
-          <h3 style="margin:0;font-size:16px;font-weight:700;">Request Workspace Access</h3>
-        </div>
-        <button type="button" onclick="closeRequestAccessModal()" style="border:none;background:none;cursor:pointer;font-size:18px;color:#64748b;padding:4px;display:inline-flex;align-items:center;justify-content:center;" title="Close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
-      </div>
-      <div class="modal-body">
-        <form id="form-request-access" onsubmit="submitAccessRequest(event)">
-          <input type="hidden" id="req-card-id" value="">
-          <input type="hidden" id="req-card-scope" value="">
-          <div style="margin-bottom: 14px;">
-            <label style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:4px;">Workspace / Module</label>
-            <input type="text" id="req-workspace-title" readonly style="width:100%;padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-size:13px;color:#1e293b;font-weight:600;" value="">
-          </div>
-          <div style="margin-bottom: 14px;">
-            <label style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:4px;">Target Scope</label>
-            <input type="text" id="req-scope-display" readonly style="width:100%;padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;font-size:13px;color:#1e293b;" value="">
-          </div>
-          <div style="margin-bottom: 14px;">
-            <label style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:4px;">Requested Duration</label>
-            <select id="req-duration" style="width:100%;padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;font-size:13px;color:#1e293b;">
-              <option value="1">1 Day</option>
-              <option value="7" selected>1 Week (7 Days)</option>
-              <option value="30">1 Month (30 Days)</option>
-              <option value="90">Term / Quarter (90 Days)</option>
-            </select>
-          </div>
-          <div style="margin-bottom: 8px;">
-            <label style="display:block;font-size:12px;font-weight:600;color:#475569;margin-bottom:4px;">Reason / Business Justification <span style="color:#dc2626;">*</span></label>
-            <textarea id="req-reason" rows="3" required placeholder="Provide reason for requesting access to this workspace..." style="width:100%;padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;font-size:13px;color:#1e293b;resize:vertical;font-family:inherit;"></textarea>
-          </div>
-          <div style="font-size:11.5px;color:#64748b;margin-top:4px;">
-            <re-icon icon="info-circle"></re-icon> Request will be routed to Sudo Administrator for institutional review.
-          </div>
-        </form>
-      </div>
-      <div class="modal-ft">
-        <button type="button" onclick="closeRequestAccessModal()" style="padding:8px 16px;border:1px solid #cbd5e1;background:#fff;border-radius:8px;font-size:12.5px;font-weight:600;color:#475569;cursor:pointer;">Cancel</button>
-        <button type="button" onclick="submitAccessRequest(event)" id="btn-submit-access-req" style="padding:8px 18px;border:none;background:var(--gD,#1b5e20);color:#fff;border-radius:8px;font-size:12.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:6px;">
-          <re-icon icon="plane"></re-icon> Submit Request
-        </button>
+  <dialog class="hb-find-box" id="hb-find-box" aria-label="Find a page or action">
+    <div class="hb-find-panel">
+      <label class="hb-find-row">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l4.5 4.5"/></svg>
+        <input id="hb-find-in" type="text" role="combobox" aria-expanded="true" aria-controls="hb-find-list" aria-autocomplete="list" aria-label="Find a page or action" placeholder="Try leave, reports or timetable" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="hb-find-body">
+        <div class="hb-find-list" id="hb-find-list" role="listbox" aria-label="Results"></div>
+        <p class="hb-find-none" id="hb-find-none" role="status" hidden>Nothing matches. Try a page name such as Defaulters, or a workspace such as Rooms.</p>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <script src="/js/core/session.js?v=3.0.0-sb1"></script>
+  <script src="/js/core/notifications.page.js?v=20261224a"></script>
   <script src="/js/core/toast.js?v=20261217"></script>
-  <script src="/js/core/btnState.js"></script>
-  <script src="/js/core/modal.js"></script>
   <script src="/js/core/popup.js"></script>
+  <script src="/js/shared/pageLoader.shared.js?v=1.0.0"></script>
   <script src="/js/core/guard.js?v=3.0.0-sb1"></script>
   <script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
   <script src="/js/pages/pages.routes.js"></script>
-  <script src="/js/pages/selector.page.js?v=3.0.0-sb1"></script>
+  <script src="/js/pages/selector.data.js?v=20261225"></script>
+  <script src="/js/pages/selector.motion.js?v=20261225"></script>
+  <script src="/js/pages/selector.page.js?v=20261225"></script>
 </body>
 
 </html>

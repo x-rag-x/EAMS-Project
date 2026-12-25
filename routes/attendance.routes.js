@@ -21,6 +21,7 @@ const { sanitizeToString } = require('../utils/sanitizeQuery');
 const countService = require('../services/countService');
 const { checkAttendanceMarkGuard, checkLiveSessionGuard, getCachedSettings } = require('../middleware/portalGuard');
 const { verifyTeacherAssignment } = require('../utils/assignmentAuth');
+const { findPeriodNotStarted } = require('../utils/attendanceWindow');
 const { isSudoAdmin, isAdminUser, hasInstitutionReach } = require('../utils/access');
 const escapeRegex = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const { resolveEntitlements, enforceAttendancePolicy } = require('../utils/attendancePolicy');
@@ -32,6 +33,8 @@ const { sendError } = require('../utils/sendError');
 const { todayInInstitutionTz, todayIST, getStartOfInstitutionDaySync, getEndOfInstitutionDaySync } = require('../utils/institutionTime');
 const { verifyDestructiveAuth } = require('../utils/deleteAuth');
 const ttRulebook = require('../services/ttRulebook');
+const { getTeacherInsights, getTeacherSummary, daysBetween, MAX_DAYS } = require('../services/attendanceInsights');
+const { areAllSessionClassesSaved } = require('../utils/combinedClasses');
 
 function parseYearNum(val) {
   if (typeof val === 'number') return val;
@@ -64,7 +67,7 @@ function normalizeStatus(status) {
   return 'AB';
 }
 
-const { computeStudentAttendance } = require('../utils/attendanceCalculator');
+const { computeStudentAttendance, computeStudentsAttendance } = require('../utils/attendanceCalculator');
 
 async function syncStudentAttendanceCounters(studentTrackId, targetClassId) {
   try {
@@ -418,13 +421,12 @@ router.get('/', authMiddleware, validate(S['GET /']), async (req, res) => {
     const studentCaller = scope.studentCaller;
 
     // Resolve subject once upfront and filter in MongoDB
-    let targetSubjectTrackId = null;
-        if (qSubjectId && qSubjectId !== 'all') {
-      targetSubjectTrackId = qSubjectId;
-      const subMap = await getCachedSubjectMap();
-      const subObj = subMap.get(qSubjectId);
-      if (subObj && subObj.subjectTrackId) targetSubjectTrackId = subObj.subjectTrackId;
-      filter['periods.subjectTrackId'] = targetSubjectTrackId;
+    let subjectKeys = null;
+    if (qSubjectId && qSubjectId !== 'all') {
+      // Saved periods hold the subject's code (see POST /), while pages ask by its _id
+      const subObj = (await getCachedSubjectMap()).get(qSubjectId);
+      subjectKeys = [qSubjectId, ...(subObj ? [String(subObj._id), subObj.subjectTrackId, subObj.subjectCode] : [])].filter(Boolean);
+      filter['periods.subjectTrackId'] = { $in: subjectKeys };
     }
 
     if (qDate) {
@@ -509,6 +511,8 @@ router.get('/', authMiddleware, validate(S['GET /']), async (req, res) => {
       for (let pIdx = 0; pIdx < (doc.periods || []).length; pIdx++) {
         const period = doc.periods[pIdx];
         if (!isPeriodAllowedForTeacher(period, doc.classId, scope)) continue;
+        // One document holds the whole day of a class: leave out its other subjects
+        if (subjectKeys && !subjectKeys.includes(period.subjectTrackId)) continue;
         if (qTeacherId && period.teacherTrackId !== qTeacherId) {
           let targetTrackId = null;
           if (mongoose.isValidObjectId(qTeacherId)) {
@@ -608,6 +612,46 @@ router.get('/', authMiddleware, validate(S['GET /']), async (req, res) => {
     res.json(paginated);
   } catch (err) {
     return sendError(res, err, 500, 'Failed to process attendance request');
+  }
+});
+
+/** What is wrong with a range of days asked for, or null. */
+function rangeProblem(from, to) {
+  if (from > to) return 'The start date must be before the end date';
+  return daysBetween(from, to) > MAX_DAYS ? `Choose at most ${MAX_DAYS} days` : null;
+}
+
+// GET /api/attendance/my-summary - the signed-in teacher's own registers as totals, for the home page and defaulter lists
+router.get('/my-summary', authMiddleware, validate(S['GET /my-summary']), async (req, res) => {
+  try {
+    if (req.user.role === 'student') return res.status(403).json({ error: 'This summary is for teachers' });
+    const from = sanitizeToString(req.query.from);
+    const to = sanitizeToString(req.query.to);
+    const problem = rangeProblem(from, to);
+    if (problem) return res.status(400).json({ error: problem });
+
+    res.json({ ok: true, message: 'Attendance summary', data: await getTeacherSummary({ user: req.user, from, to }) });
+  } catch (err) {
+    return sendError(res, err, 500, 'Failed to load the attendance summary');
+  }
+});
+
+// GET /api/attendance/insights - the signed-in teacher's own registers, added up for My Classes -> Attendance Insights
+router.get('/insights', authMiddleware, validate(S['GET /insights']), async (req, res) => {
+  try {
+    if (req.user.role === 'student') return res.status(403).json({ error: 'Attendance insights are for teachers' });
+    const from = sanitizeToString(req.query.from);
+    const to = sanitizeToString(req.query.to);
+    const problem = rangeProblem(from, to);
+    if (problem) return res.status(400).json({ error: problem });
+
+    const data = await getTeacherInsights({
+      user: req.user, from, to, classId: sanitizeToString(req.query.classId), subjectId: sanitizeToString(req.query.subjectId)
+    });
+    if (!data) return res.status(403).json({ error: 'Class is outside your assignments' });
+    res.json({ ok: true, message: 'Attendance insights', data });
+  } catch (err) {
+    return sendError(res, err, 500, 'Failed to load attendance insights');
   }
 });
 
@@ -1153,7 +1197,8 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['PO
     const todayDateStr = await todayInInstitutionTz();
     const rawDateInput = req.body.date || (rawRecords[0] && rawRecords[0].date) || (sessionDoc ? sessionDoc.date : '') || todayDateStr;
     const dateInput = String(rawDateInput).trim();
-    const periodNumInput = Number(req.body.periodNumber || req.body.period || (rawRecords[0] && rawRecords[0].periodNumber) || (sessionDoc ? sessionDoc.periodNumber : 1)) || 1;
+    const firstPeriodFromArr = Array.isArray(req.body.periodNumbers) && req.body.periodNumbers.length ? req.body.periodNumbers[0] : null;
+    const periodNumInput = Number(req.body.periodNumber || req.body.period || firstPeriodFromArr || (rawRecords[0] && rawRecords[0].periodNumber) || (sessionDoc ? sessionDoc.periodNumber : 1)) || 1;
 
     if (!classIdInput || !subjectIdInput) {
       return res.status(400).json({ error: 'classId and subjectId are required' });
@@ -1276,6 +1321,21 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['PO
       return res.status(403).json({ error: assignCheck.reason });
     }
 
+    // Attendance opens when the period starts (server clock). Sudo admins are exempt, as for future dates above.
+    if (!isSudoAdmin(req.user)) {
+      const early = await findPeriodNotStarted({
+        cls,
+        date: dateInput,
+        periodNumbers: [periodNumInput].concat(Array.isArray(req.body.periodNumbers) ? req.body.periodNumbers : [])
+      });
+      if (early) {
+        return res.status(403).json({
+          error: `Period ${early.periodNumber} has not started yet. Attendance opens at ${early.opensAtLabel}.`,
+          periodNotStarted: true,
+          opensAt: early.opensAt
+        });
+      }
+    }
 
     // Resolve Teacher
     const teacherTrackId = req.user.trackId || String(req.user._id);
@@ -1455,6 +1515,19 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['PO
         return matchesSubject && overlaps;
       });
 
+      // A sheet that waited on a phone for network must not undo what was saved here in the meantime
+      if (existingPeriodIdx !== -1 && req.body.queuedMs) {
+        const saved = classAttDoc.periods[existingPeriodIdx];
+        const savedMarks = new Map((saved.records || []).map(r => [r.studentTrackId, r.status]));
+        const same = enforcedRecords.length === savedMarks.size && enforcedRecords.every(r => savedMarks.get(r.studentTrackId) === r.status);
+        if (same && saved.teacherTrackId === teacherTrackId) {
+          return res.json({ ok: true, alreadySaved: true, message: 'This attendance was already saved.' }); // the first answer got lost
+        }
+        if (saved.markedAt && new Date(saved.markedAt).getTime() > Date.now() - req.body.queuedMs) {
+          return res.status(409).json({ error: `This period was saved again by ${saved.markedBy || 'someone'} after you marked it. Your older copy was not used.`, code: 'NEWER_SAVED' });
+        }
+      }
+
       if (existingPeriodIdx !== -1) {
         // Verify attendance edit permissions
         if (!isSudoAdmin(req.user) && attSettings.allowAttendanceEdit === false) {
@@ -1587,13 +1660,9 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['PO
       }
     }
 
-    // Sync student counters in bounded parallel batches (10x faster than serial awaiting)
-    const uniqueAffected = [...new Set(affectedTrackIds)];
-    const SYNC_CONCURRENCY = 10;
-    for (let i = 0; i < uniqueAffected.length; i += SYNC_CONCURRENCY) {
-      const batch = uniqueAffected.slice(i, i + SYNC_CONCURRENCY);
-      await Promise.all(batch.map(stTrackId => syncStudentAttendanceCounters(stTrackId, targetClassId)));
-    }
+    // Sync the counters of the whole class from one read of its registers
+    await computeStudentsAttendance(affectedTrackIds, targetClassId)
+      .catch(err => console.error('Error syncing student attendance counters:', err));
 
     // Trigger Live Day ClassSession hook for real-time Live Board updates and on-time evaluation
     try {
@@ -1813,17 +1882,27 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['PO
       const ownerClause = isPrivFinalizer ? {} : { teacherTrackId };
       if (req.body.quickPassSessionId) {
         const qpId = String(req.body.quickPassSessionId);
-        await M.QuickPassSession.updateOne(
-          { ...ownerClause, $or: [...(mongoose.Types.ObjectId.isValid(qpId) ? [{ _id: qpId }] : []), { sessionTrackId: qpId }] },
-          { isFinalSaved: true }
-        );
+        const qpQuery = { ...ownerClause, $or: [...(mongoose.Types.ObjectId.isValid(qpId) ? [{ _id: qpId }] : []), { sessionTrackId: qpId }] };
+        const qpDoc = await M.QuickPassSession.findOneAndUpdate(
+          qpQuery,
+          { $addToSet: { savedClassIds: cls._id } },
+          { returnDocument: 'after' }
+        ).select('classId combinedClassIds savedClassIds isFinalSaved').lean();
+        if (qpDoc && !qpDoc.isFinalSaved && areAllSessionClassesSaved(qpDoc)) {
+          await M.QuickPassSession.updateOne({ _id: qpDoc._id }, { $set: { isFinalSaved: true } });
+        }
       }
       if (req.body.scanLiveSessionId) {
         const slId = String(req.body.scanLiveSessionId);
-        await M.ScanLiveSession.updateOne(
-          { ...ownerClause, $or: [...(mongoose.Types.ObjectId.isValid(slId) ? [{ _id: slId }] : []), { sessionTrackId: slId }] },
-          { isFinalSaved: true }
-        );
+        const slQuery = { ...ownerClause, $or: [...(mongoose.Types.ObjectId.isValid(slId) ? [{ _id: slId }] : []), { sessionTrackId: slId }] };
+        const slDoc = await M.ScanLiveSession.findOneAndUpdate(
+          slQuery,
+          { $addToSet: { savedClassIds: cls._id } },
+          { returnDocument: 'after' }
+        ).select('classId combinedClassIds savedClassIds isFinalSaved').lean();
+        if (slDoc && !slDoc.isFinalSaved && areAllSessionClassesSaved(slDoc)) {
+          await M.ScanLiveSession.updateOne({ _id: slDoc._id }, { $set: { isFinalSaved: true } });
+        }
       }
       if (req.body.repShareSessionId) {
         const rsId = String(req.body.repShareSessionId);

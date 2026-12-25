@@ -7,7 +7,6 @@
 
 'use strict';
 
-const mongoose = require('mongoose');
 const M = require('../models');
 const TTBlocks = require('../utils/spanBlocks');
 const ttChecks = require('./ttChecks');
@@ -131,21 +130,8 @@ function groupFindingsIntoNineChecks(findings = [], effResult = null, enabledRul
   });
 }
 
-async function resolveCombinedMemberInfo(workspaceId, initialClassIds = []) {
-  const initialSet = new Set((initialClassIds || []).map(String));
-  const targetIds = [...initialSet];
-  const addedCombinedClasses = [];
-  const missingMemberDrafts = [];
-
-  if (!ttAccess.isModelQueryable(M.WorkspaceClassDraft, 'find')) {
-    return { targetIds, addedCombinedClasses, missingMemberDrafts };
-  }
-
-  const draftsQ = M.WorkspaceClassDraft.find({ workspaceId });
-  const allDrafts = (typeof draftsQ?.lean === 'function' ? await draftsQ.lean() : await draftsQ) || [];
-  const classesQ = ttAccess.isModelQueryable(M.Class, 'find') ? M.Class.find({}) : null;
-  const allClasses = classesQ ? ((typeof classesQ.lean === 'function' ? await classesQ.lean() : await classesQ) || []) : [];
-
+/** Looks classes up by id or name. `resolveId` takes an id, a name or a class-like object; null when unknown. */
+function classIndex(allClasses, allDrafts) {
   const classNameToId = new Map();
   const classIdToName = new Map();
   for (const c of allClasses) {
@@ -177,6 +163,25 @@ async function resolveCombinedMemberInfo(workspaceId, initialClassIds = []) {
     return classNameToId.get(s.toLowerCase()) || null;
   };
 
+  return { classIdToName, resolveId };
+}
+
+async function resolveCombinedMemberInfo(workspaceId, initialClassIds = []) {
+  const initialSet = new Set((initialClassIds || []).map(String));
+  const targetIds = [...initialSet];
+  const addedCombinedClasses = [];
+  const missingMemberDrafts = [];
+
+  if (!ttAccess.isModelQueryable(M.WorkspaceClassDraft, 'find')) {
+    return { targetIds, addedCombinedClasses, missingMemberDrafts };
+  }
+
+  const draftsQ = M.WorkspaceClassDraft.find({ workspaceId });
+  const allDrafts = (typeof draftsQ?.lean === 'function' ? await draftsQ.lean() : await draftsQ) || [];
+  const classesQ = ttAccess.isModelQueryable(M.Class, 'find') ? M.Class.find({}) : null;
+  const allClasses = classesQ ? ((typeof classesQ.lean === 'function' ? await classesQ.lean() : await classesQ) || []) : [];
+
+  const { classIdToName, resolveId } = classIndex(allClasses, allDrafts);
   const draftMap = new Map(allDrafts.map(d => [String(d.classId), d]));
   const combinedGroups = new Set();
 
@@ -449,6 +454,7 @@ async function loadCalendarContextForClasses(classIds = []) {
 }
 
 module.exports = {
+  classIndex,
   SUBMIT_CHECK_DEFS,
   SUBMIT_INTEGRITY_HARD_RULE_IDS,
   loadCalendarContextForClasses,

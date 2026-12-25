@@ -60,9 +60,9 @@
   align-items: center;
   gap: 4px;
   padding: 4px;
-  border: 1px solid #e2e1ec;
+  border: 1px solid var(--br, #e2e1ec);
   border-radius: 12px;
-  background: #f3f3f7;
+  background: var(--gLt, #f3f3f7);
 }
 
 .wl-tabs-list.tt-hub-pills .wl-tab-btn,
@@ -93,9 +93,30 @@
 }
 
 .wl-tabs-list.tt-hub-pills:not(.has-glider) .wl-tab-btn.active {
-  background: #1d1b3a;
+  background: var(--gD, #1d1b3a);
   color: #ffffff;
-  box-shadow: 0 2px 8px rgba(29, 27, 58, 0.18);
+  box-shadow: 0 2px 8px rgba(27, 94, 32, 0.18);
+}
+
+.wl-tabs-list.has-glider .tt-hub-pill-glider {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  border-radius: 9px;
+  background: linear-gradient(135deg, var(--gK, #2a2755), var(--gD, #1d1b3a));
+  box-shadow: 0 3px 10px rgba(27, 94, 32, 0.22);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  width: var(--tt-glider-w, 0px);
+  transform: translateX(var(--tt-glider-x, 4px));
+  will-change: transform, width;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), width 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+}
+
+.wl-tabs-list.has-glider .tt-hub-pill-glider.no-anim {
+  transition: none !important;
 }
 
 .wl-tabs-list.has-glider .wl-tab-btn.active {
@@ -215,11 +236,11 @@
   font-size: 26px;
   font-weight: 700;
   letter-spacing: -0.015em;
-  color: #1d1b3a;
+  color: var(--td, #1d1b3a);
 }
 .wl-top-header p {
   margin: 4px 0 0;
-  color: #5c5a80;
+  color: var(--tmu, #5c5a80);
   font-size: 13.5px;
 }
 .wl-btn.wl-pill-btn {
@@ -251,22 +272,22 @@
   height: 30px;
   padding: 0 11px;
   border-radius: 999px;
-  border: 1.5px solid rgba(29, 27, 58, 0.12);
+  border: 1.5px solid var(--br, rgba(29, 27, 58, 0.12));
   background: #ffffff;
   font-family: inherit;
   font-size: 11.5px;
   font-weight: 600;
-  color: #1d1b3a;
+  color: var(--td, #1d1b3a);
   cursor: pointer;
   white-space: nowrap;
   transition: background 0.15s ease, border-color 0.15s ease;
 }
-.wl-fchip:hover { background: #ecebf7; }
+.wl-fchip:hover { background: var(--gLt, #ecebf7); }
 .wl-fchip.on {
-  background: #1d1b3a;
+  background: var(--gD, #1d1b3a);
   color: #ffffff;
-  border-color: #1d1b3a;
-  box-shadow: 0 4px 12px rgba(29, 27, 58, 0.2);
+  border-color: var(--gD, #1d1b3a);
+  box-shadow: 0 4px 12px rgba(27, 94, 32, 0.2);
 }
 .wl-fchip b { font-weight: 700; margin-left: 2px; }
 .wl-fchip i { width: 7px; height: 7px; border-radius: 50%; display: inline-block; box-sizing: border-box; }

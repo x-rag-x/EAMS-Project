@@ -49,6 +49,22 @@ module.exports = {
       _t: optCacheBuster
     }).strict()
   },
+  'GET /insights': {
+    query: z.object({
+      from: f.dateYmd,
+      to: f.dateYmd,
+      classId: classOrNameRef.optional(),
+      subjectId: classOrNameRef.optional(),
+      _t: optCacheBuster
+    }).strict()
+  },
+  'GET /my-summary': {
+    query: z.object({
+      from: f.dateYmd,
+      to: f.dateYmd,
+      _t: optCacheBuster
+    }).strict()
+  },
   'GET /period-notes': {
     query: z.object({
       from: f.dateYmd.optional(),
@@ -99,6 +115,7 @@ module.exports = {
       repShareSessionId: f.ref.optional(),
       method: z.enum(['Manual', 'Scan Live', 'Live Session', 'Quick Pass', 'Rep Share', 'manual', 'qr', 'code', 'quickpass', 'repshare']).optional(),
       isSubstitution: z.boolean().optional(),
+      queuedMs: z.number().int().min(0).max(7 * 24 * 3600 * 1000).optional(), // how long the sheet waited on the phone for network
       studentId: f.ref.optional(),
       studentTrackId: f.ref.optional(),
       status: attStatus.optional(),

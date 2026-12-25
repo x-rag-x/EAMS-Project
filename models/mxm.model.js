@@ -10,10 +10,16 @@ const MxmSlotDataSchema = new Schema({
   teacherTrackId: { type: String, default: '', maxlength: 64, trim: true },
   hall:           { type: String, default: '', maxlength: 64, trim: true },
   roomId:         { type: Schema.Types.ObjectId, ref: 'Room', default: null },
-  kind:           { type: String, default: 'single', maxlength: 32, trim: true },
-  span:           { type: Number, default: 1, min: 1, max: 6 },
-  isLab:          { type: Boolean, default: false },
-  note:           { type: String, default: '', maxlength: 500, trim: true }
+  kind:              { type: String, default: 'single', maxlength: 32, trim: true },
+  type:              { type: String, default: '', maxlength: 32, trim: true },
+  span:              { type: Number, default: 1, min: 1, max: 6 },
+  isLab:             { type: Boolean, default: false },
+  combinedWith:      { type: [{ type: String, maxlength: 120, trim: true }], default: [] },
+  combinedGroupId:   { type: String, default: '', maxlength: 120, trim: true },
+  combinedSessionId: { type: String, default: '', maxlength: 120, trim: true },
+  primaryClassId:    { type: String, default: '', maxlength: 64, trim: true },
+  primaryClassName:  { type: String, default: '', maxlength: 120, trim: true },
+  note:              { type: String, default: '', maxlength: 500, trim: true }
 }, { _id: false });
 
 const MxmSubSchema = new Schema({

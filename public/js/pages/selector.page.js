@@ -1,969 +1,875 @@
-function escapeHtml(str) {
-  if (str === null || str === undefined) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+/**
+ * public/js/pages/selector.page.js
+ * /home, the workspace hub: who you are today, what waits for you, and every workspace you may open.
+ *
+ * What a person may open comes from /api/auth/access and the portal switches in Settings. Nothing here is a security
+ * check: every page and every route checks again on the server.
+ * Words, pictures and addresses: selector.data.js. Movement: selector.motion.js.
+ */
+var HOME = window.MusterHome;
+var MOTION = window.MusterHomeMotion;
 
-// SELECTOR PAGE CONTROLLER (R6 Selector Hub)
 var currentUser = getUser() || {};
-var currentAccess = null;
-try {
-  var cachedAccess = sessionStorage.getItem('eams_access');
-  if (cachedAccess) currentAccess = JSON.parse(cachedAccess);
-} catch (e) {}
+var currentAccess = readSaved('eams_access');
+var portalPagesState = {};      // Settings > Pages: 'enabled' | 'disabled' | 'hidden' for each portal
 
-var portalPagesState = {
-  pageStudents: 'enabled',
-  pageTeachers: 'enabled',
-  pageController: 'enabled',
-  pageRooms: 'enabled',
-  pageManage: 'enabled',
-  pageBulk: 'enabled',
-  pageTimeTable: 'enabled',
-  pageSelector: 'enabled',
-  pageHostel: 'enabled',
-  pageTrust: 'enabled',
-  pageExport: 'enabled',
-  pageControl: 'enabled',
-  pageLogs: 'enabled',
+var hub = {
+  spaces: {},     // workspace id -> { state: 'open' | 'locked' | 'shut', page, until, granted }
+  roles: [],      // roles this person holds, in the order of the strip
+  decks: {},      // role -> workspace ids
+  role: '',       // the role on screen
+  acts: [],       // quick actions on screen
+  counts: null,   // inbox kind -> how many wait for an answer; null until it arrives
+  day: null,      // today's classes of this teacher
+  board: null,    // live board figures (HOD and principal)
+  asked: {},      // workspace id -> request that waits for approval
+  draft: {},      // workspace id -> { days, why } while a request is being written
+  extend: '',     // workspace whose card shows the request form although it is open
+  shown: '',      // what the page was last drawn from, so an unchanged answer redraws nothing
+  dealt: false
 };
 
-// PAGE LOADER & ACCESS SYNCHRONIZATION (2-4s minimum loading protocol)
-var MIN_LOADER_DURATION = 2000; // Minimum 2s loading duration
-var MAX_LOADER_TIMEOUT = 4000;  // Maximum 4s safety ceiling
-var revealed = false;
-var minTimerPassed = false;
-var accessReadCompleted = false;
-var pendingAccessData = null;
+var ROLE_RANK = ['sudo', 'super', 'principal', 'hod', 'ttc', 'sub', 'warden', 'faculty'];
+var WHOLE_COLLEGE = ['control', 'settings', 'logs', 'rooms', 'hostel'];
+var SPANS = [[1, '1 day'], [7, '1 week'], [30, '1 month'], [90, '90 days']];
+var DAY_MS = 86400000;
+var SOON_DAYS = 3;
+var CROSS = 'M6 6l12 12M18 6L6 18';
+var TICK = 'M5 13l4.5 5L19 6';
 
-function setLoaderStep(idx, text) {
-  var msgEl = document.getElementById('loader-msg');
-  if (msgEl && text) {
-    msgEl.classList.add('msg-fade');
-    setTimeout(function () {
-      msgEl.textContent = text;
-      msgEl.classList.remove('msg-fade');
-    }, 130);
-  }
-  for (var s = 0; s < 4; s++) {
-    var dot = document.getElementById('lstep-' + s);
-    if (dot) {
-      dot.className = 'loader-step' + (s < idx ? ' done' : s === idx ? ' active' : '');
-    }
-  }
+function readSaved(key) {
+  try { return JSON.parse(sessionStorage.getItem(key) || 'null'); } catch (e) { return null; }
+}
+function byId(id) { return document.getElementById(id); }
+
+/** One call to the server. Rejects with the server's own message. */
+function callApi(method, path, body) {
+  var headers = { 'Authorization': 'Bearer ' + getToken(), 'Cache-Control': 'no-cache' };
+  if (body) headers['Content-Type'] = 'application/json';
+  return fetch('/api' + path, { method: method, headers: headers, body: body ? JSON.stringify(body) : undefined }).then(function (res) {
+    return res.json().catch(function () { return {}; }).then(function (data) {
+      if (!res.ok || data.error) throw new Error(data.error || 'The server did not answer');
+      return data;
+    });
+  });
 }
 
-function stopLoaderAndProceed() {
-  if (revealed) return;
-  revealed = true;
+// ── Access: who this person is and what they may open ───────────────────────────────────────────
 
-  var accessData = pendingAccessData || currentAccess || (window.Guard && window.Guard.getAccess());
-  if (!accessData) {
-    try {
-      var cached = sessionStorage.getItem('eams_access');
-      if (cached) accessData = JSON.parse(cached);
-    } catch (e) {}
-  }
-  if (accessData) {
-    currentAccess = accessData;
-  }
-  onAccessReceived(currentAccess);
-
-  setLoaderStep(3, 'Workspace ready.');
-
-  var loader = document.getElementById('page-loader');
-  if (loader) {
-    loader.classList.add('loader-fade');
-    setTimeout(function () {
-      loader.style.display = 'none';
-    }, 350);
-  }
-  var shell = document.getElementById('app-shell');
-  if (shell) {
-    shell.classList.add('vis');
-    shell.style.display = 'flex';
-  }
+function hasSpecial(user, option) {
+  return Array.isArray(user.specials) && user.specials.some(function (s) { return s && s.option === option && s.value !== false && s.value !== 'false'; });
 }
 
-var revealSelectorUI = stopLoaderAndProceed;
-
-function checkLoadingCompletion() {
-  if (revealed) return;
-  if (minTimerPassed && accessReadCompleted) {
-    stopLoaderAndProceed();
-  }
+function readFlags(access, user) {
+  var flags = (access && access.flags) || {}, tier = (access && access.accessRole) || '';
+  var controller = ((access && access.pages) || {}).controller;
+  return {
+    sudo: Boolean(flags.isSudo || tier === 'sudoAdmin' || isSudoAdmin(user)),
+    super: Boolean(flags.isSuper || tier === 'superAdmin'),
+    sub: Boolean(flags.isSub || tier === 'subAdmin'),
+    principal: Boolean(flags.isPrincipal || user.isPrincipal || user.adminFlag === 'principal'),
+    hod: Boolean(flags.isHod || flags.isActingHod || user.isHod || user.isActingHod || (controller && controller.via === 'acting-hod')),
+    ttc: Boolean(flags.isTimeTableCoordinator || user.isTimeTableCoordinator || hasSpecial(user, 'isTimeTableCoordinator')),
+    warden: Boolean(flags.isWarden || hasSpecial(user, 'isWarden') || /warden/i.test(String(user.designation || ''))),
+    admin: Boolean(flags.isAdmin || user.isAdmin || user.isSuperAdmin || user.role === 'admin' || user.role === 'sudo')
+  };
 }
 
-(function initSelector() {
-  if (currentUser && currentUser.role === 'student') {
-    window.location.replace('/student');
+/** 'hidden' hides a portal for everyone; 'disabled' closes it for everyone except Sudo Admins. */
+function portalSwitch(key, isSudo) {
+  var value = portalPagesState[key];
+  if (value === false) return 'hidden';
+  var text = String(value || 'enabled').toLowerCase();
+  if (text === 'hidden') return 'hidden';
+  return text === 'disabled' && !isSudo ? 'shut' : 'open';
+}
+
+function readSpaces(access, user, is) {
+  var pages = (access && access.pages) || {}, grants = (access && Array.isArray(access.grants)) ? access.grants : [], spaces = {};
+  function grantOf(id) { return grants.find(function (g) { return g && (g.page === id || g.page === '*'); }); }
+  function add(id, setting, allowed, locked) {
+    var sw = setting ? portalSwitch(setting, is.sudo) : 'open';
+    if (!allowed || sw === 'hidden') return;
+    var grant = grantOf(id), until = grant && grant.enabled !== false && grant.validTo ? new Date(grant.validTo) : null;
+    spaces[id] = {
+      state: sw === 'shut' ? 'shut' : locked ? 'locked' : 'open',
+      page: pages[id === 'share' ? 'timetable-share' : id] || null,
+      granted: Boolean(grant),
+      until: until && !isNaN(until) ? until : null
+    };
+  }
+  var bulkGrant = grantOf('bulk'), bulkOff = Boolean(bulkGrant && !bulkGrant.enabled), shareEdit = Boolean(pages.timetable && pages.timetable.via === 'share:edit');
+
+  add('teacher', 'pageTeachers', user.role === 'teacher' || !is.sudo);
+  add('controller', 'pageController', is.principal || is.hod || pages.controller);
+  add('admin', '', is.sudo || is.super || pages.admin);
+  add('manage', 'pageManage', is.sudo || pages.manage);
+  add('timetable', 'pageTimeTable', is.sudo || pages.timetable || is.ttc);
+  add('share', 'pageTimeTable', pages['timetable-share'] && !(is.sudo || is.ttc || (pages.timetable && !shareEdit)));
+  add('bulk', 'pageBulk', is.sudo || pages.bulk || is.super || bulkOff, !is.sudo && !pages.bulk);
+  add('export', 'pageExport', is.sudo || pages.export);
+  add('control', 'pageControl', is.sudo || pages.control);
+  add('settings', '', is.sudo || pages.settings);
+  add('logs', 'pageLogs', is.sudo || pages.logs);
+  add('rooms', 'pageRooms', is.sudo || pages.rooms);
+  add('hostel', 'pageHostel', is.sudo || is.warden || pages.hostel);
+  return spaces;
+}
+
+/** Which workspaces each role shows. One that belongs to none of the person's roles goes to their main role. */
+function readDecks(spaces, is) {
+  var granted = Object.keys(spaces).some(function (id) { return spaces[id].granted && spaces[id].state === 'open'; });
+  var holds = { sudo: is.sudo, super: is.super && !is.sudo, principal: is.principal, hod: is.hod, ttc: is.ttc, sub: !is.sudo && !is.super && (is.sub || granted), warden: is.warden, faculty: Boolean(spaces.teacher) };
+  function belongs(role, id) {
+    var via = (spaces[id].page || {}).via;
+    if (role === 'faculty' && (id === 'timetable' || id === 'bulk')) return ['share:edit', 'advisor', 'shared'].indexOf(via) > -1;
+    if (role === 'sub') return id === 'teacher' || spaces[id].granted;
+    return true;
+  }
+  var roles = Object.keys(HOME.ROLES).filter(function (role) { return holds[role]; }), decks = {}, placed = {};
+  roles.forEach(function (role) {
+    decks[role] = HOME.ROLES[role].cards.filter(function (id) { return spaces[id] && belongs(role, id); });
+    decks[role].forEach(function (id) { placed[id] = true; });
+  });
+  var main = mainRole(roles);
+  if (main) decks[main] = decks[main].concat(Object.keys(spaces).filter(function (id) { return !placed[id]; }));
+  return { roles: roles.filter(function (role) { return decks[role].length; }), decks: decks };
+}
+
+function mainRole(roles) { return ROLE_RANK.find(function (role) { return roles.indexOf(role) > -1; }) || ''; }
+
+/** The controller lives at /hod for an HOD and at /controller for everyone else who has it. */
+function addressOf(path) { return readFlags(currentAccess, currentUser).hod ? path : path.replace(/^\/hod(?=\/|\?|$)/, '/controller'); }
+
+/** Some rights cover only certain tabs of a page. */
+function tabAllowed(space, path) {
+  var tabs = space.page && space.page.allowedTabs;
+  if (!Array.isArray(tabs) || !tabs.length || tabs.indexOf('*') > -1 || !window.MusterRoute) return true;
+  var parts = path.split('?'), at = window.MusterRoute.parse(parts[0], parts[1] ? '?' + parts[1] : '');
+  return !at || !at.legacyTab || tabs.indexOf(at.legacyTab) > -1;
+}
+
+function mayUse(id, path, only, need) {
+  var space = hub.spaces[id], is = readFlags(currentAccess, currentUser);
+  if (!space || space.state !== 'open' || !tabAllowed(space, path)) return false;
+  if (only === 'ttc' && !is.ttc) return false;
+  if (only === 'hod' && !is.hod && !is.ttc) return false;
+  return !need || is.sudo || !space.page || !Array.isArray(space.page.actions) || space.page.actions.indexOf(need) > -1;
+}
+
+function pagesOf(id) { return HOME.SPACES[id].pages.filter(function (p) { return mayUse(id, p[1], p[2]); }); }
+
+function homeOf(id) {
+  var page = hub.spaces[id].page;
+  return id === 'timetable' && page && page.via === 'share:edit' ? '/timetable/grid' : addressOf(HOME.SPACES[id].to);
+}
+
+// ── What waits for this person ───────────────────────────────────────────────────────────────────
+
+function countKinds(kinds) {
+  return (kinds || []).reduce(function (sum, kind) { return sum + ((hub.counts || {})[kind] || 0); }, 0);
+}
+
+/** [{ n, text }] for one workspace, such as { n: 4, text: '4 leave requests' }. */
+function waitingIn(id) {
+  var by = {};
+  Object.keys(HOME.KINDS).forEach(function (kind) {
+    var k = HOME.KINDS[kind], n = countKinds([kind]);
+    if (!n || k[0] !== id) return;
+    by[k[2]] = by[k[2]] || { n: 0, one: k[1], many: k[2], to: k[3] };
+    by[k[2]].n += n;
+  });
+  return Object.keys(by).map(function (key) {
+    var w = by[key];
+    return { n: w.n, text: w.n + ' ' + (w.n === 1 ? w.one : w.many), to: w.to, id: id };
+  }).sort(function (a, b) { return b.n - a.n; });
+}
+
+function daysLeft(date) { return (date.getTime() - Date.now()) / DAY_MS; }
+function endsSoon(id) { var s = hub.spaces[id]; return Boolean(s && s.state === 'open' && s.until && daysLeft(s.until) > 0 && daysLeft(s.until) <= SOON_DAYS); }
+function shortDate(date) { return date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }); }
+
+function istNow() {
+  var at = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+  return at === '24:00' ? '00:00' : at;
+}
+
+function classesLine() {
+  var list = (hub.day || []).filter(function (s) { return ['cancelled', 'holiday', 'exam', 'non_teaching'].indexOf((s.derived || {}).state) < 0; });
+  if (!list.length) return { text: 'You have no classes today.' };
+  var now = istNow(), take = HOME.MORE_ACTS[0], see = HOME.MORE_ACTS[1];
+  function named(s) { return s.className || 'your class'; }
+  function where(s) { return s.room ? ' in ' + s.room : ''; }
+  function marked(s) { return Boolean(s.attendance && s.attendance.savedAt); }
+  var here = list.find(function (s) { return s.start <= now && now < s.end; });
+  var next = list.find(function (s) { return s.start > now; });
+  var blank = list.filter(function (s) { return s.end <= now && !marked(s); });
+  if (here && !marked(here)) return { text: named(here) + ' is with you' + where(here) + '. Period ' + here.periodNumber + ' started at ' + here.start + ' and its register is blank.', act: take };
+  if (blank.length) return { text: blank.length === 1 ? 'The period ' + blank[0].periodNumber + ' register for ' + named(blank[0]) + ' is still blank.' : blank.length + ' of today’s registers are still blank.', act: take };
+  if (next) return { text: (here ? 'This register is saved. ' : '') + 'Your next class is ' + named(next) + ' at ' + next.start + where(next) + '.', act: see };
+  return { text: here ? 'This register is saved, and it is your last class today.' : 'Your classes for today are done.', act: see };
+}
+
+function boardLine() {
+  var k = hub.board, live = HOME.ROLES.hod.acts[0];
+  if (!k) return null;
+  if (k.overdue) return { text: k.overdue + (k.overdue === 1 ? ' class is' : ' classes are') + ' past the deadline with a blank register.', act: live };
+  if (k.needsSub) return { text: k.needsSub + (k.needsSub === 1 ? ' class still needs' : ' classes still need') + ' a substitute today.', act: HOME.ROLES.hod.acts[2] };
+  if (k.running) return { text: k.running + (k.running === 1 ? ' class is' : ' classes are') + ' running and no register is overdue.', act: live };
+  return null;
+}
+
+/** The sentence on the green panel and what its button does. Null while the answers are still on their way. */
+function nowLine() {
+  var deck = hub.decks[hub.role] || [], ending = deck.find(endsSoon);
+  if (ending && !hub.asked[ending]) {
+    return { text: 'Your ' + window.MusterLoader.NAMES[ending] + ' access ends on ' + shortDate(hub.spaces[ending].until) + '.', extend: ending };
+  }
+  if (!hub.counts) return null;
+  var line = hub.role === 'faculty' ? classesLine() : hub.role === 'hod' || hub.role === 'principal' ? boardLine() : null;
+  var waiting = [];
+  deck.forEach(function (id) { if (hub.spaces[id].state === 'open') waiting = waiting.concat(waitingIn(id)); });
+  waiting = waiting.filter(function (w) { return !/blank register/.test(w.text); }).sort(function (a, b) { return b.n - a.n; });
+  var total = waiting.reduce(function (sum, w) { return sum + w.n; }, 0), are = total === 1 ? ' is' : ' are';
+  if (line) return { text: line.text + (total ? ' ' + total + (total === 1 ? ' request' : ' requests') + are + ' waiting for you.' : ''), act: line.act };
+  if (!total) return { text: 'Nothing is waiting for you right now.' };
+  return {
+    text: waiting.slice(0, 2).map(function (w) { return w.text; }).join(' and ') + are + ' waiting for you.',
+    act: ['Answer ' + (total === 1 ? 'it' : 'them') + ' now', '', waiting[0].id, waiting[0].to]
+  };
+}
+
+/** Up to eight things to do: the role's own, then general ones, then pages of the workspaces on screen. */
+function actsFor(role) {
+  var list = [], seen = {};
+  function add(name, icon, id, path, extra) {
+    var x = extra || {}, to = addressOf(path);
+    if (list.length === 8 || seen[to] || !mayUse(id, path, x.only, x.need)) return;
+    seen[to] = true;
+    list.push({ name: name, icon: icon, id: id, to: to, kinds: x.kinds || [] });
+  }
+  HOME.ROLES[role].acts.forEach(function (a) { add(a[0], a[1], a[2], a[3], a[4]); });
+  HOME.MORE_ACTS.forEach(function (a) { add(a[0], a[1], a[2], a[3]); });
+  hub.decks[role].forEach(function (id) {
+    HOME.SPACES[id].pages.forEach(function (p) { add(p[0], HOME.pageIcon(p[0], id), id, p[1], { only: p[2] }); });
+  });
+  return list;
+}
+
+// ── Drawing ──────────────────────────────────────────────────────────────────────────────────────
+
+function icon(path, size, width) {
+  return '<svg viewBox="0 0 24 24" width="' + size + '" height="' + size + '" fill="none" stroke="currentColor" stroke-width="' + (width || 2) +
+    '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + path + '"></path></svg>';
+}
+var tickSvg = '<svg class="hb-tk" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path pathLength="100" d="' + TICK + '"></path></svg>';
+
+function hydrateUserHeader(user) {
+  var name = user.name || user.fullName || user.username || 'User';
+  byId('u-av').textContent = (name.charAt(0) || 'U').toUpperCase();
+  byId('u-name').textContent = name;
+  if (window.MusterSidebar) byId('u-role').textContent = window.MusterSidebar.roleLabel(user);
+  greet(firstNameOf(name));
+}
+
+/** 'Dr. S. RAGHAVAN' -> 'Raghavan': no title, no initials, no capitals. */
+function firstNameOf(name) {
+  var words = String(name).trim().split(/[\s.]+/).filter(Boolean).filter(function (w) { return !/^(dr|prof|mr|mrs|ms|miss|er)$/i.test(w); });
+  var word = words.find(function (w) { return w.length > 2 || (w.length === 2 && w !== w.toUpperCase()); }) || words[0] || String(name);
+  return word.length > 2 && word === word.toUpperCase() ? word.charAt(0) + word.slice(1).toLowerCase() : word;
+}
+
+function greet(name) {
+  var h = Number(istNow().slice(0, 2)), hello = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening', title = byId('welcome-title');
+  if (title.getAttribute('aria-label') === hello + ', ' + name) return;
+  title.setAttribute('aria-label', hello + ', ' + name);
+  title.innerHTML = hello + ',<span class="hb-name" aria-hidden="true">' + Array.from(name).map(function (ch, i) { return '<span style="--i:' + i + '">' + escapeHtml(ch) + '</span>'; }).join('') + '</span>';
+}
+
+function drawRoles() {
+  var strip = byId('hb-strip');
+  strip.parentElement.hidden = hub.roles.length < 2;
+  strip.innerHTML = '<span class="hb-pill" aria-hidden="true"></span>' + hub.roles.map(function (role) {
+    return '<button class="hb-lab" type="button" data-role="' + role + '" aria-pressed="' + (role === hub.role) + '">' + escapeHtml(HOME.ROLES[role].name) + '</button>';
+  }).join('');
+  MOTION.slideMarker(strip);
+}
+
+function drawNow(moving) {
+  var line = nowLine(), say = byId('hb-now'), btn = byId('hb-go'), first = hub.acts[0];
+  var text = line ? line.text : '';
+  if (say.textContent !== text) {
+    say.textContent = text;
+    say.classList.remove('is-in');
+    if (text) { void say.offsetWidth; say.classList.add('is-in'); }
+  } else if (moving && text) { say.classList.remove('is-in'); void say.offsetWidth; say.classList.add('is-in'); }
+
+  var act = line && line.act && mayUse(line.act[2], line.act[3]) ? { name: line.act[0], id: line.act[2], to: addressOf(line.act[3]) } : first;
+  var extend = line && line.extend;
+  btn.hidden = !act && !extend;
+  if (btn.hidden) return;
+  btn.querySelector('.hb-lb').textContent = extend ? 'Ask to extend' : act.name;
+  btn.dataset.extend = extend || '';
+  btn.dataset.go = extend ? '' : act.id;
+  btn.href = extend ? '#' + extend : act.to;
+}
+
+function actFace(act, old) {
+  var n = countKinds(act.kinds), path = HOME.ICONS[act.icon];
+  return '<span class="hb-side' + (old ? ' hb-side--old' : '') + (n ? ' has-n' : '') + '"' + (old ? ' aria-hidden="true"' : '') + '><span class="hb-flood"></span>' +
+    '<span class="hb-qtop"><span class="hb-tile"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path class="i1" pathLength="100" d="' + path + '"></path><path class="i2" pathLength="100" stroke-width="3" d="' + TICK + '"></path></svg></span>' +
+    '<span class="hb-cnt"' + (n ? '' : ' hidden') + '>' + n + '</span></span><span class="hb-qn">' + escapeHtml(act.name) + '</span></span>';
+}
+function actLabel(act) { var n = countKinds(act.kinds); return act.name + (n ? ', ' + n + ' waiting' : ''); }
+
+/** before: the actions of the role that leaves; each tile turns over from the old one to the new one. */
+function drawActs(before) {
+  hub.acts = actsFor(hub.role);
+  byId('hb-acts').innerHTML = hub.acts.map(function (act, i) {
+    var old = before && (before[i] || before[0]), wave = ((i % 4) + Math.floor(i / 4) * 1.6) * 64;
+    return '<a class="hb-qa' + (before ? ' is-spin' : '') + '" href="' + escapeHtml(act.to) + '" data-go="' + act.id + '" data-act="' + i + '" aria-label="' + escapeHtml(actLabel(act)) +
+      '" aria-keyshortcuts="' + (i + 1) + '" style="--wave:' + Math.round(wave) + 'ms"><span class="hb-turn">' + actFace(act) + (old ? actFace(old, true) : '') + '</span></a>';
+  }).join('');
+  var n = hub.acts.length;
+  byId('hb-keyed').textContent = n > 1 ? 'Press 1 to ' + n + ' to run one' : '';
+}
+
+/** Cards that take two columns, so the last row is never left with a gap. */
+function wideCards(n) {
+  if (n === 1) return [0];
+  return [[], [0], [0, n - 1], [0, n - 2, n - 1]][(4 - n % 4) % 4];
+}
+
+function scopeText(id) {
+  var page = hub.spaces[id].page || {}, is = readFlags(currentAccess, currentUser);
+  if (id === 'teacher') return 'Your own classes';
+  if (id === 'share') return 'View and comment';
+  if (page.scope === 'shared') return 'Only what was shared with you';
+  if (page.scope === 'own') return 'Your own classes';
+  if (page.scope === 'institution' || (!page.scope && (is.sudo || is.principal || WHOLE_COLLEGE.indexOf(id) > -1))) return 'Whole college';
+  var dept = page.dept || currentUser.dept || currentUser.department || '';
+  return dept ? dept + ' only' : 'Your department only';
+}
+
+function chipOf(id, wide) {
+  var space = hub.spaces[id];
+  if (hub.asked[id]) return ['Requested'];
+  if (space.state === 'locked') return ['Locked'];
+  if (space.state === 'shut') return ['Closed'];
+  if (endsSoon(id)) return ['Ends ' + shortDate(space.until)];
+  var list = waitingIn(id);
+  if (!list.length) return [];
+  if (wide) return list.slice(0, 2).map(function (w) { return w.text; });
+  return [list.reduce(function (sum, w) { return sum + w.n; }, 0) + ' waiting'];
+}
+function chipHtml(id, wide) {
+  var parts = chipOf(id, wide);
+  return '<span class="hb-chip"' + (parts.length ? '' : ' hidden') + '>' + escapeHtml(parts[0] || '') + (parts[1] ? '<span class="hb-more">, ' + escapeHtml(parts[1]) + '</span>' : '') + '</span>';
+}
+function openLabel(id) {
+  var space = hub.spaces[id], name = window.MusterLoader.NAMES[id];
+  if (space.state === 'locked') return name + ', locked. Ask for access';
+  if (space.state === 'shut') return name + ', closed for maintenance';
+  var parts = chipOf(id, true);
+  return 'Open ' + name + (parts.length ? ', ' + parts.join(', ') : '');
+}
+
+function artHtml(id) {
+  return '<svg viewBox="0 0 200 160" preserveAspectRatio="xMaxYMin meet">' + HOME.ART[id].map(function (s) {
+    return '<path class="m ' + s[2] + '" pathLength="100" d="' + s[0] + '" fill="' + s[1] + '"' + (s[4] ? ' stroke="' + s[4] + '" stroke-width="' + s[5] + '" stroke-linecap="round" stroke-linejoin="round"' : '') + ' style="--d:' + s[3] + 'ms"></path>';
+  }).join('') + '</svg>';
+}
+
+function backBody(id) {
+  var space = hub.spaces[id], asked = hub.asked[id];
+  if (asked) {
+    var next = asked.status === 'pending_hod' ? 'Your HOD reviews it first, then a Sudo Admin confirms it.' : 'A Sudo Admin reviews it next.';
+    return '<div class="hb-sent" role="status"><p><strong>Your request is in.</strong> ' + next + '</p><button class="hb-pg" type="button" data-do="withdraw">Withdraw request</button></div>';
+  }
+  if (space.state === 'locked' || hub.extend === id) {
+    var draft = hub.draft[id] || (hub.draft[id] = { days: 7, why: '' });
+    return '<form class="hb-form" data-ask="' + id + '" novalidate><fieldset class="hb-spans"><legend class="hb-sr">How long do you need it?</legend>' + SPANS.map(function (s) {
+      return '<label><input type="radio" name="span-' + id + '" value="' + s[0] + '"' + (s[0] === draft.days ? ' checked' : '') + '><span>' + s[1] + '</span></label>';
+    }).join('') + '</fieldset><input class="hb-why" id="hb-why-' + id + '" aria-label="What is it for?" placeholder="What is it for?" autocomplete="off" maxlength="500" value="' + escapeHtml(draft.why) + '">' +
+      '<button class="hb-btn hb-btn--ask" type="submit"><span class="hb-lb">Ask for access</span>' + tickSvg + '</button></form>';
+  }
+  var soon = endsSoon(id), pages = pagesOf(id).slice(0, soon ? 4 : 6);
+  return '<div class="hb-pages">' + pages.map(function (p, i) {
+    return '<a class="hb-pg" href="' + escapeHtml(addressOf(p[1])) + '" data-go="' + id + '" style="--i:' + i + '">' + escapeHtml(p[0]) + '</a>';
+  }).join('') + (soon ? '<button class="hb-pg hb-pg--wide" type="button" data-do="extend" style="--i:' + pages.length + '">Ask to extend</button>' : '') + '</div>';
+}
+
+function backHead(id) {
+  var space = hub.spaces[id], until = space.state === 'open' && space.until;
+  return '<div class="hb-bkhead"><div><h3>' + escapeHtml(window.MusterLoader.NAMES[id]) + '</h3><p>' +
+    escapeHtml(space.state === 'locked' ? 'You don’t have access yet' : scopeText(id) + (until ? ', until ' + shortDate(until) : '')) + '</p></div>' +
+    '<button class="hb-fb" type="button" data-do="turn" aria-label="Turn the card back">' + icon(CROSS, 19, 2.5) + '</button></div>';
+}
+
+function cardHtml(id, wide) {
+  var space = hub.spaces[id], name = window.MusterLoader.NAMES[id], off = space.state !== 'open', shut = space.state === 'shut';
+  var open = off
+    ? '<button class="hb-open" type="button" data-do="' + (shut ? 'shut' : 'turn') + '" aria-label="' + escapeHtml(openLabel(id)) + '"></button>'
+    : '<a class="hb-open" href="' + escapeHtml(homeOf(id)) + '" data-go="' + id + '" aria-label="' + escapeHtml(openLabel(id)) + '"></a>';
+  return '<div class="hb-slot ws-' + id + (wide ? ' is-wide' : '') + (off ? ' is-off' : '') + '" data-id="' + id + '"><div class="hb-card live"><div class="hb-in">' +
+    '<div class="hb-face hb-ft"><span class="hb-art" aria-hidden="true">' + artHtml(id) + '</span><span class="hb-shine" aria-hidden="true"></span>' + open +
+    '<div class="hb-txt"><h3 class="hb-ttl">' + escapeHtml(name) + '</h3><p>' + escapeHtml(shut ? 'Closed for maintenance. It opens again when the admin finishes.' : HOME.SPACES[id].about) + '</p></div>' + chipHtml(id, wide) +
+    (shut ? '' : '<button class="hb-fb hb-fb--turn" type="button" data-do="turn" aria-label="' + escapeHtml(off ? 'Ask for access to ' + name : 'Pages in ' + name) + '">' + icon(off ? HOME.ICONS.lock : HOME.ICONS.turn, 21, 2.3) + '</button>') +
+    '</div><div class="hb-face hb-bk"><span class="hb-mback" aria-hidden="true"><svg viewBox="416 584 1215 961" width="116" height="92"><use href="#hb-left"></use><use href="#hb-right"></use><use href="#hb-tick"></use></svg></span>' +
+    (shut ? '' : backHead(id) + '<div class="hb-body">' + backBody(id) + '</div>') + '</div></div></div></div>';
+}
+
+function drawDeck() {
+  var ids = hub.decks[hub.role], wide = wideCards(ids.length);
+  byId('hb-deck').innerHTML = ids.map(function (id, i) { return cardHtml(id, wide.indexOf(i) > -1); }).join('');
+}
+
+function drawEmpty(title, text, retry) {
+  byId('hb-acts').innerHTML = '';
+  byId('hb-keyed').textContent = '';
+  byId('hb-quick').hidden = true;
+  byId('hb-now').textContent = '';
+  byId('hb-go').hidden = true;
+  byId('hb-deck').innerHTML = '<div class="hb-empty"><h3>' + title + '</h3><p>' + text + '</p>' + (retry ? '<button class="hb-btn hb-btn--ask" type="button" data-do="retry"><span class="hb-lb">Try again</span>' + tickSvg + '</button>' : '') + '</div>';
+}
+
+/** New numbers: only the badges change, so nothing jumps under the pointer. */
+function drawCounts() {
+  document.querySelectorAll('.hb-qa').forEach(function (el) {
+    var act = hub.acts[el.dataset.act], n = act ? countKinds(act.kinds) : 0, badge = el.querySelector('.hb-cnt');
+    if (Number(badge.textContent) === n && badge.hidden === !n) return;
+    badge.textContent = n;
+    badge.hidden = !n;
+    el.querySelector('.hb-side').classList.toggle('has-n', n > 0);
+    el.setAttribute('aria-label', actLabel(act));
+  });
+  document.querySelectorAll('.hb-slot').forEach(function (el) {
+    var id = el.dataset.id, chip = el.querySelector('.hb-chip');
+    var html = chipHtml(id, el.classList.contains('is-wide'));
+    if (chip.outerHTML !== html) chip.outerHTML = html;
+    el.querySelector('.hb-open').setAttribute('aria-label', openLabel(id));
+  });
+  drawNow();
+}
+
+/** Draws the page from currentAccess. Called again whenever access or the portal switches may have changed. */
+function drawHub() {
+  var is = readFlags(currentAccess, currentUser), spaces = readSpaces(currentAccess, currentUser, is), found = readDecks(spaces, is);
+  hydrateUserHeader(currentUser);
+  var sign = JSON.stringify([spaces, found]);
+  if (sign === hub.shown) return;
+  var again = Boolean(hub.shown);
+  hub.shown = sign;
+  hub.spaces = spaces;
+  hub.roles = found.roles;
+  hub.decks = found.decks;
+  if (!hub.roles.length) {
+    byId('hb-strip').parentElement.hidden = true;
+    drawEmpty('No active workspaces assigned', 'Please contact your system administrator for access permissions.');
     return;
   }
-  if (window.PageRoutes) window.PageRoutes.start(); // URL plan 7g: /home (single view)
-  var token = getToken();
-  if (!token && !currentUser.username && !currentUser.trackId) return;
-
-  // Pre-render cached access immediately in background so cards exist behind loader
-  if (currentAccess) {
-    onAccessReceived(currentAccess);
-  }
-
-  // Initial loader state & progressive step messages across 2-4 seconds
-  setLoaderStep(0, 'Initializing Workspace Hub...');
-
-  setTimeout(function () {
-    if (!revealed) setLoaderStep(1, 'Reading teacher profile & schema page rights...');
-  }, 650);
-
-  setTimeout(function () {
-    if (!revealed) setLoaderStep(2, 'Verifying administrative access & portal policies...');
-  }, 1350);
-
-  // Minimum loading timer (2s minimum loading threshold)
-  setTimeout(function () {
-    minTimerPassed = true;
-    checkLoadingCompletion();
-  }, MIN_LOADER_DURATION);
-
-  // Safety ceiling timeout (4s maximum fallback)
-  setTimeout(function () {
-    if (!revealed) {
-      console.warn('[Selector] Reached 4s maximum loader ceiling. Proceeding with available access state.');
-      accessReadCompleted = true;
-      minTimerPassed = true;
-      checkLoadingCompletion();
-    }
-  }, MAX_LOADER_TIMEOUT);
-
-  // Hook into Page Guard ready lifecycle
-  if (window.Guard && typeof window.Guard.onReady === 'function') {
-    window.Guard.onReady(function (accessData) {
-      if (accessData) {
-        pendingAccessData = accessData;
-        currentAccess = accessData;
-        accessReadCompleted = true;
-        if (revealed) {
-          onAccessReceived(accessData);
-        } else {
-          checkLoadingCompletion();
-        }
-      }
-    });
-  }
-
-  // Listen to guard custom event
-  window.addEventListener('eams:guard:ready', function (e) {
-    if (e.detail) {
-      pendingAccessData = e.detail;
-      currentAccess = e.detail;
-      accessReadCompleted = true;
-      if (revealed) {
-        onAccessReceived(e.detail);
-      } else {
-        checkLoadingCompletion();
-      }
-    }
-  });
-
-  // Fetch fresh access authority (teacher schema page rights & admin flags) and public portal settings in parallel
-  Promise.all([
-    fetchAccessAuthority().catch(function (e) { console.warn('[Selector] Access fetch fallback:', e); }),
-    fetchPortalStatus().catch(function (e) { console.warn('[Selector] Portal status fetch fallback:', e); })
-  ]).then(function (results) {
-    var accessData = results[0] || (window.Guard && window.Guard.getAccess()) || currentAccess;
-    if (accessData) {
-      pendingAccessData = accessData;
-      currentAccess = accessData;
-    }
-    accessReadCompleted = true;
-    if (revealed) {
-      if (accessData) onAccessReceived(accessData);
-    } else {
-      checkLoadingCompletion();
-    }
-  }).catch(function () {
-    accessReadCompleted = true;
-    checkLoadingCompletion();
-  });
-
-  // Re-sync on window focus
-  window.addEventListener('focus', function () {
-    fetchAccessAuthority().then(function (acc) {
-      if (acc) {
-        currentAccess = acc;
-        onAccessReceived(acc);
-      }
-    });
-    fetchPortalStatus();
-  });
-
-  // Storage listener for cross-tab auth state
-  window.addEventListener('storage', function (e) {
-    if (e.key === 'eams_access' && e.newValue) {
-      try {
-        currentAccess = JSON.parse(e.newValue);
-        onAccessReceived(currentAccess);
-      } catch (err) {}
-    } else if (e.key === 'eams_user' && e.newValue) {
-      try {
-        currentUser = JSON.parse(e.newValue);
-        hydrateUserHeader(currentUser, currentAccess);
-        renderRoleTags(currentUser, currentAccess);
-        renderCards(currentAccess, currentUser);
-      } catch (err) {}
-    }
-  });
-})();
-
-function openUserProfile() {
-  if (window.MusterSidebar) window.MusterSidebar.openProfile();
+  var last = again ? hub.role : sessionStorage.getItem('muster_home_role');
+  hub.role = hub.roles.indexOf(last) > -1 ? last : mainRole(hub.roles);
+  byId('hb-quick').hidden = false;
+  drawRoles();
+  drawActs();
+  byId('hb-acts').classList.toggle('is-first', !again);
+  drawDeck();
+  drawNow();
+  if (!hub.dealt) MOTION.deal(byId('hb-deck'), byId('hb-reg'), hub.decks[hub.role], 560);
+  hub.dealt = true;
 }
-window.openUserProfile = openUserProfile;
+
+// ── Changing role: the register riffles, the actions turn over, the cards are dealt again ─────────────
+
+var roleRun = 0;
+function setRole(role) {
+  if (role === hub.role || !hub.decks[role]) return;
+  var run = ++roleRun, before = hub.acts, calm = MOTION.still(), strip = byId('hb-strip'), deck = byId('hb-deck'), reg = byId('hb-reg');
+  hub.role = role;
+  hub.extend = '';
+  try { sessionStorage.setItem('muster_home_role', role); } catch (e) { /* the choice just is not kept */ }
+  strip.querySelectorAll('.hb-lab').forEach(function (el) { el.setAttribute('aria-pressed', String(el.dataset.role === role)); });
+  MOTION.slideMarker(strip);
+  byId('hb-acts').classList.remove('is-first');
+  drawActs(calm ? null : before);
+  drawNow(true);
+  if (calm) { drawDeck(); return; }
+
+  riffle(reg);
+  deck.querySelectorAll('.hb-slot').forEach(function (el) { if (hub.decks[role].indexOf(el.dataset.id) < 0) el.classList.add('is-bye'); });
+  setTimeout(function () {
+    if (run !== roleRun) return;
+    var from = MOTION.spots(deck);
+    drawDeck();
+    MOTION.fly(deck, from);
+    MOTION.deal(deck, reg, hub.decks[role].filter(function (id) { return !from[id]; }), 60);
+  }, 200);
+  setTimeout(function () {
+    if (run !== roleRun) return;
+    document.querySelectorAll('.hb-side--old').forEach(function (el) { el.remove(); });
+    document.querySelectorAll('.hb-qa.is-spin').forEach(function (el) { el.classList.remove('is-spin'); });
+  }, 1300);
+}
+
+function riffle(reg) {
+  reg.querySelectorAll('.hb-leaf').forEach(function (el) { el.remove(); });
+  var leaves = [0, 1, 2].map(function (i) {
+    return '<div class="hb-leaf" style="--i:' + i + ';--z:' + (3 - i) + 'px"><span><svg viewBox="1023.5 584 607.5 961"><use href="#hb-right"></use>' + (i ? '' : '<use href="#hb-tick"></use>') + '<use class="hb-shade" href="#hb-pageR"></use></svg></span><span class="hb-rev"><svg viewBox="416 584 607.5 961"><use href="#hb-left"></use><use class="hb-shade" href="#hb-pageL"></use></svg></span></div>';
+  });
+  reg.insertAdjacentHTML('beforeend', leaves.join(''));
+  var tick = reg.querySelector('.hb-regtick'), again = tick.cloneNode(true);
+  again.style.animationDelay = '.9s';
+  tick.replaceWith(again);
+  setTimeout(function () { reg.querySelectorAll('.hb-leaf').forEach(function (el) { el.remove(); }); }, 1300);
+}
+
+// ── Cards that turn: pages on the back, or a request for access ─────────────────────────────────────
+
+function turnCard(slot, flip) {
+  var id = slot.dataset.id, on = flip === undefined ? !slot.classList.contains('is-flipped') : flip;
+  document.querySelectorAll('.hb-slot.is-flipped').forEach(function (el) { if (el !== slot) el.classList.remove('is-flipped'); });
+  slot.classList.toggle('is-flipped', on);
+  setTimeout(function () { // the other side can take the focus once the card is past half way
+    if (!slot.isConnected || slot.classList.contains('is-flipped') !== on) return;
+    var target = on ? slot.querySelector('.hb-form input:checked, .hb-body a, .hb-body button') || slot.querySelector('.hb-bk .hb-fb') : slot.querySelector('.hb-fb--turn');
+    if (target) target.focus({ preventScroll: true });
+    if (!on && hub.extend === id) { hub.extend = ''; redrawBack(id); }
+  }, MOTION.still() ? 0 : 440);
+}
+function redrawBack(id) {
+  var slot = document.querySelector('.hb-slot[data-id="' + id + '"]');
+  if (slot) slot.querySelector('.hb-body').innerHTML = backBody(id);
+}
+function askToExtend(id) {
+  var slot = document.querySelector('.hb-slot[data-id="' + id + '"]');
+  if (!slot) return;
+  hub.extend = id;
+  redrawBack(id);
+  slot.scrollIntoView({ block: 'nearest', behavior: MOTION.still() ? 'auto' : 'smooth' });
+  if (slot.classList.contains('is-flipped')) slot.querySelector('.hb-form input:checked').focus({ preventScroll: true });
+  else turnCard(slot, true);
+}
+
+function sendRequest(form) {
+  var id = form.dataset.ask, draft = hub.draft[id], why = form.querySelector('.hb-why'), btn = form.querySelector('.hb-btn');
+  draft.why = why.value.trim();
+  if (!draft.why) {
+    why.setAttribute('aria-invalid', 'true');
+    why.placeholder = 'Add a reason so it can be decided';
+    why.focus();
+    return;
+  }
+  var is = readFlags(currentAccess, currentUser);
+  btn.disabled = true;
+  btn.querySelector('.hb-lb').textContent = 'Sending…';
+  callApi('POST', '/access-requests', { page: id, scope: is.sudo || is.principal ? 'institution' : 'department', durationDays: draft.days, reason: draft.why }).then(function (data) {
+    hub.asked[id] = { requestId: data.requestId, status: data.status };
+    hub.extend = '';
+    delete hub.draft[id];
+    redrawBack(id);
+    drawCounts();
+  }).catch(function (err) {
+    btn.disabled = false;
+    btn.querySelector('.hb-lb').textContent = 'Ask for access';
+    dbToast('Unable to send your access request right now', 'error', err);
+  });
+}
+function withdrawRequest(id, btn) {
+  btn.disabled = true;
+  callApi('POST', '/access-requests/' + encodeURIComponent(hub.asked[id].requestId) + '/withdraw').then(function () {
+    delete hub.asked[id];
+    redrawBack(id);
+    drawCounts();
+    var first = document.querySelector('.hb-slot[data-id="' + id + '"] .hb-body input, .hb-slot[data-id="' + id + '"] .hb-body a');
+    if (first) first.focus({ preventScroll: true });
+  }).catch(function (err) {
+    btn.disabled = false;
+    dbToast('Unable to withdraw your request right now', 'error', err);
+  });
+}
+
+// ── Find a page or action ────────────────────────────────────────────────────────────────────────────
+
+var find = { hits: [], at: 0 };
+
+function findHits(words) {
+  var all = [], names = window.MusterLoader.NAMES, deck = hub.decks[hub.role] || [];
+  hub.acts.forEach(function (a) { all.push({ name: a.name, sub: 'Quick action', id: a.id, icon: a.icon, to: a.to }); });
+  Object.keys(HOME.SPACES).forEach(function (id) {
+    var space = hub.spaces[id];
+    if (!space || (space.state === 'locked' && deck.indexOf(id) < 0)) return;
+    all.push({ name: names[id], sub: space.state === 'locked' ? 'Ask for access' : space.state === 'shut' ? 'Closed for now' : 'Workspace', id: id, icon: HOME.SPACES[id].icon, to: space.state === 'open' ? homeOf(id) : '' });
+  });
+  Object.keys(HOME.SPACES).forEach(function (id) {
+    if (hub.spaces[id]) pagesOf(id).forEach(function (p) { all.push({ name: p[0], sub: names[id], id: id, icon: HOME.pageIcon(p[0], id), to: addressOf(p[1]) }); });
+  });
+  return all.filter(function (h) {
+    var text = (h.name + ' ' + h.sub).toLowerCase();
+    return words.every(function (w) { return text.indexOf(w) > -1; });
+  }).slice(0, 8);
+}
+function drawFind() {
+  var words = byId('hb-find-in').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  find.hits = findHits(words);
+  find.at = 0;
+  byId('hb-find-list').innerHTML = find.hits.map(function (h, i) {
+    return '<a class="hb-hit" id="hb-hit-' + i + '" role="option" tabindex="-1" data-hit="' + i + '"' + (h.to ? ' href="' + escapeHtml(h.to) + '"' : '') + ' style="--i:' + i + '"><span class="hb-hit-ic ws-' + h.id + '" aria-hidden="true">' + icon(HOME.ICONS[h.icon], 20) + '</span>' +
+      '<span class="hb-hit-n">' + escapeHtml(h.name) + '</span><span class="hb-hit-s">' + escapeHtml(h.sub) + '</span></a>';
+  }).join('');
+  byId('hb-find-none').hidden = find.hits.length > 0;
+  markHit();
+}
+function markHit() {
+  var list = byId('hb-find-list');
+  list.style.setProperty('--at', find.at);
+  list.classList.toggle('is-empty', !find.hits.length);
+  list.querySelectorAll('.hb-hit').forEach(function (el, i) { el.setAttribute('aria-selected', String(i === find.at)); });
+  if (find.hits.length) {
+    byId('hb-find-in').setAttribute('aria-activedescendant', 'hb-hit-' + find.at);
+    byId('hb-hit-' + find.at).scrollIntoView({ block: 'nearest' });
+  } else byId('hb-find-in').removeAttribute('aria-activedescendant');
+}
+function openFind() {
+  var box = byId('hb-find-box'), at = byId('hb-find').getBoundingClientRect();
+  if (box.open || !hub.roles.length) return;
+  box.style.setProperty('--fx', Math.round(at.left + at.width / 2 - window.innerWidth / 2) + 'px');
+  box.style.setProperty('--fy', Math.round(at.top - 78) + 'px');
+  byId('hb-find-in').value = '';
+  box.showModal();
+  drawFind();
+  byId('hb-find-in').focus();
+}
+function useHit(i) {
+  var hit = find.hits[i], box = byId('hb-find-box');
+  if (!hit) return;
+  if (hit.to) { MOTION.launch(hit.id, hit.to, byId('hb-hit-' + i)); box.close(); return; }
+  box.close();
+  if (hub.spaces[hit.id].state === 'shut') sayShut(hit.id);
+  else {
+    var slot = document.querySelector('.hb-slot[data-id="' + hit.id + '"]');
+    slot.scrollIntoView({ block: 'nearest' });
+    turnCard(slot, true);
+  }
+}
+
+// ── Pressing things ───────────────────────────────────────────────────────────────────────────────────
+
+function sayShut(id) { dbToast(window.MusterLoader.NAMES[id] + ' is currently disabled by administrator for maintenance.', 'warn'); }
+
+var running = false;
+/** A quick action shows its tick for a moment, then opens. */
+function runAct(el) {
+  if (running) return;
+  running = true;
+  el.classList.add('is-done');
+  setTimeout(function () { running = false; MOTION.launch(el.dataset.go, el.getAttribute('href'), el); }, MOTION.still() ? 0 : 380);
+}
+
+function plainClick(e) { return e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey; }
+
+// This page has the strict security rule, so no inline handlers
+document.addEventListener('click', function (e) {
+  var el = e.target.closest('[data-role],[data-do],[data-hit],[data-go],#hb-find,#hb-find-box');
+  if (!el) return;
+  var slot = el.closest('.hb-slot');
+  if (el.id === 'hb-find') { openFind(); return; }
+  if (el.id === 'hb-find-box') { if (e.target === el) el.close(); return; } // outside the panel
+  if (el.dataset.role) { setRole(el.dataset.role); return; }
+  if (el.dataset.do) {
+    switch (el.dataset.do) {
+      case 'turn': turnCard(slot); break;
+      case 'shut': sayShut(slot.dataset.id); break;
+      case 'extend': askToExtend(slot.dataset.id); break;
+      case 'withdraw': withdrawRequest(slot.dataset.id, el); break;
+      case 'retry': window.location.reload(); break;
+    }
+    return;
+  }
+  if (!plainClick(e)) return; // a new tab or window works as on any link
+  e.preventDefault();
+  if (el.dataset.hit) useHit(Number(el.dataset.hit));
+  else if (el.dataset.extend) askToExtend(el.dataset.extend);
+  else if (el.classList.contains('hb-qa')) runAct(el);
+  else if (el.dataset.go) MOTION.launch(el.dataset.go, el.getAttribute('href'), el);
+});
+document.addEventListener('submit', function (e) {
+  if (!e.target.dataset.ask) return;
+  e.preventDefault();
+  sendRequest(e.target);
+});
+document.addEventListener('input', function (e) {
+  if (e.target.id === 'hb-find-in') { drawFind(); return; }
+  var form = e.target.closest('.hb-form');
+  if (!form) return;
+  var draft = hub.draft[form.dataset.ask];
+  if (e.target.type === 'radio') draft.days = Number(e.target.value);
+  else { draft.why = e.target.value; e.target.removeAttribute('aria-invalid'); }
+});
+byId('hb-find-list').addEventListener('mousemove', function (e) {
+  var hit = e.target.closest('.hb-hit');
+  if (hit && Number(hit.dataset.hit) !== find.at) { find.at = Number(hit.dataset.hit); markHit(); }
+});
+document.addEventListener('keydown', function (e) {
+  var box = byId('hb-find-box');
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); openFind(); return; }
+  if (box.open) {
+    var n = find.hits.length;
+    if (n && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); find.at = (find.at + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; markHit(); }
+    else if (e.key === 'Enter') { e.preventDefault(); useHit(find.at); }
+    return;
+  }
+  if (e.key === 'Escape') {
+    var flipped = document.querySelector('.hb-slot.is-flipped');
+    if (flipped && !document.querySelector('.msb-prof.is-open')) turnCard(flipped, false);
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input,textarea,select,[contenteditable]') || document.querySelector('.msb-prof.is-open,.hb-sheet')) return;
+  if (e.key === '/') { e.preventDefault(); openFind(); return; }
+  if (/^[1-8]$/.test(e.key)) {
+    var act = document.querySelector('.hb-qa[data-act="' + (e.key - 1) + '"]');
+    if (act) runAct(act);
+  }
+});
+window.addEventListener('resize', function () { MOTION.slideMarker(byId('hb-strip')); });
+
+// ── Loading ─────────────────────────────────────────────────────────────────────────────────────────────
 
 function fetchAccessAuthority() {
-  var token = getToken();
-  if (!token) return Promise.resolve(null);
-
-  return fetch('/api/auth/access?_t=' + Date.now(), {
-    headers: { 'Authorization': 'Bearer ' + token, 'Cache-Control': 'no-cache' }
-  })
-  .then(function (r) {
-    if (!r.ok) return null;
-    return r.json();
-  })
-  .then(function (data) {
-    if (data && (data.ok || data.pages || data.accessRole)) {
-      try { sessionStorage.setItem('eams_access', JSON.stringify(data)); } catch (e) {}
-      return data;
-    }
-    return null;
+  if (!getToken()) return Promise.resolve(null);
+  return callApi('GET', '/auth/access?_t=' + Date.now()).then(function (data) {
+    if (!data.ok && !data.pages && !data.accessRole) return null;
+    try { sessionStorage.setItem('eams_access', JSON.stringify(data)); } catch (e) { /* storage full or blocked: only this page needs it */ }
+    return data;
   });
 }
 
-function onAccessReceived(accessData) {
-  if (!accessData) return;
-  if (accessData.mustChangePassword || accessData.code === 'PASSWORD_CHANGE_REQUIRED' || (accessData.user && accessData.user.mustChangePassword)) {
-    if (window.Guard && typeof window.Guard.redirectToPasswordChange === 'function' && window.Guard.redirectToPasswordChange(accessData)) {
-      return;
-    }
+function onAccessReceived(access) {
+  if (!access) return;
+  if (access.mustChangePassword || access.code === 'PASSWORD_CHANGE_REQUIRED' || (access.user && access.user.mustChangePassword)) {
+    if (window.Guard && typeof window.Guard.redirectToPasswordChange === 'function' && window.Guard.redirectToPasswordChange(access)) return;
   }
-  if (accessData.kind === 'student' || accessData.accessRole === 'student' || (accessData.user && accessData.user.role === 'student')) {
+  if (access.kind === 'student' || access.accessRole === 'student' || (access.user && access.user.role === 'student')) {
     window.location.replace('/student');
     return;
   }
+  currentAccess = access;
   currentUser = getUser() || {};
-  if (accessData.user) {
+  if (access.user) {
     currentUser = Object.assign({}, currentUser, {
-      name: accessData.user.name || accessData.user.fullName || currentUser.name,
-      username: accessData.user.username || currentUser.username,
-      dept: accessData.user.department || currentUser.dept || '',
-      deptId: accessData.user.deptId || currentUser.deptId,
-      role: accessData.user.role || currentUser.role,
-      accessRole: accessData.accessRole || accessData.user.accessRole
+      name: access.user.name || access.user.fullName || currentUser.name,
+      username: access.user.username || currentUser.username,
+      dept: access.user.department || currentUser.dept || '',
+      deptId: access.user.deptId || currentUser.deptId,
+      role: access.user.role || currentUser.role,
+      accessRole: access.accessRole || access.user.accessRole
     });
   }
-  hydrateUserHeader(currentUser, accessData);
-  renderRoleTags(currentUser, accessData);
-  renderCards(accessData, currentUser);
-}
-
-function hydrateUserHeader(user, accessData) {
-  var name = user.name || user.fullName || user.username || 'User';
-  var initial = (name.charAt(0) || 'U').toUpperCase();
-
-  var avEl = document.getElementById('u-av');
-  if (avEl) avEl.textContent = initial;
-
-  var nameEl = document.getElementById('u-name');
-  if (nameEl) nameEl.textContent = name;
-
-  // Sudo Admin / Super Admin / TT Coor / Teacher / Student: one wording for every account menu
-  var roleEl = document.getElementById('u-role');
-  if (roleEl && window.MusterSidebar) roleEl.textContent = window.MusterSidebar.roleLabel(user);
-
-  var welcomeEl = document.getElementById('welcome-title');
-  if (welcomeEl) {
-    var firstName = name.split(' ')[0] || name;
-    welcomeEl.textContent = 'Welcome back, ' + firstName;
-  }
-}
-
-function renderRoleTags(user, accessData) {
-  var tagsBar = document.getElementById('role-tags-bar');
-  if (!tagsBar) return;
-
-  var flags = (accessData && accessData.flags) || {};
-  var accessRole = (accessData && (accessData.accessRole || accessData.user?.accessRole)) || user.accessRole || '';
-  var userDept = (accessData && accessData.user && accessData.user.department) || user.dept || '';
-  var deptLabel = userDept ? escapeHtml(userDept) : '';
-
-  var tags = [];
-
-  if (flags.isPrincipal || user.isPrincipal || user.adminFlag === 'principal') {
-    tags.push('<span class="role-tag-pill pill-principal"><re-icon icon="building2"></re-icon> Principal · Institutional Executive</span>');
-  }
-
-  if (flags.isSudo || accessRole === 'sudoAdmin' || isSudoAdmin(user)) {
-    tags.push('<span class="role-tag-pill pill-sudo"><re-icon icon="shield"></re-icon> Sudo Admin Authority</span>');
-  } else if (flags.isSuper || accessRole === 'superAdmin') {
-    tags.push('<span class="role-tag-pill pill-super"><re-icon icon="shield"></re-icon> Super Administrator' + (deptLabel ? (' (' + deptLabel + ')') : '') + '</span>');
-  } else if (flags.isSub || accessRole === 'subAdmin') {
-    var grantCount = (accessData && Array.isArray(accessData.grants)) ? accessData.grants.filter(function(g){ return g && g.enabled; }).length : 1;
-    tags.push('<span class="role-tag-pill pill-sub"><re-icon icon="bolt"></re-icon> Sub-Administrator (' + grantCount + ' modules)</span>');
-  }
-
-  if (flags.isHod || user.isHod) {
-    tags.push('<span class="role-tag-pill pill-hod"><re-icon icon="building2"></re-icon> Head of Department (HOD)</span>');
-  }
-
-  if (user.role === 'teacher' || (!flags.isSudo && !flags.isPrincipal)) {
-    tags.push('<span class="role-tag-pill pill-faculty"><re-icon icon="teacher"></re-icon> Faculty Member</span>');
-  }
-
-  if (user.isTimeTableCoordinator || (accessData && accessData.pages && accessData.pages.timetable)) {
-    tags.push('<span class="role-tag-pill pill-coordinator"><re-icon icon="calendar-days"></re-icon> Timetable Coordinator</span>');
-  }
-
-  tagsBar.innerHTML = tags.join('');
+  drawHub();
 }
 
 function fetchPortalStatus() {
-  return fetch('/api/settings/public?_t=' + Date.now())
-    .then(function (r) { return r.json(); })
-    .then(function (pub) {
-      if (pub) {
-        if (pub.institution) {
-          var shortN = pub.institution.institutionShort || '';
-          document.title = 'Workspace Hub' + (shortN ? (' · ' + shortN) : ' · Muster');
-          if (pub.institution.institutionName) {
-            var sub = document.getElementById('sel-inst-sub');
-            if (sub) sub.textContent = pub.institution.institutionName;
-          }
-          var foot = document.getElementById('sel-footer-inst');
-          if (foot) foot.textContent = (shortN || 'Muster') + (pub.institution.institutionName ? (' · ' + pub.institution.institutionName) : '');
-        }
-        if (pub.pages) {
-          portalPagesState = Object.assign({}, portalPagesState, pub.pages);
-          window._pubSettings = pub;
-          var user = currentUser || getUser() || {};
-          var flags = (currentAccess && currentAccess.flags) || {};
-          var isSudo = Boolean(flags.isSudo || isSudoAdmin(user));
-          var isAnyAdminUser = Boolean(
-            isSudo || flags.isSuper || flags.isSub || flags.isAdmin ||
-            user.isAdmin || user.isSuperAdmin || user.role === 'admin' || user.role === 'sudo'
-          );
-          if (portalPagesState.pageSelector === 'hidden' || portalPagesState.pageSelector === false) {
-            var hiddenTarget = '/teacher';
-            if (user.role === 'student') {
-              hiddenTarget = (portalPagesState.pageStudents === 'hidden' || portalPagesState.pageStudents === false) ? '/index.html' : '/student';
-            } else if (isAnyAdminUser) {
-              hiddenTarget = '/admin';
-            } else if (currentAccess && currentAccess.landing && currentAccess.landing !== 'selector.html') {
-              hiddenTarget = window.MusterRoute ? window.MusterRoute.toAddress(currentAccess.landing) : ('/' + String(currentAccess.landing).replace(/^\/+/, ''));
-            }
-            window.location.replace(hiddenTarget);
-            return;
-          }
-          if (!isSudo && user.role === 'teacher' && !user.isAdmin && !user.isHod && !user.isTimeTableCoordinator && portalPagesState.pageSelector === 'disabled') {
-            window.location.replace('/teacher');
-            return;
-          }
-          if (currentAccess) {
-            renderCards(currentAccess, user);
-          }
-        }
-      }
-    })
-    .catch(function () {});
-}
-
-// Format expiry badge for Sub-Admin grants
-function formatExpiryBadge(validTo) {
-  if (!validTo) return '';
-  var exp = new Date(validTo);
-  if (isNaN(exp.getTime())) return '';
-  var now = new Date();
-  var diffMs = exp.getTime() - now.getTime();
-  var diffDays = diffMs / (1000 * 60 * 60 * 24);
-
-  var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  var formatted = exp.getDate() + ' ' + months[exp.getMonth()];
-
-  if (diffMs <= 0) {
-    return '<span class="card-expiry-badge expired"><re-icon icon="clock"></re-icon> Expired</span>';
-  } else if (diffDays <= 3) {
-    return '<span class="card-expiry-badge amber"><re-icon icon="clock"></re-icon> until ' + formatted + '</span>';
-  } else {
-    return '<span class="card-expiry-badge"><re-icon icon="clock"></re-icon> until ' + formatted + '</span>';
-  }
-}
-
-// Format scope badge
-function formatScopeBadge(scope, deptName) {
-  if (scope === 'institution') {
-    return '<span class="card-scope-badge inst"><re-icon icon="globe"></re-icon> Institution</span>';
-  }
-  if (scope === 'department') {
-    var d = deptName || 'Dept';
-    return '<span class="card-scope-badge dept"><re-icon icon="building2"></re-icon> ' + escapeHtml(d) + ' only</span>';
-  }
-  if (scope === 'own') {
-    return '<span class="card-scope-badge"><re-icon icon="user"></re-icon> Own records</span>';
-  }
-  return '';
-}
-
-// Format actions metadata line
-function formatActionsMeta(actions) {
-  if (!actions || !actions.length) return '';
-  var labels = {
-    view: 'View',
-    create: 'Create',
-    edit: 'Edit',
-    delete: 'Delete',
-    export: 'Export',
-    assign: 'Assign',
-    change: 'Change',
-    approve: 'Approve',
-    publish: 'Publish'
-  };
-  var formatted = actions.map(function(a) {
-    return labels[a] || (a.charAt(0).toUpperCase() + a.slice(1));
-  }).join(' · ');
-  return '<span class="card-actions-meta"><re-icon icon="shield"></re-icon> <span>Actions: <strong>' + escapeHtml(formatted) + '</strong></span></span>';
-}
-
-/**
- * Derives comprehensive cards list from /api/auth/access
- */
-function getPortalDefinitions(accessData, user) {
-  var flags = (accessData && accessData.flags) || {};
-  var pages = (accessData && accessData.pages) || {};
-  var grants = (accessData && Array.isArray(accessData.grants)) ? accessData.grants : [];
-
-  var isSudo = Boolean(flags.isSudo || (accessData && accessData.accessRole === 'sudoAdmin') || isSudoAdmin(user));
-  var isSuper = Boolean(flags.isSuper || (accessData && accessData.accessRole === 'superAdmin'));
-  var isPrincipal = Boolean(flags.isPrincipal || user.isPrincipal || user.adminFlag === 'principal');
-  var isHod = Boolean(flags.isHod || user.isHod);
-
-  var userDept = (accessData && accessData.user && accessData.user.department) || user.dept || user.department || '';
-  var userDeptCode = user.deptCode || (userDept.split(' ')[0] || userDept);
-
-  function findGrant(pageKey) {
-    return grants.find(function(g) {
-      return g && (g.page === pageKey || g.page === '*');
-    });
-  }
-
-  function resolvePortalState(rawState, isSudoAdminUser) {
-    if (rawState === false) return 'hidden';
-    var norm = String(rawState || 'enabled').toLowerCase();
-    if (norm === 'hidden') return 'hidden';
-    if (isSudoAdminUser) return 'enabled';
-    return norm === 'disabled' ? 'disabled' : 'enabled';
-  }
-
-  // Tri-state settings from system settings ('hidden' hides for all users including Sudo Admin)
-  var teacherState = resolvePortalState(portalPagesState.pageTeachers, isSudo);
-  var controllerState = resolvePortalState(portalPagesState.pageController, isSudo);
-  var roomsState = resolvePortalState(portalPagesState.pageRooms, isSudo);
-  var ttState = resolvePortalState(portalPagesState.pageTimeTable, isSudo);
-  var manageState = resolvePortalState(portalPagesState.pageManage, isSudo);
-  var bulkState = resolvePortalState(portalPagesState.pageBulk, isSudo);
-  var hostelState = resolvePortalState(portalPagesState.pageHostel, isSudo);
-  var trustState = resolvePortalState(portalPagesState.pageTrust, isSudo);
-  var exportState = resolvePortalState(portalPagesState.pageExport, isSudo);
-  var controlState = resolvePortalState(portalPagesState.pageControl, isSudo);
-  var logsState = resolvePortalState(portalPagesState.pageLogs, isSudo);
-
-  var defs = [
-    // Teacher Portal (Always present for staff)
-    {
-      id: 'teacher',
-      title: 'Teacher Portal',
-      desc: 'Mark daily student attendance, manage assigned subject rosters, track class records, and view schedule allocations.',
-      icon: '<re-icon icon="teacher"></re-icon>',
-      tag: 'Primary Workspace',
-      link: '/teacher',
-      accent: '#2e7d32',
-      iconBg: '#e8f5e9',
-      tagBg: '#e8f5e9',
-      tagCol: '#1b5e20',
-      highlights: ['Take Attendance', 'Class Rosters', 'Attendance Logs', 'My Schedule'],
-      scope: 'own',
-      scopeDept: '',
-      actions: ['view', 'create', 'edit', 'export'],
-      btnText: 'Open Portal',
-      state: teacherState,
-      allowed: (user.role === 'teacher' || !flags.isSudo) && teacherState !== 'hidden',
-      isLocked: false
-    },
-
-    // Controller Portal (Principal & HOD)
-    {
-      id: 'controller',
-      title: 'Controller Portal',
-      desc: 'Attendance tracking, leave approval workflows, defaulters notices, and broadcasting.',
-      icon: '<re-icon icon="building2"></re-icon>',
-      tag: isPrincipal ? 'Principal · College-wide' : (isHod ? ('HOD · ' + (userDeptCode || 'Department')) : 'Executive Hub'),
-      link: '/hod',
-      accent: '#0f766e',
-      iconBg: '#f0fdfa',
-      tagBg: '#f0fdfa',
-      tagCol: '#0f766e',
-      highlights: ['Attendance Overview', 'Leave Approvals', 'Defaulters Notice', 'Broadcast Hub'],
-      scope: isPrincipal ? 'institution' : 'department',
-      scopeDept: isPrincipal ? '' : userDeptCode,
-      actions: ['view', 'edit', 'export'],
-      btnText: 'Launch Controller',
-      state: controllerState,
-      allowed: Boolean(isPrincipal || isHod || pages.controller) && controllerState !== 'hidden',
-      isLocked: controllerState === 'disabled'
-    },
-
-    // Admin Console (Sudo & Super Admin)
-    {
-      id: 'admin',
-      title: 'Full Admin Console',
-      desc: 'Master administration for departments, faculty structure, student lifecycle, and system governance.',
-      icon: '<re-icon icon="shield"></re-icon>',
-      tag: isSudo ? 'Master Admin · Institution' : ('Super Admin · ' + (userDeptCode || 'Dept')),
-      link: '/admin',
-      accent: '#b91c1c',
-      iconBg: '#fef2f2',
-      tagBg: '#fef2f2',
-      tagCol: '#991b1b',
-      highlights: isSudo
-        ? ['Full Department Control', 'Staff & Student CRUD', 'Full Authority']
-        : ['Department Structure', 'Faculty Assignment', 'Department Scope'],
-      scope: isSudo ? 'institution' : 'department',
-      scopeDept: isSudo ? '' : userDeptCode,
-      actions: isSudo ? ['view', 'create', 'edit', 'delete', 'assign', 'export'] : ['view', 'create', 'assign'],
-      btnText: 'Launch Admin Console',
-      state: 'enabled',
-      allowed: Boolean(isSudo || isSuper || pages.admin),
-      isLocked: false
-    },
-
-    // Data & Exam Management (manage.html)
-    {
-      id: 'manage',
-      title: 'Data & Exam Management',
-      desc: 'Institution calendar terms, examination schedules, subject catalogs, and year batch data.',
-      icon: '<re-icon icon="clipboard-list"></re-icon>',
-      tag: 'Academic Data',
-      link: '/manage',
-      accent: '#2e7d32',
-      iconBg: '#e8f5e9',
-      tagBg: '#e8f5e9',
-      tagCol: '#1b5e20',
-      highlights: ['College Calendar', 'Exam Schedules', 'Batch Years'],
-      scope: (pages.manage && pages.manage.scope) || (isSudo ? 'institution' : 'department'),
-      scopeDept: (pages.manage && pages.manage.scope === 'institution') || isSudo ? '' : userDeptCode,
-      actions: (pages.manage && pages.manage.actions) || (isSudo ? ['view', 'create', 'edit', 'export', 'change', 'publish'] : ['view']),
-      validTo: (findGrant('manage') || {}).validTo,
-      btnText: 'Open Manager',
-      state: manageState,
-      allowed: Boolean(isSudo || pages.manage) && manageState !== 'hidden',
-      isLocked: false
-    },
-
-    // Timetable Management
-    {
-      id: 'timetable',
-      title: (pages.timetable && pages.timetable.via === 'share:edit') ? 'Timetable Matrix (Shared)' : 'Timetable Management',
-      desc: (pages.timetable && pages.timetable.via === 'share:edit')
-        ? 'Edit your shared timetable classes directly in the collaborative Timetable Matrix.'
-        : 'Create master schedules, allocate teacher periods, manage class slots, and timetable coordination.',
-      icon: '<re-icon icon="calendar"></re-icon>',
-      tag: (pages.timetable && pages.timetable.via === 'share:edit') ? 'Shared Edit' : 'Timetable Hub',
-      link: (pages.timetable && pages.timetable.via === 'share:edit') ? '/timetable/grid' : '/timetable/dashboard',
-      accent: '#b45309',
-      iconBg: '#fffbeb',
-      tagBg: '#fffbeb',
-      tagCol: '#92400e',
-      highlights: (pages.timetable && pages.timetable.via === 'share:edit')
-        ? ['Timetable Matrix', 'Shared Class Edits', 'Audit History']
-        : ['Master Timetables', 'Slot Allocations', 'Coordination'],
-      scope: (pages.timetable && pages.timetable.scope) || (isSudo ? 'institution' : 'department'),
-      scopeDept: (pages.timetable && pages.timetable.scope === 'institution') || isSudo ? '' : userDeptCode,
-      actions: (pages.timetable && pages.timetable.actions) || ['view', 'create', 'edit', 'export', 'change', 'approve'],
-      validTo: (findGrant('timetable') || {}).validTo,
-      btnText: (pages.timetable && pages.timetable.via === 'share:edit') ? 'Open Matrix Editor' : 'Manage Timetable',
-      state: ttState,
-      allowed: Boolean(isSudo || pages.timetable || user.isTimeTableCoordinator) && ttState !== 'hidden',
-      isLocked: false
-    },
-
-    // Shared Timetables (timetable-share.html)
-    {
-      id: 'timetable-share',
-      title: 'Shared Timetables',
-      desc: 'Open workspaces and classes shared with you to view schedules or post comments synced live with the Matrix.',
-      icon: '<re-icon icon="link"></re-icon>',
-      tag: 'Shared Links',
-      link: '/timetable/share',
-      accent: '#2563eb',
-      iconBg: '#eff6ff',
-      tagBg: '#eff6ff',
-      tagCol: '#1d4ed8',
-      highlights: ['Read-Only View', 'Linked Slot Comments', 'Per-User Share Links'],
-      scope: 'shared',
-      scopeDept: '',
-      actions: ['view', 'comment'],
-      validTo: null,
-      btnText: 'Open Shared Views',
-      state: ttState,
-      allowed: Boolean(pages['timetable-share'] && !(isSudo || user.isTimeTableCoordinator || (pages.timetable && pages.timetable.via !== 'share:edit'))) && ttState !== 'hidden',
-      isLocked: false
-    },
-
-    // Bulk Upload & Operations (bulk.html)
-    // Sudo has full access; Super Admin has locked card with Request Access by default unless bulkUploadsAllowed is true
-    {
-      id: 'bulk',
-      title: 'Bulk Upload & Operations',
-      desc: 'Mass import students, faculty, departments, classes, and subjects via formatted spreadsheets.',
-      icon: '<re-icon icon="package"></re-icon>',
-      tag: 'Bulk Operations',
-      link: '/bulk',
-      accent: '#c2410c',
-      iconBg: '#fff7ed',
-      tagBg: '#fff7ed',
-      tagCol: '#9a3412',
-      highlights: ['Spreadsheet Import', 'Mass Students', 'Data Verification'],
-      scope: (pages.bulk && pages.bulk.scope) || (isSudo ? 'institution' : 'department'),
-      scopeDept: (pages.bulk && pages.bulk.scope === 'institution') || isSudo ? '' : userDeptCode,
-      actions: (pages.bulk && pages.bulk.actions) || ['view', 'create'],
-      validTo: (findGrant('bulk') || {}).validTo,
-      btnText: 'Bulk Operations',
-      state: bulkState,
-      allowed: Boolean(isSudo || pages.bulk || (isSuper && !pages.bulk) || (findGrant('bulk') && !findGrant('bulk').enabled)) && bulkState !== 'hidden',
-      isLocked: Boolean(!isSudo && !pages.bulk && (isSuper || (findGrant('bulk') && !findGrant('bulk').enabled)))
-    },
-
-    // Export & Report Center (export.html)
-    {
-      id: 'export',
-      title: 'Export & Report Center',
-      desc: 'Institutional attendance registers, defaulter analysis, faculty workloads, and batch PDF/Excel downloads.',
-      icon: '<re-icon icon="grid"></re-icon>',
-      tag: 'Reports & Export',
-      link: '/export',
-      accent: '#0f766e',
-      iconBg: '#f0fdfa',
-      tagBg: '#f0fdfa',
-      tagCol: '#0f766e',
-      highlights: ['Class Registers', 'Defaulter Lists', 'PDF & Excel Packs'],
-      scope: (pages.export && pages.export.scope) || (isSudo ? 'institution' : 'department'),
-      scopeDept: (pages.export && pages.export.scope === 'institution') || isSudo ? '' : userDeptCode,
-      actions: (pages.export && pages.export.actions) || (isSudo ? ['view', 'create', 'export'] : ['view', 'export']),
-      validTo: (findGrant('export') || {}).validTo,
-      btnText: 'Open Export Center',
-      state: exportState,
-      allowed: Boolean(isSudo || pages.export) && exportState !== 'hidden',
-      isLocked: exportState === 'disabled'
-    },
-
-    // Control Dashboard (control.html)
-    {
-      id: 'control',
-      title: 'Control Dashboard',
-      desc: 'System health monitoring, user grid, audit logs, backup and maintenance controls.',
-      icon: '<re-icon icon="settings"></re-icon>',
-      tag: 'Control & Logs',
-      link: '/control',
-      accent: '#334155',
-      iconBg: '#f1f5f9',
-      tagBg: '#f1f5f9',
-      tagCol: '#334155',
-      highlights: ['System Health', 'Pages & Portals', 'Backup & Undo'],
-      scope: 'institution',
-      scopeDept: '',
-      actions: (pages.control && pages.control.actions) || ['view', 'create', 'edit', 'export', 'change'],
-      validTo: (findGrant('control') || {}).validTo,
-      btnText: 'Open Control',
-      state: controlState,
-      allowed: Boolean(isSudo || pages.control) && controlState !== 'hidden',
-      isLocked: controlState === 'disabled'
-    },
-
-    // System Settings (settings.html)
-    {
-      id: 'settings',
-      title: 'System Settings',
-      desc: 'Institutional preferences, security policies, portal switches, and change history audit trail.',
-      icon: '<re-icon icon="settings"></re-icon>',
-      tag: 'Configuration',
-      link: '/settings',
-      accent: '#b91c1c',
-      iconBg: '#fef2f2',
-      tagBg: '#fef2f2',
-      tagCol: '#991b1b',
-      highlights: ['Institution & Rules', 'Security Rules', 'Change History'],
-      scope: 'institution',
-      scopeDept: '',
-      actions: (pages.settings && pages.settings.actions) || ['view', 'create', 'edit', 'change', 'publish'],
-      validTo: (findGrant('settings') || {}).validTo,
-      btnText: 'Configure Settings',
-      state: 'enabled',
-      allowed: Boolean(isSudo || pages.settings),
-      isLocked: false
-    },
-
-    // Activity Logs (logs.html)
-    {
-      id: 'logs',
-      title: 'Activity Logs',
-      desc: 'System audit logs, authentication history, security alerts, and attendance transaction tracking.',
-      icon: '<re-icon icon="shield"></re-icon>',
-      tag: 'Audit & Security',
-      link: '/logs',
-      accent: '#b91c1c',
-      iconBg: '#fef2f2',
-      tagBg: '#fef2f2',
-      tagCol: '#991b1b',
-      highlights: ['Security Audit Logs', 'System Events', 'Export History'],
-      scope: 'institution',
-      scopeDept: '',
-      actions: (pages.logs && pages.logs.actions) || ['view', 'edit', 'export'],
-      validTo: (findGrant('logs') || {}).validTo,
-      btnText: 'View Logs',
-      state: logsState,
-      allowed: Boolean(isSudo || pages.logs) && logsState !== 'hidden',
-      isLocked: logsState === 'disabled'
-    },
-
-    // Room & Board Manager (rooms.html)
-    {
-      id: 'rooms',
-      title: 'Room & Board Manager',
-      desc: 'Campus classrooms, smart board allocations, hostel room blocks, and device assignments.',
-      icon: '<re-icon icon="building2"></re-icon>',
-      tag: 'Facilities',
-      link: '/rooms',
-      accent: '#0f766e',
-      iconBg: '#f0fdfa',
-      tagBg: '#f0fdfa',
-      tagCol: '#0f766e',
-      highlights: ['Room Directories', 'Smart Boards', 'Block Management'],
-      scope: 'institution',
-      scopeDept: '',
-      actions: (pages.rooms && pages.rooms.actions) || ['view', 'create', 'edit', 'export', 'change', 'publish'],
-      validTo: (findGrant('rooms') || {}).validTo,
-      btnText: 'Manage Rooms',
-      state: roomsState,
-      allowed: Boolean(isSudo || pages.rooms) && roomsState !== 'hidden',
-      isLocked: roomsState === 'disabled'
-    },
-
-    // Hostel Management Portal (hostel.html)
-    {
-      id: 'hostel',
-      title: 'Hostel Management Portal',
-      desc: 'Nightly roll-calls, outing and home leave approvals, student room allocations, and resident management.',
-      icon: '<re-icon icon="building"></re-icon>',
-      tag: 'Hostel Portal',
-      link: '/hostel',
-      accent: '#0d9488',
-      iconBg: '#f0fdfa',
-      tagBg: '#ecfdf5',
-      tagCol: '#065f46',
-      highlights: ['Night Roll-Call', 'Outing Passes', 'Room Allocations'],
-      scope: 'institution',
-      scopeDept: '',
-      actions: isSudo ? ['view', 'create', 'edit', 'approve', 'export'] : ['view', 'approve'],
-      validTo: (findGrant('hostel') || {}).validTo,
-      btnText: 'Open Hostel Portal',
-      state: hostelState,
-      allowed: Boolean(isSudo || (user && ((Array.isArray(user.specials) && user.specials.some(function(s) { return s && s.option === 'isWarden'; })) || (typeof user.designation === 'string' && /warden/i.test(user.designation)))) || pages.hostel) && hostelState !== 'hidden',
-      isLocked: hostelState === 'disabled'
-    }
-  ];
-
-  return defs;
-}
-
-function renderCards(accessData, user) {
-  var grid = document.getElementById('portal-cards');
-  if (!grid) return;
-
-  var usr = user || currentUser || getUser() || {};
-  var allPortals = getPortalDefinitions(accessData, usr);
-
-  // Filter allowed portals
-  var allowedPortals = allPortals.filter(function (card) {
-    return card.allowed;
-  });
-
-  if (allowedPortals.length === 0) {
-    grid.innerHTML = '<div class="sel-empty">'
-      + '<div class="sel-empty-icon"><re-icon icon="lock"></re-icon></div>'
-      + '<div class="sel-empty-title">No active workspaces assigned</div>'
-      + '<div>Please contact your system administrator for access permissions.</div>'
-      + '</div>';
-    return;
-  }
-
-  grid.innerHTML = allowedPortals.map(function (card) {
-    var isDisabled = card.state === 'disabled';
-    var isLocked = Boolean(card.isLocked);
-
-    var highlightsHtml = (card.highlights || []).map(function (h) {
-      return '<span class="card-highlight-item">' + escapeHtml(h) + '</span>';
-    }).join('');
-
-    var cardVars = isLocked
-      ? '--card-accent:#94a3b8;--card-icon-bg:var(--gP);--card-tag-bg:var(--gP);--card-tag-col:var(--tmu);'
-      : '--card-accent:' + card.accent + ';--card-icon-bg:' + card.iconBg + ';--card-tag-bg:' + card.tagBg + ';--card-tag-col:' + card.tagCol + ';';
-
-    var metaHtml = '<div class="card-meta">'
-      + (card.validTo ? formatExpiryBadge(card.validTo) : '')
-      + formatActionsMeta(card.actions)
-      + '</div>';
-
-    var scopeBadgeHtml = formatScopeBadge(card.scope, card.scopeDept);
-
-    // Locked card: a div, so the Request Access button stays valid markup
-    if (isLocked) {
-      return '<div class="sel-card card-locked" style="' + cardVars + '">'
-        + '<div class="card-top"><div class="card-icon">' + card.icon + '</div>'
-        + '<span class="disabled-badge"><re-icon icon="lock"></re-icon> Access Locked</span></div>'
-        + '<div class="card-body"><h2 class="card-title">' + escapeHtml(card.title) + '</h2>'
-        + '<p class="card-desc">' + escapeHtml(card.desc) + '</p>'
-        + '<div class="card-highlights">' + highlightsHtml + '</div>' + metaHtml + '</div>'
-        + '<div class="card-footer">' + scopeBadgeHtml
-        + '<button type="button" class="card-request-btn" onclick="openRequestAccessModal(\'' + escapeHtml(card.id) + '\', \'' + escapeHtml(card.title) + '\', \'' + escapeHtml(card.scopeDept ? (card.scopeDept + ' (Department)') : 'Institution-wide') + '\')">'
-        + '<re-icon icon="key"></re-icon> Request Access</button></div></div>';
-    }
-
-    var tagHtml = isDisabled
-      ? '<span class="disabled-badge"><re-icon icon="lock"></re-icon> Disabled</span>'
-      : '<span class="card-tag">' + escapeHtml(card.tag) + '</span>';
-
-    var ctaHtml = isDisabled
-      ? '<span class="card-btn is-muted"><re-icon icon="lock"></re-icon> Locked</span>'
-      : '<span class="card-btn">' + escapeHtml(card.btnText) + ' <span class="card-arrow"><re-icon icon="arrow-right"></re-icon></span></span>';
-
-    var cardClass = 'sel-card' + (isDisabled ? ' disabled-portal' : '');
-    var cardHref = isDisabled ? 'javascript:void(0)' : card.link;
-    var noticeAttr = isDisabled
-      ? ' onclick="showDisabledNotice(event, \'' + escapeHtml(card.title) + '\')" aria-disabled="true"'
-      : '';
-
-    return '<a href="' + cardHref + '" class="' + cardClass + '"' + noticeAttr
-      + ' aria-label="Open ' + escapeHtml(card.title) + '" style="' + cardVars + '">'
-      + '<div class="card-top"><div class="card-icon">' + card.icon + '</div>' + tagHtml + '</div>'
-      + '<div class="card-body"><h2 class="card-title">' + escapeHtml(card.title) + '</h2>'
-      + '<p class="card-desc">' + escapeHtml(card.desc) + '</p>'
-      + '<div class="card-highlights">' + highlightsHtml + '</div>' + metaHtml + '</div>'
-      + '<div class="card-footer">' + scopeBadgeHtml + ctaHtml + '</div></a>';
-  }).join('');
-}
-
-function showDisabledNotice(event, portalTitle) {
-  if (event) {
-    event.preventDefault();
-    event.stopPropagation();
-  }
-  dbToast(portalTitle + ' is currently disabled by administrator for maintenance.', 'warn');
-}
-
-// ── REQUEST ACCESS MODAL HANDLERS ──
-function openRequestAccessModal(cardId, cardTitle, scopeDisplay) {
-  var modal = document.getElementById('modal-request-access');
-  if (!modal) return;
-
-  var idInput = document.getElementById('req-card-id');
-  var scopeInput = document.getElementById('req-card-scope');
-  var titleInput = document.getElementById('req-workspace-title');
-  var scopeDisplayInput = document.getElementById('req-scope-display');
-  var reasonInput = document.getElementById('req-reason');
-  var durationInput = document.getElementById('req-duration');
-
-  if (idInput) idInput.value = cardId || '';
-  if (scopeInput) scopeInput.value = scopeDisplay || 'department';
-  if (titleInput) titleInput.value = (cardTitle || cardId) + ' (' + cardId + '.html)';
-  if (scopeDisplayInput) scopeDisplayInput.value = scopeDisplay || 'Department Scope';
-  if (reasonInput) reasonInput.value = '';
-  if (durationInput) durationInput.value = '7';
-
-  modal.style.display = 'flex';
-  modal.classList.add('open');
-  if (!modal._escBound) {
-    modal._escBound = true;
-    document.addEventListener('keydown', function (ev) {
-      if (ev.key === 'Escape' && modal.classList.contains('open')) {
-        closeRequestAccessModal();
-      }
-    });
-  }
-}
-
-function closeRequestAccessModal() {
-  var modal = document.getElementById('modal-request-access');
-  if (modal) {
-    modal.classList.remove('open');
-    modal.style.display = 'none';
-  }
-}
-
-function handleModalBgClick(event) {
-  if (event.target && event.target.id === 'modal-request-access') {
-    closeRequestAccessModal();
-  }
-}
-
-function submitAccessRequest(event) {
-  if (event) event.preventDefault();
-
-  var cardId = (document.getElementById('req-card-id') || {}).value;
-  var cardTitle = (document.getElementById('req-workspace-title') || {}).value;
-  var scope = (document.getElementById('req-card-scope') || {}).value;
-  var durationDays = (document.getElementById('req-duration') || {}).value || '7';
-  var reason = (document.getElementById('req-reason') || {}).value || '';
-
-  if (!reason.trim()) {
-    dbToast('Please enter a reason for requesting access.', 'warn');
-    return;
-  }
-
-  var token = getToken();
-  var payload = {
-    page: cardId,
-    scope: scope,
-    durationDays: Number(durationDays),
-    reason: reason.trim()
-  };
-
-  var submitBtn = document.getElementById('btn-submit-access-req');
-  withBtn(submitBtn, {
-    busy: 'Submitting Request…',
-    done: 'Submitted Request',
-    doneMs: 700,
-    onDone: function() { closeRequestAccessModal(); }
-  }, function() {
-    return fetch('/api/access-requests', {
-      method: 'POST',
-      headers: {
-        'Authorization': 'Bearer ' + token,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(payload)
-    }).then(function(res) {
-      return res.json().catch(function() { return {}; }).then(function(data) {
-        if (!res.ok || data.error) throw new Error(data.error || 'Failed to submit access request');
-        return data;
-      });
-    });
-  }).catch(function(_dbErr) {
-    if (typeof dbToast === 'function') dbToast('Unable to send your access request right now', 'error', _dbErr);
+  return fetch('/api/settings/public?_t=' + Date.now()).then(function (r) { return r.json(); }).then(function (pub) {
+    if (!pub) return;
+    var inst = pub.institution || {}, line = byId('sel-inst-sub');
+    document.title = 'Workspace Hub · ' + (inst.institutionShort || 'Muster');
+    line.textContent = inst.institutionName || '';
+    line.hidden = !inst.institutionName;
+    if (!pub.pages) return;
+    portalPagesState = pub.pages;
+    window._pubSettings = pub;
+    if (!leaveIfClosed() && currentAccess) drawHub();
   });
 }
 
-// account menu (shared)
+/** Settings can hide the hub for everyone, or close it for teachers with no other role. */
+function leaveIfClosed() {
+  var is = readFlags(currentAccess, currentUser), own = portalPagesState.pageSelector;
+  if (own === 'hidden' || own === false) {
+    var landing = currentAccess && currentAccess.landing, to = '/teacher';
+    if (is.sudo || is.super || is.sub || is.admin) to = '/admin';
+    else if (landing && landing !== 'selector.html') to = window.MusterRoute ? window.MusterRoute.toAddress(landing) : '/' + String(landing).replace(/^\/+/, '');
+    window.location.replace(to);
+    return true;
+  }
+  if (own === 'disabled' && !is.sudo && !is.admin && !is.hod && !is.ttc && currentUser.role === 'teacher') {
+    window.location.replace('/teacher');
+    return true;
+  }
+  return false;
+}
+
+/** What waits for this person. Each part is optional: one that fails is simply left out. */
+var workAt = 0;
+function fetchWork() {
+  if (Date.now() - workAt < 30000) return;
+  workAt = Date.now();
+  var spaces = hub.spaces, kinds = {};
+  function quiet(path) { return callApi('GET', path).catch(function () { return null; }); }
+  var none = Promise.resolve(null), open = function (id) { return spaces[id] && spaces[id].state === 'open'; };
+  var asks = Object.keys(spaces).some(function (id) { return spaces[id].state === 'locked' || endsSoon(id); });
+  Promise.all([
+    quiet('/inbox?tab=action&limit=200'),
+    open('teacher') ? quiet('/sessions/today') : none,
+    open('controller') ? quiet('/controller/board') : none,
+    asks ? quiet('/access-requests?status=pending_hod') : none,
+    asks ? quiet('/access-requests?status=pending_sudo') : none
+  ]).then(function (got) {
+    ((got[0] && got[0].data) || []).forEach(function (row) {
+      var kind = row.subject && row.subject.kind;
+      if (kind) kinds[kind] = (kinds[kind] || 0) + 1;
+    });
+    hub.day = (got[1] && got[1].sessions) || [];
+    hub.board = (got[2] && got[2].kpis) || null;
+    if (hub.board) kinds.blankRegister = Number(hub.board.overdue) || 0;
+    hub.counts = kinds;
+    var me = (currentAccess && currentAccess.user && currentAccess.user.trackId) || currentUser.trackId, asked = {};
+    [].concat((got[3] && got[3].requests) || [], (got[4] && got[4].requests) || []).forEach(function (r) {
+      if (!me || (r.requestedBy || {}).trackId !== me || (r.forTeacherTrackId && r.forTeacherTrackId !== me)) return;
+      (r.pages || []).forEach(function (id) { asked[id] = { requestId: r.requestId, status: r.status }; });
+    });
+    if (got[3] && got[4]) {
+      hub.asked = asked;
+      Object.keys(asked).forEach(redrawBack);
+    }
+    drawCounts();
+  });
+}
+
+(function startHome() {
+  if (currentUser.role === 'student') {
+    window.location.replace('/student');
+    return;
+  }
+  if (window.PageRoutes) window.PageRoutes.start();
+  if (!getToken() && !currentUser.username && !currentUser.trackId) return; // guard.js sends them to the sign-in page
+
+  MOTION.wire(document);
+  hydrateUserHeader(currentUser);
+  byId('app-shell').classList.add('vis');
+  if (typeof flushToastQueue === 'function') flushToastQueue();
+  if (currentAccess) onAccessReceived(currentAccess);
+
+  function sync() {
+    return Promise.all([
+      fetchAccessAuthority().catch(function (err) { console.warn('[Home] access:', err.message); return null; }),
+      fetchPortalStatus().catch(function (err) { console.warn('[Home] settings:', err.message); })
+    ]).then(function (got) {
+      var access = got[0] || (window.Guard && window.Guard.getAccess()) || currentAccess;
+      if (access) { onAccessReceived(access); fetchWork(); }
+      else drawEmpty('Your workspaces did not load', 'Check the connection, then try again.', true);
+    });
+  }
+  sync();
+  if (window.Guard && typeof window.Guard.onReady === 'function') window.Guard.onReady(onAccessReceived);
+  window.addEventListener('eams:guard:ready', function (e) { onAccessReceived(e.detail); });
+  window.addEventListener('focus', sync);
+  window.addEventListener('storage', function (e) { // signed in as someone else, or rights changed, in another tab
+    if (e.key === 'eams_access' && e.newValue) onAccessReceived(readSaved('eams_access'));
+  });
+})();
+
+function openUserProfile() { if (window.MusterSidebar) window.MusterSidebar.openProfile(); }
+window.openUserProfile = openUserProfile;
 if (window.MusterSidebar) window.MusterSidebar.configure({ profile: openUserProfile });

@@ -5,7 +5,9 @@
   },
   "deploy": {
     "startCommand": "node server.js",
+    "healthcheckPath": "/livez",
+    "healthcheckTimeout": 300,
     "restartPolicyType": "ON_FAILURE",
-    "restartPolicyMaxRetries": 3
+    "restartPolicyMaxRetries": 10
   }
 }

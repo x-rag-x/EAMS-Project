@@ -188,6 +188,8 @@ function getCardValues(cardKey) {
       enforceAttendanceGeofence: document.getElementById('att-geofence') ? document.getElementById('att-geofence').checked : true,
       attendanceMaxRadiusM: parseIntSafe('att-max-radius', 200),
       attendanceMaxAccuracyM: parseIntSafe('att-max-accuracy', 100),
+      lateMarks: document.getElementById('att-late-marks') ? document.getElementById('att-late-marks').checked : false,
+      lateMarkMinutes: parseIntSafe('att-late-minutes', 15),
     };
   } else if (cardKey === 'teachers') {
     return {
@@ -199,6 +201,7 @@ function getCardValues(cardKey) {
       medicalDocThresholdDays: parseIntSafe('tch-med-threshold', 3),
       requireSubstitution: document.getElementById('tch-req-sub') ? document.getElementById('tch-req-sub').checked : true,
       allowPeriodLeave: document.getElementById('tch-allow-period') ? document.getElementById('tch-allow-period').checked : true,
+      allowSwaps: document.getElementById('tch-allow-swaps') ? document.getElementById('tch-allow-swaps').checked : true,
       carryForward: document.getElementById('tch-carry-forward') ? document.getElementById('tch-carry-forward').checked : true,
       autoEscalatePrincipal: document.getElementById('tch-auto-escalate') ? document.getElementById('tch-auto-escalate').checked : false,
     };
@@ -246,6 +249,10 @@ function getCardValues(cardKey) {
       forcePasswordChange: document.getElementById('sec-forcepw') ? document.getElementById('sec-forcepw').checked : true,
       requireStrongPassword: document.getElementById('sec-strongpw') ? document.getElementById('sec-strongpw').checked : true,
       sessionTimeout: document.getElementById('sec-timeout') ? document.getElementById('sec-timeout').checked : true,
+      maxActiveSessionsPerUser: (function () {
+        var sel = document.querySelector('input[name="sec-max-active-sessions"]:checked');
+        return sel && (sel.value === '1' || sel.value === '2') ? sel.value : 'off';
+      })(),
       allowSubAdminLogs: document.getElementById('sec-subadmin-logs') ? document.getElementById('sec-subadmin-logs').checked : false,
       sessionTimeoutMins: parseIntSafe('sec-timeout-mins', 10),
       teacherInactivityMins: parseIntSafe('sec-teacher-inactivity', 10),
@@ -253,6 +260,9 @@ function getCardValues(cardKey) {
       studentDeviceSessionLifetimeDays: parseIntSafe('sec-student-device-days', 15),
       maxLoginAttempts: parseIntSafe('sec-maxlogin', 3),
       lockoutDurationMins: parseIntSafe('sec-lockout-mins', 15),
+      quickLoginMax: parseIntSafe('sec-quick-max', 5),
+      quickLoginWindowMins: parseIntSafe('sec-quick-window', 5),
+      quickLoginBlockMins: parseIntSafe('sec-quick-block', 15),
       logRetentionDays: parseIntSafe('sec-log-retention', 0),
       loginLocationRequired: document.getElementById('sec-loc-required') ? document.getElementById('sec-loc-required').checked : true,
       loginLocationAccuracyCheck: document.getElementById('sec-loc-acc-check') ? document.getElementById('sec-loc-acc-check').checked : true,
@@ -284,7 +294,7 @@ function getCardValues(cardKey) {
         monitor: parseIntSafe('trust-band-monitor', 60),
         verify: parseIntSafe('trust-band-verify', 40)
       },
-      uninformedAbsencePenalty: parseIntSafe('trust-uninformed-pen', 4),
+      uninformedAbsencePenalty: parseIntSafe('trust-uninformed-pen', 2),
       frequentAbsenceThreshold: parseIntSafe('trust-freq-thresh', 6),
       frequentAbsencePenalty: parseIntSafe('trust-freq-pen', 2),
       countApprovedLeaveInFrequency: document.getElementById('trust-leave-freq') ? document.getElementById('trust-leave-freq').checked : false,
@@ -557,6 +567,8 @@ function loadAllSettings() {
       setChk('att-geofence', att.enforceAttendanceGeofence !== false);
       setVal('att-max-radius', att.attendanceMaxRadiusM !== undefined ? att.attendanceMaxRadiusM : 200);
       setVal('att-max-accuracy', att.attendanceMaxAccuracyM !== undefined ? att.attendanceMaxAccuracyM : 100);
+      setChk('att-late-marks', att.lateMarks === true);
+      setVal('att-late-minutes', att.lateMarkMinutes !== undefined ? att.lateMarkMinutes : 15);
 
       // Teachers Management
       var tch = data.teachers || {};
@@ -568,6 +580,7 @@ function loadAllSettings() {
       setVal('tch-med-threshold', tch.medicalDocThresholdDays !== undefined ? tch.medicalDocThresholdDays : 3);
       setChk('tch-req-sub', tch.requireSubstitution !== false);
       setChk('tch-allow-period', tch.allowPeriodLeave !== false);
+      setChk('tch-allow-swaps', tch.allowSwaps !== false);
       setChk('tch-carry-forward', tch.carryForward !== false);
       setChk('tch-auto-escalate', !!tch.autoEscalatePrincipal);
 
@@ -613,6 +626,11 @@ function loadAllSettings() {
       setChk('sec-forcepw', sec.forcePasswordChange !== false);
       setChk('sec-strongpw', sec.requireStrongPassword !== false);
       setChk('sec-timeout', sec.sessionTimeout !== false);
+      (function () {
+        var val = (sec.maxActiveSessionsPerUser === '1' || sec.maxActiveSessionsPerUser === '2') ? sec.maxActiveSessionsPerUser : 'off';
+        var radio = document.querySelector('input[name="sec-max-active-sessions"][value="' + val + '"]');
+        if (radio) radio.checked = true;
+      })();
       setChk('sec-subadmin-logs', !!sec.allowSubAdminLogs);
       setVal('sec-timeout-mins', sec.sessionTimeoutMins !== undefined ? sec.sessionTimeoutMins : 10);
       setVal('sec-teacher-inactivity', sec.teacherInactivityMins !== undefined ? sec.teacherInactivityMins : 10);
@@ -620,6 +638,9 @@ function loadAllSettings() {
       setVal('sec-student-device-days', sec.studentDeviceSessionLifetimeDays !== undefined ? sec.studentDeviceSessionLifetimeDays : 15);
       setVal('sec-maxlogin', sec.maxLoginAttempts !== undefined ? sec.maxLoginAttempts : 3);
       setVal('sec-lockout-mins', sec.lockoutDurationMins !== undefined ? sec.lockoutDurationMins : 15);
+      setVal('sec-quick-max', sec.quickLoginMax !== undefined ? sec.quickLoginMax : 5);
+      setVal('sec-quick-window', sec.quickLoginWindowMins !== undefined ? sec.quickLoginWindowMins : 5);
+      setVal('sec-quick-block', sec.quickLoginBlockMins !== undefined ? sec.quickLoginBlockMins : 15);
       setVal('sec-log-retention', sec.logRetentionDays !== undefined ? sec.logRetentionDays : 0);
       setChk('sec-loc-required', sec.loginLocationRequired !== false);
       setChk('sec-loc-acc-check', sec.loginLocationAccuracyCheck !== false);
@@ -649,7 +670,7 @@ function loadAllSettings() {
       setVal('trust-band-normal', tr.bands?.normal !== undefined ? tr.bands.normal : 80);
       setVal('trust-band-monitor', tr.bands?.monitor !== undefined ? tr.bands.monitor : 60);
       setVal('trust-band-verify', tr.bands?.verify !== undefined ? tr.bands.verify : 40);
-      setVal('trust-uninformed-pen', tr.uninformedAbsencePenalty !== undefined ? tr.uninformedAbsencePenalty : 4);
+      setVal('trust-uninformed-pen', tr.uninformedAbsencePenalty !== undefined ? tr.uninformedAbsencePenalty : 2);
       setVal('trust-freq-thresh', tr.frequentAbsenceThreshold !== undefined ? tr.frequentAbsenceThreshold : 6);
       setVal('trust-freq-pen', tr.frequentAbsencePenalty !== undefined ? tr.frequentAbsencePenalty : 2);
       setChk('trust-leave-freq', !!tr.countApprovedLeaveInFrequency);
@@ -886,6 +907,8 @@ function restoreCardValues(cardKey, snapshot) {
     setChk('att-geofence', d.enforceAttendanceGeofence !== false);
     setVal('att-max-radius', d.attendanceMaxRadiusM !== undefined ? d.attendanceMaxRadiusM : 200);
     setVal('att-max-accuracy', d.attendanceMaxAccuracyM !== undefined ? d.attendanceMaxAccuracyM : 100);
+    setChk('att-late-marks', d.lateMarks === true);
+    setVal('att-late-minutes', d.lateMarkMinutes !== undefined ? d.lateMarkMinutes : 15);
     var rot = d.rotationTimeSec !== undefined ? d.rotationTimeSec : (d.qrIntervalSec !== undefined ? d.qrIntervalSec : 60);
     setVal('att-rotation-time', rot);
     setVal('att-qr-interval', rot);
@@ -899,6 +922,7 @@ function restoreCardValues(cardKey, snapshot) {
     setVal('tch-med-threshold', d.medicalDocThresholdDays !== undefined ? d.medicalDocThresholdDays : 3);
     setChk('tch-req-sub', d.requireSubstitution !== false);
     setChk('tch-allow-period', d.allowPeriodLeave !== false);
+    setChk('tch-allow-swaps', d.allowSwaps !== false);
     setChk('tch-carry-forward', d.carryForward !== false);
     setChk('tch-auto-escalate', !!d.autoEscalatePrincipal);
   } else if (cardKey === 'models') {
@@ -936,6 +960,11 @@ function restoreCardValues(cardKey, snapshot) {
     setChk('sec-forcepw', d.forcePasswordChange !== false);
     setChk('sec-strongpw', d.requireStrongPassword !== false);
     setChk('sec-timeout', d.sessionTimeout !== false);
+    (function () {
+      var val = (d.maxActiveSessionsPerUser === '1' || d.maxActiveSessionsPerUser === '2') ? d.maxActiveSessionsPerUser : 'off';
+      var radio = document.querySelector('input[name="sec-max-active-sessions"][value="' + val + '"]');
+      if (radio) radio.checked = true;
+    })();
     setChk('sec-subadmin-logs', !!d.allowSubAdminLogs);
     setVal('sec-timeout-mins', d.sessionTimeoutMins !== undefined ? d.sessionTimeoutMins : 10);
     setVal('sec-teacher-inactivity', d.teacherInactivityMins !== undefined ? d.teacherInactivityMins : 10);
@@ -943,6 +972,9 @@ function restoreCardValues(cardKey, snapshot) {
     setVal('sec-student-device-days', d.studentDeviceSessionLifetimeDays !== undefined ? d.studentDeviceSessionLifetimeDays : 15);
     setVal('sec-maxlogin', d.maxLoginAttempts !== undefined ? d.maxLoginAttempts : 3);
     setVal('sec-lockout-mins', d.lockoutDurationMins !== undefined ? d.lockoutDurationMins : 15);
+    setVal('sec-quick-max', d.quickLoginMax !== undefined ? d.quickLoginMax : 5);
+    setVal('sec-quick-window', d.quickLoginWindowMins !== undefined ? d.quickLoginWindowMins : 5);
+    setVal('sec-quick-block', d.quickLoginBlockMins !== undefined ? d.quickLoginBlockMins : 15);
     setVal('sec-log-retention', d.logRetentionDays !== undefined ? d.logRetentionDays : 0);
     setChk('sec-loc-required', d.loginLocationRequired !== false);
     setChk('sec-loc-acc-check', d.loginLocationAccuracyCheck !== false);
@@ -970,7 +1002,7 @@ function restoreCardValues(cardKey, snapshot) {
       setVal('trust-band-monitor', d.bands.monitor !== undefined ? d.bands.monitor : 60);
       setVal('trust-band-verify', d.bands.verify !== undefined ? d.bands.verify : 40);
     }
-    setVal('trust-uninformed-pen', d.uninformedAbsencePenalty !== undefined ? d.uninformedAbsencePenalty : 4);
+    setVal('trust-uninformed-pen', d.uninformedAbsencePenalty !== undefined ? d.uninformedAbsencePenalty : 2);
     setVal('trust-freq-thresh', d.frequentAbsenceThreshold !== undefined ? d.frequentAbsenceThreshold : 6);
     setVal('trust-freq-pen', d.frequentAbsencePenalty !== undefined ? d.frequentAbsencePenalty : 2);
     setChk('trust-leave-freq', !!d.countApprovedLeaveInFrequency);
@@ -1483,7 +1515,7 @@ function loadHistory(page) {
   if (resetBtn) resetBtn.style.display = hasFilter ? 'inline-flex' : 'none';
 
   if (container) {
-    container.innerHTML = '<div style="text-align:center;padding:30px;color:var(--tmu);"><re-icon icon="hourglass"></re-icon> Fetching audit records from Database...</div>';
+    container.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.list(5) : '<div style="text-align:center;padding:30px;color:var(--tmu);">Loading audit records…</div>';
   }
 
   var qs = '?page=' + currentHistoryPage + '&limit=50';

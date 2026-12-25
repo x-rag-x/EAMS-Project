@@ -1,0 +1,42 @@
+/* Forgot password steps and the recent sign-ins table (v3.11). Colours come from base.css. */
+.fp-form { position: relative; z-index: 1; }
+.fp-title { margin: 0; font-size: 26px; line-height: 1.25; font-weight: 700; color: var(--gD); }
+.fp-lead { margin: 6px 0 22px; font-size: 14px; line-height: 1.55; color: var(--tmu); }
+.fp-field { margin-bottom: 18px; }
+.fp-field label { display: block; margin-bottom: 5px; font-size: 13px; font-weight: 600; color: var(--gK); }
+.fp-input { width: 100%; padding: 11px 14px; border: 1.5px solid color-mix(in srgb, var(--gM) 34%, transparent); border-radius: 12px; background: var(--w, #fff); color: var(--td); font: inherit; font-size: 15px; }
+.fp-input:focus { outline: 2px solid var(--gM); outline-offset: 1px; border-color: var(--gM); }
+.fp-code { font-family: ui-monospace, Consolas, monospace; font-size: 24px; letter-spacing: 10px; text-align: center; }
+.fp-check { display: flex; align-items: center; gap: 8px; margin: -4px 0 18px; font-size: 13px; color: var(--td); }
+.fp-main { width: 100%; padding: 13px; border: 0; border-radius: 25px; background: var(--gD); color: #fff; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.fp-main:hover { background: var(--gK); }
+.fp-main:disabled { opacity: .6; cursor: wait; }
+.fp-main:focus-visible, .fp-link:focus-visible { outline: 2px solid var(--gM); outline-offset: 2px; }
+.fp-links { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.fp-link { margin-top: 14px; padding: 6px 0; border: 0; background: none; color: var(--gD); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.fp-link:hover:not(:disabled) { text-decoration: underline; }
+.fp-link:disabled { color: var(--tmu); cursor: default; }
+.fp-error { margin-bottom: 14px; padding: 10px 14px; border-radius: 10px; background: rgba(239, 68, 68, .1); color: #b91c1c; font-size: 13px; line-height: 1.5; }
+
+[hidden].fp-ok, #fp-box[hidden], #login-form[hidden], #login-heading[hidden], #login-sub[hidden] { display: none; }
+.prof-actions .fp-link { margin: 0 0 0 16px; }
+.fp-open { display: block; margin: 14px auto 0; position: relative; z-index: 1; }
+.fp-ok { position: relative; z-index: 1; margin-bottom: 14px; padding: 10px 14px; border-radius: 10px; background: var(--gLt); color: var(--gD); font-size: 13px; line-height: 1.5; }
+.fp-dialog { width: min(440px, calc(100vw - 32px)); padding: 28px; border: 0; border-radius: 20px; background: var(--w, #fff); color: var(--td); font-family: inherit; box-shadow: 0 24px 60px rgba(10, 40, 12, .28); }
+.fp-dialog::backdrop { background: rgba(10, 30, 12, .45); }
+
+.rl-table { width: 100%; border-collapse: collapse; font-size: 13.5px; color: var(--td); }
+.rl-table th { padding: 8px 12px; text-align: left; font-size: 12.5px; font-weight: 600; color: var(--tmu); }
+.rl-table td { padding: 12px; border-top: 1px solid var(--br); vertical-align: middle; }
+.rl-table th:last-child, .rl-table td:last-child { width: 48px; padding-right: 0; }
+.rl-tag { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 99px; background: var(--gLt); color: var(--gD); font-size: 11.5px; font-weight: 600; }
+.rl-tag.is-bad { background: #fdecec; color: #a61b1b; }
+.rl-empty { margin: 0; padding: 10px 0; font-size: 13.5px; color: var(--tmu); }
+.rl-more { position: relative; }
+.rl-dots { width: 34px; height: 34px; border: 0; border-radius: 10px; background: none; color: var(--td); font-size: 20px; line-height: 1; cursor: pointer; }
+.rl-dots:hover, .rl-dots[aria-expanded="true"] { background: var(--gLt); }
+.rl-dots:focus-visible { outline: 2px solid var(--gM); }
+.rl-menu { position: absolute; right: 42px; top: 50%; transform: translateY(-50%); z-index: 5; min-width: 150px; padding: 5px; border: 1px solid var(--br); border-radius: 12px; background: var(--w, #fff); box-shadow: 0 10px 28px rgba(20, 50, 22, .16); }
+.rl-menu[hidden] { display: none; }
+.rl-menu button { width: 100%; padding: 9px 12px; border: 0; border-radius: 8px; background: none; color: #a61b1b; font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
+.rl-menu button:hover, .rl-menu button:focus-visible { background: #fdecec; outline: none; }

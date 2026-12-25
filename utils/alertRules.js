@@ -128,7 +128,6 @@ async function evaluateLiveAlerts(dateStr = null, nowInput = new Date(), customS
   // Evaluate session-level rules
   for (const session of sessions) {
     const startMinutes = timeToMinutes(session.start);
-    const endMinutes = timeToMinutes(session.end);
     const isPastDeadline = currentMinutes > (startMinutes + deadlineMin);
     const hasSavedAttendance = !!session.attendance?.savedAt;
 

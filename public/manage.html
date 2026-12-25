@@ -5,37 +5,28 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Muster – Manage Page</title>
   <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
-  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=JetBrains+Mono:wght@500&family=Gabarito:wght@600;700&display=swap" rel="stylesheet">
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js"></script>
+  <script src="/js/shared/disabledTip.shared.js" defer></script>
+  <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js"></script>
   <script src="/js/core/btnState.js"></script>
   <script src="/js/core/searchableDropdown.js?v=20261208"></script>
-  <link rel="stylesheet" href="/css/base.css?v=20261217">
+  <link rel="stylesheet" href="/css/base.css?v=20261223">
+  <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
+  <link rel="stylesheet" href="/css/bell.css?v=20261223n">
   <link rel="stylesheet" href="/css/manage.css?v=3.3.0-sm4">
-  <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/sidebar.css?v=5.1.1-head">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
 </head>
 <body>
 
 
-  <div id="page-loader">
-    <div class="loader-brand">🌿 Muster Admin</div>
-    <div class="three-body">
-      <div class="three-body__dot"></div>
-      <div class="three-body__dot"></div>
-      <div class="three-body__dot"></div>
-    </div>
-    <div class="loader-msg" id="loader-msg">Initializing Muster…</div>
-    <div class="loader-steps">
-      <div class="loader-step active" id="lstep-0"></div>
-      <div class="loader-step" id="lstep-1"></div>
-      <div class="loader-step" id="lstep-2"></div>
-      <div class="loader-step" id="lstep-3"></div>
-      <div class="loader-step" id="lstep-4"></div>
-    </div>
-  </div>
+  <!-- Page loader: drawn at once by the script below it, closed by MusterLoader.done() when the page is ready -->
+  <div id="page-loader" class="plr pl-load pl-manage ws-manage" data-portal="manage" role="status" aria-label="Opening Data and Exam Management"></div>
+  <script src="/js/shared/pageLoader.shared.js?v=1.0.0"></script>
 
 <div id="db-toast"></div>
 
@@ -108,7 +99,7 @@
     </nav>
 
 
-<div class="mc">
+<div class="mc" role="main">
   <div class="topbar">
     <div class="topbar-left">
       <button class="msb-toggle" type="button" aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar">
@@ -118,6 +109,7 @@
       <div class="tb-date" id="tdt-label"></div>
     </div>
     <div class="topbar-right">
+      <a class="mbell" href="/teacher/notifications" data-muster-bell aria-label="Notifications" title="Notifications"><re-icon icon="bell" size="18"></re-icon><span class="mbell-n" hidden></span></a>
     </div>
   </div>
 
@@ -204,7 +196,7 @@
         
         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
           <div class="fg" style="min-width:140px;">
-            <label class="fl">Month</label>
+            <label for="cal-month-sel" class="fl">Month</label>
             <select class="fc" id="cal-month-sel" onchange="loadCalendar()">
               <option value="1">January</option><option value="2">February</option><option value="3">March</option>
               <option value="4">April</option><option value="5">May</option><option value="6">June</option>
@@ -213,11 +205,11 @@
             </select>
           </div>
           <div class="fg" style="min-width:110px;">
-            <label class="fl">Year</label>
+            <label for="cal-year-inp" class="fl">Year</label>
             <input type="number" class="fc" id="cal-year-inp" min="2020" max="2040" onchange="loadCalendar()">
           </div>
           <div class="fg" style="min-width:130px;">
-            <label class="fl">Year Filter</label>
+            <label for="cal-year-filter" class="fl">Year Filter</label>
             <select class="fc" id="cal-year-filter" onchange="loadCalendar()">
               <option value="">All Years</option>
               <option value="I">Year I</option><option value="II">Year II</option>
@@ -289,7 +281,7 @@
         <div class="card-body-p">
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr auto;gap:9px;align-items:end;">
             <div class="fg">
-              <label class="fl">Type</label>
+              <label for="ef-type" class="fl">Type</label>
               <select class="fc" id="ef-type" onchange="loadExams()">
                 <option value="">All Types</option>
                 <option value="Internal 1">Internal 1</option><option value="Internal 2">Internal 2</option>
@@ -297,7 +289,7 @@
               </select>
             </div>
             <div class="fg">
-              <label class="fl">Semester</label>
+              <label for="ef-year" class="fl">Semester</label>
               <select class="fc" id="ef-year" onchange="loadExams()">
                 <option value="">All</option>
                 <option value="I">Semester I</option><option value="II">Semester II</option>
@@ -307,7 +299,7 @@
               </select>
             </div>
             <div class="fg">
-              <label class="fl">Status</label>
+              <label for="ef-status" class="fl">Status</label>
               <select class="fc" id="ef-status" onchange="loadExams()">
                 <option value="">All</option>
                 <option value="upcoming">Upcoming</option><option value="ongoing">Ongoing</option>
@@ -315,7 +307,7 @@
               </select>
             </div>
             <div class="fg">
-              <label class="fl">Acad. Year</label>
+              <label for="ef-acyear" class="fl">Acad. Year</label>
               <select class="fc" id="ef-acyear" onchange="loadExams()">
                 <option value="">All Academic Years</option>
               </select>
@@ -347,15 +339,15 @@
             <div class="card-hd" style="padding-bottom:8px;"><div class="card-title"><re-icon icon="tag"></re-icon> Step 1 — Select Exam &amp; Hall</div></div>
             <div class="card-body-p" style="padding-top:8px;">
               <div class="fg" style="margin-bottom:9px;">
-                <label class="fl">Active Exam</label>
+                <label for="ea-exam-sel" class="fl">Active Exam</label>
                 <select class="fc2" id="ea-exam-sel" onchange="onExamSelChange()"><option value="">— Select —</option></select>
               </div>
               <div class="fg" style="margin-bottom:9px;">
-                <label class="fl">Date</label>
+                <label for="ea-date-sel" class="fl">Date</label>
                 <select class="fc2" id="ea-date-sel" onchange="onExamDateChange()"><option value="">— Select Date —</option></select>
               </div>
               <div class="fg">
-                <label class="fl">Your Hall No</label>
+                <label for="ea-hall-inp" class="fl">Your Hall No</label>
                 <input type="text" class="fc2" id="ea-hall-inp" placeholder="e.g. Hall A, Room 201, Lab 3" autocomplete="off">
                 <div style="font-size:10px;color:var(--tdi);margin-top:3px;">Enter the hall where you are invigilating.</div>
               </div>
@@ -372,7 +364,7 @@
             <div class="card-hd" style="padding-bottom:8px;"><div class="card-title"><re-icon icon="search"></re-icon> Step 3 — Enter Register No</div></div>
             <div class="card-body-p" style="padding-top:8px;">
               <div class="fg" style="margin-bottom:8px;">
-                <label class="fl">Student Year</label>
+                <label for="ea-year-filter" class="fl">Student Year</label>
                 <select class="fc2" id="ea-year-filter">
                   <option value="">All Years</option>
                   <option value="I">Year I</option><option value="II">Year II</option>
@@ -380,7 +372,7 @@
                 </select>
               </div>
               <div class="fg">
-                <label class="fl">Register No</label>
+                <label for="ea-regno-inp" class="fl">Register No</label>
                 <div style="position:relative;">
                   <input type="text" class="fc2" id="ea-regno-inp" placeholder="Type register no (min 3 chars)…" oninput="searchStudentByRegno(this.value)" autocomplete="off">
                   <div class="srch-dd" id="ea-search-dd"></div>
@@ -785,22 +777,22 @@
     </div>
     <input type="hidden" id="em-id">
     <div class="fgrid fg2" style="margin-bottom:12px;">
-      <div class="fg" style="grid-column:span 2;"><label class="fl">Title *</label><input type="text" class="fc2" id="em-title" placeholder="e.g. Internal 1 — CSE Year III"></div>
-      <div class="fg"><label class="fl">Exam Type *</label>
+      <div class="fg" style="grid-column:span 2;"><label for="em-title" class="fl">Title *</label><input type="text" class="fc2" id="em-title" placeholder="e.g. Internal 1 — CSE Year III"></div>
+      <div class="fg"><label for="em-type" class="fl">Exam Type *</label>
         <select class="fc2" id="em-type"><option value="">— Select —</option>
           <option value="Internal 1">Internal 1</option><option value="Internal 2">Internal 2</option>
           <option value="Practicals">Practicals</option><option value="Semester">Semester</option></select></div>
-      <div class="fg"><label class="fl">Academic Year *</label>
+      <div class="fg"><label for="em-acyear" class="fl">Academic Year *</label>
         <select class="fc2" id="em-acyear" onchange="onEmAcYearChange()">
           <option value="">— Select Academic Year —</option>
         </select>
       </div>
-      <div class="fg"><label class="fl">Batch *</label>
+      <div class="fg"><label for="em-batch" class="fl">Batch *</label>
         <select class="fc2" id="em-batch" onchange="onEmBatchChange()">
           <option value="">— Select Batch —</option>
         </select>
       </div>
-      <div class="fg"><label class="fl">Student Year *</label>
+      <div class="fg"><label for="em-year" class="fl">Student Year *</label>
         <select class="fc2" id="em-year" onchange="onEmYearChange()">
           <option value="">— Select Year —</option>
           <option value="I">Year I</option>
@@ -810,22 +802,22 @@
           <option value="All">All Years</option>
         </select>
       </div>
-      <div class="fg"><label class="fl">Semester *</label>
+      <div class="fg"><label for="em-semester" class="fl">Semester *</label>
         <select class="fc2" id="em-semester" onchange="onEmSemChange()"><option value="">— Select —</option>
           <option value="I">Semester I</option><option value="II">Semester II</option>
           <option value="III">Semester III</option><option value="IV">Semester IV</option>
           <option value="V">Semester V</option><option value="VI">Semester VI</option>
           <option value="VII">Semester VII</option><option value="VIII">Semester VIII</option></select></div>
-      <div class="fg"><label class="fl">Department</label>
+      <div class="fg"><label for="em-dept" class="fl">Department</label>
         <select class="fc2" id="em-dept"><option value="">All Departments</option></select></div>
-      <div class="fg"><label class="fl">Start Date *</label><input type="date" class="fc2" id="em-start"></div>
-      <div class="fg"><label class="fl">End Date *</label><input type="date" class="fc2" id="em-end"></div>
-      <div class="fg"><label class="fl">Exam Start Time</label><input type="time" class="fc2" id="em-t-start" value="09:00"></div>
-      <div class="fg"><label class="fl">Exam End Time</label><input type="time" class="fc2" id="em-t-end" value="16:00"></div>
-      <div class="fg" style="grid-column:span 2;"><label class="fl">Status</label>
+      <div class="fg"><label for="em-start" class="fl">Start Date *</label><input type="date" class="fc2" id="em-start"></div>
+      <div class="fg"><label for="em-end" class="fl">End Date *</label><input type="date" class="fc2" id="em-end"></div>
+      <div class="fg"><label for="em-t-start" class="fl">Exam Start Time</label><input type="time" class="fc2" id="em-t-start" value="09:00"></div>
+      <div class="fg"><label for="em-t-end" class="fl">Exam End Time</label><input type="time" class="fc2" id="em-t-end" value="16:00"></div>
+      <div class="fg" style="grid-column:span 2;"><label for="em-status" class="fl">Status</label>
         <select class="fc2" id="em-status"><option value="upcoming">Upcoming</option><option value="ongoing">Ongoing</option>
           <option value="completed">Completed</option><option value="cancelled">Cancelled</option></select></div>
-      <div class="fg" style="grid-column:span 2;"><label class="fl">Notes</label><textarea class="fc2" id="em-notes" rows="2" placeholder="Optional notes…"></textarea></div>
+      <div class="fg" style="grid-column:span 2;"><label for="em-notes" class="fl">Notes</label><textarea class="fc2" id="em-notes" rows="2" placeholder="Optional notes…"></textarea></div>
     </div>
     <div class="banner-green" style="margin-bottom:14px;"><re-icon icon="calendar"></re-icon> Dates in the range will be auto-marked as <strong>Exam Days</strong> on the calendar for the selected student year.</div>
     <div class="form-actions">
@@ -961,7 +953,7 @@
     </div>
     <div class="fgrid fg2" style="margin-bottom:12px;">
       <div class="fg">
-        <label class="fl">Current Year *</label>
+        <label for="bm-current-year" class="fl">Current Year *</label>
         <select class="fc2" id="bm-current-year" onchange="onBmYearChange()">
           <option value="I">Year I</option>
           <option value="II">Year II</option>
@@ -970,7 +962,7 @@
         </select>
       </div>
       <div class="fg">
-        <label class="fl">Current Semester *</label>
+        <label for="bm-current-sem" class="fl">Current Semester *</label>
         <select class="fc2" id="bm-current-sem" onchange="updateBmPreview()">
           <option value="I">Semester I</option>
           <option value="II">Semester II</option>
@@ -1057,6 +1049,7 @@
 </div>
 
 <script src="/js/core/session.js?v=3.0.1-rh1"></script>
+<script src="/js/core/notifications.page.js?v=20261224a"></script>
 <script src="/js/core/modal.js?v=20261028b"></script>
 <script src="/js/core/popup.js"></script>
 <script src="/js/core/toast.js?v=20261217"></script>
@@ -1066,7 +1059,7 @@
 <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js?v=3.0.1-rh1"></script>
 <script src="/js/pages/pages.routes.js"></script>
-<script src="/js/pages/manage.page.js?v=3.3.1-rh1"></script>
+<script src="/js/pages/manage.page.js?v=3.3.3-rh1"></script>
 
   
   <div class="modal-bg" id="modal-sm-new-set">

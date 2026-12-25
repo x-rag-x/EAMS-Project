@@ -10,7 +10,6 @@ const M = require('../models');
 const { authMiddleware, requirePage, assertInScope, scopeFilter } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/export.schema');
-const { controllerAuth } = require('../middleware/hodAuth');
 const { isSudo, isSudoAdmin } = require('../utils/access');
 const { sanitizeToString, sanitizeToObjectId } = require('../utils/sanitizeQuery');
 const { getSetting } = require('../utils/settingsCache');
@@ -25,8 +24,11 @@ const {
   authorizeAndPrepareExport,
   cacheClientRenderedExport,
   getCachedArtifactPath,
-  hasExportDownloadAccess
+  hasExportDownloadAccess,
+  checkExportAccess,
+  nextUnifiedExportTrackId
 } = require('../services/exportAuthorizationService');
+const { escapeCsv } = require('../utils/textEscape');
 const {
   isV38ReportType,
   buildExportArtifact,
@@ -46,36 +48,6 @@ router.use((req, res, next) => {
   return next();
 });
 
-
-// Helper to escape CSV fields and neutralize formula injection (CWE-1236)
-function escapeCsv(val) {
-  if (val === null || val === undefined) return '""';
-  let str = String(val).replace(/"/g, '""');
-  if (/^[=+\-@\t\r]/.test(str)) {
-    str = `'${str}`;
-  }
-  return `"${str}"`;
-}
-
-function escapeHtml(str) {
-  if (str === null || str === undefined) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-// Helper to get next export track ID
-async function getNextExportTrackId() {
-  const counter = await M.Counter.findByIdAndUpdate(
-    'exportId',
-    { $inc: { seq: 1 } },
-    { returnDocument: 'after', upsert: true }
-  );
-  return `TR-EXP-${String(counter.seq).padStart(6, '0')}`;
-}
 
 // Helper to determine user export permissions strictly from pageRights ("export" or "*")
 function getExportPermissions(reqOrUser) {
@@ -369,7 +341,7 @@ router.post('/student/complete', authMiddleware, validate(S['POST /student/compl
     }
 
     // Create export history record
-    const exportTrackId = await getNextExportTrackId();
+    const exportTrackId = await nextUnifiedExportTrackId();
     const historyRecord = await M.ExportHistory.create({
       exportTrackId,
       userId: req.user._id,
@@ -475,7 +447,7 @@ router.post('/class/defaulters', authMiddleware, validate(S['POST /class/default
 
 
     // Create export history record
-    const exportTrackId = await getNextExportTrackId();
+    const exportTrackId = await nextUnifiedExportTrackId();
     await M.ExportHistory.create({
       exportTrackId,
       userId: req.user._id,
@@ -583,7 +555,7 @@ router.post('/generate', authMiddleware, validate(S['POST /generate']), asyncHan
     }
     if (count === 0) count = 1;
 
-    const exportTrackId = await getNextExportTrackId();
+    const exportTrackId = await nextUnifiedExportTrackId();
     await M.ExportHistory.create({
       exportTrackId,
       userId: req.user._id,
@@ -643,22 +615,16 @@ router.post('/request', validate(S['POST /request']), asyncHandler(async (req, r
   });
 }));
 
-// POST /api/export/authorize-download - Atomically verify 8-char code & access, prepare artifact, email, or restrict
+// POST /api/export/authorize-download - Atomically verify 8-char code & access, prepare artifact, and email
 router.post('/authorize-download', validate(S['POST /authorize-download']), asyncHandler(async (req, res) => {
   const result = await authorizeAndPrepareExport(req, req.body);
   if (!result.allowed) {
-    if (result.forceLogout) {
-      res.clearCookie('eams_refresh', { path: '/api/auth/refresh' });
-      res.clearCookie('token');
-      res.clearCookie('eams_token');
-    }
     return res.status(result.expired ? 410 : 403).json({
-      error: result.reason || 'Unauthorized export attempt. Account restricted.',
+      error: result.reason || 'You do not have access to this export.',
       details: {
-        restricted: !!result.restricted,
-        forceLogout: !!result.forceLogout,
         expired: !!result.expired,
-        trackId: result.trackId || req.body?.trackId
+        trackId: req.body?.trackId,
+        returnTo: result.returnTo || ''
       }
     });
   }
@@ -799,12 +765,9 @@ router.get('/all-faculty-matrix', authMiddleware, validate(S['GET /all-faculty-m
 router.get('/download/:trackId', authMiddleware, validate(S['GET /download/:trackId']), asyncHandler(async (req, res, next) => {
   try {
     const trackId = req.params.trackId;
-    const history = await M.ExportHistory.findOne({
-      $or: [
-        { exportTrackId: trackId },
-        { _id: mongoose.isValidObjectId(trackId) ? trackId : undefined }
-      ].filter(Boolean)
-    }).lean();
+    const lookup = [{ exportTrackId: trackId }];
+    if (mongoose.isValidObjectId(trackId)) lookup.push({ _id: trackId });
+    const history = await M.ExportHistory.findOne(lookup.length === 1 ? lookup[0] : { $or: lookup }).lean();
 
     if (!history) {
       return res.status(404).json({ error: 'Export record not found or expired' });
@@ -815,7 +778,7 @@ router.get('/download/:trackId', authMiddleware, validate(S['GET /download/:trac
     if (!isOwner && !isPrivileged) {
       return res.status(403).json({ error: 'Access denied: You do not have permission to download this export file' });
     }
-    const authCheck = hasExportDownloadAccess(req, {
+    const authCheck = await checkExportAccess(req, {
       reportType: history.reportType,
       sourcePortal: history.sourcePortal || 'export',
       filters: history.config?.filters || {}
@@ -833,6 +796,11 @@ router.get('/download/:trackId', authMiddleware, validate(S['GET /download/:trac
       res.setHeader('Content-Type', history.mimeType || 'application/octet-stream');
       res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
       return res.sendFile(path.resolve(cachedPath));
+    }
+
+    // The rebuild below reads whole collections. A Teacher Portal export only ever serves its own prepared file.
+    if (authCheck.selfService) {
+      return res.status(410).json({ error: 'This export file is no longer available. Please export it again.' });
     }
 
     const rawFmt = (history.format || 'xlsx').toLowerCase();

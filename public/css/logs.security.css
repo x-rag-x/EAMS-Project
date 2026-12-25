@@ -1,0 +1,55 @@
+/* Logs page, Sign-in security tab. Colours come from base.css and logs.css. */
+[data-view="security"] .stats-grid, [data-view="security"] .filter-card, [data-view="security"] .log-feed-wrap,
+[data-view="security"] #load-more-wrap, [data-view="security"] .page-actions { display: none !important; }
+#security-pane[hidden] { display: none; }
+.ss-counts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+.ss-counts button { padding: 14px 18px; border: 1px solid var(--br); border-radius: 14px; background: #fff; color: var(--td); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.ss-counts button:hover { border-color: var(--gLr); }
+.ss-counts b { display: block; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ss-tools { display: grid; grid-template-columns: minmax(220px, 1fr) repeat(3, minmax(130px, 170px)) 145px 145px auto; gap: 10px; margin-bottom: 14px; }
+.ss-tools button, .ss-more { height: 38px; padding: 0 16px; border: 1.5px solid var(--br); border-radius: 10px; background: #fff; color: var(--gD); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.ss-wrap { overflow-x: auto; border: 1px solid var(--br); border-radius: 14px; background: #fff; }
+.ss-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ss-table th { padding: 11px 16px; font-size: 12.5px; font-weight: 600; color: var(--tmu); text-align: left; white-space: nowrap; }
+.ss-table td { padding: 11px 16px; border-top: 1px solid var(--brl); vertical-align: top; }
+.ss-table tbody tr:hover { background: var(--gP); }
+.ss-table td:last-child, .ss-num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ss-none { padding: 34px 16px !important; color: var(--tmu); text-align: center; }
+.ss-open { padding: 0; border: 0; background: none; color: var(--gD); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.ss-open:hover { text-decoration: underline; }
+.ss-open:focus-visible, .ss-counts button:focus-visible, .ss-tools button:focus-visible, .ss-more:focus-visible, .ss-x:focus-visible { outline: 2px solid var(--gK); outline-offset: 2px; }
+.ss-sub { display: block; color: var(--tmu); font-size: 12px; line-height: 1.5; }
+.ss-kind { display: inline-block; margin-right: 6px; padding: 2px 9px; border-radius: 99px; background: var(--gP); color: var(--tmu); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.ss-kind.is-ok { background: var(--gLt); color: var(--gD); }
+.ss-kind.is-warn { background: var(--warn-lt); color: #8a4b00; }
+.ss-kind.is-bad { background: var(--danger-lt); color: #a61b1b; }
+.ss-note { margin: 10px 2px; font-size: 13px; color: var(--tmu); }
+.ss-note:empty { display: none; }
+.ss-more { display: block; margin: 14px auto; }
+.ss-more[hidden] { display: none; }
+.ss-dialog { width: min(860px, calc(100vw - 40px)); max-height: min(88vh, 900px); margin: auto; padding: 26px 30px; border: 0; border-radius: 20px; background: #fff; color: var(--td); font-family: var(--font); font-size: 13px; box-shadow: 0 24px 60px rgba(10, 40, 12, .28); }
+.ss-dialog::backdrop { background: rgba(10, 30, 12, .45); }
+.ss-x { float: right; width: 34px; height: 34px; border: 0; border-radius: 10px; background: var(--gP); font-size: 18px; cursor: pointer; }
+.ss-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.ss-head h2 { font-size: 20px; }
+.ss-verdict { margin-bottom: 10px; padding: 11px 14px; border-radius: 12px; line-height: 1.5; }
+.ss-verdict.is-good { background: var(--gLt); color: var(--gD); }
+.ss-verdict.is-warn { background: var(--warn-lt); color: #8a4b00; }
+.ss-verdict.is-bad { background: var(--danger-lt); color: #a61b1b; }
+.ss-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 26px; }
+.ss-block { margin-top: 18px; }
+.ss-block h3 { margin-bottom: 8px; font-size: 14px; }
+.ss-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; }
+.ss-facts dt { color: var(--tmu); }
+.ss-facts dd { overflow-wrap: anywhere; }
+.ss-people, .ss-time { list-style: none; }
+.ss-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 20px; }
+.ss-time li { display: grid; grid-template-columns: 165px 150px 1fr; gap: 10px; align-items: baseline; padding: 7px 8px; border-radius: 8px; }
+.ss-time li.is-this { background: var(--gLt); }
+@media (max-width: 1100px) { .ss-tools { grid-template-columns: repeat(3, 1fr); } .ss-counts { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 640px) { .ss-cols, .ss-tools { grid-template-columns: 1fr; } .ss-time li { grid-template-columns: 1fr; } }
+
+/* One person's entries, opened from an account popup */
+.logs-person{display:flex;align-items:center;gap:12px;margin-bottom:12px;padding:10px 14px;border-radius:12px;background:var(--gLt);color:var(--gD);font-size:13px;font-weight:600}
+.logs-person[hidden]{display:none}
+.logs-person button{margin-left:auto;padding:0;border:0;background:none;color:var(--gK);font:inherit;text-decoration:underline;cursor:pointer}

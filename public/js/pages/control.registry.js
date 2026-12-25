@@ -330,7 +330,7 @@
   function renderLoading() {
     var c = document.getElementById('reg-grid-container') || document.getElementById('reg-content-area');
     if (!c) return;
-    c.innerHTML = '<div style="padding:60px 20px;text-align:center;color:var(--tmu);"><div class="three-body" style="margin:0 auto 16px;"><div class="three-body__dot"></div><div class="three-body__dot"></div><div class="three-body__dot"></div></div>Generating attendance registry grid…</div>';
+    c.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.table(8, 6) : '<div style="padding:40px 20px;text-align:center;color:var(--tmu);">Loading attendance registry grid…</div>';
   }
 
   function renderError(msg) {

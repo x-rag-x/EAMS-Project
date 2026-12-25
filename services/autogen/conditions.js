@@ -62,9 +62,9 @@ const RULE_DETAILS = {
     categoryLabel: 'Period Structure'
   },
   'PER-2': {
-    summary: 'Every theory subject (including blend theory parts) gets one 2-period double per week.',
-    details: 'Allocates one back-to-back 2-period block per week for each theory subject. A 2-period/week subject is taught strictly as that single double block.',
-    example: '5 periods/week theory = 1 Double (2p) + 3 Singles (1p each).',
+    summary: 'Theory subjects get 1 double/week (up to 2 doubles/week for hard, important, or combined subjects).',
+    details: 'Allocates one 2-period double block per week for easy theory subjects, and prefers 2 doubles for hard/important (Subject.category) or combined theory subjects when weekly slots >= 4 (falling back to 1 + singles if tight).',
+    example: '5 periods/week hard theory = 2 Doubles (4p) + 1 Single; easy theory = 1 Double + 3 Singles.',
     categoryLabel: 'Period Structure'
   },
   'PER-3': {
@@ -149,6 +149,12 @@ const RULE_DETAILS = {
     summary: 'A class section has at most two 2-period double blocks on any single day.',
     details: 'Balances daily cognitive load by preventing 3 or more double blocks from crowding into one weekday.',
     example: 'Monday may have P1–P2 and P3–P4 doubles, but not a third double.',
+    categoryLabel: 'Period Structure'
+  },
+  'PER-17': {
+    summary: 'Balances each class’s weekly labs evenly before and after lunch (~50/50) with clash fallback.',
+    details: 'Prefers placing roughly half of each class’s 3-period labs before lunch and half after lunch (e.g. 4 labs = 2 morning / 2 afternoon; 3 labs = 2/1 or 1/2). If room or teacher clashes block the preferred side, AutoGen automatically falls back to any valid non-lunch-crossing lab slot (PER-4).',
+    example: 'In Set 2 (lunch after P6), 4 labs aim for 2 in P1–6 and 2 in P7–9.',
     categoryLabel: 'Period Structure'
   },
 
@@ -249,6 +255,18 @@ const RULE_DETAILS = {
     example: '3 distinct subjects totaling 18 periods = 18 + 2 prep = 20 Total Load.',
     categoryLabel: 'Workload Accounting'
   },
+  'STF-17': {
+    summary: 'Offers each subject first to a teacher who listed it as a strong subject.',
+    details: 'Strong subjects come from My Profile (up to 5 per teacher). Load and subject limits still apply. If the strong-subject teacher clashes or cannot fit every period, later attempts staff that subject in the normal order.',
+    example: 'Kavitha listed DBMS as a strong subject, so DBMS goes to Kavitha before anyone else with free load.',
+    categoryLabel: 'Preference'
+  },
+  'STF-18': {
+    summary: 'Never places a teacher in a slot the HOD approved as unavailable.',
+    details: 'Teachers request exact slots in My Profile and the HOD approves them. AutoGen leaves approved slots free for that teacher. A slot marked on one timing set also covers the overlapping period of the other set.',
+    example: 'Approved: Tuesday 09:20 to 10:10. No class is placed for that teacher at that time in either set.',
+    categoryLabel: 'Faculty Welfare'
+  },
 
   // Halls & Space
   'HALL-1': {
@@ -270,9 +288,9 @@ const RULE_DETAILS = {
     categoryLabel: 'Halls & Rooms'
   },
   'HALL-4': {
-    summary: 'Combined classes require a hall large enough to seat all participating sections.',
-    details: 'Checks room capacity against combined section strength when placing combined theory or lab blocks.',
-    example: 'Two 60-seat sections combined require a hall with capacity >= 120.',
+    summary: 'Combined classes require a hall fitting total enrolled seating (+15 margin) and prefer separate blocks.',
+    details: 'Checks real enrolled student count (fallback 60 per class) against room capacity + 15 tolerance. Classes only combine if an eligible hall fits; AutoGen prefers separate building blocks or Hall/Seminar rooms, falling back to a large classroom if busy.',
+    example: 'Two 55-student sections (110 total) fit a 100-seat Hall (+15 margin), never a 60-seat classroom.',
     categoryLabel: 'Halls & Rooms'
   },
   'HALL-5': {
@@ -288,9 +306,9 @@ const RULE_DETAILS = {
     categoryLabel: 'Halls & Rooms'
   },
   'HALL-7': {
-    summary: 'Prefers keeping a teacher’s back-to-back sessions inside the same building.',
-    details: 'Preference optimization minimizing faculty transit between distant blocks across consecutive periods.',
-    example: 'Adjacent periods in CSE Block vs Main Block scored favorably.',
+    summary: 'Prefers keeping teachers’ and students’ back-to-back sessions inside the same building.',
+    details: 'Preference optimization minimizing both faculty and student transit between distant blocks across consecutive periods.',
+    example: 'Adjacent periods for a teacher or class in CSE Block vs Main Block scored favorably.',
     categoryLabel: 'Preference'
   },
 
@@ -402,26 +420,24 @@ function buildConditionPolicy(selectedConditions = [], rulebookRules = null) {
     ...AutoGenShared.CORE_INVARIANT_CONDITION_IDS
   ]);
 
+  const decide = (id) => {
+    const isOptIn = isOptInRule(id);
+    if (rb && Object.prototype.hasOwnProperty.call(rb, id) && rb[id] === false) return isOptIn && rawSet.has(id);
+    if (rb && isOptIn && rb[id] === true) return true;
+    if (LOCKED_SET.has(id)) return !gen5Disabled || enabledSet.has(id);
+    return CORE_INVARIANT_SET.has(id) || !SELECTABLE_SET.has(id) || enabledSet.has(id);
+  };
+  const decided = new Map(); // the solver asks the same questions millions of times
+
   return {
     normalizedConditions,
     rulebookRules: rb,
     disabledSelectable,
     isRelaxed: disabledSelectable.length > 0 || gen2Disabled || gen5Disabled,
     isEnabled(ruleId) {
-      const id = String(ruleId || '').trim().toUpperCase();
-      if (rb && Object.prototype.hasOwnProperty.call(rb, id) && rb[id] === false) {
-        if (isOptInRule(id) && rawSet.has(id)) return true;
-        return false;
-      }
-      if (rb && isOptInRule(id) && rb[id] === true) {
-        return true;
-      }
-      if (LOCKED_SET.has(id)) {
-        return !gen5Disabled || enabledSet.has(id);
-      }
-      if (CORE_INVARIANT_SET.has(id)) return true;
-      if (SELECTABLE_SET.has(id)) return enabledSet.has(id);
-      return true;
+      let on = decided.get(ruleId);
+      if (on === undefined) decided.set(ruleId, on = decide(String(ruleId || '').trim().toUpperCase()));
+      return on;
     },
     isRuleChecked(ruleId) {
       return this.isEnabled(ruleId);

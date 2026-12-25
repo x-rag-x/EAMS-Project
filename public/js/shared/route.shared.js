@@ -7,12 +7,13 @@
  *   /<portal>                                   the page picks its default tab
  *   /<portal>/<tab>                             /admin/department
  *   /<portal>/<tab>/<sub>                       /hod/attendance/daily
- *   /<portal>/<tab>[/<sub>]/<record>            /admin/department/q7m4x2k
- *   ...?pop=<popup>[&pt=<tab inside popup>]     /admin/department/q7m4x2k?pop=sttzg5
+ *   /<portal>/<tab>[/<sub>]/<record>            /admin/class/cse
+ *   ...?pop=<popup>[&pt=<tab inside popup>]     /admin/department/cse?pop=edit-dept
  *
- * Record codes are 7 characters and popup codes 6, both from CODE_ALPHABET (no vowels, no look-alikes), so a
- * code can never read as a tab name. A record code is only an address: the record behind it is looked up
- * through /api/links, and every data endpoint keeps its own access checks.
+ * Record and popup codes use short, readable lowercase slugs (e.g. "cse", "26-30-cse-a", "edit-dept").
+ * Old random codes (7-char record / 6-char popup from CODE_ALPHABET) stay accepted for backward compatibility
+ * and are rewritten to their readable slug. A record code is only an address: the record behind it is looked
+ * up through /api/links, and every data endpoint keeps its own access checks.
  *
  * Pages keep speaking their own tab ids ("depts", "my-classes", "policy-audit"): parse() returns them as
  * legacyTab / legacySub, and build() accepts them. Only this file knows the path segments.
@@ -31,8 +32,11 @@
   'use strict';
 
   const CODE_ALPHABET = 'bcdfghjkmnpqrstvwxz23456789';
-  const RECORD_RE = /^[bcdfghjkmnpqrstvwxz2-9]{7}$/;
-  const POP_RE = /^[bcdfghjkmnpqrstvwxz2-9]{6}$/;
+  const LEGACY_RECORD_RE = /^[bcdfghjkmnpqrstvwxz2-9]{7}$/;
+  const LEGACY_POP_RE = /^[bcdfghjkmnpqrstvwxz2-9]{6}$/;
+  const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+  const RECORD_RE = SLUG_RE;
+  const POP_RE = SLUG_RE;
   const NAME_RE = /^[a-z0-9][a-z0-9-]{0,79}$/;
   const OBJECT_ID_RE = /^[0-9a-f]{24}$/i;
   const TRACK_ID_RE = /^TR-[A-Z]+-\d{4,6}$/; // TR-WKSP-0001 format
@@ -40,9 +44,21 @@
   const DATE_RE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
   const ROUTING_KEYS = ['tab', 'page', 'pop', 'pt'];
 
+  /** Normalize text into a clean lowercase URL slug (max 64 chars). */
+  function slugify(text) {
+    return String(text === null || text === undefined ? '' : text)
+      .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 64)
+      .replace(/-+$/, '');
+  }
+
   // ── Registry ──────────────────────────────────────────────────────────────────────────────────────────
   // tabs : "segment:legacyId" pairs, first is the default tab.
   // subs : per tab segment, "segment:legacyId" pairs.
+  // moved: old "<tab>" or "<tab>/<sub>" -> the new one, for a portal whose screens were rearranged.
   // alias: legacy page ids that mean "<tab segment>/<sub segment>".
   // pops : "code:element-id[:record kind]" (no kind = the popup needs no record).
   // popTabs: tabs inside a popup, by element id.
@@ -56,15 +72,23 @@
         reports: 'department:dept overall:overall student:student',
         trust: 'settings:settings students:students windows:windows queues:queues history:history'
       },
-      pops: '4g69pc:m-add-dept sttzg5:m-edit-dept:department rbstj8:m-add-class-quick k8c4zc:m-cls-detail:class ' +
-        'j49zbw:m-assign-advisor:class g6t5h3:m-assign-representatives:class z25663:m-subj-unified:subject ' +
-        'qh649f:m-add-subj-ctx:class 8brd94:m-asgn-subj:class 9m78rj:m-add-student nk9jpb:m-stu-edit:student ' +
-        '524mf6:m-stu-detail:student rd92hh:m-add-teacher 5gbfmm:m-tch-detail:teacher 6zpzzp:m-add-asgn-t:teacher ' +
-        'r28vp8:m-notif-all ct9jwn:m-defaulters rp6mhg:m-notify:teacher r2gf8n:m-assign-principal ' +
-        '8wf7vd:m-assign-hod:department b5wc6p:m-grant-subadmin 3v5q7x:drawer-backdrop-privileges:department ' +
-        'rhrjrk:drawer-backdrop-advisors:department fd7hkq:modal-delegate-grant:teacher p6j757:modal-approve-with-changes:request ' +
-        'ndp2n5:m-trust-drawer:student hck8vx:m-adjust-trust:student qxtc82:m-create-window 4kdxs7:m-revoke-device:device ' +
-        'fvjvxd:m-admin-dispute-drawer:dispute p796ht:m-admin-case-drawer:case 7c62zd:modal-portal-admin',
+      pops: 'add-dept:m-add-dept edit-dept:m-edit-dept:department add-class:m-add-class-quick class-detail:m-cls-detail:class ' +
+        'assign-advisor:m-assign-advisor:class assign-reps:m-assign-representatives:class subject-detail:m-subj-unified:subject ' +
+        'add-class-subject:m-add-subj-ctx:class assign-subject:m-asgn-subj:class add-student:m-add-student edit-student:m-stu-edit:student ' +
+        'student-detail:m-stu-detail:student add-teacher:m-add-teacher teacher-detail:m-tch-detail:teacher add-assignment:m-add-asgn-t:teacher ' +
+        'defaulters:m-defaulters notify:m-notify:teacher assign-principal:m-assign-principal ' +
+        'assign-hod:m-assign-hod:department grant-subadmin:m-grant-subadmin privileges:drawer-backdrop-privileges:department ' +
+        'advisors:drawer-backdrop-advisors:department delegate-grant:modal-delegate-grant:teacher approve-changes:modal-approve-with-changes:request ' +
+        'trust-detail:m-trust-drawer:student adjust-trust:m-adjust-trust:student create-window:m-create-window revoke-device:m-revoke-device:device ' +
+        'dispute-detail:m-admin-dispute-drawer:dispute device-case:m-admin-case-drawer:case portal-admin:modal-portal-admin ' +
+        'teacher-account:m-account-tch:teacher student-account:m-account-stu:student',
+      legacyPops: '4g69pc:add-dept sttzg5:edit-dept rbstj8:add-class k8c4zc:class-detail j49zbw:assign-advisor ' +
+        'g6t5h3:assign-reps z25663:subject-detail qh649f:add-class-subject 8brd94:assign-subject 9m78rj:add-student ' +
+        'nk9jpb:edit-student 524mf6:student-detail rd92hh:add-teacher 5gbfmm:teacher-detail 6zpzzp:add-assignment ' +
+        'ct9jwn:defaulters rp6mhg:notify r2gf8n:assign-principal 8wf7vd:assign-hod b5wc6p:grant-subadmin ' +
+        '3v5q7x:privileges rhrjrk:advisors fd7hkq:delegate-grant p6j757:approve-changes ndp2n5:trust-detail ' +
+        'hck8vx:adjust-trust qxtc82:create-window 4kdxs7:revoke-device fvjvxd:dispute-detail p796ht:device-case ' +
+        '7c62zd:portal-admin 9mm6ds:teacher-account sk5pnf:student-account',
       popTabs: {
         'm-edit-dept': 'overview classes subjects faculty edit',
         'm-cls-detail': 'overview subjects students edit',
@@ -80,7 +104,7 @@
       tabs: 'dashboard:dash schedule:sched attendance:att classes:my-classes approvals:approvals od:od leaves:my-leaves grievance:griev ' +
         'roster:roster registry:registry class-timetable:advisor-tt workload:workload timetable-verify:tt-verify device-verify:device-verify reports:rep notifications:notifications profile:profile',
       subs: {
-        schedule: 'timetable:tt week:week day:day',
+        schedule: 'timetable:tt week:week day:day library:library',
         classes: 'students:stu attendance:att defaulters:def insights:insights',
         approvals: 'leaves:leaves od:od devices:devices timetable:timetable',
         leaves: 'applications:apps duties:duties substitutes:sub-inbox hod-pending:hod-pending',
@@ -88,40 +112,55 @@
         reports: 'attendance:rep-att defaulters:rep-def students:rep-stu insights:rep-insights'
       },
       alias: { 'rep-att': 'reports/attendance', 'rep-def': 'reports/defaulters', 'rep-stu': 'reports/students', 'rep-insights': 'reports/insights' },
+      moved: { materials: 'schedule' }, // Class Materials became the class plan inside My Schedule (2026-12)
       // teacher.page.js keeps the approvals queue in ?queue= (not in tab), so that sub-tab maps to that parameter
       subParam: { approvals: 'queue' },
-      pops: 'ms6srx:dv-dispute-modal:dispute t3nrz6:dv-modal:student 67rh9s:msched csk3f3:mgriev 975phq:m-leave-review:leave ' +
-        'd9mgsw:m-teacher-apply-leave htrtkv:m-free-slot-finder pv5bn6:changePwModal f4brxz:m-advisor-file-leave ' +
-        'wdqw32:m-od-stage-review:od d275z6:m-od-outcome-verify:od n2vk6n:m-faculty-group-od wj53bs:roster-drawer:student'
+      pops: 'device-dispute:dv-dispute-modal:dispute device-verify:dv-modal:student edit-slot:msched grievance:mgriev leave-review:m-leave-review:leave ' +
+        'apply-leave:m-teacher-apply-leave free-slots:m-free-slot-finder change-pw:changePwModal file-leave:m-advisor-file-leave ' +
+        'od-review:m-od-stage-review:od od-verify:m-od-outcome-verify:od group-od:m-faculty-group-od roster:roster-drawer:student',
+      legacyPops: 'ms6srx:device-dispute t3nrz6:device-verify 67rh9s:edit-slot csk3f3:grievance 975phq:leave-review ' +
+        'd9mgsw:apply-leave htrtkv:free-slots pv5bn6:change-pw f4brxz:file-leave wdqw32:od-review d275z6:od-verify ' +
+        'n2vk6n:group-od wj53bs:roster'
     },
-    hod: {
+    controller: {
       file: 'controller.html',
       wired: true,
-      paths: ['/hod', '/hod.html', '/controller', '/controller.html'],
+      paths: ['/controller', '/controller.html', '/hod', '/hod.html'],
       legacy: 'hash',
-      tabs: 'dashboard:dashboard inbox:inbox timetable:timetable attendance:attendance students:students staff:staff broadcast:broadcast policy-audit:policy-audit profile:profile',
+      tabs: 'overview:overview management:management inbox:inbox live:live attendance:attendance students:students staff:staff notices:notices department:department notifications:notifications profile:profile',
       subs: {
-        dashboard: 'board:board overview:overview alerts:alerts',
-        timetable: 'view:view verify:verify calendar:calendar',
-        attendance: 'overview:overview daily:daily defaulters:defaulters records:records reports:reports',
-        students: 'directory:directory participation:participation leaves:leaves',
-        staff: 'directory:directory workload:workload leaves:leaves compliance:compliance',
-        broadcast: 'compose:compose history:history',
-        'policy-audit': 'policy:policy audit:audit'
+        management: 'classes:classes tools:tools people:people rights:rights',
+        attendance: 'summary:summary shortage:shortage log:log reports:reports',
+        students: 'directory:directory activities:activities leaves:leaves',
+        staff: 'directory:directory workload:workload leaves:leaves',
+        notices: 'write:write sent:sent',
+        department: 'scorecard:scorecard hods:hods policy:policy delegations:delegations activity:activity'
       },
-      // controller.page.js LEGACY_PAGE_MAP
-      alias: {
-        board: 'dashboard/board', dash: 'dashboard/overview', leaves: 'students/leaves', 'faculty-leave': 'staff/leaves',
-        participation: 'students/participation', teachers: 'staff/directory', records: 'attendance/records',
-        defaulters: 'attendance/defaulters', reports: 'attendance/reports',
-        audit: 'policy-audit/audit', 'tt-verify': 'timetable/verify', workload: 'staff/workload',
-        calendar: 'timetable/calendar', settings: 'policy-audit/policy'
+      // Pages and tabs from before the 2026-12 redesign, and where each one lives now. Old links, bookmarks and
+      // notifications keep working; controller.page.js nav() reads the same table.
+      moved: {
+        dashboard: 'overview', 'dashboard/overview': 'overview', 'dashboard/board': 'live', 'dashboard/alerts': 'live',
+        'live/now': 'live', 'live/grid': 'live', 'live/alerts': 'live',
+        timetable: 'inbox', 'timetable/view': 'inbox', 'timetable/verify': 'inbox', 'timetable/calendar': 'inbox',
+        'attendance/overview': 'attendance/summary', 'attendance/daily': 'attendance/summary',
+        'attendance/defaulters': 'attendance/shortage', 'attendance/records': 'attendance/log',
+        'students/participation': 'students/activities', 'staff/compliance': 'staff/directory', 'staff/marking': 'staff/directory', 'staff/management': 'staff/directory',
+        broadcast: 'notices', 'broadcast/compose': 'notices/write', 'broadcast/history': 'notices/sent',
+        'policy-audit': 'department/policy', 'policy-audit/policy': 'department/policy', 'policy-audit/audit': 'department/activity',
+        board: 'live', dash: 'overview', leaves: 'students/leaves', 'faculty-leave': 'staff/leaves',
+        participation: 'students/activities', teachers: 'staff/directory', records: 'attendance/log',
+        defaulters: 'attendance/shortage', reports: 'attendance/reports', audit: 'department/activity',
+        'tt-verify': 'inbox', workload: 'staff/workload', calendar: 'inbox', settings: 'department/policy'
       },
-      pops: 'npr2m4:meet-modal 93s6rt:leave-action-modal:leave t278gh:substitute-picker-modal:session ' +
-        'm3mp5p:cancel-session-modal:session f5xmpb:move-room-modal:session b9txbk:session-note-modal:session ' +
-        'f5brpz:student-record-modal:student n4qp6s:warning-letter-modal:student 4rpgtr:class-live-drawer:class ' +
-        '5rp98r:m-part-detail:activity kr62sb:m-part-reject-od:od gnprsn:m-fl-review:leave mdjdf7:m-fl-assign-sub:leave ' +
-        'sgccf5:m-fl-policy-edit 9t3x76:m-declare-holiday 9g86b6:m-extend-lock kqh4j3:m-global-search'
+      pops: 'meet:meet-modal leave-action:leave-action-modal:leave substitute:substitute-picker-modal:session ' +
+        'cancel-session:cancel-session-modal:session move-room:move-room-modal:session session-note:session-note-modal:session ' +
+        'student-record:student-record-modal:student warning-letter:warning-letter-modal:student class-live:class-live-drawer:class ' +
+        'activity-detail:m-part-detail:activity reject-od:m-part-reject-od:od faculty-leave:m-fl-review:leave assign-sub:m-fl-assign-sub:leave ' +
+        'leave-policy:m-fl-policy-edit choose-class:m-mg-choose:class declare-holiday:m-declare-holiday extend-lock:m-extend-lock search:m-global-search',
+      legacyPops: 'npr2m4:meet 93s6rt:leave-action t278gh:substitute m3mp5p:cancel-session f5xmpb:move-room ' +
+        'b9txbk:session-note f5brpz:student-record n4qp6s:warning-letter 4rpgtr:class-live 5rp98r:activity-detail ' +
+        'kr62sb:reject-od gnprsn:faculty-leave mdjdf7:assign-sub sgccf5:leave-policy 7rk4mz:choose-class ' +
+        '9t3x76:declare-holiday 9g86b6:extend-lock kqh4j3:search'
     },
     student: {
       file: 'student.html',
@@ -130,27 +169,30 @@
       tabs: 'dashboard:dashboard attendance:attendance requests:requests timetable:timetable reports:rep-att notifications:notifications profile:profile',
       subs: { requests: 'leave:leave od:od' },
       alias: { leave: 'requests/leave', od: 'requests/od' },
-      pops: 'pwggkh:m-chpw sxthsc:m-activity v5msw8:m-unknown j62g68:modal-od-outcome:od ' +
-        'njvgb3:modal-replacement-request 3p6xk4:m-self-absent'
+      pops: 'change-password:m-chpw login-activity:m-activity od-outcome:modal-od-outcome:od ' +
+        'replace-device:modal-replacement-request self-absent:m-self-absent',
+      legacyPops: 'pwggkh:change-password sxthsc:login-activity j62g68:od-outcome njvgb3:replace-device 3p6xk4:self-absent'
     },
     timetable: {
       file: 'timetable.html',
       wired: true, // own address code (timetable.page.js ttSearch/ttUrlFor), no MusterRouter.start
       tabs: 'workspaces:hub workspace:workspace classes:classes dashboard:dashboard grid:grid manage-matrix:mxm workload:workload rooms:rooms exports:exports ' +
         'autogen:autogen subjects:subjects approvals:approvals history:history notifications:notifications share:share rulebook:rulebook',
-      pops: 'mqq388:slot-modal:slot dkfm5s:comment-modal:slot qhjwfz:faculty-conflict-modal:teacher wxxvxt:tt-subject-modal:subject'
+      pops: 'slot:slot-modal:slot comment:comment-modal:slot faculty-conflict:faculty-conflict-modal:teacher subject:tt-subject-modal:subject',
+      legacyPops: 'mqq388:slot dkfm5s:comment qhjwfz:faculty-conflict wxxvxt:subject'
     },
     control: {
       file: 'control.html',
       wired: true,
       tabs: 'overview:overview users:usergrid pages:pages maintenance:maintenance ' +
-        'data-safety:data-safety backup:backup drive:drive archive:archive recycle-bin:recycle-bin data:data broadcasts:broadcasts',
+        'data-safety:data-safety backup:backup drive:drive archive:archive data-health:data-health recycle-bin:recycle-bin data:data broadcasts:broadcasts',
       subs: {
         'data-safety': 'overview:overview backups:backups recover:recover export:export cleanup:cleanup',
         users: 'students:student teachers:teacher admins:admin attendance:attendance restriction-history:restriction-history'
       },
-      pops: '9wpptv:ug-edit-modal:user hpw6kp:ug-att-modal:user mwfq22:recycle-inspect-modal:record ' +
-        '2jt7dh:m-attendance-date'
+      pops: 'edit-user:ug-edit-modal:user edit-attendance:ug-att-modal:user inspect-item:recycle-inspect-modal:record ' +
+        'attendance-date:m-attendance-date',
+      legacyPops: '9wpptv:edit-user hpw6kp:edit-attendance mwfq22:inspect-item 2jt7dh:attendance-date'
     },
     settings: {
       file: 'settings.html',
@@ -164,49 +206,56 @@
       wired: true,
       tabs: 'overview:overview calendar:calendar exam:exam subjects:subjects years:years',
       subs: { exam: 'dates:dates attendance:attendance' },
-      pops: '483vh9:day-modal-bg:day vwffrn:exam-modal-bg:exam p3b7nf:view-att-bg:exam ' +
-        'nkwhc4:year-modal-bg dv39sk:batch-modal-bg:batch fc8ffn:reg-modal-bg cfm7r9:modal-sm-new-set ' +
-        'm5nnhb:modal-sm-add-subj:subjectset 3gjfc6:modal-sm-amend:subjectset tsk7r5:modal-sm-clone:subjectset'
+      pops: 'day:day-modal-bg:day exam:exam-modal-bg:exam exam-attendance:view-att-bg:exam ' +
+        'year:year-modal-bg batch:batch-modal-bg:batch regulation:reg-modal-bg new-subject-set:modal-sm-new-set ' +
+        'add-set-subject:modal-sm-add-subj:subjectset amend-subject-set:modal-sm-amend:subjectset clone-subject-set:modal-sm-clone:subjectset',
+      legacyPops: '483vh9:day vwffrn:exam p3b7nf:exam-attendance nkwhc4:year dv39sk:batch fc8ffn:regulation ' +
+        'cfm7r9:new-subject-set m5nnhb:add-set-subject 3gjfc6:amend-subject-set tsk7r5:clone-subject-set'
     },
     export: {
       file: 'export.html',
       wired: true,
       tabs: 'dashboard:dash student:student class:class subject:subject teacher:teacher department:dept bulk:bulk timetable:tt scheduled:scheduled ' +
         'templates:templates history:history authorize:authorize',
-      pops: 'b86f9m:modal-report-config'
+      pops: 'report-config:modal-report-config',
+      legacyPops: 'b86f9m:report-config'
     },
     logs: {
       file: 'logs.html',
       wired: true,
-      tabs: 'overview:overview admin:admin teacher:teacher student:student system:system',
-      pops: 'p7vqw4:m-log-detail:log'
+      tabs: 'overview:overview admin:admin teacher:teacher student:student system:system security:security',
+      pops: 'log-detail:m-log-detail:log',
+      legacyPops: 'p7vqw4:log-detail'
     },
     rooms: {
       file: 'rooms.html',
       wired: true,
       tabs: 'explorer:explorer maintenance:maintenance boards:boards hall-shifts:hall-shifts audit:audit',
-      pops: 'fjcdfv:modal-block:block 585p6r:modal-floor:block rgnhjp:modal-unit:room x792n4:modal-link-board:room ' +
-        'd2wp5n:modal-board-logs:board tdpbzr:modal-register-board 47pvdb:modal-prebook-hall'
+      pops: 'block:modal-block:block floor:modal-floor:block room:modal-unit:room link-board:modal-link-board:room ' +
+        'board-logs:modal-board-logs:board register-board:modal-register-board prebook-hall:modal-prebook-hall',
+      legacyPops: 'fjcdfv:block 585p6r:floor rgnhjp:room x792n4:link-board d2wp5n:board-logs tdpbzr:register-board 47pvdb:prebook-hall'
     },
     bulk: {
       file: 'bulk.html',
       wired: true,
       bare: true,
       tabs: 'chat:chat restore:restore window:window mail:mail new:new',
-      pops: '7hj3z6:share-dialog:chat'
+      pops: 'share:share-dialog:chat',
+      legacyPops: '7hj3z6:share'
     },
     hostel: {
       file: 'hostel.html',
       wired: true,
       tabs: 'tonight:tonight leaves:leaves rooms:rooms history:history',
-      pops: 'ccvqpw:qr-modal bhtxgv:parent-call-modal:student'
+      pops: 'qr:qr-modal parent-call:parent-call-modal:student',
+      legacyPops: 'ccvqpw:qr bhtxgv:parent-call'
     },
     home: {
       file: 'selector.html',
       wired: true,
       bare: true,
       tabs: 'main:main',
-      pops: 'ff2b4r:modal-request-access'
+      pops: ''
     }
   };
 
@@ -232,24 +281,38 @@
       pops[code] = { code, id, kind: kind || null, tabs: pt };
       popById[id] = pops[code];
     });
+    const legacyPops = {};
+    pairs(r.legacyPops).forEach(([oldCode, newCode]) => {
+      if (oldCode && newCode && pops[newCode]) legacyPops[oldCode] = newCode;
+    });
     PORTALS[name] = {
       // wired: the page runs MusterRouter (URL plan Task 7). Unwired pages get the bridge in router.shared.js.
       name, file: r.file, base: '/' + name, legacy: r.legacy || 'query', bare: !!r.bare, wired: !!r.wired,
-      def: tabs[0].seg, tabs, subs, alias: r.alias || {}, subParam: r.subParam || {}, pops, popById
+      def: tabs[0].seg, tabs, subs, alias: r.alias || {}, moved: r.moved || {}, subParam: r.subParam || {}, pops, popById, legacyPops
     };
     BY_FILE['/' + r.file] = name;
     (r.paths || ['/' + name]).forEach(p => { BY_PATH[p] = name; });
     BY_PATH['/' + name] = name;
   });
 
-  const isRecordCode = v => typeof v === 'string' && RECORD_RE.test(v);
-  const isPopCode = v => typeof v === 'string' && POP_RE.test(v);
+  const isRecordCode = v => typeof v === 'string' && RECORD_RE.test(v) && !OBJECT_ID_RE.test(v);
+  const isPopCode = v => typeof v === 'string' && POP_RE.test(v) && !OBJECT_ID_RE.test(v);
+  const isLegacyRecordCode = v => typeof v === 'string' && LEGACY_RECORD_RE.test(v);
+  const isLegacyPopCode = v => typeof v === 'string' && LEGACY_POP_RE.test(v);
   const isName = v => typeof v === 'string' && NAME_RE.test(v) && !OBJECT_ID_RE.test(v);
 
   function tabBySeg(P, seg) { return P.tabs.find(t => t.seg === seg) || null; }
   function tabByLegacy(P, legacy) { return P.tabs.find(t => t.legacy === legacy) || null; }
   function subBySeg(P, tabSeg, seg) { return (P.subs[tabSeg] || []).find(s => s.seg === seg) || null; }
   function subByLegacy(P, tabSeg, legacy) { return (P.subs[tabSeg] || []).find(s => s.legacy === legacy) || null; }
+
+  /** [tab, sub] after a page or tab moved (portal `moved` table); unchanged when it did not. */
+  function movedTo(P, tab, sub) {
+    const to = (sub && P.moved[tab + '/' + sub]) || P.moved[tab];
+    if (!to) return [tab, sub || null];
+    const [t, s] = to.split('/');
+    return [t, s || (sub && subBySeg(P, t, sub) ? sub : null)];
+  }
 
   /** The portal an address belongs to: old file name (/admin.html), clean path (/admin) or new path (/admin/teacher). */
   function portalOf(pathname) {
@@ -282,6 +345,11 @@
     const segs = path.split('/').filter(Boolean).slice(1).map(s => {
       try { return decodeURIComponent(s); } catch (_) { return ''; }
     });
+    if (segs.length && (P.moved[segs[0]] || P.moved[segs[0] + '/' + segs[1]])) {
+      const usesSub = Boolean(segs[1] && P.moved[segs[0] + '/' + segs[1]]);
+      const [t, s] = movedTo(P, segs[0], usesSub ? segs[1] : null);
+      segs.splice(0, usesSub ? 2 : 1, ...(s ? [t, s] : [t]));
+    }
     const q = splitQuery(search);
     const res = {
       portal, tab: P.def, sub: null, record: null, ws: null, cls: null, wsTrackId: null,
@@ -397,7 +465,8 @@
       else { res.unknown = true; i = segs.length; }
     }
     if (q.pop) {
-      const pop = isPopCode(q.pop) ? P.pops[q.pop] : null;
+      const popKey = (P.legacyPops && P.legacyPops[q.pop]) || q.pop;
+      const pop = isPopCode(popKey) ? P.pops[popKey] : null;
       if (pop) {
         res.pop = pop.code; res.popId = pop.id; res.popKind = pop.kind;
         if (q.pt && pop.tabs.indexOf(q.pt) !== -1) res.popTab = q.pt;
@@ -439,8 +508,10 @@
     }
     let record = isRecordCode(parts.record) ? parts.record : null;
     let pop = null;
-    if (parts.pop && P.pops[parts.pop]) pop = P.pops[parts.pop];
-    else if (parts.popId && P.popById[parts.popId]) pop = P.popById[parts.popId];
+    if (parts.pop) {
+      const popKey = (P.legacyPops && P.legacyPops[parts.pop]) || parts.pop;
+      if (P.pops[popKey]) pop = P.pops[popKey];
+    } else if (parts.popId && P.popById[parts.popId]) pop = P.popById[parts.popId];
 
     const segs = [P.base];
     const bareOk = P.bare && tab === P.def && !sub && !record;
@@ -537,6 +608,11 @@
       const qs = new URLSearchParams(query).toString();
       return P.base + (qs ? '?' + qs : '');
     }
+
+    const asked = legacyTab;
+    [legacyTab, legacySub] = movedTo(P, legacyTab, legacySub);
+    // `moved` names address segments; on some portals the page's own id differs (teacher: schedule -> sched)
+    if (legacyTab !== asked && !tabByLegacy(P, legacyTab)) legacyTab = (tabBySeg(P, legacyTab) || {}).legacy || legacyTab;
 
     const parts = { portal, legacyTab, legacySub, query };
     if (!tabByLegacy(P, legacyTab) && !P.alias[legacyTab]) parts.legacyTab = tabBySeg(P, P.def).legacy;
@@ -684,8 +760,8 @@
   }
 
   return {
-    CODE_ALPHABET, PORTALS, parse, build, fromLegacy, portalOf, popupFor, recordKinds, servedPaths,
-    isRecordCode, isPopCode, isName, pageKeyOf, isTeacherPortal, safeReturn, toAddress, toLegacy, legacyParams,
+    CODE_ALPHABET, PORTALS, movedTo, parse, build, fromLegacy, portalOf, popupFor, recordKinds, servedPaths,
+    slugify, isRecordCode, isPopCode, isLegacyRecordCode, isLegacyPopCode, isName, pageKeyOf, isTeacherPortal, safeReturn, toAddress, toLegacy, legacyParams,
     legacyUrl
   };
 }));

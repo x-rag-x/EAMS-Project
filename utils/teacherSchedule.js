@@ -24,6 +24,8 @@ const {
 } = require('../services/timetableEffective');
 const { areSlotsEqual, normalizeSlot } = require('../services/timetableDiff');
 const { nowParts } = require('./institutionTime');
+const { resolveSaturdayWeekday } = require('./timetableResolver');
+const { calendarForClass } = require('../services/deptHolidays');
 
 const DAY_FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const DAY_ABBR = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -323,13 +325,30 @@ function normalizeProdSlot(key, raw, section, classDoc, timingSet, timingSets = 
 
   const dFull = dayFull(raw.day);
   const isLab = Boolean(raw.isLab || raw.type === 'Lab');
-  const combinedWith = Array.isArray(raw.combinedWith) ? raw.combinedWith.filter(Boolean) : [];
-  const isCombined = raw.type === 'Combined' || combinedWith.length > 0;
+  const combinedWith = Array.isArray(raw.combinedWith) ? raw.combinedWith.filter(Boolean).map(String) : [];
+  const combinedGroupId = raw.combinedGroupId ? String(raw.combinedGroupId) : '';
+  const combinedSessionId = raw.combinedSessionId ? String(raw.combinedSessionId) : '';
+  const primaryClassId = raw.primaryClassId ? String(raw.primaryClassId) : '';
+  const primaryClassName = raw.primaryClassName ? String(raw.primaryClassName) : '';
+  const isCombined = raw.type === 'Combined' || raw.kind === 'combined' || combinedWith.length > 0 || Boolean(combinedGroupId) || Boolean(combinedSessionId);
   const combinedClassIds = [];
+  const combinedNames = [];
   if (Array.isArray(allClasses)) {
-    combinedWith.forEach(name => {
-      const found = allClasses.find(c => c.name && c.name.toLowerCase().trim() === name.toLowerCase().trim());
-      if (found) combinedClassIds.push(String(found._id));
+    combinedWith.forEach(ref => {
+      const needle = ref.toLowerCase().trim();
+      const found = allClasses.find(c =>
+        (c._id && String(c._id).toLowerCase() === needle) ||
+        (c.trackId && String(c.trackId).toLowerCase().trim() === needle) ||
+        (c.classTrackId && String(c.classTrackId).toLowerCase().trim() === needle) ||
+        (c.name && c.name.toLowerCase().trim() === needle)
+      );
+      if (found) {
+        const fid = String(found._id);
+        if (!combinedClassIds.includes(fid)) combinedClassIds.push(fid);
+        if (found.name && !combinedNames.includes(found.name)) combinedNames.push(found.name);
+      } else if (ref && !/^[0-9a-f]{24}$/i.test(needle) && !combinedNames.includes(ref)) {
+        combinedNames.push(ref);
+      }
     });
   }
   const type = (raw.activityId || raw.activityLabel) ? 'Activity' : (isLab ? 'Lab' : (isCombined ? 'Combined' : 'Theory'));
@@ -364,8 +383,12 @@ function normalizeProdSlot(key, raw, section, classDoc, timingSet, timingSets = 
     type,
     isLab,
     isCombined,
-    combinedWith,
+    combinedWith: combinedNames.length ? combinedNames : combinedWith,
     combinedClassIds,
+    combinedGroupId,
+    combinedSessionId,
+    primaryClassId,
+    primaryClassName,
     role: 'owner',
     status: 'scheduled',
     originalTeacher: null,
@@ -444,6 +467,19 @@ async function buildWeeklyTemplate(idn) {
 
   const notices = await getTeacherActiveNotices(idn, sections, classesMap);
   return { timingSets, slots, notices };
+}
+
+// ── Working Saturdays (Rules SAT-1, SAT-2, SAT-7) ──
+
+/** True when a class timetable has its own Saturday column, so it does not follow a weekday. */
+function hasOwnSaturday(slots) {
+  return Object.values(TTBlocks.toSlotsObj(slots || {})).some(raw =>
+    raw && dayFull(raw.day) === 'Saturday' && (raw.subject || raw.subjectName || raw.subjectId || raw.activityId));
+}
+
+/** A weekday slot shown on the working Saturday that follows that weekday. */
+function asSaturdaySlot(slot, followedDay) {
+  return { ...slot, key: `Saturday_${slot.periodNumber}`, day: 'Sat', dayFull: 'Saturday', followsDay: followedDay };
 }
 
 // ── Multi-Day Schedule Resolver (from..to, max 14 days) ──
@@ -599,8 +635,24 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
 
     const daySlots = [];
 
+    // A working Saturday runs one weekday's timetable, unless the class has its own Saturday column (SAT-1, SAT-2).
+    // The week view (services/mxmService.js) follows the same rule.
+    let followedDay = '';
+    if (dayName === 'Saturday' && !isHoliday) {
+      followedDay = dayFull((await resolveSaturdayWeekday(dateStr, calDay || null).catch(() => null)) || '') || '';
+    }
+    const templateDayFor = (classId, slots) => {
+      if (!followedDay || hasOwnSaturday(slots)) return dayName;
+      const yr = normalizeYear(classesMap.get(String(classId))?.year);
+      const classOff = (calDay?.details || []).some(d =>
+        ['leave', 'holiday', 'vacation'].includes(d.dayType) && (!d.year || normalizeYear(d.year) === yr));
+      return classOff ? dayName : followedDay;
+    };
+
     // Process weekly template slots for this day, replacing committed classes via getTimetable(classId, dateStr) (PUB-15)
-    let baseTemplateForDay = weeklyTemplate.slots.filter(s => s.dayFull === dayName);
+    let baseTemplateForDay = weeklyTemplate.slots
+      .filter(s => s.dayFull === (followedDay ? templateDayFor(s.classId, sectionsMap.get(String(s.classId))?.slots) : dayName))
+      .map(s => (s.dayFull === dayName ? s : asSaturdaySlot(s, followedDay)));
     if (committedPushClassIds.size > 0 && !isSunday) {
       const committedSlotsForDay = [];
       const overriddenClassIds = new Set();
@@ -611,15 +663,16 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
           overriddenClassIds.add(cIdStr);
           const secDoc = sectionsMap.get(cIdStr) || { classId: cIdStr, className: resolved.className, deptName: resolved.deptName };
           const secSlots = TTBlocks.toSlotsObj(resolved.slots || {});
+          const slotDay = templateDayFor(cIdStr, resolved.slots);
           for (const [k, raw] of Object.entries(secSlots)) {
             if (!raw || raw.isSpanContinuation || Number(raw.spanIndex) > 0) continue;
-            if (dayFull(raw.day) !== dayName) continue;
+            if (dayFull(raw.day) !== slotDay) continue;
             if (!refMatches(raw, idn)) continue;
             const slotTiming = timingForClass(classDoc, weeklyTemplate.timingSets, secDoc, raw);
             const canonical = normalizeProdSlot(k, raw, secDoc, classDoc, slotTiming, weeklyTemplate.timingSets, classes);
             canonical.commitTrackId = resolved.commitTrackId || null;
             canonical.source = 'committed';
-            committedSlotsForDay.push(canonical);
+            committedSlotsForDay.push(slotDay === dayName ? canonical : asSaturdaySlot(canonical, slotDay));
           }
         }
       }
@@ -644,9 +697,10 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
       }
       const clsYear = classDoc ? normalizeYear(classDoc.year) : '';
 
-      // Check class-specific holiday / half-day in CalendarDay
-      if (calDay?.details?.length) {
-        const classHol = calDay.details.find(d => {
+      // Check class-specific holiday / half-day in the college calendar and the department holidays
+      const classDay = await calendarForClass(calDay, classDoc, dateStr);
+      if (classDay?.details?.length) {
+        const classHol = classDay.details.find(d => {
           if (!['leave', 'holiday', 'vacation', 'exam', 'event'].includes(d.dayType)) return false;
           return !d.year || normalizeYear(d.year) === clsYear;
         });
@@ -655,7 +709,7 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
           slot.note = classHol.comments || `Academic Calendar: ${classHol.dayType.toUpperCase()}`;
         }
 
-        const halfDay = calDay.details.find(d => d.dayType === 'half-day' && (!d.year || normalizeYear(d.year) === clsYear));
+        const halfDay = classDay.details.find(d => d.dayType === 'half-day' && (!d.year || normalizeYear(d.year) === clsYear));
         if (halfDay && halfDay.timing?.end) {
           if (slot.start >= halfDay.timing.end) {
             slot.status = 'cancelled';
@@ -889,6 +943,7 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
       dayFull: dayName,
       isHoliday,
       holidayReason,
+      saturdayFollows: followedDay,
       onLeave,
       leaveSlot,
       slots: daySlots
@@ -1202,6 +1257,7 @@ module.exports = {
   timingForClass,
   sessionOfPeriod,
   buildWeeklyTemplate,
+  hasOwnSaturday,
   resolveTeacherRange,
   resolveTeacherCurrentSlotAndRoom,
   getTeacherActiveNotices,

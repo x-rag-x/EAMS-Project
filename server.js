@@ -4,6 +4,8 @@ console.log(`  │   Muster — Attendance Management System             v${pkg.
 console.log('  └─────────────────────────────────────────────────────────────┘\n');
 
 require('dotenv').config();
+// Hosts run in UTC, 5:30 behind the college. Set before anything reads the clock; a TZ from the environment wins.
+process.env.TZ = process.env.TZ || 'Asia/Kolkata';
 const dns = require('dns');
 dns.setDefaultResultOrder('ipv4first');
 if (process.env.FORCE_DNS === 'true') {
@@ -28,7 +30,7 @@ const server = http.createServer(app);
 // Prevent Node's 5s default keepAliveTimeout from closing idle sockets mid-POST under Chrome reuse
 server.keepAliveTimeout = 65000;
 server.headersTimeout = 66000;
-// Unified WebSocket upgrade router (B10): single router for /ws/board, /ws/monitor, /ws/timetable; closes unknown paths
+// Unified WebSocket upgrade router (B10): single router for /ws/board, /ws/board-view, /ws/monitor, /ws/timetable; closes unknown paths
 const { initBoardSocket, handleBoardUpgrade } = require('./services/board.socket');
 initBoardSocket(server, { attachUpgrade: false });
 const { initTimetableSocket, handleTimetableUpgrade } = require('./services/timetable.socket');
@@ -50,7 +52,7 @@ server.on('upgrade', (req, socket, head) => {
   }
   const pathname = (req.url || '').split('?')[0];
 
-  if (pathname === '/ws/board' || pathname === '/ws/monitor') {
+  if (pathname === '/ws/board' || pathname === '/ws/board-view' || pathname === '/ws/monitor') {
     handleBoardUpgrade(req, socket, head);
   } else if (pathname === '/ws/timetable') {
     handleTimetableUpgrade(req, socket, head);
@@ -74,9 +76,11 @@ require('./services/autogen/notifier');
 const alertTick = require('./jobs/alertTick');
 const odCompletion = require('./jobs/odCompletion');
 const substitutionExpiry = require('./jobs/substitutionExpiry');
+substitutionExpiry.setOnExpired(require('./services/notify/requests').substitutionsExpired);
 const timetableVersionClose = require('./jobs/timetableVersionClose');
 const actingRoles = require('./jobs/actingRoles');
 const notifyRetention = require('./jobs/notifyRetention');
+const notifyDigest = require('./jobs/notifyDigest');
 const grievanceAutoClose = require('./jobs/grievanceAutoClose');
 const archiveCleanup = require('./jobs/archiveCleanup');
 const grievanceArchive = require('./jobs/grievanceArchive');
@@ -90,6 +94,15 @@ const bulkMailQueueJob = require('./jobs/bulkMailQueue');
 const actionLogArchiveJob = require('./jobs/actionLogArchive');
 const systemMaintenanceJob = require('./jobs/systemMaintenance');
 const systemBackupJob = require('./jobs/systemBackup');
+const attendanceWarning = require('./jobs/attendanceWarning');
+const beforeBell = require('./jobs/beforeBell');
+if (cfg.NODE_ENV === 'production') {
+  require('./services/opsAlert').setSender(require('./services/notify/opsNotice').opsNotice);
+  const errorReports = require('./services/errorReports');
+  errorReports.switchOn();
+  const tell = () => errorReports.tellCrashes().catch(err => console.warn('[errorReports] could not tell about a crash', err.name));
+  if (mongoose.connection.readyState === 1) tell(); else mongoose.connection.once('open', tell);
+}
 
 function startBackgroundServices() {
   startBellScheduler();
@@ -103,6 +116,7 @@ function startBackgroundServices() {
   timetableVersionClose.startJob(5 * 60 * 1000);
   actingRoles.startJob(60 * 60 * 1000);
     notifyRetention.startJob();
+    notifyDigest.startJob();
     grievanceAutoClose.startJob();
     archiveCleanup.startJob();
     grievanceArchive.startJob();
@@ -116,6 +130,11 @@ function startBackgroundServices() {
   actionLogArchiveJob.startJob(24 * 60 * 60 * 1000);
   systemMaintenanceJob.startJob(20 * 1000);
   systemBackupJob.startJob(60 * 1000);
+  // These write notices to real people, so only the live server runs them
+  if (cfg.NODE_ENV === 'production') {
+    attendanceWarning.startJob();
+    beforeBell.startJob();
+  }
 }
 
 let deferredBackgroundTimer = null;
@@ -188,6 +207,7 @@ function gracefulShutdown(signal) {
   try { timetableVersionClose.stopJob(); } catch (_) {}
   try { actingRoles.stopJob(); } catch (_) {}
     try { notifyRetention.stopJob(); } catch (_) {}
+    try { notifyDigest.stopJob(); } catch (_) {}
     try { grievanceAutoClose.stopJob(); } catch (_) {}
     try { archiveCleanup.stopJob(); } catch (_) {}
     try { grievanceArchive.stopJob(); } catch (_) {}
@@ -201,6 +221,8 @@ function gracefulShutdown(signal) {
   try { actionLogArchiveJob.stopJob(); } catch (_) {}
   try { systemMaintenanceJob.stopJob(); } catch (_) {}
   try { systemBackupJob.stopJob(); } catch (_) {}
+  try { attendanceWarning.stopJob(); } catch (_) {}
+  try { beforeBell.stopJob(); } catch (_) {}
 
   // Stop HTTP server after terminating active AutoGen worker threads cleanly
   Promise.resolve(autoGenRunner.gracefulShutdown(2500)).catch(() => {}).finally(() => {

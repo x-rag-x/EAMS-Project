@@ -81,10 +81,7 @@ async function transition(batchOrId, toStatus, opts = {}) {
 
   const fresh = await M.BulkImportBatch.findById(batchId).select('status').lean();
   if (!fresh) {
-    const err = new Error('Batch not found');
-    err.status = 404;
-    err.statusCode = 404;
-    throw err;
+    throw Object.assign(new Error('Batch not found'), { status: 404, statusCode: 404 });
   }
 
   throw new StateConflictError(

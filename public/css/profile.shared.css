@@ -365,7 +365,30 @@
 .muster-profile .prof-status.is-approved { background: var(--success-lt); color: var(--success); }
 .muster-profile .prof-remove { padding: 4px 10px; font-size: 11.5px; color: var(--danger); }
 .muster-profile .prof-slot-form { background: var(--gP); padding: 12px; border-radius: 11px; border: 1px solid var(--brl); }
-.muster-profile .prof-slot-form select { max-width: 145px; }
+.muster-profile .prof-status.is-declined { background: var(--danger-lt, #fef2f2); color: var(--danger); }
+.muster-profile .prof-slot-tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+.muster-profile .prof-slot-tab { padding: 6px 14px; border: 1px solid var(--brl); border-radius: 20px; background: none; color: var(--tmu); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.muster-profile .prof-slot-tab.is-on { background: var(--gLt); color: var(--gD); border-color: transparent; }
+.muster-profile .prof-slot-scroll { overflow-x: auto; }
+.muster-profile .prof-slot-grid { width: 100%; border-collapse: separate; border-spacing: 5px; table-layout: fixed; min-width: 560px; }
+.muster-profile .prof-slot-grid th { font-size: 12px; font-weight: 600; color: var(--td); text-align: center; padding: 0; }
+.muster-profile .prof-slot-grid th small { display: block; font-weight: 500; font-size: 11px; color: var(--tmu); }
+.muster-profile .prof-slot-grid th[scope="row"] { text-align: left; }
+.muster-profile .prof-slot-grid td:first-child, .muster-profile .prof-slot-grid th[scope="row"] { width: 92px; }
+.muster-profile .prof-slot-cell { display: block; width: 100%; height: 32px; border: 1px solid color-mix(in srgb, var(--gM) 34%, transparent); border-radius: 8px; background: var(--w, #fff); cursor: pointer; }
+.muster-profile .prof-slot-cell:hover:not(:disabled) { border-color: var(--gM); }
+.muster-profile .prof-slot-cell:focus-visible, .muster-profile .prof-slot-tab:focus-visible { outline: 2px solid var(--gM); outline-offset: 1px; }
+.muster-profile .prof-slot-cell.is-new { background: var(--gM); border-color: var(--gM); }
+.muster-profile .prof-slot-cell.is-pending { background: var(--warn-lt); border-color: var(--warn); }
+.muster-profile .prof-slot-cell.is-approved { background: var(--success-lt); border-color: var(--success); }
+.muster-profile .prof-slot-cell.is-covered, .muster-profile .prof-slot-key .is-covered::before { background: repeating-linear-gradient(135deg, var(--brl) 0 4px, transparent 4px 8px); cursor: not-allowed; }
+.muster-profile .prof-slot-key { display: flex; gap: 16px; flex-wrap: wrap; margin: 8px 0 14px; font-size: 12px; color: var(--tmu); }
+.muster-profile .prof-slot-key span::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 6px; border-radius: 4px; border: 1px solid var(--brl); vertical-align: -2px; }
+.muster-profile .prof-slot-key .is-new::before { background: var(--gM); }
+.muster-profile .prof-slot-key .is-pending::before { background: var(--warn-lt); border-color: var(--warn); }
+.muster-profile .prof-slot-key .is-approved::before { background: var(--success-lt); border-color: var(--success); }
+.muster-profile .prof-slot-form button:disabled { opacity: 0.5; cursor: not-allowed; box-shadow: none; }
+.muster-profile .prof-slot-form + .prof-slots { margin: 14px 0 0; }
 .muster-profile .prof-error { margin-bottom: 12px; padding: 9px 13px; border-radius: 9px; background: var(--danger-lt); border: 1px solid var(--danger-br); color: var(--danger); font-size: 12px; }
 
 .muster-profile .chpw-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }

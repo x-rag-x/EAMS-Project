@@ -1,6 +1,7 @@
 const timetableCommitModels = require('./timetableCommit.model');
 const maintenanceWindowModels = require('./maintenanceWindow.model');
 const systemMaintenanceWindowModels = require('./systemMaintenanceWindow.model');
+const sessionMaterialModels = require('./sessionMaterial.model');
 const timetableWorkspaceModels = require('./timetableWorkspace.model');
 const timetablePhase4Models = require('./timetablePhase4.model');
 const userModels = require('./user.model');
@@ -11,6 +12,7 @@ const assignmentModels = require('./assignment.model');
 const attendanceModels = require('./attendance.model');
 const timetableModels = require('./timetable.model');
 const calendarModels = require('./calendar.model');
+const deptHolidayModels = require('./deptHoliday.model');
 const examModels = require('./exam.model');
 const yearModels = require('./year.model');
 const settingsModels = require('./settings.model');
@@ -39,6 +41,7 @@ const deviceBindingModels = require('./deviceBinding.model');
 const securityBlockModels = require('./securityBlock.model');
 const passwordModels = require('./password.model');
 const loginSessionModels = require('./loginSession.model');
+const securityEventModels = require('./securityEvent.model');
 const roleAssignmentModels = require('./roleAssignment.model');
 const accessRequestModels = require('./accessRequest.model');
 const studentDeviceModels = require('./studentDevice.model');
@@ -85,6 +88,7 @@ module.exports = {
   ...attendanceModels,
   ...timetableModels,
   ...calendarModels,
+  ...deptHolidayModels,
   ...examModels,
   ...yearModels,
   ...settingsModels,
@@ -112,6 +116,8 @@ module.exports = {
   ...securityBlockModels,
   ...passwordModels,
   ...loginSessionModels,
+  SecurityEvent: securityEventModels.SecurityEvent,
+  PasswordReset: securityEventModels.PasswordReset,
   ...roleAssignmentModels,
   ...accessRequestModels,
   ...studentDeviceModels,
@@ -126,4 +132,7 @@ module.exports = {
   ...notifyModels,
   ...maintenanceWindowModels,
   ...systemMaintenanceWindowModels,
+  ...sessionMaterialModels,
+  ...require('./errorReport.model'),
+  ...require('./classSwap.model'),
 };

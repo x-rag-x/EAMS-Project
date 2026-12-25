@@ -283,7 +283,7 @@
     const seenIds = new Set();
     for (const w of [...(deptRes.workspaces || []), ...(sharedRes.workspaces || [])]) {
       const id = String(w?._id || '');
-      if (!id || seenIds.has(id) || w.status !== 'open' || w.isAutogenOnly) continue;
+      if (!id || seenIds.has(id) || w.status !== 'open' || w.isAutogenOnly || w.canOpen === false) continue;
       seenIds.add(id);
       allWs.push(w);
     }

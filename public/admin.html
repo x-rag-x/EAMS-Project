@@ -7,47 +7,36 @@
   <title>Muster – Admin Dashboard</title>
   <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
   <link
-    href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=JetBrains+Mono:wght@500&display=swap"
+    href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=JetBrains+Mono:wght@500&family=Gabarito:wght@600;700&display=swap"
     rel="stylesheet">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
   
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js"></script>
+  <script src="/js/shared/disabledTip.shared.js" defer></script>
+  <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js"></script>
   <script src="/js/core/btnState.js"></script>
-  <link rel="stylesheet" href="/css/base.css?v=20261217">
-  <link rel="stylesheet" href="/css/admin.css?v=2.6.2">
+  <link rel="stylesheet" href="/css/base.css?v=20261223">
+  <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
+  <link rel="stylesheet" href="/css/admin.css?v=2.6.3">
   <link rel="stylesheet" href="/css/admin.dashboard.css?v=3.5.1">
   <link rel="stylesheet" href="/css/profile.shared.css?v=3.0.0-sb1">
-  <link rel="stylesheet" href="/css/sidebar.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/sidebar.css?v=5.1.1-head">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
   <link rel="stylesheet" href="/css/role-colours.css">
-  <link rel="stylesheet" href="/css/notifications.css">
+  <link rel="stylesheet" href="/css/notifications.css?v=20261224c">
+  <link rel="stylesheet" href="/css/accountSecurity.css?v=3.11.0">
   <link rel="stylesheet" href="/css/admin.grievance.css">
   <link rel="stylesheet" href="/css/admin.students.css">
+  <link rel="stylesheet" href="/css/admin.accounts.css?v=3.11.0">
 </head>
 
 <body>
 
-  <!-- Page loader overlay shown until initial database sync completes -->
-  <div id="page-loader">
-    <div class="loader-brand">🌿 Muster Admin</div>
-    <div class="three-body">
-      <div class="three-body__dot"></div>
-      <div class="three-body__dot"></div>
-      <div class="three-body__dot"></div>
-    </div>
-    <div class="loader-msg" id="loader-msg">Initializing Muster…</div>
-    <div class="loader-eta" id="loader-eta"></div>
-    <div class="loader-steps">
-      <div class="loader-step active" id="lstep-0"></div>
-      <div class="loader-step" id="lstep-1"></div>
-      <div class="loader-step" id="lstep-2"></div>
-      <div class="loader-step" id="lstep-3"></div>
-      <div class="loader-step" id="lstep-4"></div>
-    </div>
-  </div>
+  <!-- Page loader: drawn at once by the script below it, closed by MusterLoader.done() when the page is ready -->
+  <div id="page-loader" class="plr pl-load pl-admin ws-admin" data-portal="admin" role="status" aria-label="Opening Admin Console"></div>
+  <script src="/js/shared/pageLoader.shared.js?v=1.0.0"></script>
 
   <!-- APP SHELL -->
   <div id="app-shell">
@@ -160,7 +149,7 @@
     </nav>
 
     <!-- MAIN CONTENT -->
-    <div class="mc">
+    <div class="mc" role="main">
 
       <!-- TOP BAR -->
       <div class="topbar">
@@ -222,14 +211,14 @@
           <div style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--tmu);">
             <re-icon icon="layers" size="15"></re-icon> Classification:
           </div>
-          <div id="dept-filter-pills" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-            <button type="button" class="t-pill act" id="dept-tab-all" onclick="setDeptFilter('all')">
+          <div id="dept-filter-pills" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;" role="group" aria-label="Department classification filter">
+            <button type="button" class="t-pill act" id="dept-tab-all" data-dept-tip="all" aria-pressed="true" aria-describedby="cs-hover-tip" onclick="setDeptFilter('all')">
               All Departments <span style="font-size:11px;opacity:0.85;margin-left:3px;" id="cnt-all-dept">(0)</span>
             </button>
-            <button type="button" class="t-pill" id="dept-tab-programme" onclick="setDeptFilter('programme')">
+            <button type="button" class="t-pill" id="dept-tab-programme" data-dept-tip="programme" aria-pressed="false" aria-describedby="cs-hover-tip" onclick="setDeptFilter('programme')">
               <span class="tab-ic"><re-icon icon="graduation-cap" size="13"></re-icon></span> Programme Departments <span style="font-size:11px;opacity:0.85;margin-left:3px;" id="cnt-prog-dept">(0)</span>
             </button>
-            <button type="button" class="t-pill" id="dept-tab-supporting" onclick="setDeptFilter('supporting')">
+            <button type="button" class="t-pill" id="dept-tab-supporting" data-dept-tip="supporting" aria-pressed="false" aria-describedby="cs-hover-tip" onclick="setDeptFilter('supporting')">
               <span class="tab-ic"><re-icon icon="book-open" size="13"></re-icon></span> Service Departments <span style="font-size:11px;opacity:0.85;margin-left:3px;" id="cnt-supp-dept">(0)</span>
             </button>
           </div>
@@ -266,8 +255,8 @@
             <div class="cs-tbar">
               <div class="sw cs-sw" style="margin:0;" id="cs-type-tabs" role="group" aria-label="Academic structure tabs">
                 <i class="ind cs-tab-ind" id="cs-tab-ind" aria-hidden="true"></i>
-                <button type="button" class="tab cs-tab-btn act" id="cs-tab-classes" onclick="sst('classes')"><span class="tab-ic"><re-icon icon="chalkboard"></re-icon></span> Classes</button>
-                <button type="button" class="tab cs-tab-btn" id="cs-tab-subjects" onclick="sst('subjects')"><span class="tab-ic"><re-icon icon="book-open"></re-icon></span> Subjects</button>
+                <button type="button" class="tab cs-tab-btn act" id="cs-tab-classes" data-cs-side="classes" aria-pressed="true" aria-describedby="cs-hover-tip" onclick="sst('classes')"><span class="tab-ic"><re-icon icon="chalkboard"></re-icon></span><span class="cs-lock" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg></span> Classes</button>
+                <button type="button" class="tab cs-tab-btn" id="cs-tab-subjects" data-cs-side="subjects" aria-pressed="false" aria-describedby="cs-hover-tip" onclick="sst('subjects')"><span class="tab-ic"><re-icon icon="book-open"></re-icon></span><span class="cs-lock" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg></span> Subjects</button>
               </div>
               <div class="cs-vt" id="cs-vt" role="group" aria-label="Grid or list view">
                 <i class="cs-vind" aria-hidden="true"></i>
@@ -324,13 +313,13 @@
             <div class="card-body-p" style="padding:14px 18px;">
               <div class="teacher-filter-toolbar" style="display:grid;grid-template-columns:minmax(160px,1.1fr) minmax(160px,1fr) minmax(200px,1.8fr) auto;gap:12px;align-items:flex-end;">
                 <div class="fg" style="margin:0;">
-                  <label class="fl">Department</label>
+                  <label for="tf-dept" class="fl">Department</label>
                   <select class="fc" id="tf-dept" onchange="onTeacherDeptChange()">
                     <option value="">All Departments</option>
                   </select>
                 </div>
                 <div class="fg" style="margin:0;">
-                  <label class="fl">Designation</label>
+                  <label for="tf-desig" class="fl">Designation</label>
                   <select class="fc" id="tf-desig" onchange="filterTeachersByDesig()">
                     <option value="">All Designations</option>
                     <option>Assistant Professor</option>
@@ -559,31 +548,76 @@
             </div>
           </div>
 
-          <!-- 5. MANAGE PORTAL ADMINS SECTION -->
+          <!-- 5. PAGE ACCESS & PORTAL ADMINS SECTION -->
           <div id="role-sec-portal-admins" style="display:none;">
             <div class="pa-shell-card">
               <div class="pa-head">
                 <div class="pa-head-left">
                   <div class="pa-head-icon" aria-hidden="true">
-                    <re-icon icon="user-check" size="20"></re-icon>
+                    <re-icon icon="layers" size="20"></re-icon>
                   </div>
                   <div>
-                    <h2 class="pa-title">Manage Portal Admins</h2>
-                    <p class="pa-sub">Users below can access the Manage portal (/manage). Full &amp; Sudo admins always have access.</p>
+                    <h2 class="pa-title">Page Access &amp; Portal Admins</h2>
+                    <p class="pa-sub">Everyone with extra access. Open a person to edit, pause or remove access.</p>
                   </div>
                 </div>
                 <div class="pa-actions">
-                  <select id="pa-dept-filter" class="fc pa-dept-select" aria-label="Filter portal admins by department">
-                    <option value="">All Departments</option>
-                  </select>
+                  <div class="pa-view-switch" id="pa-view-toggle" role="group" aria-label="Page access view mode">
+                    <span class="pa-view-ind" aria-hidden="true"></span>
+                    <button type="button" class="pa-view-btn act" id="pa-view-people" data-pa-view="people" aria-pressed="true">
+                      <re-icon icon="users" size="14"></re-icon>
+                      <span>People</span>
+                    </button>
+                    <button type="button" class="pa-view-btn" id="pa-view-normal" data-pa-view="normal" aria-pressed="false">
+                      <re-icon icon="layout" size="14"></re-icon>
+                      <span>By page</span>
+                    </button>
+                    <button type="button" class="pa-view-btn" id="pa-view-table" data-pa-view="table" aria-pressed="false">
+                      <re-icon icon="grid" size="14"></re-icon>
+                      <span>Table</span>
+                    </button>
+                  </div>
                   <button type="button" class="btn-sm btn-out" id="pa-refresh-btn">
                     <re-icon icon="refresh-cw" size="13"></re-icon> Refresh
                   </button>
-                  <button type="button" class="btn-pri" id="pa-add-admin-btn">
+                  <button type="button" class="btn-pri" id="pa-add-admin-btn" title="Grant Manage Portal access to a faculty member">
                     <re-icon icon="plus" size="14"></re-icon> Add Admin
                   </button>
                 </div>
               </div>
+
+              <!-- People view: drawn by js/pages/admin.accounts.js -->
+              <div id="acc-people"></div>
+
+              <div class="pa-toolbar" role="search" aria-label="Filter pages and users">
+                <div class="pa-search-wrap">
+                  <span class="pa-search-icon" aria-hidden="true"><re-icon icon="search" size="15"></re-icon></span>
+                  <input type="search" id="pa-search-input" class="fc pa-search-input" placeholder="Search page, user, @username, role, or tab…" aria-label="Search pages and users">
+                </div>
+                <select id="pa-page-filter" class="fc pa-dept-select" aria-label="Filter by page">
+                  <option value="">All Pages</option>
+                </select>
+                <select id="pa-dept-filter" class="fc pa-dept-select" aria-label="Filter portal admins by department">
+                  <option value="">All Departments</option>
+                </select>
+                <select id="pa-category-filter" class="fc pa-dept-select pa-cat-select" aria-label="Filter by page category">
+                  <option value="">All Categories</option>
+                  <option value="management">Management</option>
+                  <option value="system">System</option>
+                  <option value="operations">Operations</option>
+                  <option value="academic">Academic</option>
+                  <option value="leadership">Leadership</option>
+                  <option value="portal">Portals</option>
+                  <option value="device">Devices</option>
+                </select>
+                <button type="button" class="btn-sm btn-out pa-collapse-all-btn" id="pa-toggle-all-btn" aria-pressed="true">
+                  Collapse All
+                </button>
+              </div>
+
+              <div id="pa-summary-strip" class="pa-summary-strip" aria-live="polite"></div>
+              <div id="pa-page-pills" class="pa-page-pills" role="navigation" aria-label="Jump to page"></div>
+
               <div id="exec-portal-admins-list" class="pa-list" aria-live="polite">
                 <div class="ui-skeleton-list"><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:36px;height:36px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:45%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:30%;height:10px;"></div></div></div></div>
               </div>
@@ -610,12 +644,12 @@
           <div class="card" style="margin-bottom:14px;">
             <div class="card-body-p">
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-                <div class="fg"><label class="fl">Department</label>
+                <div class="fg"><label for="ars-dept" class="fl">Department</label>
                   <select class="fc" id="ars-dept" onchange="genDeptRpt()">
                     <option value="">All Departments</option>
                   </select>
                 </div>
-                <div class="fg"><label class="fl">Date Range</label>
+                <div class="fg"><label for="ard-fr" class="fl">Date Range</label>
                   <div style="display:flex;gap:8px;">
                     <input type="date" class="fc" id="ard-fr" onchange="genDeptRpt()">
                     <input type="date" class="fc" id="ard-to" onchange="genDeptRpt()">
@@ -648,14 +682,14 @@
           <div class="card" style="margin-bottom:14px;">
             <div class="card-body-p">
               <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
-                <div class="fg"><label class="fl">Department</label>
+                <div class="fg"><label for="ars-o-dept" class="fl">Department</label>
                   <select class="fc" id="ars-o-dept" onchange="genOverallRpt()">
                     <option value="">All</option>
                   </select>
                 </div>
-                <div class="fg"><label class="fl">From</label><input type="date" class="fc" id="aro-fr"
+                <div class="fg"><label for="aro-fr" class="fl">From</label><input type="date" class="fc" id="aro-fr"
                     onchange="genOverallRpt()"></div>
-                <div class="fg"><label class="fl">To</label><input type="date" class="fc" id="aro-to"
+                <div class="fg"><label for="aro-to" class="fl">To</label><input type="date" class="fc" id="aro-to"
                     onchange="genOverallRpt()"></div>
               </div>
             </div>
@@ -684,14 +718,14 @@
           <div class="card" style="margin-bottom:14px;">
             <div class="card-body-p">
               <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
-                <div class="fg"><label class="fl">Department</label>
+                <div class="fg"><label for="arstu-dept" class="fl">Department</label>
                   <select class="fc" id="arstu-dept" onchange="genStuRpt()">
                     <option value="">All</option>
                   </select>
                 </div>
-                <div class="fg"><label class="fl">From</label><input type="date" class="fc" id="arstu-fr"
+                <div class="fg"><label for="arstu-fr" class="fl">From</label><input type="date" class="fc" id="arstu-fr"
                     onchange="genStuRpt()"></div>
-                <div class="fg"><label class="fl">To</label><input type="date" class="fc" id="arstu-to"
+                <div class="fg"><label for="arstu-to" class="fl">To</label><input type="date" class="fc" id="arstu-to"
                     onchange="genStuRpt()"></div>
               </div>
             </div>
@@ -777,23 +811,23 @@
           <div class="card" style="margin-bottom:14px;padding:14px;overflow:visible;position:relative;z-index:20;" data-keep-visible="true">
             <div class="trust-filter-toolbar" style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr auto;gap:12px;align-items:flex-end;">
               <div class="fg">
-                <label class="fl">Search Student</label>
+                <label for="trust-filter-search" class="fl">Search Student</label>
                 <input type="search" class="fc" id="trust-filter-search" name="trust_student_search_filter" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" placeholder="Search name, register no, username..." oninput="debounceTrustStudentSearch()">
               </div>
               <div class="fg" id="trust-dept-fg">
-                <label class="fl">Department</label>
+                <label for="trust-filter-dept" class="fl">Department</label>
                 <select class="fc" id="trust-filter-dept" onchange="onTrustDeptFilterChange()">
                   <option value="">All Departments</option>
                 </select>
               </div>
               <div class="fg">
-                <label class="fl">Class</label>
+                <label for="trust-filter-class" class="fl">Class</label>
                 <select class="fc" id="trust-filter-class" onchange="loadTrustStudents()">
                   <option value="">All Classes</option>
                 </select>
               </div>
               <div class="fg">
-                <label class="fl">Trust Band</label>
+                <label for="trust-filter-band" class="fl">Trust Band</label>
                 <select class="fc" id="trust-filter-band" onchange="loadTrustStudents()">
                   <option value="">All Bands</option>
                   <option value="normal">Normal (80–100)</option>
@@ -1251,10 +1285,10 @@
             <div id="dm-panel-edit" style="display:none;">
               <input type="hidden" id="ed-id">
               <div class="form-grid form-grid-2" style="gap:14px;margin-bottom:14px;">
-                <div class="fg"><label class="fl">Department Name <span style="color:var(--red);">*</span></label>
+                <div class="fg"><label for="ed-nm" class="fl">Department Name <span style="color:var(--red);">*</span></label>
                   <input type="text" class="fc2" id="ed-nm" placeholder="Enter Full Dept Name">
                 </div>
-                <div class="fg"><label class="fl">Department Classification <span style="color:var(--red);">*</span></label>
+                <div class="fg"><label for="ed-category" class="fl">Department Classification <span style="color:var(--red);">*</span></label>
                   <select class="fc2" id="ed-category">
                     <option value="programme">Programme Departments</option>
                     <option value="supporting">Service Departments</option>
@@ -1262,10 +1296,10 @@
                 </div>
               </div>
               <div class="form-grid form-grid-2" style="gap:14px;margin-bottom:14px;">
-                <div class="fg"><label class="fl">Department Code <span style="color:var(--red);">*</span></label>
+                <div class="fg"><label for="ed-cd" class="fl">Department Code <span style="color:var(--red);">*</span></label>
                   <input type="text" class="fc2" id="ed-cd" placeholder="e.g. AIML, CSE">
                 </div>
-                <div class="fg"><label class="fl">Department Number <span style="color:var(--red);">*</span></label>
+                <div class="fg"><label for="ed-num" class="fl">Department Number <span style="color:var(--red);">*</span></label>
                   <input type="text" class="fc2" id="ed-num" placeholder="3-digit e.g. 104" maxlength="3"
                     oninput="this.value=this.value.replace(/\D/g,'')">
                 </div>
@@ -1502,23 +1536,23 @@
             <div id="cm-panel-edit" style="display:none;">
               <div class="form-grid form-grid-2" style="gap:14px;margin-bottom:14px;">
                 <div class="fg">
-                  <label class="fl">Class Name <span class="auto-txt">(auto generated)</span></label>
+                  <label for="ec-nm" class="fl">Class Name <span class="auto-txt">(auto generated)</span></label>
                   <input type="text" class="fc2" id="ec-nm" readonly style="background:#f8fafc;color:var(--tmu);cursor:not-allowed;">
                 </div>
                 <div class="fg">
-                  <label class="fl">Department</label>
+                  <label for="ec-dept" class="fl">Department</label>
                   <select class="fc2" id="ec-dept" onchange="ecAutoName()">
                     <option value="">— Select Department —</option>
                   </select>
                 </div>
                 <div class="fg">
-                  <label class="fl">Batch</label>
+                  <label for="ec-batch" class="fl">Batch</label>
                   <select class="fc2" id="ec-batch" onchange="ecAutoName()">
                     <option value="">— Select Batch —</option>
                   </select>
                 </div>
                 <div class="fg">
-                  <label class="fl">Year</label>
+                  <label for="ec-yr" class="fl">Year</label>
                   <select class="fc2" id="ec-yr">
                     <option>I Year</option>
                     <option>II Year</option>
@@ -1527,7 +1561,7 @@
                   </select>
                 </div>
                 <div class="fg">
-                  <label class="fl">Semester</label>
+                  <label for="ec-sem" class="fl">Semester</label>
                   <select class="fc2" id="ec-sem">
                     <option>I</option>
                     <option>II</option>
@@ -1540,20 +1574,20 @@
                   </select>
                 </div>
                 <div class="fg">
-                  <label class="fl">Assigned Room / Hall</label>
+                  <label for="ec-room" class="fl">Assigned Room / Hall</label>
                   <select class="fc2" id="ec-room" onchange="ecOnRoomChange()">
                     <option value="">— Select Room / Hall —</option>
                   </select>
                   <input type="hidden" id="ec-hall">
                 </div>
                 <div class="fg">
-                  <label class="fl">Class Representative 1 <span style="color:#dc2626;">*</span> <span class="auto-txt">(Primary - Required)</span></label>
+                  <label for="ec-rep1" class="fl">Class Representative 1 <span style="color:#dc2626;">*</span> <span class="auto-txt">(Primary - Required)</span></label>
                   <select class="fc2" id="ec-rep1">
                     <option value="">— Select Primary Representative —</option>
                   </select>
                 </div>
                 <div class="fg">
-                  <label class="fl">Class Representative 2 <span class="auto-txt">(Secondary - Optional)</span></label>
+                  <label for="ec-rep2" class="fl">Class Representative 2 <span class="auto-txt">(Secondary - Optional)</span></label>
                   <select class="fc2" id="ec-rep2">
                     <option value="">— None (Optional) —</option>
                   </select>
@@ -1591,7 +1625,7 @@
             </div>
 
             <div class="form-group" style="margin-bottom:16px; position: relative; overflow: visible;">
-              <label class="form-label" style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:6px;">Select Faculty Advisor</label>
+              <label for="adv-modal-select" class="form-label" style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:6px;">Select Faculty Advisor</label>
               <select id="adv-modal-select" class="fci" style="width:100%;font-size:13px;padding:8px 10px;border-radius:8px;border:1px solid var(--br);"></select>
             </div>
           </div>
@@ -1625,7 +1659,7 @@
 
             <!-- Representative 1 (Required) -->
             <div class="form-group" style="margin-bottom:14px; position: relative; overflow: visible;">
-              <label class="form-label" style="display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:700;color:var(--td);margin-bottom:6px;">
+              <label for="rep-modal-select-1" class="form-label" style="display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:700;color:var(--td);margin-bottom:6px;">
                 <span>Class Representative 1 <span style="color:#dc2626;">*</span></span>
                 <span style="font-size:11px;font-weight:600;color:var(--gD);">Primary (Required)</span>
               </label>
@@ -1636,7 +1670,7 @@
 
             <!-- Representative 2 (Optional) -->
             <div class="form-group" style="margin-bottom:14px; position: relative; overflow: visible;">
-              <label class="form-label" style="display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:700;color:var(--td);margin-bottom:6px;">
+              <label for="rep-modal-select-2" class="form-label" style="display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:700;color:var(--td);margin-bottom:6px;">
                 <span>Class Representative 2</span>
                 <span style="font-size:11px;font-weight:500;color:var(--tmu);">Secondary (Optional)</span>
               </label>
@@ -1732,31 +1766,31 @@
             <div id="sm-panel-edit" style="display:none;">
               <input type="hidden" id="es-dc">
               <div class="fg" style="margin-bottom:14px;">
-                <label class="fl">Subject Name<span style="color:var(--red);">*</span></label>
+                <label for="es-nm" class="fl">Subject Name<span style="color:var(--red);">*</span></label>
                 <input type="text" class="fc2" id="es-nm" placeholder="e.g. Data Structures and Algorithms">
               </div>
               <div class="fg" style="margin-bottom:14px;">
-                <label class="fl">Department<span style="color:var(--red);">*</span></label>
+                <label for="es-dept" class="fl">Department<span style="color:var(--red);">*</span></label>
                 <select class="fc2" id="es-dept" onchange="onEsDeptChange()">
                   <option value="">— Select Department —</option>
                 </select>
               </div>
               <div class="form-grid form-grid-2" style="gap:14px;margin-bottom:14px;">
                 <div class="fg">
-                  <label class="fl">Course Code<span style="color:var(--red);">*</span></label>
+                  <label for="es-cd" class="fl">Course Code<span style="color:var(--red);">*</span></label>
                   <input type="text" class="fc2" id="es-cd" oninput="esScAuto()" placeholder="e.g. 25CSS301">
                 </div>
                 <div class="fg">
-                  <label class="fl">Subject Short Form<span style="color:var(--red);">*</span></label>
+                  <label for="es-ssc" class="fl">Subject Short Form<span style="color:var(--red);">*</span></label>
                   <input type="text" class="fc2" id="es-ssc" oninput="esScAuto()" minlength="2" maxlength="15" placeholder="e.g. DSA" required>
                 </div>
 
                 <div class="fg">
-                  <label class="fl">Subject Code</label>
+                  <label for="es-sc" class="fl">Subject Code</label>
                   <input type="text" class="fc2" id="es-sc" placeholder="e.g. 25CSS301-DSA" readonly style="cursor:not-allowed;background:var(--gP);">
                 </div>
                 <div class="fg">
-                  <label class="fl">Regulation</label>
+                  <label for="es-reg" class="fl">Regulation</label>
                   <select class="fc2" id="es-reg">
                     <option value="2025">Regulation 2025</option>
                     <option value="2021">Regulation 2021</option>
@@ -1764,11 +1798,11 @@
                 </div>
 
                 <div class="fg">
-                  <label class="fl">Credits</label>
+                  <label for="es-cr" class="fl">Credits</label>
                   <input type="number" class="fc2" id="es-cr" min="1" max="10" value="3">
                 </div>
                 <div class="fg">
-                  <label class="fl">Type</label>
+                  <label for="es-tp" class="fl">Type</label>
                   <select class="fc2" id="es-tp" onchange="esScAuto(); onEsTypeChange();">
                     <option value="Theory">Theory</option>
                     <option value="Lab">Lab</option>
@@ -1792,11 +1826,11 @@
                 </div>
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px;">
                   <div class="fg">
-                    <label class="fl" style="font-size:11.5px;">Theory Component Classes</label>
+                    <label for="es-blend-theory" class="fl" style="font-size:11.5px;">Theory Component Classes</label>
                     <input type="number" class="fc2" id="es-blend-theory" value="4" min="0" max="12" oninput="onEsBlendSlotsChange()">
                   </div>
                   <div class="fg">
-                    <label class="fl" style="font-size:11.5px;">Lab Component Classes</label>
+                    <label for="es-blend-lab" class="fl" style="font-size:11.5px;">Lab Component Classes</label>
                     <input type="number" class="fc2" id="es-blend-lab" value="3" min="0" max="12" oninput="onEsBlendSlotsChange()">
                   </div>
                 </div>
@@ -2418,6 +2452,10 @@
       </div>
       
       <!-- Student Detail View Modal -->
+<!-- Account popups (teacher, student): drawn by js/pages/admin.accounts.js -->
+      <div class="modal-bg" id="m-account-tch"></div>
+      <div class="modal-bg" id="m-account-stu"></div>
+
 <!-- Student profile: drawn by js/pages/admin.students.js -->
       <div class="modal-bg" id="m-stu-detail" onclick="if(event.target===this)closeModalBg('m-stu-detail')">
         <div class="modal stx stx-drawer" id="stx-drawer" role="dialog" aria-modal="true" aria-label="Student profile"></div>
@@ -2619,19 +2657,19 @@
             <div id="tm-panel-edit" style="display:none;">
               <div class="form-grid form-grid-2" style="gap:14px;margin-bottom:14px;">
                 <div class="fg">
-                  <label class="fl">Full Name <span style="color:var(--red);">*</span></label>
+                  <label for="td-edit-nm" class="fl">Full Name <span style="color:var(--red);">*</span></label>
                   <input type="text" class="fc2" id="td-edit-nm" placeholder="Dr. Full Name" oninput="onEditTchAutoDisplayName()">
                 </div>
                 <div class="fg">
-                  <label class="fl">Employee ID</label>
+                  <label for="td-edit-ei" class="fl">Employee ID</label>
                   <input type="text" class="fc2" id="td-edit-ei" placeholder="TR-EMP-001">
                 </div>
                 <div class="fg">
-                  <label class="fl">Department</label>
+                  <label for="td-edit-dept" class="fl">Department</label>
                   <select class="fc2" id="td-edit-dept" onchange="onEditTchAutoDisplayName()"></select>
                 </div>
                 <div class="fg">
-                  <label class="fl">Designation</label>
+                  <label for="td-edit-dg" class="fl">Designation</label>
                   <select class="fc2" id="td-edit-dg" onchange="onEditTchAutoDisplayName()">
                     <option>Assistant Professor</option>
                     <option>Associate Professor</option>
@@ -2641,19 +2679,19 @@
                   </select>
                 </div>
                 <div class="fg" style="grid-column:span 2;">
-                  <label class="fl">Timetable Display Name <small style="color:var(--tmu);font-weight:400;">(e.g. Mr./Ms./Mrs. Name  AP CSE)</small></label>
+                  <label for="td-edit-dn" class="fl">Timetable Display Name <small style="color:var(--tmu);font-weight:400;">(e.g. Mr./Ms./Mrs. Name  AP CSE)</small></label>
                   <input type="text" class="fc2" id="td-edit-dn" placeholder="e.g. Ms. Deepthi Nair P  AP CSE" oninput="this.dataset.manual='true'">
                 </div>
                 <div class="fg" style="grid-column:span 2;">
-                  <label class="fl">Email Address</label>
+                  <label for="td-edit-em" class="fl">Email Address</label>
                   <input type="email" class="fc2" id="td-edit-em" onkeydown="if(event.key===' ')event.preventDefault();" oninput="this.value=this.value.replace(/\s+/g,'')" placeholder="faculty@institution.edu">
                 </div>
                 <div class="fg">
-                  <label class="fl">Login Username</label>
+                  <label for="td-edit-us" class="fl">Login Username</label>
                   <input type="text" class="fc2" id="td-edit-us" onkeydown="if(event.key===' ')event.preventDefault();" oninput="this.value=this.value.replace(/\s+/g,'')">
                 </div>
                 <div class="fg">
-                  <label class="fl">Reset Password</label>
+                  <label for="td-edit-pw" class="fl">Reset Password</label>
                   <div class="pw-wrap">
                     <input type="password" class="fc2" id="td-edit-pw" placeholder="Leave blank to keep current">
                     <button type="button" class="pw-eye" onclick="togglePwField('td-edit-pw',this)" tabindex="-1"><re-icon icon="eye" size="16"></re-icon></button>
@@ -2727,23 +2765,6 @@
         </div>
       </div>
 
-      <!-- Notifications All -->
-      <div class="modal-bg" id="m-notif-all">
-        <div class="modal">
-          <div class="modal-hd">
-            <div>
-              <div class="modal-title"><re-icon icon="bell" size="18"></re-icon> All Notifications</div>
-              <div class="modal-sub">Teacher requests & system alerts</div>
-            </div>
-            <div class="modal-actions">
-              <button class="btn-form-ghost" style="padding:6px 14px;font-size:12px;" onclick="clearAllNotifs()"><re-icon icon="check-check" size="13"></re-icon> Mark All Read</button>
-              <div class="modal-close" onclick="closeModalBg('m-notif-all')"><re-icon icon="x" size="18"></re-icon></div>
-            </div>
-          </div>
-          <div class="m-list" id="notif-all-list"></div>
-        </div>
-      </div>
-
       <!-- Defaulters Full -->
       <div class="modal-bg" id="m-defaulters">
         <div class="modal">
@@ -2774,10 +2795,10 @@
             </div>
             <div class="modal-close" onclick="closeModalBg('m-notify')"><re-icon icon="x" size="18"></re-icon></div>
           </div>
-          <div class="fg" style="margin-bottom:12px;"><label class="fl">Message</label>
+          <div class="fg" style="margin-bottom:12px;"><label for="notify-msg" class="fl">Message</label>
             <textarea class="fc2" id="notify-msg" rows="4" style="resize:none;border-radius:10px;"></textarea>
           </div>
-          <div class="fg" style="margin-bottom:16px;"><label class="fl">Priority</label>
+          <div class="fg" style="margin-bottom:16px;"><label for="notify-priority" class="fl">Priority</label>
             <select class="fc2" id="notify-priority">
               <option>Normal</option>
               <option>High</option>
@@ -2913,7 +2934,7 @@
           </div>
           <div class="modal-body">
             <div class="fg" style="margin-bottom:14px;">
-              <label class="fl">Select Faculty Member to Appoint as Principal *</label>
+              <label for="prin-teacher-select" class="fl">Select Faculty Member to Appoint as Principal *</label>
               <select id="prin-teacher-select" class="fc">
                 <option value="">Select Faculty Member…</option>
               </select>
@@ -2932,27 +2953,27 @@
             </div>
 
             <div class="fg" style="margin-bottom:12px;">
-              <label class="fl">Principal Full Name</label>
+              <label for="prin-fullname" class="fl">Principal Full Name</label>
               <input type="text" id="prin-fullname" class="fc" placeholder="Faculty member full name" readonly style="background:var(--bg2,#f8fafc);">
             </div>
             <div class="fg" style="margin-bottom:12px;">
-              <label class="fl">Faculty Username</label>
+              <label for="prin-username" class="fl">Faculty Username</label>
               <input type="text" id="prin-username" class="fc" placeholder="Staff Username" readonly style="background:var(--bg2,#f8fafc);">
             </div>
             <div class="fg" style="margin-bottom:12px;">
-              <label class="fl">Department</label>
+              <label for="prin-dept" class="fl">Department</label>
               <input type="text" id="prin-dept" class="fc" placeholder="Department" readonly style="background:var(--bg2,#f8fafc);">
             </div>
             <div class="fg" style="margin-bottom:12px;">
-              <label class="fl">Official Email</label>
+              <label for="prin-email" class="fl">Official Email</label>
               <input type="email" id="prin-email" class="fc" placeholder="principal@institution.edu">
             </div>
             <div class="fg" style="margin-bottom:12px;">
-              <label class="fl">Employee ID</label>
+              <label for="prin-empno" class="fl">Employee ID</label>
               <input type="text" id="prin-empno" class="fc" placeholder="PRIN001">
             </div>
             <div class="fg">
-              <label class="fl">Login Password (Leave blank to keep existing password)</label>
+              <label for="prin-password" class="fl">Login Password (Leave blank to keep existing password)</label>
               <input type="password" id="prin-password" class="fc" placeholder="Optional: Enter password (minimum 8 chars)">
             </div>
           </div>
@@ -2972,13 +2993,13 @@
           </div>
           <div class="modal-body">
             <div class="fg" style="margin-bottom:14px;">
-              <label class="fl">Select Department *</label>
+              <label for="hod-dept-select" class="fl">Select Department *</label>
               <select id="hod-dept-select" class="fc">
                 <option value="">Select Department…</option>
               </select>
             </div>
             <div class="fg">
-              <label class="fl">Select Faculty Member to Appoint as HOD *</label>
+              <label for="hod-teacher-select" class="fl">Select Faculty Member to Appoint as HOD *</label>
               <select id="hod-teacher-select" class="fc">
                 <option value="">Select Faculty Member…</option>
               </select>
@@ -3000,7 +3021,7 @@
           </div>
           <div class="modal-body">
             <div class="fg" style="margin-bottom:14px;">
-              <label class="fl">Select Faculty Member *</label>
+              <label for="subadmin-teacher-select" class="fl">Select Faculty Member *</label>
               <select id="subadmin-teacher-select" class="fc">
                 <option value="">Select Faculty…</option>
               </select>
@@ -3063,15 +3084,15 @@
             <div id="bw-step-1" class="bw-step-panel">
               <div style="font-size:13px;font-weight:600;margin-bottom:12px;">Step 1: Change Default Sudo Admin Password</div>
               <div class="fg" style="margin-bottom:12px;">
-                <label class="fl">Current Password *</label>
+                <label for="bw-cur-pw" class="fl">Current Password *</label>
                 <input type="password" id="bw-cur-pw" class="fc" placeholder="Current password">
               </div>
               <div class="fg" style="margin-bottom:12px;">
-                <label class="fl">New Password *</label>
+                <label for="bw-new-pw" class="fl">New Password *</label>
                 <input type="password" id="bw-new-pw" class="fc" placeholder="Min. 8 characters with letters and numbers">
               </div>
               <div class="fg" style="margin-bottom:16px;">
-                <label class="fl">Confirm New Password *</label>
+                <label for="bw-confirm-pw" class="fl">Confirm New Password *</label>
                 <input type="password" id="bw-confirm-pw" class="fc" placeholder="Confirm your new password">
               </div>
               <div class="form-actions" style="margin-top:16px;display:flex;justify-content:flex-end;">
@@ -3085,16 +3106,16 @@
             <div id="bw-step-2" class="bw-step-panel" style="display:none;">
               <div style="font-size:13px;font-weight:600;margin-bottom:12px;">Step 2: Create Primary Department</div>
               <div class="fg" style="margin-bottom:12px;">
-                <label class="fl">Department Name *</label>
+                <label for="bw-dept-name" class="fl">Department Name *</label>
                 <input type="text" id="bw-dept-name" class="fc" placeholder="e.g. Computer Science and Engineering">
               </div>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
                 <div class="fg">
-                  <label class="fl">Department Code *</label>
+                  <label for="bw-dept-code" class="fl">Department Code *</label>
                   <input type="text" id="bw-dept-code" class="fc" placeholder="e.g. CSE" style="text-transform:uppercase;">
                 </div>
                 <div class="fg">
-                  <label class="fl">Department Number</label>
+                  <label for="bw-dept-num" class="fl">Department Number</label>
                   <input type="text" id="bw-dept-num" class="fc" placeholder="e.g. 104">
                 </div>
               </div>
@@ -3109,21 +3130,21 @@
             <div id="bw-step-3" class="bw-step-panel" style="display:none;">
               <div style="font-size:13px;font-weight:600;margin-bottom:12px;">Step 3: Setup Sudo Administrator Profile</div>
               <div class="fg" style="margin-bottom:12px;">
-                <label class="fl">Full Name *</label>
+                <label for="bw-prof-name" class="fl">Full Name *</label>
                 <input type="text" id="bw-prof-name" class="fc" placeholder="e.g. Dr. Administrator">
               </div>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
                 <div class="fg">
-                  <label class="fl">Employee ID / No</label>
+                  <label for="bw-prof-emp" class="fl">Employee ID / No</label>
                   <input type="text" id="bw-prof-emp" class="fc" placeholder="e.g. TR-EMP-001">
                 </div>
                 <div class="fg">
-                  <label class="fl">Designation</label>
+                  <label for="bw-prof-desig" class="fl">Designation</label>
                   <input type="text" id="bw-prof-desig" class="fc" placeholder="e.g. System Administrator" value="System Administrator">
                 </div>
               </div>
               <div class="fg" style="margin-bottom:16px;">
-                <label class="fl">Email Address</label>
+                <label for="bw-prof-email" class="fl">Email Address</label>
                 <input type="email" id="bw-prof-email" class="fc" placeholder="e.g. admin@college.edu">
               </div>
               <div class="form-actions" style="margin-top:16px;display:flex;justify-content:flex-end;">
@@ -3181,7 +3202,7 @@
       <aside class="dpriv-sidebar" id="dpriv-sidebar" style="display:none;">
         <div class="dpriv-avatar-card" id="dpriv-avatar-card">
           <div class="dpriv-avatar" id="dpriv-avatar-initials">—</div>
-          <h4 id="dpriv-dept-name" style="margin:0;font-size:15px;">Loading…</h4>
+          <h4 id="dpriv-dept-name" style="margin:0;font-size:15px;"><span class="ui-skeleton ui-skeleton-inline" style="width:120px;height:15px;" aria-hidden="true"></span></h4>
           <p id="dpriv-dept-meta" style="margin:3px 0 0;font-size:12px;color:var(--tmu,#64748b);"></p>
           <span id="dpriv-dept-type-chip" class="dpriv-chip" style="margin-top:10px;display:none;"></span>
         </div>
@@ -3378,7 +3399,7 @@
       <form id="form-delegate-grant" onsubmit="submitGrantOrRequest(event)" style="padding:16px 20px;">
         <div style="display:grid;gap:14px;">
           <div class="fg">
-            <label class="fl" style="font-weight:600;font-size:12px;color:var(--td);">Faculty Member (Teacher) <span style="color:#ef4444;">*</span></label>
+            <label for="mdg-teacher-select" class="fl" style="font-weight:600;font-size:12px;color:var(--td);">Faculty Member (Teacher) <span style="color:#ef4444;">*</span></label>
             <select id="mdg-teacher-select" class="fc" required style="font-size:12.5px;">
               <option value="">Select faculty member…</option>
             </select>
@@ -3410,7 +3431,7 @@
 
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
             <div class="fg">
-              <label class="fl" style="font-weight:600;font-size:12px;color:var(--td);">Jurisdiction Scope</label>
+              <label for="mdg-scope-select" class="fl" style="font-weight:600;font-size:12px;color:var(--td);">Jurisdiction Scope</label>
               <select id="mdg-scope-select" class="fc" style="font-size:12.5px;">
                 <option value="department">Department-scoped (Standard)</option>
                 <option value="institution" id="mdg-opt-inst">Institution-wide (Sudo Only)</option>
@@ -3443,7 +3464,7 @@
           </div>
 
           <div class="fg">
-            <label class="fl" style="font-weight:600;font-size:12px;color:var(--td);">Business Justification / Reason <span style="color:#ef4444;">*</span></label>
+            <label for="mdg-reason" class="fl" style="font-weight:600;font-size:12px;color:var(--td);">Business Justification / Reason <span style="color:#ef4444;">*</span></label>
             <textarea id="mdg-reason" class="fc" rows="2" placeholder="e.g. Delegated exam coordination or temporary attendance verification for semester audit" required style="font-size:12.5px;resize:vertical;"></textarea>
           </div>
         </div>
@@ -3464,7 +3485,7 @@
       </div>
       <div style="padding:16px 20px;">
         <div class="fg" style="margin-bottom:12px;">
-          <label class="fl">Adjusted Expiration Date</label>
+          <label for="mac-valid-to" class="fl">Adjusted Expiration Date</label>
           <input type="datetime-local" id="mac-valid-to" class="fc" required>
         </div>
         <div class="fg" style="margin-bottom:12px;">
@@ -3479,7 +3500,7 @@
           </div>
         </div>
         <div class="fg">
-          <label class="fl">Decision Note for Requester <span style="color:#ef4444;">*</span></label>
+          <label for="mac-decision-note" class="fl">Decision Note for Requester <span style="color:#ef4444;">*</span></label>
           <textarea id="mac-decision-note" class="fc" rows="2" placeholder="Explain the modifications made to this request" required></textarea>
         </div>
       </div>
@@ -3661,16 +3682,16 @@
       <form onsubmit="submitAdjustScore(event)" style="padding:16px 20px;">
         <input type="hidden" id="adjust-student-id">
         <div class="fg" style="margin-bottom:12px;">
-          <label class="fl">Student</label>
+          <label for="adjust-student-name" class="fl">Student</label>
           <input type="text" class="fc" id="adjust-student-name" disabled style="background:#f1f5f9;">
         </div>
         <div class="fg" style="margin-bottom:12px;">
-          <label class="fl">Score Delta <span style="color:#ef4444;">*</span></label>
+          <label for="adjust-delta" class="fl">Score Delta <span style="color:#ef4444;">*</span></label>
           <input type="number" class="fc" id="adjust-delta" min="0" max="100" placeholder="0 – 100" oninput="if(typeof onAdjustDeltaInput==='function')onAdjustDeltaInput(this)" required>
           <span id="adjust-hint" style="font-size:11px;color:var(--tmu);margin-top:3px;display:block;">Score is clamped between 0 and 100.</span>
         </div>
         <div class="fg">
-          <label class="fl">Reason for Adjustment <span style="color:#ef4444;">*</span></label>
+          <label for="adjust-reason" class="fl">Reason for Adjustment <span style="color:#ef4444;">*</span></label>
           <textarea class="fc" id="adjust-reason" rows="2" placeholder="Required explanation for the ledger audit" required></textarea>
         </div>
         <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:8px;padding-top:14px;margin-top:14px;border-top:1px solid var(--bdr);">
@@ -3690,36 +3711,36 @@
       </div>
       <form onsubmit="submitCreateWindow(event)" style="padding:16px 20px;">
         <div class="fg" style="margin-bottom:12px;">
-          <label class="fl">Window Scope <span style="color:#ef4444;">*</span></label>
+          <label for="win-scope" class="fl">Window Scope <span style="color:#ef4444;">*</span></label>
           <select class="fc" id="win-scope" onchange="onWindowScopeChange()" required>
             <option value="department">Entire Department</option>
             <option value="class">Specific Class</option>
           </select>
         </div>
         <div class="fg" id="win-dept-fg" style="margin-bottom:12px;">
-          <label class="fl">Department <span style="color:#ef4444;">*</span></label>
+          <label for="win-dept" class="fl">Department <span style="color:#ef4444;">*</span></label>
           <select class="fc" id="win-dept" onchange="onWindowDeptChange()">
             <!-- Populated via JS -->
           </select>
         </div>
         <div class="fg" id="win-class-fg" style="margin-bottom:12px;display:none;">
-          <label class="fl">Target Class <span style="color:#ef4444;">*</span></label>
+          <label for="win-class" class="fl">Target Class <span style="color:#ef4444;">*</span></label>
           <select class="fc" id="win-class">
             <!-- Populated via JS -->
           </select>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
           <div class="fg">
-            <label class="fl">Start Date &amp; Time <span style="color:#ef4444;">*</span></label>
+            <label for="win-from" class="fl">Start Date &amp; Time <span style="color:#ef4444;">*</span></label>
             <input type="datetime-local" class="fc" id="win-from" required>
           </div>
           <div class="fg">
-            <label class="fl">End Date &amp; Time <span style="color:#ef4444;">*</span></label>
+            <label for="win-to" class="fl">End Date &amp; Time <span style="color:#ef4444;">*</span></label>
             <input type="datetime-local" class="fc" id="win-to" required>
           </div>
         </div>
         <div class="fg">
-          <label class="fl">Note / Description</label>
+          <label for="win-note" class="fl">Note / Description</label>
           <input type="text" class="fc" id="win-note" placeholder="e.g. Semester commencement device registration window">
         </div>
         <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:8px;padding-top:14px;margin-top:14px;border-top:1px solid var(--bdr);">
@@ -3743,11 +3764,11 @@
           ⚠️ <strong>Revoking this device</strong> will immediately invalidate the cryptographic key and terminate all active 15-day student sessions on this device.
         </div>
         <div class="fg" style="margin-bottom:12px;">
-          <label class="fl">Device Track ID</label>
+          <label for="revoke-device-track" class="fl">Device Track ID</label>
           <input type="text" class="fc" id="revoke-device-track" disabled style="background:#f1f5f9;">
         </div>
         <div class="fg">
-          <label class="fl">Revocation Reason <span style="color:#ef4444;">*</span></label>
+          <label for="revoke-device-reason" class="fl">Revocation Reason <span style="color:#ef4444;">*</span></label>
           <textarea class="fc" id="revoke-device-reason" rows="2" placeholder="e.g. Lost device, device reset, security policy violation" required></textarea>
         </div>
         <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:8px;padding-top:14px;margin-top:14px;border-top:1px solid var(--bdr);">
@@ -3794,8 +3815,6 @@
     </div>
   </div>
 
-  </div><!-- Close .mc (line 121) -->
-</div><!-- Close #app-shell (line 41) -->
 
 <script src="/js/core/session.js?v=3.0.0-sb1"></script>
 <script src="/js/shared/fieldRules.js"></script>
@@ -3807,17 +3826,21 @@
 <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1"></script>
 <script src="/js/core/guard.js?v=3.0.0-sb1"></script>
 <script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
-<script src="/js/shared/profile.shared.js?v=3.0.0-sb1"></script>
+<script src="/js/core/forgotPw.js?v=3.11.0"></script>
+<script src="/js/shared/recentLogins.shared.js?v=3.11.1"></script>
+<script src="/js/shared/profile.shared.js?v=3.11.1"></script>
 <script src="/js/core/searchableDropdown.js"></script>
 <script src="/js/shared/grievance.shared.js"></script>
+<script src="/js/shared/exportLibs.shared.js?v=1.0.0"></script>
 <script src="/js/pages/admin.grievance.js"></script>
 <script src="/js/pages/admin.students.js"></script>
-<script src="/js/pages/admin.dashboard.js?v=3.5.0"></script>
-<script src="/js/pages/admin.page.js?v=3.8.2"></script>
-<script src="/js/pages/admin.roles.js?v=2.6.2"></script>
+<script src="/js/core/notifications.page.js?v=20261224b"></script>
+<script src="/js/pages/admin.dashboard.js?v=3.5.1"></script>
+<script src="/js/pages/admin.page.js?v=3.11.1"></script>
+<script src="/js/pages/admin.accounts.js?v=3.11.0"></script>
+<script src="/js/pages/admin.roles.js?v=3.11.0"></script>
 <script src="/js/pages/admin.trust.js?v=2.6.2"></script>
 <script src="/js/pages/admin.routes.js"></script>
 
-<script src="/js/core/notifications.page.js" defer></script>
 </body>
 </html>

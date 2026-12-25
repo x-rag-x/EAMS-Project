@@ -1,0 +1,9 @@
+/* The bell on staff pages that have no Notifications screen of their own. The link and count are set by notifications.page.js. */
+.mbell { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 36px; height: 36px; border: 1.5px solid var(--br); border-radius: 50%; background: #fff; color: var(--gD); text-decoration: none; transition: background-color .2s, border-color .2s; }
+.mbell:hover { border-color: var(--gLr); background: var(--gLt); }
+.mbell:focus-visible { outline: 2px solid var(--gK); outline-offset: 2px; }
+.mbell .mbell-n { position: absolute; top: -6px; right: -7px; min-width: 20px; height: 20px; padding: 0 4px; border: 2px solid #fff; border-radius: 99px; background: #c62828; color: #fff; font: 700 10.5px/16px 'Poppins', system-ui, sans-serif; font-variant-numeric: tabular-nums; text-align: center; }
+.mbell .mbell-n[hidden] { display: none; }
+/* Bulk imports redraws its own header, so the bell sits over the header's right end */
+.bulk-app > .mbell { position: absolute; top: 12px; right: 18px; z-index: 5; }
+.bulk-app .main .top { padding-right: 70px; }

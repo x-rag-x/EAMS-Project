@@ -27,51 +27,49 @@ router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, r
   res.json(await M.Assignment.find(filter).sort({ teacherName: 1 }));
 }));
 
-router.post('/', authMiddleware, validate(S['POST /']), requirePage('admin', 'create', { tab: 'struct' }), asyncHandler(async (req, res, next) => {
-  try {
-    const teacherId = sanitizeToString(req.body.teacherId);
-    const classId = sanitizeToString(req.body.classId);
-    const subjectId = sanitizeToString(req.body.subjectId);
+router.post('/', authMiddleware, validate(S['POST /']), requirePage('admin', 'create', { tab: 'struct' }), asyncHandler(async (req, res) => {
+  const teacherId = sanitizeToString(req.body.teacherId);
+  const classId = sanitizeToString(req.body.classId);
+  const subjectId = sanitizeToString(req.body.subjectId);
 
-    if (!teacherId || !classId || !subjectId) {
-      return res.status(400).json({ error: 'teacherId, classId, and subjectId are required' });
+  if (!teacherId || !classId || !subjectId) {
+    return res.status(400).json({ error: 'teacherId, classId, and subjectId are required' });
+  }
+  if (mongoose.isValidObjectId(classId)) {
+    const clsQuery = M.Class.findById(classId);
+    const targetCls = clsQuery && typeof clsQuery.select === 'function'
+      ? await clsQuery.select('deptId').lean()
+      : await clsQuery;
+    if (targetCls && !req.user?.isSudoAdmin && req.scope?.deptId && String(targetCls.deptId) !== String(req.scope.deptId)) {
+      return res.status(403).json({ error: 'Access denied: class is outside your department scope' });
     }
-    if (mongoose.isValidObjectId(classId)) {
-      const clsQuery = M.Class.findById(classId);
-      const targetCls = clsQuery && typeof clsQuery.select === 'function'
-        ? await clsQuery.select('deptId').lean()
-        : await clsQuery;
-      if (targetCls && !req.user?.isSudoAdmin && req.scope?.deptId && String(targetCls.deptId) !== String(req.scope.deptId)) {
-        return res.status(403).json({ error: 'Access denied: class is outside your department scope' });
-      }
-    }
+  }
 
-    const existing = await M.Assignment.findOne({ teacherId, classId, subjectId });
-    if (existing) return res.status(409).json({ error: 'Assignment already exists' });
-    const allowedFields = [
-      'teacherId', 'teacherName', 'classId', 'className',
-      'subjectId', 'subjectName', 'hallNo', 'roomId',
-      'periodsPerWeek', 'isLab', 'deptName', 'deptCode',
-      'remarks', 'source', 'timetableTrackId'
-    ];
-    const safeData = {};
-    for (const f of allowedFields) {
-      if (req.body[f] !== undefined) safeData[f] = req.body[f];
-    }
-    safeData.teacherId = teacherId;
-    safeData.classId = classId;
-    safeData.subjectId = subjectId;
-    if (req.body.teacherName) safeData.teacherName = String(req.body.teacherName).trim();
-    if (req.body.className) safeData.className = String(req.body.className).trim();
-    if (req.body.subjectName) safeData.subjectName = String(req.body.subjectName).trim();
-    const asgn = await M.Assignment.create(safeData);
-    if (classId) {
-      const allForClass = await M.Assignment.find({ classId }).lean();
-      await syncClassSubjectSet(classId, allForClass, req.user).catch(e => console.warn('[SubjectSet Sync Warn]:', e.message));
-    }
-    await logAction(req.user._id, req.user.name, req.user.role, 'Assignment Created', `${safeData.subjectName || req.body.subjectName || ''} → ${safeData.className || req.body.className || ''}`, 'data', 'info', req.ip);
-    res.status(201).json(asgn);
-  } catch (err) { return next(err); }
+  const existing = await M.Assignment.findOne({ teacherId, classId, subjectId });
+  if (existing) return res.status(409).json({ error: 'Assignment already exists' });
+  const allowedFields = [
+    'teacherId', 'teacherName', 'classId', 'className',
+    'subjectId', 'subjectName', 'hallNo', 'roomId',
+    'periodsPerWeek', 'isLab', 'deptName', 'deptCode',
+    'remarks', 'source', 'timetableTrackId'
+  ];
+  const safeData = {};
+  for (const f of allowedFields) {
+    if (req.body[f] !== undefined) safeData[f] = req.body[f];
+  }
+  safeData.teacherId = teacherId;
+  safeData.classId = classId;
+  safeData.subjectId = subjectId;
+  if (req.body.teacherName) safeData.teacherName = String(req.body.teacherName).trim();
+  if (req.body.className) safeData.className = String(req.body.className).trim();
+  if (req.body.subjectName) safeData.subjectName = String(req.body.subjectName).trim();
+  const asgn = await M.Assignment.create(safeData);
+  if (classId) {
+    const allForClass = await M.Assignment.find({ classId }).lean();
+    await syncClassSubjectSet(classId, allForClass, req.user).catch(e => console.warn('[SubjectSet Sync Warn]:', e.message));
+  }
+  await logAction(req.user._id, req.user.name, req.user.role, 'Assignment Created', `${safeData.subjectName || req.body.subjectName || ''} → ${safeData.className || req.body.className || ''}`, 'data', 'info', req.ip);
+  res.status(201).json(asgn);
 }));
 
 const SAFE_ASSIGN_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -236,34 +234,30 @@ router.post('/bulk', authMiddleware, validate(S['POST /bulk']), requirePage('adm
   }
 }));
 
-router.delete('/:id', authMiddleware, validate(S['DELETE /:id']), requirePage('admin', 'delete', { tab: 'struct' }), asyncHandler(async (req, res, next) => {
-  try {
-    const asgn = await M.Assignment.findById(req.params.id).lean();
-    if (asgn) {
-      if (!req.user?.isSudoAdmin && req.scope?.deptId && asgn.classId && mongoose.isValidObjectId(asgn.classId)) {
-        const clsChk = await M.Class.findById(asgn.classId).select('deptId').lean();
-        if (clsChk && String(clsChk.deptId) !== String(req.scope.deptId)) {
-          return res.status(403).json({ error: 'Access denied: assignment is outside your department scope' });
-        }
-      }
-      await M.UndoLog.create({
-        collectionName: 'assignments',
-        label: `Assignment: ${asgn.subjectName || asgn.subjectId || 'Subject'} (${asgn.className || asgn.classId || 'Class'})`,
-        snapshot: asgn,
-        deletedBy: req.user.name || req.user.username || 'admin',
-        expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
-      }).catch(err => console.warn('[UndoLog Error]:', err.message));
-      await M.Assignment.findByIdAndDelete(req.params.id);
-      if (asgn.classId) {
-        const remaining = await M.Assignment.find({ classId: asgn.classId }).lean();
-        await syncClassSubjectSet(asgn.classId, remaining, req.user).catch(e => console.warn('[SubjectSet Sync Warn]:', e.message));
+router.delete('/:id', authMiddleware, validate(S['DELETE /:id']), requirePage('admin', 'delete', { tab: 'struct' }), asyncHandler(async (req, res) => {
+  const asgn = await M.Assignment.findById(req.params.id).lean();
+  if (asgn) {
+    if (!req.user?.isSudoAdmin && req.scope?.deptId && asgn.classId && mongoose.isValidObjectId(asgn.classId)) {
+      const clsChk = await M.Class.findById(asgn.classId).select('deptId').lean();
+      if (clsChk && String(clsChk.deptId) !== String(req.scope.deptId)) {
+        return res.status(403).json({ error: 'Access denied: assignment is outside your department scope' });
       }
     }
-    await logAction(req.user._id, req.user.name, req.user.role, 'Assignment Removed', asgn?.subjectName || req.params.id, 'data', 'warning', req.ip);
-    res.json({ deleted: true });
-  } catch (err) {
-    return next(err);
+    await M.UndoLog.create({
+      collectionName: 'assignments',
+      label: `Assignment: ${asgn.subjectName || asgn.subjectId || 'Subject'} (${asgn.className || asgn.classId || 'Class'})`,
+      snapshot: asgn,
+      deletedBy: req.user.name || req.user.username || 'admin',
+      expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
+    }).catch(err => console.warn('[UndoLog Error]:', err.message));
+    await M.Assignment.findByIdAndDelete(req.params.id);
+    if (asgn.classId) {
+      const remaining = await M.Assignment.find({ classId: asgn.classId }).lean();
+      await syncClassSubjectSet(asgn.classId, remaining, req.user).catch(e => console.warn('[SubjectSet Sync Warn]:', e.message));
+    }
   }
+  await logAction(req.user._id, req.user.name, req.user.role, 'Assignment Removed', asgn?.subjectName || req.params.id, 'data', 'warning', req.ip);
+  res.json({ deleted: true });
 }));
 
 module.exports = router;

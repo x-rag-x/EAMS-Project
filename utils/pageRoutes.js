@@ -42,11 +42,11 @@ function pageFor(reqPath) {
   return MusterRoute.PORTALS[portal].file;
 }
 
-/** True for every address that gets the strict student policy (no inline script attributes). */
+/** True for every address that gets the strict policy (no inline script attributes). */
 function isStrictCspPath(reqPath) {
   const p = clean(reqPath).replace(/\/+$/, '');
   return p === '/student' || p.startsWith('/student/') || p === '/student.html' ||
-    p === '/attendance' || p === '/attendance.html';
+    p === '/attendance' || p === '/attendance.html' || p === '/home' || p.startsWith('/home/') || p === '/selector.html';
 }
 
 /**

@@ -43,7 +43,8 @@ RestoreRunSchema.index({ startedAt: -1 });
 
 /**
  * One backup archive (written by createFullBackup). Lets the restore screen list Drive backups.
- * Never holds the backup key: that is only ever emailed to the Sudo Admin.
+ * Never holds the backup key: that is emailed to the Sudo Admin and locked inside the archive (BACKUP_RECOVERY_KEY).
+ * 'completed' means the file is in Drive and can be opened again; anything less is 'failed', with the reason in `error`.
  */
 const BackupRecordSchema = new mongoose.Schema({
   backupId:        { type: String, required: true, unique: true, trim: true, maxlength: 120 },
@@ -59,6 +60,8 @@ const BackupRecordSchema = new mongoose.Schema({
   schemaVersion:   { type: Number, default: 0 },
   durationMs:      { type: Number, default: 0 },
   verifiedAt:      { type: Date, default: null },
+  // The password can be recovered: locked in the archive, or emailed
+  recoverable:     { type: Boolean, default: false },
   restoreTestedAt: { type: Date, default: null },
   restoreTestStatus: { type: String, enum: ['passed', 'failed', ''], default: '', maxlength: 16, trim: true },
   restoreTestDetail: { type: String, default: '', trim: true, maxlength: 300 },

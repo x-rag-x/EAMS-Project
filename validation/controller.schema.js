@@ -39,12 +39,22 @@ module.exports = {
       _t: optCacheBuster
     }).strict()
   },
+  'GET /day-dashboard': { query: scopeDateQuery },
   'GET /day-matrix': { query: scopeDateQuery },
   'POST /sessions/generate': {
     body: z.object({ date: f.dateYmd.optional() }).strict().optional()
   },
+  'POST /unavailable-slots/:trackId/decide': {
+    params: z.object({ trackId: f.trackId }).strict(),
+    body: z.object({
+      decision: z.enum(['approve', 'decline']),
+      slotIds: z.array(f.objectId).max(60).optional(),
+      note: optText(300, 'note').optional()
+    }).strict()
+  },
   'GET /alerts': {
     query: z.object({
+      deptId: z.union([f.ref, z.literal('all'), z.literal('')]).optional(),
       status: z.enum(['active', 'acknowledged', 'snoozed', 'resolved', 'all']).optional(),
       _t: optCacheBuster
     }).strict()
@@ -55,6 +65,13 @@ module.exports = {
     body: z.object({ minutes: z.coerce.number().int().min(1).max(1440).optional() }).strict().optional()
   },
   'POST /alerts/:id/resolve': { params: z.object({ id: f.ref }).strict() },
+  'POST /alerts/bulk': {
+    body: z.object({
+      ids: z.array(f.ref).min(1).max(100),
+      action: z.enum(['ack', 'resolve', 'snooze']),
+      minutes: z.coerce.number().int().min(1).max(1440).optional()
+    }).strict()
+  },
   'GET /class/:classId/live': {
     params: z.object({ classId: f.ref }).strict(),
     query: z.object({ date: f.dateYmd.optional(), _t: optCacheBuster }).strict()
@@ -260,6 +277,15 @@ module.exports = {
       _t: optCacheBuster
     }).strict()
   },
+  'GET /attendance/board': {
+    query: z.object({
+      range: z.enum(['daily', 'weekly', 'monthly', 'semester']).optional(),
+      date: f.dateYmd.optional(),
+      classId: f.ref.optional(),
+      deptId: z.union([f.ref, z.literal('all'), z.literal('')]).optional(),
+      _t: optCacheBuster
+    }).strict()
+  },
   'GET /staff/compliance': { query: deptCodeQuery },
   'GET /search': {
     query: z.object({
@@ -284,27 +310,22 @@ module.exports = {
   },
   'GET /broadcast/history': { query: z.object({ _t: optCacheBuster }).strict() },
   'GET /calendar': { query: z.object({ _t: optCacheBuster }).strict() },
-  'GET /timetable': {
-    query: z.object({
-      deptId: z.union([f.ref, z.literal('all'), z.literal('')]).optional(),
-      classId: z.union([f.ref, z.literal('all'), z.literal('')]).optional(),
-      _t: optCacheBuster
-    }).strict()
-  },
   'GET /workload': { query: scopeQuery },
   'GET /inbox': {
     query: z.object({
       sort: z.enum(['priority', 'newest', 'oldest', '']).optional(),
       dept: optText(64, 'dept').optional(),
+      deptId: z.union([f.ref, z.literal('all'), z.literal('')]).optional(),
       _t: optCacheBuster
     }).strict()
   },
   'GET /inbox/history': {
     query: z.object({
-      type: z.enum(['all', 'faculty_leave', 'student_leave', 'student_od', 'attendance_unlock', 'role_access', 'timetable_verification', '']).optional(),
+      type: z.enum(['all', 'faculty_leave', 'student_leave', 'student_od', 'attendance_unlock', 'retro_claim', 'subject_set', 'role_access', 'unavailable_slots', 'timetable_verification', '']).optional(),
       decision: z.enum(['all', 'approved', 'rejected', 'returned', '']).optional(),
       limit: z.coerce.number().int().min(1).max(300).optional(),
       dept: optText(64, 'dept').optional(),
+      deptId: z.union([f.ref, z.literal('all'), z.literal('')]).optional(),
       _t: optCacheBuster
     }).strict()
   },
@@ -337,6 +358,12 @@ module.exports = {
       _t: optCacheBuster
     }).strict()
   },
+  'GET /calendar/dept-holidays': {
+    query: z.object({ _t: optCacheBuster }).strict()
+  },
+  'DELETE /calendar/dept-holidays/:id': {
+    params: z.object({ id: f.objectId }).strict()
+  },
   'POST /calendar/holiday': {
     body: z.object({
       date: f.dateYmd,
@@ -355,11 +382,15 @@ module.exports = {
   },
   'GET /audit': {
     query: z.object({
+      deptId: z.union([f.ref, z.literal('all'), z.literal('')]).optional(),
       page: f.page.optional(),
       limit: z.coerce.number().int().min(1).max(100).optional(),
       severity: z.enum(['info', 'warning', 'error', 'critical', 'all', '']).optional(),
       module: optText(64, 'module').optional(),
       search: f.search.optional(),
+      actor: optText(80, 'actor').optional(),
+      from: f.dateYmd.optional(),
+      to: f.dateYmd.optional(),
       _t: optCacheBuster
     }).strict()
   },
@@ -376,6 +407,96 @@ module.exports = {
       threshold: z.coerce.number().min(1).max(100).optional(),
       customNote: z.string().trim().max(500).optional(),
       sendEmail: z.boolean().optional()
+    }).strict()
+  },
+  'POST /defaulters/adjust': {
+    body: z.object({
+      studentTrackIds: z.array(f.ref).min(1).max(300),
+      mode: z.enum(['target', 'delta']),
+      targetPct: z.coerce.number().min(0).max(100).optional(),
+      deltaPct: z.coerce.number().min(-100).max(100).optional(),
+      reason: z.string().trim().min(5, 'Reason must be at least 5 characters').max(500)
+    }).strict().refine(
+      (b) => (b.mode === 'target' ? b.targetPct != null : b.deltaPct != null && b.deltaPct !== 0),
+      { message: 'Provide a valid target percentage or non-zero adjustment delta.' }
+    )
+  },
+  'POST /defaulters/revert-adjustments': {
+    body: z.object({
+      studentTrackIds: z.array(f.ref).min(1).max(300),
+      reason: z.string().trim().min(5, 'Reason must be at least 5 characters').max(500)
+    }).strict()
+  },
+  'POST /defaulters/notify-advisors': {
+    body: z.object({
+      studentTrackIds: z.array(f.ref).min(1).max(300),
+      customNote: z.string().trim().max(500).optional()
+    }).strict()
+  },
+  'GET /free-rooms': {
+    query: z.object({
+      date: f.dateYmd.optional(),
+      period: f.period.optional(),
+      span: z.coerce.number().int().min(1).max(4).optional(),
+      minCapacity: z.coerce.number().int().min(0).max(2000).optional(),
+      roomType: optText(64, 'roomType').optional(),
+      excludeRoom: optText(64, 'excludeRoom').optional(),
+      _t: optCacheBuster
+    }).strict()
+  },
+  'GET /exam-eligibility': {
+    query: z.object({
+      deptId: z.union([f.ref, z.literal('all'), z.literal('')]).optional(),
+      classId: f.ref.optional(),
+      band: z.enum(['all', 'eligible', 'condonation', 'detained', 'rescue', '']).optional(),
+      cutoff: z.coerce.number().min(1).max(100).optional(),
+      condonationMin: z.coerce.number().min(0).max(100).optional(),
+      search: f.search.optional(),
+      _t: optCacheBuster
+    }).strict()
+  },
+  'GET /timetable-overview': {
+    query: z.object({
+      deptId: z.union([f.ref, z.literal('all'), z.literal('')]).optional(),
+      _t: optCacheBuster
+    }).strict()
+  },
+  'GET /delegation-overview': {
+    query: z.object({
+      deptId: z.union([f.ref, z.literal('all'), z.literal('')]).optional(),
+      _t: optCacheBuster
+    }).strict()
+  },
+  'GET /department-scorecard': {
+    query: z.object({
+      deptId: z.union([f.ref, z.literal('all'), z.literal('')]).optional(),
+      _t: optCacheBuster
+    }).strict()
+  },
+  'GET /staff/management': {
+    query: z.object({
+      deptId: z.union([f.ref, z.literal('all'), z.literal('')]).optional(),
+      deptCode: optText(64, 'deptCode').optional(),
+      search: f.search.optional(),
+      _t: optCacheBuster
+    }).strict()
+  },
+  'PATCH /staff/:trackId/management': {
+    params: z.object({ trackId: f.ref }).strict(),
+    body: z.object({
+      workloadOverride: z.object({
+        minPerWeek: z.union([z.coerce.number().min(0).max(60), z.null()]).optional(),
+        maxPerWeek: z.union([z.coerce.number().min(0).max(60), z.null()]).optional(),
+        maxPerDay:  z.union([z.coerce.number().min(0).max(12), z.null()]).optional(),
+        maxInRow:   z.union([z.coerce.number().min(0).max(12), z.null()]).optional(),
+        floorLoad:  z.union([z.coerce.number().min(0).max(60), z.null()]).optional()
+      }).strict().optional(),
+      leaveBalanceOverride: z.object({
+        casualLeave:     z.union([z.coerce.number().min(0).max(365), z.null()]).optional(),
+        medicalLeave:    z.union([z.coerce.number().min(0).max(365), z.null()]).optional(),
+        earnedLeave:     z.union([z.coerce.number().min(0).max(365), z.null()]).optional(),
+        remainingLeaves: z.union([z.coerce.number().min(0).max(365), z.null()]).optional()
+      }).strict().optional()
     }).strict()
   }
 };

@@ -11,11 +11,13 @@ const { isSudoAdmin } = require('../utils/access');
 const { qrAttendanceLimiter, qrAttendanceIpLimiter } = require('../utils/rateLimiters');
 const { checkLiveSessionGuard } = require('../middleware/portalGuard');
 const { getSetting } = require('../utils/settingsCache');
+const { isCampusIpAllowed } = require('../utils/ipCheck');
 const { logAction } = require('../utils/logAction');
 const { evaluateDeviceTrust } = require('../utils/deviceTrust');
 const { verifyAttendanceGeofence } = require('../utils/geofence');
 const { verifySessionOwner } = require('../utils/assignmentAuth');
 const { maskRegNo } = require('../utils/sessionRoomResolver');
+const { sessionCoversStudentClass, isValidObjId } = require('../utils/combinedClasses');
 const { pushContextToRoomBoards, pushAttendanceMarkToRoomBoards } = require('../services/board.socket');
 const {
   encryptQrPayload,
@@ -146,7 +148,7 @@ router.get('/qr-data/:sessionId', authMiddleware, validate(S['GET /qr-data/:sess
 
     const encSid = encryptSid(session.trackId);
     const encQid = encryptQid(windowInfo.currentQrTrackId);
-    const qrPath = `/index.html?method=att&sid=${encodeURIComponent(encSid)}&qid=${encodeURIComponent(encQid)}`;
+    const qrPath = `/attendance?sid=${encodeURIComponent(encSid)}&qid=${encodeURIComponent(encQid)}`;
 
     // Build full QR URL with production domain or incoming request host
     const cfg = require('../config');
@@ -156,6 +158,16 @@ router.get('/qr-data/:sessionId', authMiddleware, validate(S['GET /qr-data/:sess
       baseUrl = 'http://' + baseUrl;
     }
     const fullQrUrl = baseUrl + qrPath;
+
+    // The windows still to come in this session, so the teacher's screen keeps rotating if its network drops.
+    // Each one is only valid inside its own window (verifyQrToken), and only the session's teacher gets here.
+    const stepMs = intervalSec * 1000;
+    const lastMs = extraEndsAt ? extraEndsAt.getTime() : startTime + rotCount * stepMs;
+    const ahead = [];
+    for (let at = (Math.floor(Date.now() / stepMs) + 1) * stepMs; at < lastMs && ahead.length < 10; at += stepMs) {
+      const id = getQrWindowInfo(session.qrSecret, intervalSec, DEFAULT_GRACE_PERIOD_SEC, at + 1).currentQrTrackId;
+      ahead.push({ qrTrackId: id, qrUrl: `/attendance?sid=${encodeURIComponent(encSid)}&qid=${encodeURIComponent(encryptQid(id))}`, startsInMs: at - Date.now() });
+    }
 
     // Get current counts
     const [completedCount, pendingCount] = await Promise.all([
@@ -178,6 +190,8 @@ router.get('/qr-data/:sessionId', authMiddleware, validate(S['GET /qr-data/:sess
       rotationCount: rotCount,
       extraPass: extraEndsAt ? { used: true, seconds: scanSession.extraPassSeconds || 0, endsAt: extraEndsAt, remainingSec: Math.max(0, Math.round((extraEndsAt.getTime() - Date.now()) / 1000)) } : { used: false, seconds: 0, endsAt: null, remainingSec: 0 },
       rotationsEndAt: new Date(startTime + rotCount * rotTimeSec * 1000),
+      endsInMs: Math.max(0, lastMs - Date.now()),
+      ahead,
       serverNow: new Date(),
       completedCount,
       pendingCount,
@@ -232,7 +246,7 @@ router.post('/log-loaded', authMiddleware, validate(S['POST /log-loaded']), asyn
 
     const { sessionTrackId, qrTrackId, loadedAt, intervalSec } = req.body;
     const cleanLoadedAt = loadedAt ? new Date(loadedAt) : new Date();
-    const timeStr = cleanLoadedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const timeStr = cleanLoadedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Kolkata' });
 
     await logAction(
       req.user.trackId || req.user._id,
@@ -414,6 +428,12 @@ router.post('/submit', authMiddleware, checkLiveSessionGuard, validate(S['POST /
       });
     }
 
+    // College network, as for Quick Pass. Checked only when addresses are set in Settings, so scanning works in a college that has none.
+    const collegeIps = (await getSetting('college_ips')) || [];
+    if (Array.isArray(collegeIps) && collegeIps.length && !isCampusIpAllowed(req.ip, collegeIps)) {
+      return res.status(403).json({ error: 'Must connect via College Wi-Fi network', code: 'NOT_CAMPUS' });
+    }
+
     const effectiveDeviceId = (deviceId || req.headers['x-device-id'] || deviceProof?.installId || '').trim();
     const verification = {
       authOk: true,
@@ -435,33 +455,9 @@ router.post('/submit', authMiddleware, checkLiveSessionGuard, validate(S['POST /
     } else if (liveSession.expiresAt < new Date()) {
       verification.failReason = 'Live session expired';
     } else if (liveSession.classId) {
-      if (student.classId) {
-        if (String(liveSession.classId) === String(student.classId)) {
-          verification.sessionOk = true;
-        } else {
-          verification.failReason = 'Live session does not belong to your enrolled class';
-        }
-      } else if (student.class) {
-        const studentClass = student.class.trim().toLowerCase();
-        let matched = false;
-        if (liveSession.className && studentClass === liveSession.className.trim().toLowerCase()) {
-          matched = true;
-        } else {
-          let classDoc = null;
-          try {
-            classDoc = await M.Class.findById(liveSession.classId).select('name').lean();
-          } catch (_) {
-            classDoc = null;
-          }
-          if (classDoc?.name && studentClass === classDoc.name.trim().toLowerCase()) {
-            matched = true;
-          }
-        }
-        if (matched) {
-          verification.sessionOk = true;
-        } else {
-          verification.failReason = 'Live session does not belong to your enrolled class';
-        }
+      const enrolled = await sessionCoversStudentClass(M, liveSession, student);
+      if (enrolled) {
+        verification.sessionOk = true;
       } else {
         verification.failReason = 'Live session does not belong to your enrolled class';
       }
@@ -512,7 +508,7 @@ router.post('/submit', authMiddleware, checkLiveSessionGuard, validate(S['POST /
     const trustEval = await evaluateDeviceTrust({
       student,
       deviceProof,
-      payload: { sessionTrackId, qrTrackId },
+      payload: { sessionTrackId: rawSessionTrackId, qrTrackId: rawQrTrackId }, // signed as sent (a scanned QR carries them encrypted)
       location: {
         latitude: latitude !== undefined && latitude !== null ? Number(latitude) : undefined,
         longitude: longitude !== undefined && longitude !== null ? Number(longitude) : undefined,
@@ -624,10 +620,21 @@ router.post('/submit', authMiddleware, checkLiveSessionGuard, validate(S['POST /
       : '';
     if (failReason) verification.failReason = failReason;
 
+    let studentClassName = student.className || '';
+    if (!studentClassName && student.classId && isValidObjId(String(student.classId))) {
+      try {
+        const sCls = await M.Class.findById(student.classId).select('name').lean();
+        if (sCls?.name) studentClassName = sCls.name;
+      } catch (_) {}
+    }
+    const studentClassObjId = student.classId && isValidObjId(String(student.classId)) ? student.classId : null;
+
     const recordPayload = {
       sessionTrackId,
       studentId: student._id,
       studentTrackId,
+      classId: studentClassObjId,
+      className: studentClassName,
       studentName,
       regNo,
       qrTrackId,
@@ -682,6 +689,7 @@ router.post('/submit', authMiddleware, checkLiveSessionGuard, validate(S['POST /
           $push: {
             markedStudents: {
               studentId: student._id,
+              classId: studentClassObjId,
               regNo: regNo,
               time: new Date(),
               ip: req.ip,
@@ -703,6 +711,8 @@ router.post('/submit', authMiddleware, checkLiveSessionGuard, validate(S['POST /
               records: {
                 studentId: student._id,
                 studentTrackId: studentTrackId,
+                classId: studentClassObjId,
+                className: studentClassName,
                 studentName: studentName,
                 regNo: regNo,
                 qrTrackId: qrTrackId,
@@ -750,6 +760,7 @@ router.post('/submit', authMiddleware, checkLiveSessionGuard, validate(S['POST /
         $push: {
           markedStudents: {
             studentId: student._id,
+            classId: studentClassObjId,
             regNo: regNo,
             time: new Date(),
             ip: req.ip,
@@ -770,6 +781,8 @@ router.post('/submit', authMiddleware, checkLiveSessionGuard, validate(S['POST /
             records: {
               studentId: student._id,
               studentTrackId: studentTrackId,
+              classId: studentClassObjId,
+              className: studentClassName,
               studentName: studentName,
               regNo: regNo,
               qrTrackId: qrTrackId,

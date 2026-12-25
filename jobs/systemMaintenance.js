@@ -2,10 +2,10 @@
 
 const mongoose = require('mongoose');
 const M = require('../models');
+const jobTimer = require('../utils/jobTimer');
 const systemMaint = require('../services/systemMaintenance.service');
 const { sendNotices } = require('../services/notify/legacy');
 
-let _timer = null;
 let _running = false;
 
 async function tick(now = new Date()) {
@@ -166,16 +166,10 @@ async function tick(now = new Date()) {
   }
 }
 
-function startJob(intervalMs = 20 * 1000) {
-  if (_timer) return;
-  _timer = setInterval(() => { tick().catch(() => {}); }, intervalMs);
-  if (typeof _timer.unref === 'function') _timer.unref();
-}
-
+const timer = jobTimer(() => { tick().catch(() => {}); }, 20 * 1000);
 function stopJob() {
-  if (_timer) clearInterval(_timer);
-  _timer = null;
+  timer.stopJob();
   _running = false;
 }
 
-module.exports = { tick, startJob, stopJob };
+module.exports = { tick, startJob: timer.startJob, stopJob };

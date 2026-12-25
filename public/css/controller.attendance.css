@@ -1,0 +1,123 @@
+/* Attendance -> Summary on the Controller page: the class board. Script: js/pages/controller.attendance.js.
+   Four levels of attendance, picked so people with red-green colour blindness can tell them apart: the lowest is much
+   darker/higher-contrast than the mint tier. Every square also carries its number. */
+#tab-att-overview { --ab-good: #1b5e20; --ab-ok: #c6eccb; --ab-ok-ink: #14532d; --ab-low: #fde68a; --ab-low-ink: #92400e; --ab-bad: #dc2626; --ab-miss: rgba(74, 99, 80, .3); --ab-miss-bg: rgba(74, 99, 80, .045); }
+
+/* What the board says, in one sentence */
+.ab-lead { min-height: 74px; margin: 4px 0 18px; }
+.ab-lead h2 { margin: 0 0 4px; font: 600 28px/1.25 'Poppins', sans-serif; letter-spacing: -.02em; color: var(--td); }
+.ab-lead p { margin: 0; font-size: 14px; text-wrap: pretty; line-height: 1.55; color: var(--tmu); }
+
+.ab { padding: 18px 22px 18px; border: 1px solid var(--cx-line); border-radius: 16px; background: #fff; box-shadow: 0 1px 4px rgba(20, 83, 45, .04); }
+.ab-tools { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 14px; }
+.ab-tools .cx-seg { margin: 0; }
+.ab-tools > div:first-child { display: flex; align-items: center; gap: 14px; }
+
+/* Earlier, date, later */
+.ab-when { position: relative; display: flex; align-items: center; gap: 2px; }
+.ab-when button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; min-width: 34px; padding: 0 8px; border: 0; border-radius: 9px; background: none; color: var(--gD); font: 600 13.5px 'Poppins', sans-serif; white-space: nowrap; cursor: pointer; transition: background-color .16s; }
+.ab-when button:hover:not(:disabled) { background: var(--gLt); }
+.ab-when button:disabled { opacity: .3; cursor: default; }
+.ab-when button[hidden] { display: none; }
+.ab-when input { position: absolute; left: 34px; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+
+/* The board */
+.ab-table { --h: 46px; width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 3px 6px; }
+.ab-table.is-daily { --h: 54px; }
+.ab-table.is-monthly { --h: 36px; border-spacing: 4px 8px; }
+.ab-table.is-semester { --h: 42px; }
+.ab-table :is(th, td) { padding: 0; border: 0; background: none; text-align: center; font-weight: 400; text-transform: none; letter-spacing: 0; }
+.ab-c-name { width: 196px; }
+.ab-c-pct { width: 88px; }
+.ab-c-end { width: 46px; }
+.ab-table .wk { padding-left: 6px; }
+
+.ab-cols > :is(th, td) { position: sticky; top: 60px; z-index: 6; height: 34px; background: #fff; box-shadow: 0 3px 0 #fff, 0 -3px 0 #fff; font-size: 12px; font-weight: 500; color: var(--tdi); }
+.ab-cols > th:first-child { text-align: left; padding-left: 10px; }
+.ab-cols > .is-now { color: var(--gD); font-weight: 700; }
+.ab-months th { padding: 8px 0 4px; line-height: 1.3; text-align: left; font-size: 12.5px; font-weight: 600; color: var(--gD); }
+.ab-pct b { font-size: 15px; font-weight: 700; color: var(--td); font-variant-numeric: tabular-nums; }
+.ab-pct b.is-none { color: #9db0a0; font-weight: 400; }
+.ab-pct small { margin-left: 5px; font-size: 11.5px; color: var(--tdi); font-variant-numeric: tabular-nums; }
+
+/* Bars over the columns, growing up or down from the minimum */
+.ab-trend > * { height: 86px; vertical-align: middle; }
+.ab-trend > th { padding-left: 10px; text-align: left; font-size: 13px; font-weight: 600; color: var(--td); }
+.ab-day, .ab-min { position: relative; }
+.ab-day::before, .ab-min::before { content: ""; position: absolute; left: -2px; right: -2px; bottom: calc(var(--line) * .72); border-top: 1.5px dashed rgba(26, 46, 26, .22); }
+.ab-min::before { right: auto; width: 6px; }
+.ab-min span { position: absolute; left: 8px; bottom: calc(var(--line) * .72 - 10px); padding: 1px 6px; border-radius: 6px; background: #eef4ef; font-size: 10.5px; font-weight: 600; color: var(--tmu); font-variant-numeric: tabular-nums; }
+.ab-day i { position: absolute; left: 50%; bottom: calc(var(--from) * .72); width: min(26px, 74%); height: calc(var(--tall) * .72); transform: translateX(-50%); }
+.ab-day i.is-up { background: var(--ab-good); border-radius: 5px 5px 0 0; transform-origin: bottom; }
+.ab-day i.is-down { background: var(--ab-bad); border-radius: 0 0 5px 5px; transform-origin: top; }
+.ab-day-v { position: absolute; left: 50%; bottom: calc(var(--top) * .72 + 6px); transform: translateX(-50%); font-size: 11px; font-weight: 700; color: var(--td); font-variant-numeric: tabular-nums; }
+
+.ab-group th { padding: 18px 0 7px 10px; border-bottom: 1px solid rgba(27, 94, 32, .1); text-align: left; vertical-align: bottom; font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--tmu); }
+.ab-table > thead + tbody .ab-group th { padding-top: 10px; }
+.ab-group span { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: #eef4ef; color: var(--gD); font-size: 11px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.ab-name { display: flex; flex-direction: column; justify-content: center; gap: 3px; width: 100%; min-height: calc(var(--h) + 8px); padding: 6px 12px 6px 10px; margin: 0; border: 0; border-radius: 10px; background: none; text-align: left; font-family: 'Poppins', sans-serif; cursor: pointer; transition: background-color .14s ease; }
+.ab-name > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ab-name b { font-size: 13.5px; font-weight: 600; line-height: 1.3; color: var(--td); }
+.ab-name small { font-size: 11.5px; line-height: 1.35; color: var(--tdi); }
+.ab-row:hover .ab-name, .ab-row.is-open .ab-name { background: #eef6ef; }
+
+/* Squares */
+.ab-sq { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; height: var(--h, 40px); padding: 0 4px; border: 0; border-radius: 8px; font-family: 'Poppins', sans-serif; color: var(--td); overflow: hidden; }
+button.ab-sq { cursor: pointer; transition: transform .14s, box-shadow .14s; }
+button.ab-sq:hover { transform: scale(1.06); box-shadow: 0 4px 14px rgba(20, 46, 22, .18); position: relative; z-index: 2; }
+.ab-sq > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
+.ab-sq b { font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ab-sq small { font-size: 11px; }
+.is-monthly .ab-sq { padding: 0; border-radius: 7px; }
+.is-monthly .ab-sq b { font-size: 11px; font-weight: 700; overflow: visible; }
+.ab-sq.is-good { background: var(--ab-good); color: #fff; }
+.ab-sq.is-ok { background: var(--ab-ok); color: var(--ab-ok-ink); }
+.ab-sq.is-low { background: var(--ab-low); color: var(--ab-low-ink); }
+.ab-sq.is-bad { background: var(--ab-bad); color: #fff; }
+.ab-sq.is-missed { border: 1px dashed var(--ab-miss); background: repeating-linear-gradient(135deg, var(--ab-miss-bg) 0 4px, transparent 4px 9px) #fafcfa; color: var(--tdi); }
+.ab-sq.is-missed b { font-size: 12px; }
+.ab-sq.is-now { border: 1.5px solid var(--gK); background: #f4faf5; color: var(--gD); }
+.ab-sq.is-later { border: 1px solid rgba(27, 94, 32, .12); background: #fff; color: var(--tdi); }
+.ab-sq:is(.is-holiday, .is-exam, .is-activity, .is-marked) { background: #edf1ee; color: var(--tdi); }
+.ab-sq:is(.is-holiday, .is-exam, .is-activity, .is-now, .is-later) b { font-size: 12px; font-weight: 500; }
+button.ab-sq:focus-visible, .ab-name:focus-visible, .ab-when button:focus-visible { outline: 2px solid var(--gK); outline-offset: 2px; }
+button.ab-sq[aria-expanded=true] { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--gD); position: relative; z-index: 3; }
+
+/* What is behind a square */
+.ab-table .ab-more td { text-align: left; }
+.ab-detail { margin: 4px 0 8px; padding: 14px 16px 16px; border-radius: 12px; background: var(--cx-soft); min-height: 150px; animation: cxFade .2s; }
+.ab-detail header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.ab-detail h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--td); }
+.ab-detail header p { margin: 1px 0 0; font-size: 13px; color: var(--tmu); }
+.ab-detail-acts { display: flex; flex: none; gap: 8px; }
+.ab-periods { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.ab-periods li { --h: 38px; display: flex; flex-direction: column; min-width: 0; max-width: 190px; font-size: 12.5px; line-height: 1.5; color: var(--tmu); }
+.ab-periods li > .ab-sq { margin-bottom: 7px; }
+.ab-periods li.is-chosen > .ab-sq { box-shadow: 0 0 0 2px var(--cx-soft), 0 0 0 4px var(--td); }
+.ab-periods strong { font-size: 13px; font-weight: 600; color: var(--td); }
+.ab-periods li > :not(.ab-sq) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.ab-key { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--cx-line); font-size: 12px; color: var(--tmu); }
+.ab-key:empty { display: none; }
+.ab-key > span { display: inline-flex; align-items: center; gap: 7px; }
+.ab-key i.ab-sq { width: 14px; height: 14px; padding: 0; border-radius: 4px; }
+.ab-key .ab-stamp { margin-left: auto; color: var(--tdi); font-size: 11.5px; }
+.ab-fail { padding: 6px 0 14px; }
+
+/* Loading: the shape of the board */
+.ab-skel-title { width: 380px; height: 28px; margin-bottom: 12px; }
+.ab-skel-text { width: 620px; }
+.ab-skel-row { display: grid; grid-template-columns: 150px 60px repeat(6, 1fr); align-items: center; gap: 5px; margin-top: 8px; }
+.ab-skel-row > i { height: 42px; border-radius: 7px; }
+.ab-skel-row > i:nth-child(-n + 2) { height: 14px; margin-right: 14px; }
+
+/* The board fills in from the first day to the last, once per range */
+#ab-board.cx-enter > *, #ab-lead.cx-enter > :nth-child(n) { animation: none; }
+@keyframes abInk { from { opacity: 0; transform: scale(.55); } }
+@keyframes abGrow { from { transform: translateX(-50%) scaleY(0); } }
+.ab-table.is-new button.ab-sq { animation: abInk .34s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--i) * 18ms); }
+.ab-table.is-new .ab-day i { animation: abGrow .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(120ms + var(--i) * 18ms); }
+@media (prefers-reduced-motion: reduce) {
+  .ab-table.is-new :is(button.ab-sq, .ab-day i), .ab-detail { animation: none; }
+  button.ab-sq:hover { transform: none; }
+}

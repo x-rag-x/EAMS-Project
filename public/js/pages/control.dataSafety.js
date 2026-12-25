@@ -74,7 +74,7 @@
       opts.headers['Content-Type'] = 'application/json';
       opts.body = JSON.stringify(body);
     }
-    return fetch(url, opts).then(function (r) {
+    return window.confirmFetch(url, opts).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (d) {
         if (!r.ok || d.error) {
           var err = new Error(d.error || d.message || ('Request failed (' + r.status + ')'));
@@ -663,9 +663,6 @@
               ? (' · Report mailed to ' + (r.adminEmail || 'Sudo Admin'))
               : (r.emailDisabled ? ' · Email report skipped (off in Settings)' : ' · Report logged');
             el('ds-bk-res-det').textContent = (r.backupId || '') + ' · ' + Number(r.totalDocs || 0).toLocaleString('en-IN') + ' docs · ' + (r.zipSizeMB || '0') + ' MB' + mailPart;
-          }
-          if (r.driveDisabled && typeof window.dbToast === 'function') {
-            window.dbToast('Google Drive Sync is turned off in Settings › Google Drive Sync. Backup was saved locally without uploading to Drive.', 'warn', '', { key: 'drive-sync-off' });
           }
           if (el('ds-bk-res-drive')) {
             if (r.driveUrl) { el('ds-bk-res-drive').href = (typeof safeHref === 'function' ? safeHref(r.driveUrl) : '#'); el('ds-bk-res-drive').style.display = 'inline-flex'; }
@@ -1884,14 +1881,14 @@
     var action = S.confirm.action;
     if (!action) return;
     var cfg = CLEANUP_CONFIG[action] || CLEANUP_CONFIG.attendance;
-    var pw = el('ds-cm-password') ? el('ds-cm-password').value.trim() : '';
+    var pw = el('ds-cm-password') ? el('ds-cm-password').value : '';
     var phrase = el('ds-cm-phrase') ? el('ds-cm-phrase').value.trim().toUpperCase() : '';
     var errBox = el('ds-cm-err');
     var showErr = function (m) {
       if (errBox) { errBox.textContent = m; errBox.style.display = 'block'; }
     };
     if (errBox) errBox.style.display = 'none';
-    if (!pw) return showErr('Enter your admin password.');
+    if (!pw) return showErr('Enter your password.');
     if (phrase !== cfg.phrase) return showErr('Type "' + cfg.phrase + '" exactly to continue.');
 
     var btn = el('ds-cm-submit');
@@ -1934,6 +1931,7 @@
         showErr(err._validationMsg);
         return;
       }
+      if (err && err.payload && (err.payload.code === 'WRONG_PASSWORD' || err.payload.code === 'TOO_MANY')) return showErr(err.message);
       showErr('We couldn’t complete that cleanup action. Please try again.');
       if (typeof window.dbToast === 'function') window.dbToast('We couldn’t complete that cleanup action. Please try again.', 'error');
     });

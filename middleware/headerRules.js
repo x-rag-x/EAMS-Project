@@ -7,13 +7,14 @@
  *  - X-Request-Id: kept only if /^[A-Za-z0-9_-]{8,64}$/, else regenerated
  *  - Idempotency-Key: <= 128 safe characters (/^[A-Za-z0-9._:-]{1,128}$/)
  *  - User-Agent: capped at 256 characters
- *  - X-Portal, X-Export-Scope, X-Sync-Commit, X-Device-Id: validated against enums/safe patterns
+ *  - X-Portal, X-Export-Scope, X-Sync-Commit, X-Device-Id, X-Confirm-Id: validated against enums/safe patterns
  */
 
 const crypto = require('crypto');
 
 const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const IDEMPOTENCY_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+const CONFIRM_ID_RE = /^[a-f0-9]{24}$/;
 const DEVICE_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 const VALID_PORTALS = new Set(['teacher', 'teacher.html', 'student', 'admin', 'controller']);
 const VALID_EXPORT_SCOPES = new Set(['own', 'department', 'dept', 'college', 'class']);
@@ -41,6 +42,11 @@ function headerRulesMiddleware(req, res, next) {
     if (Array.isArray(xPortal) || typeof xPortal !== 'string' || !VALID_PORTALS.has(xPortal.trim())) {
       return res.status(400).json({ error: 'Invalid X-Portal header' });
     }
+  }
+
+  const xConfirmId = req.headers['x-confirm-id'];
+  if (xConfirmId !== undefined && (typeof xConfirmId !== 'string' || !CONFIRM_ID_RE.test(xConfirmId))) {
+    return res.status(400).json({ error: 'Invalid X-Confirm-Id header' });
   }
 
   const xExportScope = req.headers['x-export-scope'];

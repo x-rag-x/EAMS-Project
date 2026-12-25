@@ -17,7 +17,7 @@
   var SHORTCUT_PAGE_ROUTES = {
     selector: '/home',
     teacher: '/teacher',
-    controller: '/hod',
+    controller: '/controller',
     admin: '/admin',
     control: '/control',
     manage: '/manage',
@@ -112,6 +112,9 @@
     var category = !known && typeof getUserRoleCategory === 'function' ? getUserRoleCategory(user) : '';
     if (flags.isSudo || category === 'sudo') return 'Sudo Admin';
     if (flags.isSuper || category === 'super') return 'Super Admin';
+    if (flags.isPrincipal || user.isPrincipal || user.role === 'principal') return 'Principal';
+    if (flags.isActingHod || user.isActingHod) return 'Acting HOD';
+    if (flags.isHod || user.isHod || user.role === 'hod') return 'HOD';
     if (flags.isTimeTableCoordinator || isTtCoordinator(user)) return 'TT Coor';
     return 'Teacher';
   }
@@ -898,6 +901,7 @@
     expand: expand,
     closeDrawer: function () { setDrawer(false); },
     refresh: refreshAll,
+    sync: refreshAll,
     openProfile: openProfile,
     goHome: goHome,
     badgeKind: badgeKind,

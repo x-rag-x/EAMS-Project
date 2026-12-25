@@ -7,7 +7,6 @@ const { renderXlsxBuffer } = require('../renderers/xlsx.renderer');
 const { renderPdfBuffer } = require('../renderers/pdf.renderer');
 const {
   safeDateStr,
-  formatPeriodLabel,
   calcPct,
   calcRecoveryClasses,
   resolveScopedClasses,

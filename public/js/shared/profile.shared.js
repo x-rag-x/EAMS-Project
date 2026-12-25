@@ -9,7 +9,7 @@
 (function () {
   'use strict';
 
-  var PERIODS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+  var MAX_STRONG = 5;
   var DAYS = [['Mon', 'Monday'], ['Tue', 'Tuesday'], ['Wed', 'Wednesday'], ['Thu', 'Thursday'], ['Fri', 'Friday'], ['Sat', 'Saturday']];
 
   function field(label, name) {
@@ -148,7 +148,7 @@
         '<div class="prof-actions"><button type="button" class="btn-form-pri" data-act="savePrefs"><re-icon icon="save" size="14"></re-icon> Save Preferences</button></div>') +
 
       section('book-open', 'Strong Subjects &amp; Specializations',
-        '<p class="prof-note">Select subjects where you hold primary expertise. The timetable allocation engine scores these subjects as preferred assignments.</p>' +
+        '<p class="prof-note">Choose up to 5 subjects you teach best. AutoGen gives you these first, and only uses another teacher when you cannot fit.</p>' +
         '<div class="prof-chips" data-pf="strong"></div>' +
         '<div class="prof-row">' +
           '<select class="fc2 prof-grow" id="mp-subject" aria-label="Subject to add"></select>' +
@@ -158,14 +158,15 @@
     '</div>' +
 
     section('calendar-x', 'Unavailable Scheduling Slots',
-      '<p class="prof-note">Specify days and periods when you are unavailable due to research or institutional duties. Slots require HOD approval before enforcement.</p>' +
-      '<div class="prof-slots" data-pf="slots"></div>' +
+      '<p class="prof-note">Pick the timing set you teach in, then click the slots you cannot take. Your HOD approves them (a HOD’s own slots count at once), and after that they are kept free in the timetable.</p>' +
+      '<div class="prof-slot-tabs" role="group" aria-label="Timing set" data-pf="slotTabs"></div>' +
+      '<div class="prof-slot-scroll"><table class="prof-slot-grid" aria-label="Unavailable slots by day and period" data-pf="slotGrid"></table></div>' +
+      '<div class="prof-slot-key" aria-hidden="true"><span class="is-new">Selected</span><span class="is-pending">Waiting for approval</span><span class="is-approved">Approved</span><span class="is-covered">Same time, other timing set</span></div>' +
       '<div class="prof-row prof-slot-form">' +
-        '<select class="fc2" id="mp-day" aria-label="Day">' + DAYS.map(function (d) { return '<option value="' + d[0] + '">' + d[1] + '</option>'; }).join('') + '</select>' +
-        '<select class="fc2" id="mp-period" aria-label="Period">' + PERIODS.map(function (p) { return '<option value="' + p + '">Period ' + p + '</option>'; }).join('') + '</select>' +
-        '<input type="text" class="fc2 prof-grow" id="mp-reason" placeholder="Reason (e.g. Research Lab)" aria-label="Reason">' +
-        '<button type="button" class="btn-form-pri" data-act="addSlot"><re-icon icon="plus" size="13"></re-icon> Request Slot</button>' +
-      '</div>',
+        '<input type="text" class="fc2 prof-grow" id="mp-reason" maxlength="200" placeholder="Reason (for example, research lab)" aria-label="Reason">' +
+        '<button type="button" class="btn-form-pri" data-act="sendSlots"><re-icon icon="check" size="13"></re-icon> <span data-pf="slotSend">Send to HOD</span></button>' +
+      '</div>' +
+      '<div class="prof-slots" data-pf="slots"></div>',
       ' data-pf-faculty') +
 
     section('shield-lock', 'Security &amp; Change Password',
@@ -177,10 +178,15 @@
           '<div class="field-group"><label class="fl" for="mp-pw-new">New Password</label><div class="prof-pw-wrap"><input type="password" class="fc2" id="mp-pw-new" autocomplete="new-password" placeholder="Min 6 characters"><button type="button" class="prof-pw-eye" data-pw-toggle="mp-pw-new" aria-label="Show new password"><re-icon icon="eye" size="15"></re-icon></button></div><div class="prof-strength"><div class="prof-strength-fill" data-pf="pwStrength"></div></div></div>' +
           '<div class="field-group"><label class="fl" for="mp-pw-conf">Confirm New Password</label><div class="prof-pw-wrap"><input type="password" class="fc2" id="mp-pw-conf" autocomplete="new-password" placeholder="Re-enter new password"><button type="button" class="prof-pw-eye" data-pw-toggle="mp-pw-conf" aria-label="Show confirm password"><re-icon icon="eye" size="15"></re-icon></button></div></div>' +
         '</div>' +
-        '<div class="prof-actions"><button type="submit" class="btn-form-pri"><re-icon icon="shield-lock" size="14"></re-icon> Update Password</button></div>' +
-      '</form>');
+        '<div class="prof-actions"><button type="submit" class="btn-form-pri"><re-icon icon="shield-lock" size="14"></re-icon> Update Password</button>' +
+        '<button type="button" class="fp-link" data-act="forgotPw">Forgot your current password?</button></div>' +
+      '</form>') +
 
-  var state = { root: null, options: {}, strong: [], slots: [], catalog: [], accessiblePages: [], hasSpecialPageAccess: false, profile: null, ready: false };
+    section('lock', 'Recent sign-ins',
+      '<p class="prof-hint">Your last 5 sign-ins. If one was not you, open its menu and choose Unknown login.</p>' +
+      '<div data-pf="logins"></div>');
+
+  var state = { root: null, options: {}, strong: [], slots: [], picked: [], dropped: [], sets: [], setCode: '', catalog: [], accessiblePages: [], hasSpecialPageAccess: false, profile: null, ready: false };
 
   function $(name) { return state.root.querySelector('[data-pf="' + name + '"]'); }
   function byId(id) { return state.root.querySelector('#' + id); }
@@ -420,7 +426,10 @@
     state.root.querySelectorAll('[data-pf-faculty]').forEach(function (el) { el.hidden = !faculty; });
     state.strong = Array.isArray(p.strongSubjects) ? p.strongSubjects.slice() : [];
     state.slots = Array.isArray(p.unavailableSlots) ? p.unavailableSlots.slice() : [];
+    state.picked = [];
+    state.dropped = [];
     renderSlots();
+    if (faculty) loadSlotSets();
     return faculty;
   }
 
@@ -518,7 +527,10 @@
     var select = byId('mp-subject');
     var chosen = new Set(state.strong.map(idOf));
     select.textContent = '';
-    select.appendChild(new Option('Select subject to add…', ''));
+    var full = state.strong.length >= MAX_STRONG;
+    select.disabled = full;
+    state.root.querySelector('[data-act="addSubject"]').disabled = full;
+    select.appendChild(new Option(full ? 'You have chosen 5 subjects' : 'Select subject to add…', ''));
     state.catalog.filter(function (c) { return !chosen.has(String(c._id)); }).forEach(function (c) {
       select.appendChild(new Option((c.code ? c.code + ' - ' : '') + c.name, c._id));
     });
@@ -526,58 +538,160 @@
 
   // ── unavailable slots ──────────────────────────────────────────────────────
 
-  function renderSlots() {
+  var STATUS_TEXT = { approved: 'Approved', pending: 'Waiting for approval', declined: 'Declined' };
+
+  function slotStatus(s) { return s.status || (s.hodApproved ? 'approved' : 'pending'); }
+  function sameSlot(a, b) { return a.day === b.day && Number(a.period) === Number(b.period) && (a.setCode || '') === (b.setCode || ''); }
+  function has(rows, slot) { return rows.some(function (s) { return sameSlot(s, slot); }); }
+  function currentSet() { return state.sets.find(function (s) { return s.code === state.setCode; }); }
+
+  function loadSlotSets() {
+    request('GET', '/api/profile/unavailable-slots').then(function (res) {
+      state.sets = res.data.timingSets || [];
+      state.slots = res.data.slots || state.slots;
+      state.ownDept = res.data.own === true; // a HOD's own slots need no approval
+      if (!currentSet() && state.sets.length) state.setCode = state.sets[0].code;
+      renderSlots();
+    }).catch(function () {
+      var box = $('slotGrid');
+      if (box) box.textContent = 'Couldn’t load the timing sets. Reload the page to try again.';
+    });
+  }
+
+  function cellState(slot, period) {
+    if (has(state.picked, slot)) return 'new';
+    var saved = state.slots.find(function (s) { return sameSlot(s, slot); });
+    if (saved && slotStatus(saved) !== 'declined' && !has(state.dropped, slot)) return slotStatus(saved);
+    var covered = state.slots.some(function (s) {
+      return s.day === slot.day && (s.setCode || '') !== slot.setCode && slotStatus(s) !== 'declined' && !has(state.dropped, s) &&
+        s.startMin != null && s.startMin < period.endMin && period.startMin < s.endMin;
+    });
+    return covered ? 'covered' : '';
+  }
+
+  function toggleSlot(slot) {
+    var not = function (s) { return !sameSlot(s, slot); };
+    if (has(state.picked, slot)) state.picked = state.picked.filter(not);
+    else if (has(state.dropped, slot)) state.dropped = state.dropped.filter(not);
+    else if (state.slots.some(function (s) { return sameSlot(s, slot) && slotStatus(s) !== 'declined'; })) state.dropped.push(slot);
+    else state.picked.push(slot);
+    renderSlots(slot);
+  }
+
+  function renderSlotGrid(focusSlot) {
+    var set = currentSet();
+    var tabs = $('slotTabs');
+    var grid = $('slotGrid');
+    tabs.textContent = '';
+    state.sets.forEach(function (s) {
+      var tab = document.createElement('button');
+      tab.type = 'button';
+      tab.className = 'prof-slot-tab' + (s.code === state.setCode ? ' is-on' : '');
+      tab.setAttribute('aria-pressed', String(s.code === state.setCode));
+      tab.textContent = s.name;
+      tab.addEventListener('click', function () { state.setCode = s.code; renderSlots(); });
+      tabs.appendChild(tab);
+    });
+    while (grid.rows.length) grid.deleteRow(0);
+    if (!set) return;
+    var head = grid.createTHead();
+    head.textContent = '';
+    var headRow = head.insertRow();
+    headRow.appendChild(document.createElement('td'));
+    set.periods.forEach(function (p) {
+      var th = document.createElement('th');
+      th.scope = 'col';
+      th.textContent = 'P' + p.period;
+      var time = document.createElement('small');
+      time.textContent = p.start;
+      th.appendChild(time);
+      headRow.appendChild(th);
+    });
+    var body = grid.tBodies[0] || grid.createTBody();
+    DAYS.forEach(function (d) {
+      var row = body.insertRow();
+      var th = document.createElement('th');
+      th.scope = 'row';
+      th.textContent = d[1];
+      row.appendChild(th);
+      set.periods.forEach(function (p) {
+        var slot = { day: d[0], period: p.period, setCode: set.code };
+        var kind = cellState(slot, p);
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'prof-slot-cell' + (kind ? ' is-' + kind : '');
+        btn.setAttribute('aria-pressed', String(Boolean(kind) && kind !== 'covered'));
+        btn.setAttribute('aria-label', d[1] + ' period ' + p.period + ', ' + p.start + ' to ' + p.end +
+          (kind === 'covered' ? ', already covered by your other timing set' : STATUS_TEXT[kind] ? ', ' + STATUS_TEXT[kind] : ''));
+        btn.title = p.start + ' to ' + p.end;
+        btn.disabled = kind === 'covered';
+        btn.addEventListener('click', function () { toggleSlot(slot); });
+        row.insertCell().appendChild(btn);
+        if (focusSlot && sameSlot(focusSlot, slot)) btn.focus();
+      });
+    });
+  }
+
+  function renderSlots(focusSlot) {
+    renderSlotGrid(focusSlot);
+    var label = $('slotSend');
+    // The busy state replaces the button's content; the label is set again once it is back.
+    if (label) {
+      label.closest('button').disabled = !(state.picked.length + state.dropped.length);
+      label.textContent = state.picked.length
+        ? (state.ownDept ? 'Save ' : 'Send ') + state.picked.length + (state.picked.length === 1 ? ' slot' : ' slots') + (state.ownDept ? '' : ' to HOD')
+        : (state.dropped.length ? 'Remove ' + state.dropped.length + (state.dropped.length === 1 ? ' slot' : ' slots') : (state.ownDept ? 'Save slots' : 'Send to HOD'));
+    }
+
     var box = $('slots');
     box.textContent = '';
-    if (!state.slots.length) empty(box, 'No unavailable slot requests logged.');
-    state.slots.forEach(function (slot, index) {
+    if (!state.slots.length) { empty(box, 'You have not asked for any slots yet.'); return; }
+    var names = {};
+    state.sets.forEach(function (s) { names[s.code] = s.name; });
+    state.slots.forEach(function (slot) {
+      var status = slotStatus(slot);
       var row = document.createElement('div');
       row.className = 'prof-slot';
       var info = document.createElement('div');
       var when = document.createElement('b');
-      when.textContent = slot.day + ' Period ' + slot.period;
+      when.textContent = slot.day + ' period ' + slot.period;
       info.appendChild(when);
-      if (slot.reason) {
-        var why = document.createElement('span');
-        why.className = 'prof-slot-reason';
-        why.textContent = '(' + slot.reason + ')';
-        info.appendChild(why);
-      }
-      var side = document.createElement('div');
-      side.className = 'prof-row';
-      var status = document.createElement('span');
-      status.className = 'prof-status' + (slot.hodApproved ? ' is-approved' : '');
-      status.textContent = slot.hodApproved ? 'HOD Approved' : 'Pending Approval';
-      var remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'btn-out prof-remove';
-      remove.textContent = 'Remove';
-      remove.addEventListener('click', function () {
-        runBtn(remove, { busy: 'Removing…', done: 'Removed' }, function () {
-          return saveSlots(state.slots.filter(function (_, i) { return i !== index; }));
-        }).catch(function () {
-          toast('Couldn’t remove that slot right now. Please try again.', 'error');
-        });
-      });
-      side.appendChild(status);
-      side.appendChild(remove);
+      var why = document.createElement('span');
+      why.className = 'prof-slot-reason';
+      why.textContent = [names[slot.setCode], slot.reason, status === 'declined' && slot.note ? 'HOD: ' + slot.note : ''].filter(Boolean).join(' · ');
+      info.appendChild(why);
+      var tag = document.createElement('span');
+      tag.className = 'prof-status is-' + status;
+      tag.textContent = has(state.dropped, slot) ? 'Will be removed' : STATUS_TEXT[status];
       row.appendChild(info);
-      row.appendChild(side);
+      row.appendChild(tag);
       box.appendChild(row);
     });
   }
 
-  function saveSlots(next) {
-    return request('PUT', '/api/profile/unavailable-slots', { slots: next }).then(function () {
-      state.slots = next;
+  function saveSlots(reason) {
+    var keep = state.slots.filter(function (s) { return slotStatus(s) !== 'declined' && !has(state.dropped, s); });
+    var next = keep.concat(state.picked).map(function (s) {
+      var out = { day: s.day, period: Number(s.period), setCode: s.setCode || '' };
+      if (has(state.picked, s) && reason) out.reason = reason;
+      return out;
+    });
+    return request('PUT', '/api/profile/unavailable-slots', { slots: next }).then(function (res) {
+      state.slots = res.data || [];
+      state.picked = [];
+      state.dropped = [];
       renderSlots();
-      return true;
+      return res;
     });
   }
 
   // ── actions ────────────────────────────────────────────────────────────────
 
   var actions = {
+    forgotPw: function () {
+      var p = state.profile || {};
+      if (window.MusterForgotPw) window.MusterForgotPw.openDialog({ username: p.username, email: p.email });
+    },
     saveName: function (btn) {
       var name = byId('mp-name').value.trim();
       if (!name) { toast('Please enter a name', 'warn'); return; }
@@ -662,7 +776,7 @@
     addSubject: function () {
       var id = byId('mp-subject').value;
       var subject = state.catalog.find(function (c) { return String(c._id) === id; });
-      if (!subject) return;
+      if (!subject || state.strong.length >= MAX_STRONG) return;
       state.strong.push(subject);
       renderSubjects();
     },
@@ -673,17 +787,19 @@
           toast('Strong subjects updated.', 'success');
           return r;
         });
-      }).catch(function () { toast('Saving your strong subjects didn’t work. Check your connection and try again.', 'error'); });
+      }).catch(function (err) { toast(err.message || 'Saving your strong subjects didn’t work. Check your connection and try again.', 'error'); });
     },
-    addSlot: function (btn) {
-      var slot = { day: byId('mp-day').value, period: Number(byId('mp-period').value) || 1, reason: byId('mp-reason').value, hodApproved: false };
-      runBtn(btn, { busy: 'Requesting Slot…', done: 'Requested Slot' }, function () {
-        return saveSlots(state.slots.concat([slot])).then(function (ok) {
-          if (ok) byId('mp-reason').value = '';
-          toast('Unavailable slot requested.', 'success');
-          return ok;
+    sendSlots: function (btn) {
+      if (!state.picked.length && !state.dropped.length) return;
+      var reason = byId('mp-reason').value.trim();
+      if (state.picked.length && !reason) { toast('Write a short reason for your HOD.', 'warn'); byId('mp-reason').focus(); return; }
+      runBtn(btn, { busy: 'Sending…', done: 'Sent', onDone: function () { renderSlots(); } }, function () {
+        return saveSlots(reason).then(function (res) {
+          byId('mp-reason').value = '';
+          toast(res.message, 'success');
+          return res;
         });
-      }).catch(function () { toast('We couldn’t send the slot request just now. Try again.', 'error'); });
+      }).catch(function (err) { toast(err.message || 'We couldn’t send the slots just now. Try again.', 'error'); });
     }
   };
 
@@ -775,9 +891,11 @@
     var root = document.getElementById(containerId);
     if (!root) return Promise.resolve();
     state.options = options || {};
-    if (state.root !== root || !root.firstChild) mount(root);
+    // A page may have put a loading skeleton in place of the layout since the last visit
+    if (state.root !== root || !root.querySelector('[data-pf="nameEdit"]')) mount(root);
     $('nameEdit').hidden = !state.options.editName;
     clearPassword();
+    if (window.MusterRecentLogins) window.MusterRecentLogins.show($('logins'));
     return load();
   }
 
