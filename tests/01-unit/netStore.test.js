@@ -227,7 +227,7 @@ function createHarness(fetchImpl, options = {}) {
 
   const win = {
     location: {
-      origin: 'http://localhost:3000',
+      origin: 'https://muster.test',
       pathname: options.pathname || '/teacher',
       reload: () => { reloaded++; }
     },
