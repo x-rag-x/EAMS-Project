@@ -484,6 +484,20 @@
   font-weight: 700;
   box-shadow: 0 2px 8px rgba(27, 94, 32, 0.25);
 }
+@media (max-width: 720px) {
+  .sched-header-actions {
+    max-width: 100%;
+    min-width: 0;
+  }
+  .sched-toggle-pill {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  .sched-toggle-btn {
+    flex: 1 1 auto;
+    padding: 7px 12px;
+  }
+}
 
 /* Controls Bar (Navigation & Status) */
 .sched-ctrls-bar {
