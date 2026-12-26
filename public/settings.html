@@ -9,14 +9,17 @@
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js"></script>
-  <script src="/js/shared/disabledTip.shared.js" defer></script>
+  <script src="/js/shared/disabledTip.shared.js?v=3.11.3" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js"></script>
   <link rel="stylesheet" href="/css/base.css?v=20261223">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
   <link rel="stylesheet" href="/css/bell.css?v=20261223n">
   <link rel="stylesheet" href="/css/settings.css?v=3.0.0-sb1">
-  <link rel="stylesheet" href="/css/sidebar.css?v=5.1.1-head">
+  <link rel="stylesheet" href="/css/sidebar.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/popup.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/phone.bar.css?v=3.11.0" media="(max-width:720px)">
+  <link rel="stylesheet" href="/css/phone.portal.css?v=3.11.4" media="(max-width:720px)">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
 </head>
 <body>
@@ -1886,21 +1889,22 @@
 
   </div>
 
-  <div class="modal-overlay" id="reset-modal">
-    <div class="modal-box" style="position:relative;">
-      <button type="button" class="modal-close" onclick="closeResetModal()" aria-label="Close modal" style="position:absolute;top:16px;right:16px;"><re-icon icon="x" size="14"></re-icon></button>
-      <div style="font-size:36px;text-align:center;margin-bottom:12px;"><re-icon icon="alert-triangle"></re-icon></div>
-      <div style="font-size:18px;font-weight:700;color:var(--td);text-align:center;margin-bottom:8px;">Reset All Settings to Default?</div>
-      <div style="font-size:12.5px;color:var(--tmu);text-align:center;margin-bottom:18px;">
-        Enter your administrator login password to confirm factory reset.
+  <div class="modal-bg" id="reset-modal" data-pop="sm">
+    <div class="modal">
+      <div class="modal-hd">
+        <h2 class="modal-title">Reset all settings?</h2>
+        <button type="button" class="modal-close" onclick="closeModal('reset-modal')" aria-label="Close">×</button>
       </div>
-      <div class="form-group" style="margin-bottom:18px;">
-        <label for="reset-admin-pw" class="form-label">Admin Password</label>
-        <input type="password" class="form-input" id="reset-admin-pw" placeholder="Enter admin password" onkeydown="if(event.key==='Enter'){event.preventDefault();executeResetSettings();}">
+      <div class="modal-body">
+        <p class="mp-text">Every page of settings goes back to the values Muster came with.</p>
+        <div class="fg">
+          <label for="reset-admin-pw" class="fl">Your password</label>
+          <input type="password" class="fc" id="reset-admin-pw" autocomplete="current-password" onkeydown="if(event.key==='Enter'){event.preventDefault();executeResetSettings();}">
+        </div>
       </div>
-      <div style="display:flex;gap:10px;">
-        <button type="button" class="btn btn-out" style="flex:1;justify-content:center;" onclick="closeResetModal()">Cancel</button>
-        <button type="button" class="btn btn-danger" style="flex:1;justify-content:center;" onclick="executeResetSettings()">Confirm Reset</button>
+      <div class="modal-ft">
+        <button type="button" class="btn-out" onclick="closeModal('reset-modal')">Cancel</button>
+        <button type="button" class="btn-danger" id="reset-confirm" onclick="executeResetSettings()">Reset all settings</button>
       </div>
     </div>
   </div>
@@ -1920,15 +1924,16 @@
   <script src="/js/core/notifications.page.js?v=20261224a"></script>
   <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js"></script>
+  <script src="/js/shared/phonePortal.shared.js?v=3.11.4"></script>
   <script src="/js/core/toast.js?v=20261217"></script>
   <script src="/js/core/btnState.js"></script>
-  <script src="/js/core/modal.js"></script>
-  <script src="/js/core/popup.js"></script>
+  <script src="/js/core/modal.js?v=3.11.4"></script>
+  <script src="/js/core/popup.js?v=3.11.4"></script>
   <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1"></script>
-  <script src="/js/core/guard.js?v=3.0.0-sb1"></script>
-  <script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
+  <script src="/js/core/guard.js?v=3.0.1-sb1"></script>
+  <script src="/js/shared/sidebar.shared.js?v=3.11.4"></script>
   <script src="/js/shared/keyLabels.shared.js"></script>
   <script src="/js/pages/pages.routes.js"></script>
-  <script src="/js/pages/settings.page.js?v=3.0.0-sb1"></script>
+  <script src="/js/pages/settings.page.js?v=3.11.4"></script>
 </body>
 </html>

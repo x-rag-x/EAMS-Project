@@ -202,7 +202,7 @@ const RELATED = {
   'border-color': ['border-left-color', 'border-right-color', 'border-top-color', 'border-bottom-color'], 'outline': ['outline-color']
 };
 const SKIP_CTX = /print/i; // leave printed timetables alone
-const SKIP_SELECTOR = /#page-loader|\.three-body/; // the old loader is replaced by public/css/ttLoader.css
+const SKIP_SELECTOR = /#page-loader|\.three-body|\.signout/; // the old loader is replaced by public/css/ttLoader.css
 
 function build() {
   const items = [];

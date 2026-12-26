@@ -68,10 +68,9 @@ tr:hover .mg-who.is-add, .mg-who.is-add:focus-visible { opacity: 1; }
 .mg-switch input:disabled + i { opacity: .55; }
 
 /* Choosing an advisor or class reps */
-#m-mg-choose .modal-hd { margin-bottom: 0; }
-#m-mg-choose .modal-body { margin-bottom: 0; padding: 16px 20px 8px; }
+
 #mg-choose-hint { margin: 0 0 10px; font-size: 13px; color: var(--tmu); }
-#mg-choose-list { height: 320px; margin-top: 10px; overflow-y: auto; }
+#mg-choose-list { margin-top: 10px; }
 .mg-opt { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 8px; cursor: pointer; }
 .mg-opt:hover { background: var(--gP); }
 .mg-opt input { flex: none; width: 17px; height: 17px; accent-color: var(--gD); }
@@ -79,10 +78,9 @@ tr:hover .mg-who.is-add, .mg-who.is-add:focus-visible { opacity: 1; }
 .mg-opt b { display: block; font-size: 13.5px; font-weight: 500; color: var(--td); }
 .mg-opt small { font-size: 12px; color: var(--tdi); }
 .mg-opt em { font-style: normal; font-size: 12px; font-weight: 600; color: var(--gD); }
-#m-mg-choose .modal-ft { justify-content: flex-start; }
+
 #mg-choose-remove { color: var(--danger); }
-#mg-choose-save { margin-left: 0; }
-#m-mg-choose .modal-ft > .mg-push { margin-left: auto; }
+#m-mg-choose #mg-choose-remove { margin-right: auto; }
 
 .ctrl-page :is(.mg-gap, .mg-who, .mg-tool .btn):focus-visible, .mg-switch input:focus-visible + i, .mg-opt input:focus-visible { outline: 2px solid var(--gK); outline-offset: 2px; }
 @media (max-width: 900px) { #mg-tools { columns: 1; } }

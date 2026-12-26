@@ -122,6 +122,8 @@
 
   function render() {
     if (!root) return;
+    // On a phone student.mobile.js draws the same data its own way, with the same data-sx actions
+    if (SX.phone) { SX.phone.home(root, { data: data, error: loadError, ui: ui, markable: markable, picked: pickedBlocks, periodsOf: periodsOf, actions: actions }); return; }
     if (!data) { root.innerHTML = loadError ? SX.errorState(loadError, 'retry') : SX.loading('Loading your day…'); return; }
     var s = data.summary || {};
     var canMark = !!s.canMarkSelfAbsent && data.dayKind === 'classes';

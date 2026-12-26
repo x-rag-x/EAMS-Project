@@ -1491,11 +1491,11 @@ function buildAdaptiveModalUI(reportType, presetConfig) {
   var tierTextEl = document.getElementById('cfg-header-tier-text');
   var tierPillEl = document.getElementById('cfg-header-tier-pill');
   if (schema.headerTier === 1) {
-    if (tierTextEl) tierTextEl.innerHTML = '<strong>Official Institutional Header (TT-Style)</strong> · College + Muster Logos · Signature Block · <code>TR-EXP</code>';
-    if (tierPillEl) { tierPillEl.textContent = 'Tier 1 Official'; tierPillEl.className = 'card-badge badge-pdf'; }
+    if (tierTextEl) tierTextEl.innerHTML = '<strong>Official header</strong> · college and Muster logos, signature block and export number';
+    if (tierPillEl) { tierPillEl.textContent = 'Official'; tierPillEl.className = 'card-badge badge-pdf'; }
   } else {
-    if (tierTextEl) tierTextEl.innerHTML = '<strong>Compact Muster Header</strong> · Muster Logo · Optimized Dense Table · <code>TR-EXP</code>';
-    if (tierPillEl) { tierPillEl.textContent = 'Tier 2 Compact'; tierPillEl.className = 'card-badge badge-excel'; }
+    if (tierTextEl) tierTextEl.innerHTML = '<strong>Compact header</strong> · Muster logo, a dense table and export number';
+    if (tierPillEl) { tierPillEl.textContent = 'Compact'; tierPillEl.className = 'card-badge badge-excel'; }
   }
 
   var reqSet = new Set(schema.required || []);
@@ -1709,6 +1709,70 @@ function buildAdaptiveModalUI(reportType, presetConfig) {
   attachConfigModalSearchableDropdowns();
 }
 
+// ─── TWO STEPS AND THE LIVE SUMMARY ─────────────────────────────────────────
+function showConfigStep(step) {
+  var form = document.getElementById('form-report-config');
+  if (!form) return;
+  form.dataset.step = String(step);
+  form.querySelectorAll('[data-cfg-step]').forEach(function (part) { part.hidden = part.dataset.cfgStep !== String(step); });
+  form.querySelectorAll('.cfg-step').forEach(function (b) {
+    if (b.dataset.go === String(step)) b.setAttribute('aria-current', 'step');
+    else b.removeAttribute('aria-current');
+  });
+  ['btn-cfg-cancel', 'btn-cfg-next'].forEach(function (id) { document.getElementById(id).hidden = step !== 1; });
+  ['btn-cfg-back', 'btn-preview', 'btn-generate'].forEach(function (id) { document.getElementById(id).hidden = step !== 2; });
+  var middle = form.querySelector('.modal-body');
+  if (middle) middle.scrollTop = 0;
+}
+
+/** Goes to a step. The second one opens only when the choices are complete. */
+function goToConfigStep(step) {
+  if (step === 2 && !validateAdaptiveConfig(getActiveConfigFromModal())) { showConfigStep(1); return false; }
+  showConfigStep(step);
+  var first = step === 2
+    ? document.querySelector('#cfg-adaptive-formats input:checked')
+    : document.querySelector('#cfg-adaptive-fields :is(button, input, select)');
+  if (first) first.focus();
+  return true;
+}
+
+function shortDay(ymd) {
+  var d = new Date(ymd + 'T00:00:00');
+  return isNaN(d) ? ymd : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+/** One line above the buttons: who, when and which file, as chosen right now. */
+function renderConfigSummary() {
+  var box = document.getElementById('cfg-summary');
+  if (!box) return;
+  var who = ['config-department', 'config-academic-year', 'config-year', 'config-batch', 'config-semester', 'config-class', 'config-student', 'config-subject', 'config-teacher'].map(function (id) {
+    var el = document.getElementById(id);
+    return el && el.value && el.selectedIndex >= 0 ? el.options[el.selectedIndex].text.trim() : '';
+  }).filter(Boolean);
+  var c = getActiveConfigFromModal();
+  var when = c.options.month
+    ? new Date(c.options.month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
+    : (c.dateRange.start ? (c.dateRange.start === c.dateRange.end ? shortDay(c.dateRange.start) : shortDay(c.dateRange.start) + ' to ' + (c.dateRange.end ? shortDay(c.dateRange.end) : 'today')) : 'Whole semester so far');
+  var file = document.querySelector('#cfg-adaptive-formats input:checked');
+  var name = file && file.closest('.format-option').querySelector('.format-name');
+  var missing = ((REPORT_SCHEMAS[c.reportType] || {}).required || []).filter(function (k) { return k + 'Id' in c.filters && !c.filters[k + 'Id']; });
+  if (missing.length) who.push('choose a ' + missing.join(' and a '));
+  box.innerHTML = [['For', who.join(' · ') || 'Everyone'], ['Dates', when], ['File', name ? name.textContent : c.format.toUpperCase()]].map(function (p) {
+    return '<span><b>' + p[0] + '</b> ' + escHtml(p[1]) + '</span>';
+  }).join('');
+}
+
+(function bindConfigSteps() {
+  var form = document.getElementById('form-report-config');
+  if (!form) return;
+  form.addEventListener('click', function (e) {
+    var go = e.target.closest('[data-go]');
+    if (go) goToConfigStep(Number(go.dataset.go));
+    setTimeout(renderConfigSummary, 0);      // date buttons and dropdowns set their fields on the same click
+  });
+  ['change', 'input'].forEach(function (type) { form.addEventListener(type, function () { setTimeout(renderConfigSummary, 0); }); });
+})();
+
 function openReportConfig(reportType, presetConfig) {
   var modal = document.getElementById('modal-report-config');
   if (!modal) return false;
@@ -1733,6 +1797,8 @@ function openReportConfig(reportType, presetConfig) {
   if (tmplName) tmplName.value = '';
 
   buildAdaptiveModalUI(resolvedType, presetConfig || null);
+  showConfigStep(1);
+  renderConfigSummary();
   openModal('modal-report-config');
   return true;
 }
@@ -1912,6 +1978,8 @@ window.executeGenerateFromModal = executeGenerateFromModal;
 // ─── GENERATE & DOWNLOAD ────────────────────────────────────────────────────
 async function handleConfigFormSubmit(event) {
   if (event) event.preventDefault();
+  // Enter in the first step goes on to the format
+  if (document.getElementById('form-report-config').dataset.step === '1') { goToConfigStep(2); return; }
   var config = getActiveConfigFromModal();
   if (!config.reportType) { dbToast('Please choose a report to export', 'error'); return; }
   if (!validateAdaptiveConfig(config)) return;

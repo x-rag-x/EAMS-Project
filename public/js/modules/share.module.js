@@ -193,8 +193,9 @@
     const bg = document.createElement('div');
     bg.id = 'tt-share-modal-bg';
     bg.className = 'modal-bg open tt-wm-modal';
+    bg.dataset.pop = 'md';
     bg.innerHTML = `
-      <div class="mod" style="max-width:680px;">
+      <div class="mod">
         <div class="mh">
           <div class="mh-ico" aria-hidden="true">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -208,7 +209,7 @@
           </div>
           <button type="button" class="ib" id="tt-share-close-btn" aria-label="Close">×</button>
         </div>
-        <div style="padding:14px 26px 0;background:#fff;">
+        <div class="tp-tabs">
           <div class="sg pill-tabs">
             <button type="button" class="tt-share-tab-btn on" data-share-tab="invite">Invite people</button>
             <button type="button" class="tt-share-tab-btn" data-share-tab="active">
@@ -708,7 +709,7 @@
 
         listEl.querySelectorAll('.tt-share-revoke-btn').forEach(btn => {
           btn.addEventListener('click', async () => {
-            const ok = await showConfirm('Revoke access for this collaborator immediately?', 'Revoke Access', null, null, { danger: true, confirmText: 'Revoke' });
+            const ok = await showConfirm('Revoke access for this collaborator immediately?', 'Revoke Access', null, null, { danger: true, confirmText: 'Revoke Access' });
             if (!ok) return;
             const runRevoke = async () => {
               await apiReq('POST', `/api/timetable/workspaces/${wsId}/shares/${btn.dataset.sid}/revoke`);
@@ -863,8 +864,9 @@
     const bg = document.createElement('div');
     bg.id = 'tt-comments-modal-bg';
     bg.className = 'modal-bg open tt-wm-modal';
+    bg.dataset.pop = 'md';
     bg.innerHTML = `
-      <div class="mod" style="max-width:680px;">
+      <div class="mod">
         <div class="mh">
           <div class="mh-ico" aria-hidden="true">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -878,7 +880,7 @@
           <button type="button" class="ib" id="tt-comm-close" aria-label="Close">×</button>
         </div>
 
-        <div style="padding:14px 26px 0;background:#fff;">
+        <div class="tp-tabs">
           <div class="sg">
             <button type="button" class="tt-comm-scope-btn ${activeScope === 'workspace' ? 'on' : ''}" data-scope="workspace">Whole workspace</button>
             <button type="button" class="tt-comm-scope-btn ${activeScope === 'slot' ? 'on' : ''}" data-scope="slot" ${hasSlotContext ? '' : 'disabled title="Select or right-click a matrix slot to view slot-specific threads"'}>
@@ -892,7 +894,7 @@
         </div>
 
         ${canComment ? `
-          <div style="padding:16px 26px;border-top:1px solid var(--line);background:#f7f6fc;position:relative;">
+          <div class="mp-ft tp-write">
             <div id="tt-comm-mention-menu" style="display:none;position:absolute;left:26px;right:26px;bottom:100%;margin-bottom:6px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(29,27,58,.18);max-height:170px;overflow-y:auto;z-index:30;"></div>
             <textarea id="tt-comm-input" rows="2" class="fv-area" placeholder="Write a comment. Type @ to mention someone." style="min-height:68px;background:#fff;"></textarea>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px;flex-wrap:wrap;">
@@ -901,8 +903,8 @@
             </div>
           </div>
         ` : `
-          <div style="padding:12px 26px;border-top:1px solid var(--line);background:#f7f6fc;font-size:12.5px;color:var(--mut);">
-            View-only access: posting or resolving comments is disabled.
+          <div class="mp-ft tp-small">
+            You can read the comments, but not write.
           </div>
         `}
       </div>
@@ -1213,16 +1215,17 @@
     const bg = document.createElement('div');
     bg.id = 'tt-staff-alloc-modal';
     bg.className = 'modal-bg open';
+    bg.dataset.pop = 'lg';
     bg.innerHTML = `
-      <div class="modal modal-lg" style="max-width:740px;max-height:86vh;display:flex;flex-direction:column;">
+      <div class="modal modal-lg">
         <div class="modal-hd">
           <div>
             <span class="modal-eyebrow">CROSS-WORKSPACE LOAD</span>
-            <h2 class="modal-title">Department Staff Allocation Matrix</h2>
+            <h2 class="modal-title">Teachers in this workspace</h2>
           </div>
           <button type="button" class="modal-close" id="tt-sa-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
         </div>
-        <div class="modal-body" id="tt-sa-body" style="overflow-y:auto;padding:18px 22px;">${window.MusterSkeleton ? window.MusterSkeleton.modal(4) : 'Loading staff matrix…'}</div>
+        <div class="modal-body" id="tt-sa-body">${window.MusterSkeleton ? window.MusterSkeleton.modal(4) : 'Loading staff matrix…'}</div>
       </div>`;
     document.body.appendChild(bg);
     bg.addEventListener('modal:before-close', e => { e.preventDefault(); bg.remove(); });
@@ -1234,8 +1237,8 @@
       const res = await apiReq('GET', `/api/timetable/workspaces/${wsId}/staff-assignment${qs}`);
       const teachers = res.teachers || [];
       bg.querySelector('#tt-sa-body').innerHTML = teachers.length
-        ? `<div class="tw"><table class="tbl"><thead><tr><th>Faculty</th><th>Assigned Hours</th><th>Active Slots</th></tr></thead><tbody>${
-          teachers.map(t => `<tr><td><b>${esc(t.name)}</b></td><td>${esc(t.assignedHours)} / ${esc(t.maxWeeklyHours)}</td><td style="font-size:11.5px;">${
+        ? `<div class="tp-scroll"><table class="tp-table"><thead><tr><th>Teacher</th><th>Hours</th><th>Classes</th></tr></thead><tbody>${
+          teachers.map(t => `<tr><td><b>${esc(t.name)}</b></td><td>${esc(t.assignedHours)} / ${esc(t.maxWeeklyHours)}</td><td>${
             (t.slots || []).slice(0, 6).map(s => `${esc(s.day.slice(0, 3))} P${esc(s.period)} (${esc(s.className)})`).join(', ') || 'None'
           }</td></tr>`).join('')
         }</tbody></table></div>`
@@ -1250,16 +1253,17 @@
     const bg = document.createElement('div');
     bg.id = 'tt-shared-with-me-modal';
     bg.className = 'modal-bg open';
+    bg.dataset.pop = 'md';
     bg.innerHTML = `
-      <div class="modal" style="max-width:560px;">
+      <div class="modal">
         <div class="modal-hd">
           <div>
             <span class="modal-eyebrow">INCOMING INVITATIONS</span>
-            <h2 class="modal-title">Workspaces Shared With Me</h2>
+            <h2 class="modal-title">Shared with you</h2>
           </div>
           <button type="button" class="modal-close" id="tt-swm-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
         </div>
-        <div class="modal-body" id="tt-swm-list" style="padding:18px 22px;">${window.MusterSkeleton ? window.MusterSkeleton.modal(4) : 'Loading shared workspaces…'}</div>
+        <div class="modal-body" id="tt-swm-list">${window.MusterSkeleton ? window.MusterSkeleton.modal(4) : 'Loading shared workspaces…'}</div>
       </div>`;
     document.body.appendChild(bg);
     bg.addEventListener('modal:before-close', e => { e.preventDefault(); bg.remove(); });
@@ -1277,9 +1281,9 @@
         <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border:1px solid var(--br);border-radius:10px;margin-bottom:8px;">
           <div>
             <div style="font-weight:700;color:var(--td);">${esc(s.workspace?.name || 'Workspace')}</div>
-            <div style="font-size:11.5px;color:var(--tmu);">${esc(s.workspace?.deptName || '')} &middot; ${esc(normalizeLevelLabel(s.level, s))}</div>
+            <div class="tp-small">${esc(s.workspace?.deptName || '')} &middot; ${esc(normalizeLevelLabel(s.level, s))}</div>
           </div>
-          <a class="btn-pri" href="/timetable?env=development&ws=${esc(s.workspace?._id)}" style="font-size:12px;padding:6px 12px;text-decoration:none;">Open</a>
+          <a class="btn-pri" href="/timetable?env=development&ws=${esc(s.workspace?._id)}" >Open</a>
         </div>
       `).join('');
     } catch (err) {

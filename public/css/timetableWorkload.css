@@ -495,8 +495,7 @@
 .wl-tip b { display: block; font-size: 13px; }
 .wl-tip-sub { display: block; color: #d3d0ee; margin-top: 2px; }
 .wl-tip-note { display: block; margin-top: 4px; }
-.wl-row-trigger:hover .wl-tip,
-.wl-row-trigger:focus-visible .wl-tip {
+.wl-row-trigger:hover .wl-tip {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }

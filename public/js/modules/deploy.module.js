@@ -49,14 +49,14 @@
   }
 
   const STAGE_LABELS = [
-    { key: 0, label: 'Stage 0: Pre-Flight Gate Validation' },
-    { key: 1, label: 'Stage 1: Atomic Grid Commit' },
-    { key: 2, label: 'Stage 2: Staff & Subject Assignments' },
-    { key: 3, label: 'Stage 3: Combined Classes Synchronization' },
-    { key: 4, label: 'Stage 4: Electronic Notice Boards Context Push' },
-    { key: 5, label: 'Stage 5: Notification Fan-Out' },
-    { key: 6, label: 'Stage 6: Teacher Schedule Cache Invalidation' },
-    { key: 7, label: 'Stage 7: Pipeline Finalization & Audit Log' }
+    { key: 0, label: 'Last check of the rules' },
+    { key: 1, label: 'Timetable saved to Production' },
+    { key: 2, label: 'Teachers and subjects linked' },
+    { key: 3, label: 'Combined classes matched' },
+    { key: 4, label: 'Notice boards updated' },
+    { key: 5, label: 'Messages sent' },
+    { key: 6, label: 'Teacher schedules refreshed' },
+    { key: 7, label: 'History written' }
   ];
 
   class DeployProgressPanel {
@@ -89,49 +89,34 @@
 
       const modal = document.createElement('div');
       modal.id = 'tt-deploy-modal';
-      modal.className = 'modal-bg open';
-      modal.setAttribute('role', 'dialog');
-      modal.setAttribute('aria-modal', 'true');
+      modal.className = 'modal-bg open no-escape-close no-backdrop-close'; // until the last step is through
+      modal.dataset.pop = 'md';
       modal.setAttribute('aria-labelledby', 'tt-deploy-title');
-      modal.style.zIndex = '10500';
 
       modal.innerHTML = `
-        <div class="tt-modal-container" style="max-width: 620px; border-radius: var(--tt-radius-lg, 12px); overflow: hidden; background: #ffffff; box-shadow: 0 20px 40px rgba(0,0,0,0.2);">
-          <div class="tt-modal-header" style="background: linear-gradient(135deg, var(--gD, #1b5e20) 0%, #2e7d32 100%); color: #ffffff; padding: 18px 24px;">
-            <div style="display: flex; justify-content: space-between; align-items: flex-start;">
-              <div>
-                <span style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.85; font-weight: 700;">DEPLOYMENT PIPELINE</span>
-                <h3 id="tt-deploy-title" style="margin: 4px 0 0 0; font-size: 18px; font-weight: 600;">
-                  Publishing ${typeof escapeHtml === 'function' ? escapeHtml(this.options.commitTrackId || 'Timetable') : String(this.options.commitTrackId || 'Timetable').replace(/[<>&"']/g, '')} · ${typeof escapeHtml === 'function' ? escapeHtml(this.options.className || 'Academic') : String(this.options.className || 'Academic').replace(/[<>&"']/g, '')}
-                </h3>
-              </div>
-              <div id="tt-deploy-timer" style="background: rgba(255,255,255,0.2); padding: 4px 10px; border-radius: 20px; font-size: 12px; font-family: monospace; font-weight: 600;">
-                Elapsed: 0.0s
-              </div>
+        <div class="tt-modal-container">
+          <div class="tt-modal-header mp-hd">
+            <div>
+              <h3 class="mp-ttl" id="tt-deploy-title">Publishing ${typeof escapeHtml === 'function' ? escapeHtml(this.options.commitTrackId || 'the timetable') : String(this.options.commitTrackId || 'the timetable').replace(/[<>&"']/g, '')}</h3>
+              <p class="mp-sub" id="tt-deploy-timer">0.0 seconds</p>
             </div>
+            <button type="button" class="mp-x" id="tt-deploy-x" hidden aria-label="Close"></button>
           </div>
 
-          <div class="tt-modal-body" style="padding: 24px; max-height: 480px; overflow-y: auto;">
-            <ul id="tt-stage-list" style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px;">
+          <div class="tt-modal-body mp-bd">
+            <ul class="tp-stages" id="tt-stage-list">
               ${STAGE_LABELS.map(s => `
-                <li id="tt-stage-${s.key}" class="tt-stage-item" style="display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-radius: 8px; background: #f8fafc; border: 1px solid #e2e8f0; transition: all 0.25s ease;">
-                  <div style="display: flex; align-items: center; gap: 12px;">
-                    <div class="tt-stage-badge" style="width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: bold; background: #cbd5e1; color: #475569;">
-                      ${s.key}
-                    </div>
-                    <div>
-                      <span class="tt-stage-name" style="font-size: 13px; font-weight: 600; color: #1e293b;">${s.label}</span>
-                      <div class="tt-stage-detail" style="font-size: 11px; color: #64748b; margin-top: 2px;">Waiting in queue...</div>
-                    </div>
-                  </div>
-                  <div class="tt-stage-action"></div>
+                <li id="tt-stage-${s.key}" class="tt-stage-item">
+                  <span class="tt-stage-badge" aria-hidden="true">${s.key + 1}</span>
+                  <span class="tt-stage-text"><b class="tt-stage-name">${s.label}</b><small class="tt-stage-detail">Waiting</small></span>
+                  <span class="tt-stage-action"></span>
                 </li>
               `).join('')}
             </ul>
           </div>
 
-          <div class="tt-modal-footer" style="padding: 14px 24px; background: #f1f5f9; border-top: 1px solid #e2e8f0; display: flex; justify-content: flex-end; gap: 10px;">
-            <button id="tt-deploy-close-btn" class="tt-btn" style="display: none; padding: 8px 18px; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer; border: 1px solid #cbd5e1; background: #ffffff;">Close</button>
+          <div class="tt-modal-footer mp-ft" id="tt-deploy-foot" hidden>
+            <button type="button" class="btn-pri" id="tt-deploy-close-btn">Close</button>
           </div>
         </div>
       `;
@@ -139,17 +124,11 @@
       document.body.appendChild(modal);
       this.modalEl = modal;
       this._canDismiss = false;
-      this._onKeyDown = (e) => {
-        if (e.key === 'Escape' && this._canDismiss) this.close();
-      };
-      document.addEventListener('keydown', this._onKeyDown);
       modal.addEventListener('click', (e) => {
         if (e.target === modal && this._canDismiss) this.close();
       });
 
-      document.getElementById('tt-deploy-close-btn').addEventListener('click', () => {
-        this.close();
-      });
+      ['tt-deploy-close-btn', 'tt-deploy-x'].forEach(id => document.getElementById(id).addEventListener('click', () => this.close()));
     }
 
     _startTimer() {
@@ -157,7 +136,7 @@
       this.timerInterval = setInterval(() => {
         if (!timerEl || !this.startTime) return;
         const elapsed = ((Date.now() - this.startTime) / 1000).toFixed(1);
-        timerEl.textContent = `Elapsed: ${elapsed}s`;
+        timerEl.textContent = `${elapsed} seconds`;
       }, 100);
     }
 
@@ -196,53 +175,20 @@
         const detail = itemEl.querySelector('.tt-stage-detail');
         const action = itemEl.querySelector('.tt-stage-action');
 
-        if (stage.status === 'success') {
-          itemEl.style.borderColor = 'var(--gB, #4caf50)';
-          itemEl.style.background = 'var(--gLt, #e8f5e9)';
-          badge.style.background = 'var(--gB, #4caf50)';
-          badge.style.color = '#ffffff';
-          badge.innerHTML = '✓';
-          detail.textContent = 'Completed successfully';
-          detail.style.color = 'var(--gD, #1b5e20)';
-          action.innerHTML = '';
-        } else if (stage.status === 'running') {
-          itemEl.style.borderColor = 'var(--gD, #1b5e20)';
-          itemEl.style.background = '#ffffff';
-          badge.style.background = 'var(--gD, #1b5e20)';
-          badge.style.color = '#ffffff';
-          badge.innerHTML = '<span class="tt-spin">⟳</span>';
-          detail.textContent = 'Executing stage operations...';
-          detail.style.color = 'var(--gD, #1b5e20)';
-          action.innerHTML = '';
-        } else if (stage.status === 'warning') {
-          itemEl.style.borderColor = '#f59e0b';
-          itemEl.style.background = '#fffbeb';
-          badge.style.background = '#f59e0b';
-          badge.style.color = '#ffffff';
-          badge.innerHTML = '!';
-          detail.textContent = stage.error || 'Completed with non-blocking warning';
-          detail.style.color = '#b45309';
-
-          if (stage.retryable) {
-            action.innerHTML = `<button class="tt-btn-retry" style="padding: 4px 10px; font-size: 11px; font-weight: 600; border-radius: 4px; border: 1px solid #d97706; background: #ffffff; color: #b45309; cursor: pointer;">Retry Step</button>`;
-            const retryBtn = action.querySelector('.tt-btn-retry');
-            retryBtn.onclick = () => this._retryStage(stage.key, retryBtn);
-          }
-        } else if (stage.status === 'failed') {
-          itemEl.style.borderColor = 'var(--danger, #dc2626)';
-          itemEl.style.background = '#fef2f2';
-          badge.style.background = 'var(--danger, #dc2626)';
-          badge.style.color = '#ffffff';
-          badge.innerHTML = '✕';
-          detail.textContent = stage.error || 'Failed';
-          detail.style.color = 'var(--danger-tx, #b91c1c)';
-
-          if (stage.retryable) {
-            action.innerHTML = `<button class="tt-btn-retry" style="padding: 4px 10px; font-size: 11px; font-weight: 600; border-radius: 4px; border: 1px solid #dc2626; background: #ffffff; color: #dc2626; cursor: pointer;">Retry Step</button>`;
-            const retryBtn = action.querySelector('.tt-btn-retry');
-            retryBtn.onclick = () => this._retryStage(stage.key, retryBtn);
-          }
-        }
+        // [sign in the circle, line under the name]
+        const look = {
+          success: ['✓', 'Done'],
+          running: ['', 'Working on it'],
+          warning: ['!', stage.error || 'Done, with a warning'],
+          failed: ['✕', stage.error || 'This step failed']
+        }[stage.status];
+        if (!look) return;
+        itemEl.className = `tt-stage-item is-${stage.status}`;
+        badge.textContent = look[0];
+        detail.textContent = look[1];
+        action.innerHTML = stage.retryable && ['warning', 'failed'].includes(stage.status) ? '<button type="button" class="btn-out tt-btn-retry">Try again</button>' : '';
+        const retryBtn = action.querySelector('.tt-btn-retry');
+        if (retryBtn) retryBtn.onclick = () => this._retryStage(stage.key, retryBtn);
       });
     }
 
@@ -270,8 +216,8 @@
     _finalize(run) {
       if (this.timerInterval) clearInterval(this.timerInterval);
       this._canDismiss = true;
-      const closeBtn = document.getElementById('tt-deploy-close-btn');
-      if (closeBtn) closeBtn.style.display = 'inline-block';
+      ['tt-deploy-foot', 'tt-deploy-x'].forEach(id => { const el = document.getElementById(id); if (el) el.hidden = false; });
+      if (this.modalEl) this.modalEl.classList.remove('no-escape-close', 'no-backdrop-close');
 
       if (typeof this.options.onComplete === 'function') {
         this.options.onComplete(run);
@@ -281,10 +227,6 @@
     close() {
       if (this.timerInterval) clearInterval(this.timerInterval);
       if (this.pollInterval) clearTimeout(this.pollInterval);
-      if (this._onKeyDown) {
-        document.removeEventListener('keydown', this._onKeyDown);
-        this._onKeyDown = null;
-      }
       if (this.modalEl) this.modalEl.remove();
       this.modalEl = null;
     }

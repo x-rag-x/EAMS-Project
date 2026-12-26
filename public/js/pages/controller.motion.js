@@ -124,15 +124,24 @@
     _tip.style.top = Math.max(8, r.top - _tip.offsetHeight - 8) + 'px';
   }
   function hideTip() { if (_tip) _tip.classList.remove('is-on'); }
-  ['mouseover', 'focusin'].forEach(function (type) {
-    document.addEventListener(type, function (e) {
-      var el = e.target.closest && e.target.closest('[data-tip]');
-      if (el) showTip(el); else hideTip();
-    });
+  document.addEventListener('pointerover', function (e) {
+    if (e.pointerType !== 'mouse') { hideTip(); return; }
+    var el = e.target.closest && e.target.closest('[data-tip]');
+    if (el) showTip(el); else hideTip();
   });
-  document.addEventListener('focusout', hideTip);
+  document.addEventListener('pointerout', function (e) {
+    var el = e.target.closest && e.target.closest('[data-tip]');
+    if (!el) return;
+    var rel = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest('[data-tip]') : null;
+    if (rel !== el) hideTip();
+  });
+  document.addEventListener('pointerdown', hideTip, true);
   document.addEventListener('click', hideTip, true); // a click opens something: the tip must not stay on top of it
   document.addEventListener('scroll', hideTip, true);
+  window.addEventListener('resize', hideTip);
+  window.addEventListener('blur', hideTip);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) hideTip(); });
+  document.documentElement.addEventListener('pointerleave', hideTip);
 
   // ── Classes by period: how much of today is marked ──
   var PARTS = [['done', 'Marked'], ['open', 'Can still mark'], ['bad', 'Not marked, or no teacher'], ['todo', 'Still to come']];

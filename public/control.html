@@ -9,18 +9,21 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=JetBrains+Mono:wght@400;600&family=Gabarito:wght@600;700&display=swap"
     rel="stylesheet">
-  <script src="/js/shared/route.shared.js?v=3.2.1-rh1"></script>
+  <script src="/js/shared/route.shared.js?v=3.11.4"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js"></script>
-  <script src="/js/shared/disabledTip.shared.js" defer></script>
+  <script src="/js/shared/disabledTip.shared.js?v=3.11.3" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js"></script>
   <link rel="stylesheet" href="/css/base.css?v=20261223">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
   <link rel="stylesheet" href="/css/bell.css?v=20261223n">
-  <link rel="stylesheet" href="/css/control.css?v=20261223">
+  <link rel="stylesheet" href="/css/control.css?v=20261226">
   <link rel="stylesheet" href="/css/control.archive.css">
-  <link rel="stylesheet" href="/css/sidebar.css?v=5.1.1-head">
+  <link rel="stylesheet" href="/css/sidebar.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/popup.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/phone.bar.css?v=3.11.0" media="(max-width:720px)">
+  <link rel="stylesheet" href="/css/phone.portal.css?v=3.11.4" media="(max-width:720px)">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
 </head>
 
@@ -461,55 +464,50 @@
         </div>
 
         
-        <div class="modal-overlay" id="ug-reason-modal">
-          <div class="modal-box" style="width:460px;max-width:94vw;padding:0;overflow:hidden;border-radius:18px;box-shadow:0 24px 60px rgba(0,0,0,0.22);text-align:left;">
-            <div style="padding:16px 22px;border-bottom:1px solid var(--brl);display:flex;align-items:center;justify-content:space-between;background:var(--gLt);">
-              <div style="display:flex;align-items:center;gap:10px;">
-                <div id="ug-reason-modal-ic" style="width:34px;height:34px;border-radius:9px;background:#fff;border:1px solid var(--gLr);display:flex;align-items:center;justify-content:center;color:var(--gD);"><re-icon icon="shield-alert" size="17"></re-icon></div>
+        <div class="modal-overlay" id="ug-reason-modal" data-pop="sm">
+          <div class="modal-box">
+            <div class="modal-hd">
+              <div>
+                <div id="ug-reason-modal-ic" class="mp-ic"><re-icon icon="shield-alert" size="17"></re-icon></div>
                 <div>
-                  <div id="ug-reason-modal-title" style="font-size:15px;font-weight:800;color:var(--td);letter-spacing:-0.2px;">Confirm Account Action</div>
-                  <div id="ug-reason-modal-sub" style="font-size:11.5px;color:var(--tmu);margin-top:1px;">Recorded in Restriction History</div>
+                  <div id="ug-reason-modal-title" class="modal-title">Confirm Account Action</div>
+                  <div id="ug-reason-modal-sub" class="modal-sub">Recorded in Restriction History</div>
                 </div>
               </div>
-              <button type="button" onclick="ugCloseReasonModal(false)" class="modal-close-btn" style="width:28px;height:28px;border-radius:50%;border:none;background:#fff;cursor:pointer;color:var(--tmu);display:flex;align-items:center;justify-content:center;" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+              <button type="button" onclick="ugCloseReasonModal(false)" class="modal-close-btn modal-close" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
             </div>
-            <div style="padding:18px 22px;">
+            <div class="modal-body">
               <p id="ug-reason-modal-msg" style="margin:0 0 12px;font-size:13px;color:var(--td);line-height:1.45;"></p>
               <div class="fg" style="margin-bottom:0;">
                 <label class="fl" for="ug-reason-modal-input">Reason <span style="color:var(--tmu);font-weight:500;">(optional)</span></label>
                 <textarea id="ug-reason-modal-input" class="fc2" rows="3" maxlength="300" placeholder="Enter a reason for the audit log…" style="resize:vertical;min-height:72px;"></textarea>
               </div>
             </div>
-            <div style="padding:12px 22px;border-top:1px solid var(--brl);display:flex;justify-content:flex-end;gap:8px;background:var(--gLt);">
-              <button type="button" class="btn btn-sm btn-out" onclick="ugCloseReasonModal(false)">Cancel</button>
-              <button type="button" id="ug-reason-modal-confirm" class="btn btn-sm btn-pri" onclick="ugCloseReasonModal(true)">Confirm</button>
+            <div class="modal-ft">
+              <button type="button" class="btn btn-out" onclick="ugCloseReasonModal(false)">Cancel</button>
+              <button type="button" id="ug-reason-modal-confirm" class="btn btn-pri" onclick="ugCloseReasonModal(true)">Confirm</button>
             </div>
           </div>
         </div>
 
-        <div class="modal-overlay" id="ug-edit-modal">
-          <div class="modal-box"
-            style="width:720px;max-width:96vw;max-height:92vh;display:flex;flex-direction:column;padding:0;overflow:hidden;border-radius:20px;box-shadow:0 28px 70px rgba(0,0,0,0.22);text-align:left;">
+        <div class="modal-overlay" id="ug-edit-modal" data-pop="md">
+          <div class="modal-box">
             
-            <div
-              style="padding:18px 24px;border-bottom:1px solid var(--brl);display:flex;align-items:center;justify-content:space-between;background:var(--gLt);">
-              <div style="display:flex;align-items:center;gap:12px;">
-                <div class="card-icon green"
-                  style="width:38px;height:38px;font-size:18px;display:flex;align-items:center;justify-content:center;border-radius:10px;background:#fff;border:1px solid var(--gLr);"
+            <div class="modal-hd">
+              <div>
+                <div class="card-icon green mp-ic"
                   id="ug-edit-modal-ic"><re-icon icon="user"></re-icon></div>
                 <div>
-                  <div style="font-size:16px;font-weight:800;color:var(--td);letter-spacing:-0.2px;"
-                    id="ug-edit-modal-title">Edit User Profile</div>
-                  <div style="font-size:11.5px;color:var(--tmu);margin-top:1px;" id="ug-edit-modal-sub">Atomic
-                    synchronization between credentials and role collections</div>
+                  <div
+                    id="ug-edit-modal-title" class="modal-title">Edit User Profile</div>
+                  <div id="ug-edit-modal-sub" class="modal-sub">Name, status and sign-in details of this person</div>
                 </div>
               </div>
-              <button onclick="ugCloseEditModal()" class="modal-close-btn"
-                style="width:30px;height:30px;border-radius:50%;border:none;background:#fff;font-size:15px;cursor:pointer;color:var(--tmu);display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.06);transition:all .18s;" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+              <button onclick="ugCloseEditModal()" class="modal-close-btn modal-close" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
             </div>
 
             
-            <div style="padding:20px 24px;overflow-y:auto;flex:1;max-height:calc(92vh - 130px);">
+            <div class="modal-body">
               <form id="ug-edit-form" autocomplete="off" onsubmit="event.preventDefault();ugSubmitEdit();">
                 <input type="hidden" id="ug-e-id">
                 <input type="hidden" id="ug-e-role">
@@ -781,8 +779,7 @@
             </div>
 
             
-            <div
-              style="padding:14px 24px;border-top:1px solid var(--brl);display:flex;justify-content:space-between;align-items:center;background:var(--gLt);">
+            <div class="modal-ft">
               <button class="btn-form-ghost" onclick="ugCloseEditModal()">Cancel</button>
               <button class="btn-form-pri" onclick="ugSubmitEdit()"><re-icon icon="save" size="14"></re-icon> Save Changes</button>
             </div>
@@ -790,26 +787,22 @@
         </div>
 
         
-        <div class="modal-overlay" id="ug-pw-modal">
-          <div class="modal-box"
-            style="width:450px;max-width:96vw;text-align:left;padding:0;overflow:hidden;border-radius:20px;box-shadow:0 24px 60px rgba(0,0,0,0.22);">
-            <div
-              style="padding:18px 24px;border-bottom:1px solid var(--brl);display:flex;align-items:center;justify-content:space-between;background:var(--gLt);">
-              <div style="display:flex;align-items:center;gap:10px;">
-                <div class="card-icon amber"
-                  style="width:36px;height:36px;font-size:18px;display:flex;align-items:center;justify-content:center;border-radius:10px;background:#fff;border:1px solid #fde68a;">
+        <div class="modal-overlay" id="ug-pw-modal" data-pop="sm">
+          <div class="modal-box">
+            <div class="modal-hd">
+              <div>
+                <div class="card-icon amber mp-ic">
                   <re-icon icon="key"></re-icon></div>
                 <div>
-                  <div style="font-size:16px;font-weight:800;color:var(--td);">Reset User Password</div>
-                  <div style="font-size:11px;color:var(--tmu);">Direct administrative credential override</div>
+                  <div class="modal-title">Reset User Password</div>
+                  <div class="modal-sub">A new password for this person</div>
                 </div>
               </div>
-              <button onclick="ugClosePwModal()" class="modal-close-btn"
-                style="width:30px;height:30px;border-radius:50%;border:none;background:#fff;font-size:15px;cursor:pointer;color:var(--tmu);display:flex;align-items:center;justify-content:center;" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+              <button onclick="ugClosePwModal()" class="modal-close-btn modal-close" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
             </div>
-            <div style="padding:22px 24px;">
+            <div class="modal-body">
               <p style="font-size:12px;color:var(--tmu);margin-bottom:16px;line-height:1.5;" id="ug-pw-user-desc">
-                Setting a new password will terminate all active user sessions and require them to re-authenticate.
+                The person is signed out everywhere and signs in with the new password.
               </p>
               <input type="hidden" id="ug-pw-user-id">
               <div class="fg" style="margin-bottom:14px;">
@@ -827,8 +820,7 @@
                   on next login</label>
               </div>
             </div>
-            <div
-              style="padding:14px 24px;border-top:1px solid var(--brl);display:flex;justify-content:flex-end;gap:10px;background:var(--gLt);">
+            <div class="modal-ft">
               <button class="btn-form-ghost" onclick="ugClosePwModal()">Cancel</button>
               <button class="btn-form-pri" onclick="ugSubmitPasswordReset()"><re-icon icon="key" size="14"></re-icon> Update Password</button>
             </div>
@@ -836,24 +828,20 @@
         </div>
 
         
-        <div class="modal-overlay" id="ug-att-modal">
-          <div class="modal-box"
-            style="width:500px;max-width:96vw;text-align:left;padding:0;overflow:hidden;border-radius:20px;box-shadow:0 24px 60px rgba(0,0,0,0.22);">
-            <div
-              style="padding:18px 24px;border-bottom:1px solid var(--brl);display:flex;align-items:center;justify-content:space-between;background:var(--gLt);">
-              <div style="display:flex;align-items:center;gap:10px;">
-                <div class="card-icon green"
-                  style="width:36px;height:36px;font-size:18px;display:flex;align-items:center;justify-content:center;border-radius:10px;background:#fff;border:1px solid var(--gLr);">
+        <div class="modal-overlay" id="ug-att-modal" data-pop="md">
+          <div class="modal-box">
+            <div class="modal-hd">
+              <div>
+                <div class="card-icon green mp-ic">
                   <re-icon icon="calendar"></re-icon></div>
                 <div>
-                  <div style="font-size:16px;font-weight:800;color:var(--td);">Edit Attendance Record</div>
-                  <div style="font-size:11px;color:var(--tmu);">Modify student period attendance and remarks</div>
+                  <div class="modal-title">Edit Attendance Record</div>
+                  <div class="modal-sub">Modify student period attendance and remarks</div>
                 </div>
               </div>
-              <button onclick="ugCloseAttModal()" class="modal-close-btn"
-                style="width:30px;height:30px;border-radius:50%;border:none;background:#fff;font-size:15px;cursor:pointer;color:var(--tmu);display:flex;align-items:center;justify-content:center;" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+              <button onclick="ugCloseAttModal()" class="modal-close-btn modal-close" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
             </div>
-            <div style="padding:22px 24px;">
+            <div class="modal-body">
               <input type="hidden" id="ug-att-rec-id">
               <input type="hidden" id="ug-att-student-trackid">
               <div
@@ -877,8 +865,7 @@
                 <input type="text" class="fc2" id="ug-att-remarks" placeholder="Optional remark or reason for edit">
               </div>
             </div>
-            <div
-              style="padding:14px 24px;border-top:1px solid var(--brl);display:flex;justify-content:flex-end;gap:10px;background:var(--gLt);">
+            <div class="modal-ft">
               <button class="btn-form-ghost" onclick="ugCloseAttModal()">Cancel</button>
               <button class="btn-form-pri" onclick="ugSubmitAttEdit()"><re-icon icon="save" size="14"></re-icon> Save Record</button>
             </div>
@@ -886,21 +873,21 @@
         </div>
 
         
-        <div class="modal-overlay no-backdrop-close" id="ug-del-modal">
-          <div class="modal-box"
-            style="width:390px;max-width:94vw;text-align:center;padding:26px 24px;border-radius:20px;box-shadow:0 24px 60px rgba(0,0,0,0.25);">
-            <input type="hidden" id="ug-del-id">
-            <input type="hidden" id="ug-del-role">
-            <div style="font-size:38px;margin-bottom:10px;"><re-icon icon="trash2"></re-icon></div>
-            <div style="font-size:17px;font-weight:800;color:var(--td);margin-bottom:6px;" id="ug-del-title">Delete
-              Record?</div>
-            <div style="font-size:12.5px;color:var(--tmu);line-height:1.5;margin-bottom:20px;" id="ug-del-msg">Are you
-              sure you want to delete this record? A snapshot is preserved in the Undo Log.</div>
-            <div style="display:flex;gap:10px;justify-content:center;">
-              <button class="btn btn-out" style="flex:1;justify-content:center;"
-                onclick="ugCloseDeleteModal()">Cancel</button>
-              <button class="btn btn-danger" style="flex:1;justify-content:center;" id="ug-del-confirm-btn"
-                onclick="ugConfirmDeleteRecord()"><re-icon icon="trash2" size="14"></re-icon> Delete Now</button>
+        <div class="modal-overlay no-backdrop-close" id="ug-del-modal" data-pop="sm">
+          <div class="modal-box">
+            <div class="modal-hd">
+              <div class="mp-ic danger"><re-icon icon="trash2" size="18"></re-icon></div>
+              <div class="modal-title" id="ug-del-title">Delete Record?</div>
+              <button type="button" class="modal-close" onclick="ugCloseDeleteModal()" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+              <input type="hidden" id="ug-del-id">
+              <input type="hidden" id="ug-del-role">
+              <p class="mp-text" id="ug-del-msg">Are you sure you want to delete this record? A snapshot is preserved in the Undo Log.</p>
+            </div>
+            <div class="modal-ft">
+              <button type="button" class="btn btn-out" onclick="ugCloseDeleteModal()">Cancel</button>
+              <button type="button" class="btn btn-danger" id="ug-del-confirm-btn" onclick="ugConfirmDeleteRecord()"><re-icon icon="trash2" size="14"></re-icon> Delete Record</button>
             </div>
           </div>
         </div>
@@ -2819,53 +2806,55 @@
   </div>
 
   
-  <div class="modal-overlay no-backdrop-close" id="confirm-modal">
+  <div class="modal-overlay no-backdrop-close" id="confirm-modal" data-pop="sm">
     <div class="modal-box">
-      <div class="modal-icon" id="m-icon"><re-icon icon="alert-triangle"></re-icon></div>
-      <div class="modal-title" id="m-title">Are you sure?</div>
-      <div class="modal-body" id="m-body">This action cannot be undone.</div>
-      <div
-        style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:10px 14px;font-size:12px;color:#991b1b;margin-bottom:16px;text-align:left;">
-        <re-icon icon="shield-lock"></re-icon> You will be asked to enter your admin password on the next step.
+      <div class="modal-hd">
+        <div class="mp-ic danger" id="m-icon"><re-icon icon="alert-triangle"></re-icon></div>
+        <div class="modal-title" id="m-title">Are you sure?</div>
+        <button type="button" class="modal-close" onclick="closeConfirm()" aria-label="Close"></button>
       </div>
-      <div id="m-input-wrap" style="margin-bottom:14px;display:none;">
-        <input type="text" id="m-input" class="form-input" placeholder="Type CONFIRM to proceed" style="width:100%;text-align:center;font-weight:700;letter-spacing:1px;text-transform:uppercase;">
-      </div>
-      <div id="m-progress" class="progress-wrap">
-        <div class="progress-bar-bg">
-          <div class="progress-bar-fill" id="m-progress-fill"></div>
+      <div class="mbody">
+        <p class="mp-text" id="m-body">This action cannot be undone.</p>
+        <p class="mp-note danger"><re-icon icon="shield-lock"></re-icon> You will be asked to enter your admin password on the next step.</p>
+        <div id="m-input-wrap" style="display:none;">
+          <input type="text" id="m-input" class="form-input" placeholder="Type CONFIRM to proceed" aria-label="Type CONFIRM to proceed">
         </div>
-        <div class="progress-label" id="m-progress-label">Processing…</div>
+        <div id="m-progress" class="progress-wrap">
+          <div class="progress-bar-bg">
+            <div class="progress-bar-fill" id="m-progress-fill"></div>
+          </div>
+          <div class="progress-label" id="m-progress-label">Processing…</div>
+        </div>
       </div>
       <div class="modal-actions">
-        <button class="btn btn-out" onclick="closeConfirm()">Cancel</button>
-        <button class="btn btn-danger" id="m-confirm-btn" onclick="executeAction()">Continue <re-icon icon="arrow-right"></re-icon></button>
+        <button type="button" class="btn btn-out" onclick="closeConfirm()">Cancel</button>
+        <button type="button" class="btn btn-danger" id="m-confirm-btn" onclick="executeAction()">Continue <re-icon icon="arrow-right"></re-icon></button>
       </div>
     </div>
   </div>
 
   
-  <div class="modal-overlay allow-backdrop-close" id="recycle-inspect-modal" style="display:none;align-items:center;justify-content:center;z-index:10002;">
-    <div class="modal-box" style="max-width:680px;width:92%;padding:24px 26px;max-height:85vh;display:flex;flex-direction:column;">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
-        <div style="display:flex;align-items:center;gap:10px;">
-          <div class="card-icon blue" id="rb-inspect-icon"><re-icon icon="file-text"></re-icon></div>
+  <div class="modal-overlay allow-backdrop-close" id="recycle-inspect-modal" style="display:none;" data-pop="lg">
+    <div class="modal-box">
+      <div class="modal-hd">
+        <div>
+          <div class="card-icon blue mp-ic" id="rb-inspect-icon"><re-icon icon="file-text"></re-icon></div>
           <div>
-            <div class="modal-title" id="rb-inspect-title" style="margin:0;font-size:16px;">Deleted Record Snapshot</div>
-            <div class="modal-body" id="rb-inspect-sub" style="margin:0;font-size:12px;color:var(--tmu);">Inspect full captured data before restoring or purging</div>
+            <div class="modal-title" id="rb-inspect-title">Deleted Record Snapshot</div>
+            <div class="modal-sub" id="rb-inspect-sub">Inspect full captured data before restoring or purging</div>
           </div>
         </div>
-        <button onclick="closeRecycleInspectModal()" class="modal-close-btn" style="width:30px;height:30px;border-radius:50%;border:none;background:#f1f5f9;font-size:15px;cursor:pointer;color:var(--tmu);display:flex;align-items:center;justify-content:center;" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <button onclick="closeRecycleInspectModal()" class="modal-close-btn modal-close" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
       <div id="rb-inspect-meta" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(130px, 1fr));gap:8px;background:#f8fafc;padding:10px 14px;border-radius:8px;border:1px solid #e2e8f0;margin-bottom:12px;font-size:11.5px;"></div>
       <div style="flex:1;overflow:auto;background:#0f172a;border-radius:8px;padding:12px 14px;border:1px solid #1e293b;position:relative;max-height:360px;">
         <button onclick="copyRecycleInspectJson()" style="position:absolute;top:8px;right:8px;padding:4px 10px;background:rgba(255,255,255,0.18);color:#fff;border:none;border-radius:6px;font-size:11px;cursor:pointer;font-family:Poppins,sans-serif;">Copy JSON</button>
         <pre id="rb-inspect-json" style="margin:0;color:#38bdf8;font-family:'JetBrains Mono',monospace;font-size:12px;white-space:pre-wrap;word-break:break-all;"></pre>
       </div>
-      <div class="modal-actions" style="margin-top:16px;">
+      <div class="modal-actions modal-ft">
         <button class="btn btn-out" onclick="closeRecycleInspectModal()">Close</button>
-        <button class="btn btn-danger btn-sm" id="rb-inspect-del-btn" style="margin-left:auto;"><re-icon icon="trash2"></re-icon> Delete Permanently</button>
-        <button class="btn btn-pri btn-sm" id="rb-inspect-restore-btn"><re-icon icon="check-circle"></re-icon> Restore Record</button>
+        <button class="btn btn-danger" id="rb-inspect-del-btn"><re-icon icon="trash2"></re-icon> Delete Permanently</button>
+        <button class="btn btn-pri" id="rb-inspect-restore-btn"><re-icon icon="check-circle"></re-icon> Restore Record</button>
       </div>
     </div>
   </div>
@@ -2900,13 +2889,18 @@
   </div>
 
   
-  <div class="modal-overlay no-backdrop-close no-escape-close" id="maint-expiry-modal" style="z-index:10000;">
-    <div class="mt-exp-box">
-      <div class="mt-exp-ic" aria-hidden="true">
+  <div class="modal-overlay no-backdrop-close no-escape-close" id="maint-expiry-modal" data-pop="md">
+    <div class="mt-exp-box modal-box">
+      <div class="modal-hd">
+      <div class="mt-exp-ic mp-ic warn" aria-hidden="true">
         <svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
       </div>
-      <h2 class="mt-exp-title">Maintenance window ended</h2>
-      <p class="mt-exp-sub">The scheduled end time was reached. Extend the window or bring the system back online.</p>
+      <div>
+      <h2 class="mt-exp-title modal-title">Maintenance window ended</h2>
+      <p class="mt-exp-sub modal-sub">The scheduled end time was reached. Extend the window or bring the system back online.</p>
+      </div>
+      </div>
+      <div class="mbody">
       <div class="mt-exp-summary">
         <div class="mt-exp-sum-cell">
           <div class="mt-exp-sum-lbl">Blocked</div>
@@ -2921,19 +2915,20 @@
           <div class="mt-exp-sum-val" id="exp-sum-ran">—</div>
         </div>
       </div>
-      <div class="mt-lb" style="text-align:center;">Keep it going</div>
+      <div class="mt-lb">Keep it going</div>
       <div class="mt-exp-ext-grid">
         <button type="button" class="mt-exp-ext-card" data-exp-hours="1"><b>+1 hour</b><span id="exp-until-1">until —</span></button>
         <button type="button" class="mt-exp-ext-card" data-exp-hours="2"><b>+2 hours</b><span id="exp-until-2">until —</span></button>
         <button type="button" class="mt-exp-ext-card" data-exp-hours="4"><b>+4 hours</b><span id="exp-until-4">until —</span></button>
         <button type="button" class="mt-exp-ext-card" data-exp-hours="24"><b>+1 day</b><span id="exp-until-24">until —</span></button>
       </div>
-      <div class="mt-exp-actions">
-        <button type="button" class="mt-btn pri" id="exp-disable-btn" style="height:46px;font-size:13.5px;">
+      </div>
+      <div class="mt-exp-actions modal-ft">
+        <button type="button" class="mt-btn pri" id="exp-disable-btn">
           <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
           <span>Disable maintenance, bring system online</span>
         </button>
-        <button type="button" class="mt-btn lt" id="exp-dismiss-btn" style="height:44px;font-size:13px;">
+        <button type="button" class="mt-btn lt" id="exp-dismiss-btn">
           Dismiss, keep maintenance active
         </button>
       </div>
@@ -3002,38 +2997,31 @@
   </div>
 
   
-  <div class="modal-overlay" id="m-clear-storage" style="display:none;align-items:center;justify-content:center;">
-    <div
-      style="background:#fff;border-radius:20px;padding:28px 24px;width:500px;max-width:96vw;max-height:90vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.3);">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;">
-        <div style="font-size:16px;font-weight:800;color:var(--td);"><re-icon icon="trash2"></re-icon> Clear Browser Cache</div>
-        <button onclick="closeModalBg('m-clear-storage')"
-          style="background:none;border:none;font-size:18px;cursor:pointer;color:var(--tmu);" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
+  <div class="modal-overlay" id="m-clear-storage" style="display:none;" data-pop="sm">
+    <div class="modal-box">
+      <div class="modal-hd">
+        <div class="modal-title"><re-icon icon="trash2"></re-icon> Clear Browser Cache</div>
+        <button onclick="closeModalBg('m-clear-storage')" aria-label="Close modal" class="modal-close"><re-icon icon="x" size="16"></re-icon></button>
       </div>
-      <div style="font-size:14px;margin-bottom:4px;">Choose what to clear from <strong>this browser's session
-          data</strong>.</div>
-      <div style="font-size:12px;color:var(--tmu);margin-bottom:14px;">All academic data lives only in MongoDB and is
-        always fetched fresh — there is nothing else to clear.</div>
+      <div style="font-size:14px;margin-bottom:4px;">Choose what this browser should forget.</div>
+      <div style="font-size:12px;color:var(--tmu);margin-bottom:14px;">Attendance, timetables and other records are never kept here, so nothing else needs clearing.</div>
 
       
       <div
         style="text-align:left;background:var(--gLt);border:1px solid var(--br);border-radius:10px;padding:12px 16px;margin-bottom:16px;display:flex;flex-direction:column;gap:8px;">
         <div
           style="font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;letter-spacing:.5px;margin-bottom:2px;">
-          sessionStorage (session data)</div>
+          Kept in this tab</div>
         <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;"><input type="checkbox"
-            class="clr-chk clr-ss" value="eams_token" style="accent-color:#b45309;width:14px;height:14px;"> <re-icon icon="key"></re-icon> Auth
-          Token <span style="font-size:11px;color:#b45309;margin-left:4px;">(logs you out)</span></label>
+            class="clr-chk clr-ss" value="eams_token" style="accent-color:#b45309;width:14px;height:14px;"> <re-icon icon="key"></re-icon> Sign-in <span style="font-size:11px;color:#b45309;margin-left:4px;">(signs you out)</span></label>
         <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer;"><input type="checkbox"
-            class="clr-chk clr-ss" value="eams_user" style="accent-color:#b45309;width:14px;height:14px;"> <re-icon icon="user"></re-icon> Session
-          User Profile</label>
+            class="clr-chk clr-ss" value="eams_user" style="accent-color:#b45309;width:14px;height:14px;"> <re-icon icon="user"></re-icon> Your profile details</label>
       </div>
 
-      <div style="display:flex;gap:10px;margin-top:4px;">
-        <button class="btn btn-out" style="flex:1;justify-content:center;"
+      <div class="modal-ft">
+        <button class="btn btn-out"
           onclick="closeModalBg('m-clear-storage')">Cancel</button>
-        <button class="btn btn-danger" style="flex:1;justify-content:center;" onclick="confirmClearStorage()"><re-icon icon="trash2" size="14"></re-icon> ️ Clear
-          Selected</button>
+        <button class="btn btn-danger" onclick="confirmClearStorage()"><re-icon icon="trash2" size="14"></re-icon> Clear Selected</button>
       </div>
     </div>
   </div>
@@ -3041,31 +3029,32 @@
   <script src="/js/core/notifications.page.js?v=20261224a"></script>
   <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js?v=3.0.1-rh1"></script>
+  <script src="/js/shared/phonePortal.shared.js?v=3.11.4"></script>
   <script src="/js/shared/exportTrigger.shared.js?v=3.8.2"></script>
   <script src="/js/core/toast.js?v=20261217"></script>
   <script src="/js/core/btnState.js"></script>
-  <script src="/js/core/modal.js"></script>
-  <script src="/js/core/popup.js"></script>
+  <script src="/js/core/modal.js?v=3.11.4"></script>
+  <script src="/js/core/popup.js?v=3.11.4"></script>
   <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1"></script>
-  <script src="/js/core/guard.js?v=3.0.0-sb1"></script>
-  <script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
+  <script src="/js/core/guard.js?v=3.0.1-sb1"></script>
+  <script src="/js/shared/sidebar.shared.js?v=3.11.4"></script>
   <script src="/js/core/searchableDropdown.js"></script>
 
   <script src="/js/shared/broadcast.shared.js"></script>
   <script src="/js/shared/keyLabels.shared.js"></script>
   <script src="/js/pages/pages.routes.js"></script>
-  <div class="modal-overlay no-backdrop-close" id="ds-confirm-modal" style="z-index:10003;">
+  <div class="modal-overlay no-backdrop-close" id="ds-confirm-modal" data-pop="md">
     <div class="ds-dialog" role="dialog" aria-modal="true" aria-labelledby="ds-cm-title">
-      <div class="ds-dialog-hd">
-        <span class="ds-ch-ic rd" id="ds-cm-ic" style="width:48px;height:48px;"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></span>
-        <div style="flex:1;">
-          <h2 id="ds-cm-title">Clear attendance records</h2>
-          <div id="ds-cm-sub">This can’t be restored from the Recycle Bin.</div>
+      <div class="ds-dialog-hd modal-hd">
+        <span class="ds-ch-ic rd mp-ic" id="ds-cm-ic"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></span>
+        <div>
+          <h2 id="ds-cm-title" class="modal-title">Clear attendance records</h2>
+          <div id="ds-cm-sub" class="modal-sub">This can’t be restored from the Recycle Bin.</div>
         </div>
       </div>
 
-      <div id="ds-cm-scope-wrap" style="margin-top:20px;"></div>
-      <div id="ds-cm-impact-box" class="ds-impact-box" style="margin-top:14px;">Calculating live database impact…</div>
+      <div id="ds-cm-scope-wrap"></div>
+      <div id="ds-cm-impact-box" class="ds-impact-box">Calculating live database impact…</div>
       <div id="ds-cm-safety-box" class="ds-safety-box" style="margin-top:12px;">Checking latest verified safety backup…</div>
 
       <div style="margin-top:14px;">
@@ -3077,9 +3066,9 @@
         <input type="text" class="ds-fld-ctrl" id="ds-cm-phrase" placeholder="CLEAR ATTENDANCE" autocomplete="off" style="width:100%;height:44px;margin-top:6px;text-transform:uppercase;font-weight:600;">
       </div>
       <div id="ds-cm-err" class="ds-cm-err" style="display:none;"></div>
-      <div style="display:flex;gap:10px;margin-top:22px;">
+      <div class="modal-ft">
         <button type="button" class="ds-btn lt" id="ds-cm-cancel">Cancel</button>
-        <button type="button" class="ds-btn dg" id="ds-cm-submit" style="flex:1;height:48px;position:relative;overflow:hidden;">
+        <button type="button" class="ds-btn dg" id="ds-cm-submit" style="position:relative;overflow:hidden;">
           <span class="ds-hold-fill" id="ds-cm-hold-fill"></span>
           <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" style="position:relative;z-index:1;"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg>
           <span id="ds-cm-submit-lbl" style="position:relative;z-index:1;">Hold to delete</span>
@@ -3088,32 +3077,32 @@
     </div>
   </div>
 
-  <div class="modal-overlay" id="ds-restore-key-modal" style="z-index:10004;">
-    <div class="ds-dialog" style="width:460px;" role="dialog" aria-modal="true" aria-labelledby="ds-rk-title">
-      <div class="ds-dialog-hd">
-        <span class="ds-ch-ic am" style="width:44px;height:44px;"><svg width="20" height="20" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M21 2l-9.6 9.6M15.5 7.5l3 3"/></svg></span>
-        <div style="flex:1;">
-          <h2 id="ds-rk-title">Enter backup key</h2>
-          <div>Paste the one-time key from the backup email to run the temporary DB restore test.</div>
+  <div class="modal-overlay" id="ds-restore-key-modal" data-pop="sm">
+    <div class="ds-dialog" role="dialog" aria-modal="true" aria-labelledby="ds-rk-title">
+      <div class="ds-dialog-hd modal-hd">
+        <span class="ds-ch-ic am mp-ic"><svg width="20" height="20" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M21 2l-9.6 9.6M15.5 7.5l3 3"/></svg></span>
+        <div>
+          <h2 id="ds-rk-title" class="modal-title">Enter backup key</h2>
+          <div class="modal-sub">Paste the one-time key from the backup email to run the temporary DB restore test.</div>
         </div>
       </div>
-      <div style="margin-top:16px;">
+      <div>
         <label class="ds-lb" for="ds-rk-input">Backup decryption key</label>
         <input type="text" class="ds-fld-ctrl ds-mono" id="ds-rk-input" placeholder="e.g. A1B2C3D4E5F6" autocomplete="off" style="width:100%;height:44px;margin-top:6px;">
       </div>
       <div id="ds-rk-err" class="ds-cm-err" style="display:none;"></div>
-      <div style="display:flex;gap:10px;margin-top:20px;">
+      <div class="modal-ft">
         <button type="button" class="ds-btn lt" id="ds-rk-cancel">Cancel</button>
-        <button type="button" class="ds-btn pri" id="ds-rk-run" style="flex:1;height:44px;">Run restore test</button>
+        <button type="button" class="ds-btn pri" id="ds-rk-run">Run restore test</button>
       </div>
     </div>
   </div>
 
   <script src="/js/pages/control.maintenance.js"></script>
   <script src="/js/pages/control.dataSafety.js"></script>
-  <script src="/js/pages/control.page.js?v=20261223"></script>
+  <script src="/js/pages/control.page.js?v=20261226"></script>
   <script src="/js/pages/control.archive.js"></script>
   <script src="/js/pages/control.health.js"></script>
-  <script src="/js/pages/control.drive.js"></script>
+  <script src="/js/pages/control.drive.js?v=20261226"></script>
 </body>
 </html>

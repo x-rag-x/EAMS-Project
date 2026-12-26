@@ -13,19 +13,24 @@
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/escape.js" defer></script>
-  <script src="/js/shared/disabledTip.shared.js" defer></script>
+  <script src="/js/shared/disabledTip.shared.js?v=3.11.3" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/icons/student.js" defer></script>
   <link rel="stylesheet" href="/css/base.css?v=20261223">
-  <link rel="stylesheet" href="/css/student.css?v=3.0.1-sb1">
-  <link rel="stylesheet" href="/css/mxm.css?v=3.0.1-sb1">
+  <link rel="stylesheet" href="/css/student.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/mxm.css?v=3.11.4">
   <link rel="stylesheet" href="/css/requestTracker.css">
-  <link rel="stylesheet" href="/css/student-redesign.css?v=3.0.0-sb1">
-  <link rel="stylesheet" href="/css/sidebar.css?v=5.1.1-head">
+  <link rel="stylesheet" href="/css/student-redesign.css?v=3.0.1-sb1">
+  <link rel="stylesheet" href="/css/sidebar.css?v=3.11.4">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
   <link rel="stylesheet" href="/css/role-colours.css">
   <link rel="stylesheet" href="/css/notifications.css?v=20261224c">
   <link rel="stylesheet" href="/css/accountSecurity.css?v=3.11.0">
+  <!-- Phone layout (768px and narrower). Last, so it wins over the desktop rules -->
+  <link rel="stylesheet" href="/css/popup.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/mobile.shell.css?v=3.11.4" media="(max-width:768px)">
+  <link rel="stylesheet" href="/css/student.mobile.css" media="(max-width:768px)">
+  <script src="/js/shared/mobileShell.shared.js"></script>
 </head>
 <body class="sxr">
 
@@ -741,7 +746,7 @@
 </div>
 
 
-<div class="modal-bg" id="m-chpw">
+<div class="modal-bg" id="m-chpw" data-pop="sm">
   <div class="modal">
     <div class="modal-hd">
       <div class="modal-title"><re-icon icon="shield-lock" size="18"></re-icon> Change Password</div>
@@ -751,6 +756,7 @@
     <div class="fg">
       <label for="chpw-old" class="fl">Current Password</label>
       <div class="pw-wrap"><input type="password" class="fc2" id="chpw-old" placeholder="Current password" autocomplete="current-password"><button type="button" class="pw-eye" data-action="toggle-pw" data-target="chpw-old"><re-icon icon="eye" size="16"></re-icon></button></div>
+      <button type="button" class="fp-link" data-action="forgot-password">Forgot your current password?</button>
     </div>
     <div class="fg">
       <label for="chpw-new" class="fl">New Password</label>
@@ -770,47 +776,40 @@
         <button type="button" class="pw-eye" data-action="toggle-pw" data-target="chpw-confirm"><re-icon icon="eye" size="16"></re-icon></button>
       </div>
     </div>
-    <div style="display:flex;gap:10px;margin-top:4px;">
-      <button type="button" class="btn-out" data-action="close-modal" data-modal="m-chpw" style="flex:1;">Cancel</button>
-      <button type="button" class="btn-pri" data-action="change-password" style="flex:2;">Update Password</button>
+    <div class="modal-ft">
+      <button type="button" class="btn-out" data-action="close-modal" data-modal="m-chpw">Cancel</button>
+      <button type="button" class="btn-pri" data-action="change-password">Update Password</button>
     </div>
-    <button type="button" class="fp-link" data-action="forgot-password">Forgot your current password?</button>
   </div>
 </div>
 
 
-<div class="modal-bg" id="m-activity">
+<div class="modal-bg" id="m-activity" data-pop="lg">
   <div class="modal modal-lg">
     <div class="modal-hd">
       <div class="modal-title"><re-icon icon="lock" size="18"></re-icon> Recent sign-ins</div>
-      <div class="modal-close" data-action="close-modal" data-modal="m-activity"><re-icon icon="x" size="18"></re-icon></div>
+      <button class="modal-close" data-action="close-modal" data-modal="m-activity" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
     </div>
     <p style="font-size:13px;color:var(--tmu);margin-bottom:12px;">Your last 5 sign-ins. If one was not you, open its menu and choose Unknown login.</p>
     <div id="recent-logins"></div>
-    <div style="display:flex;margin-top:18px;padding-top:14px;border-top:1px solid var(--brl);">
-      <button class="btn-danger" data-action="logout-all-devices" style="margin-left:auto;">Log out on all devices</button>
+    <div class="modal-ft">
+      <button class="btn-danger" data-action="logout-all-devices">Log out on all devices</button>
     </div>
   </div>
 </div>
 
 
-<div class="modal-bg" id="modal-rep-confirm">
-  <div class="modal" style="max-width:460px;padding:26px;">
-    <div class="modal-hd" style="justify-content:flex-end;margin-bottom:4px;">
-      <button type="button" class="modal-close" data-action="close-modal" data-modal="modal-rep-confirm" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
-    </div>
-    <div style="text-align:center;margin-bottom:18px;">
-      <div style="width:56px;height:56px;border-radius:16px;background:#fef3c7;color:#d97706;display:inline-flex;align-items:center;justify-content:center;font-size:28px;margin-bottom:10px;">
-        <re-icon icon="shield"></re-icon>
+<div class="modal-bg" id="modal-rep-confirm" data-pop="sm">
+  <div class="modal">
+    <div class="modal-hd">
+      <div class="mp-ic warn"><re-icon icon="shield"></re-icon></div>
+      <div>
+        <div class="modal-title">Verify Physical Headcount</div>
+        <div class="modal-sub">Count the students who sit in the classroom right now.</div>
       </div>
-      <div class="modal-title" style="font-size:18px;">Verify Physical Headcount</div>
-      <div style="font-size:12.5px;color:var(--tmu);line-height:1.5;margin-top:6px;">
-        Anti-fraud protocol: Enter the exact physical count of students seated in the classroom right now to confirm your submission.
-      </div>
+      <button type="button" class="modal-close" data-action="close-modal" data-modal="modal-rep-confirm" aria-label="Close"></button>
     </div>
-
-    
-    <div style="background:#fffbeb;border:1.5px solid #fde68a;border-radius:12px;padding:14px 16px;margin-bottom:18px;">
+    <div class="mp-note warn">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
         <span style="font-size:12.5px;font-weight:700;color:#92400e;">Marked Present Count:</span>
         <span id="rep-verify-marked-display" style="font-size:22px;font-weight:900;color:#16a34a;">0</span>
@@ -820,42 +819,39 @@
       </div>
     </div>
 
-    <div class="fg" style="margin-bottom:16px;">
-      <label for="input-rep-headcount" class="fl" style="font-size:12px;font-weight:700;">Physical Headcount in Classroom:</label>
+    <div class="fg">
+      <label for="input-rep-headcount" class="fl">Students in the classroom</label>
       <input type="number" min="0" class="fc2" id="input-rep-headcount" placeholder="e.g. 42" 
-        data-input="validate-rep-headcount" style="font-size:18px;font-weight:800;text-align:center;padding:10px;border-color:var(--br);">
-      <div id="rep-headcount-err" style="display:none;color:#dc2626;font-size:11.5px;font-weight:700;margin-top:6px;text-align:center;"></div>
+        data-input="validate-rep-headcount">
+      <div id="rep-headcount-err" class="pop-err" style="display:none;"></div>
     </div>
 
-    <div style="margin-top:18px;display:flex;gap:10px;">
-      <button type="button" class="btn-out" data-action="close-modal" data-modal="modal-rep-confirm" style="flex:1;padding:12px;font-size:13.5px;font-weight:600;">Cancel</button>
-      <button type="button" id="btn-rep-final-submit" class="btn-pri" data-action="submit-rep-attendance" 
-        style="flex:2;padding:12px;font-size:14px;font-weight:700;background:var(--gD);box-shadow:0 4px 14px rgba(46,125,50,0.3);" disabled>
-        Confirm Headcount &amp; Submit Attendance
+    <p class="mp-text rep-hint">To correct a mark, press Cancel and change the list.</p>
+    <div class="modal-ft">
+      <button type="button" class="btn-out" data-action="close-modal" data-modal="modal-rep-confirm">Cancel</button>
+      <button type="button" id="btn-rep-final-submit" class="btn-pri" data-action="submit-rep-attendance" disabled>
+        Submit Attendance
       </button>
     </div>
 
-    <div style="text-align:center;margin-top:12px;font-size:11px;color:var(--tdi);">
-      To fix a marking mistake, click Cancel or × to return and update the attendance list.
-    </div>
   </div>
 </div>
 
 
-<div class="modal-bg" id="modal-student-group-od">
-  <div class="modal" style="max-width:560px;padding:24px;">
-    <div class="modal-hd" style="margin-bottom:14px;">
-      <div class="modal-title" style="font-size:17px;display:flex;align-items:center;gap:8px;">
-        <span><re-icon icon="users"></re-icon></span> Group On-Duty Team Details
+<div class="modal-bg" id="modal-student-group-od" data-pop="md">
+  <div class="modal">
+    <div class="modal-hd">
+      <div class="modal-title">
+        <re-icon icon="users"></re-icon> Group On-Duty Team Details
       </div>
       <button type="button" class="modal-close" data-action="close-modal" data-modal="modal-student-group-od" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
     </div>
     <input type="hidden" id="st-god-invite-id" value="">
-    <div class="fg" style="margin-bottom:12px;">
+    <div class="fg">
       <label class="fl" for="st-god-event-name">Event Name <span style="color:#ef4444;">*</span></label>
       <input type="text" class="fc2" id="st-god-event-name" placeholder="Event or Symposium Name">
     </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
+    <div class="mp-two">
       <div class="fg">
         <label class="fl" for="st-god-type">Category</label>
         <select class="fc2" id="st-god-type">
@@ -876,7 +872,7 @@
         </select>
       </div>
     </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
+    <div class="mp-two">
       <div class="fg">
         <label class="fl" for="st-god-start-date">Start Date <span style="color:#ef4444;">*</span></label>
         <input type="date" class="fc2" id="st-god-start-date">
@@ -886,15 +882,15 @@
         <input type="date" class="fc2" id="st-god-end-date">
       </div>
     </div>
-    <div class="fg" style="margin-bottom:12px;">
+    <div class="fg">
       <label class="fl" for="st-god-venue">Venue / Host Institution</label>
       <input type="text" class="fc2" id="st-god-venue" placeholder="e.g. Anna University / Main Auditorium">
     </div>
-    <div class="fg" style="margin-bottom:12px;">
+    <div class="fg">
       <label class="fl" for="st-god-desc">Description / Role Notes</label>
       <textarea class="fc2" id="st-god-desc" rows="2" placeholder="Team details or participation notes..."></textarea>
     </div>
-    <div class="fg" style="margin-bottom:14px;">
+    <div class="fg">
       <label class="fl" for="st-god-member-search">Add Team Members</label>
       <input type="text" class="fc2" id="st-god-member-search" data-input="filter-st-god-members" placeholder="Search by name, reg no, or track ID..." style="margin-bottom:8px;">
       <select class="fc2" id="st-god-member-select" data-change="add-st-god-member" style="margin-bottom:8px;">
@@ -902,69 +898,69 @@
       </select>
       <div id="st-god-member-chips" style="display:flex;flex-wrap:wrap;gap:6px;min-height:24px;"></div>
     </div>
-    <div style="display:flex;justify-content:flex-end;gap:10px;">
+    <div class="modal-ft">
       <button type="button" class="btn-out" data-action="close-modal" data-modal="modal-student-group-od">Cancel</button>
       <button type="button" class="btn-pri" data-action="submit-student-group-od"><re-icon icon="send" size="14"></re-icon> Submit Group OD</button>
     </div>
   </div>
 </div>
 
-<div class="modal-bg" id="modal-od-outcome">
-  <div class="modal" style="max-width:480px;padding:24px;">
-    <div class="modal-hd" style="margin-bottom:14px;">
-      <div class="modal-title" style="font-size:17px;display:flex;align-items:center;gap:8px;">
-        <span><re-icon icon="trophy"></re-icon></span> Submit OD Event Outcome
+<div class="modal-bg" id="modal-od-outcome" data-pop="md">
+  <div class="modal">
+    <div class="modal-hd">
+      <div class="modal-title">
+        <re-icon icon="trophy"></re-icon> Submit OD Event Outcome
       </div>
-      <div class="modal-close" data-action="close-modal" data-modal="modal-od-outcome"><re-icon icon="x" size="18"></re-icon></div>
+      <button class="modal-close" data-action="close-modal" data-modal="modal-od-outcome" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
     </div>
     
     <div style="font-size:12.5px;color:var(--tmu);margin-bottom:16px;">
       Event: <strong id="modal-od-event-title" style="color:var(--td);">—</strong> (<span id="modal-od-req-id">—</span>)
     </div>
 
-    <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:12px;margin-bottom:16px;font-size:12px;color:#1e40af;line-height:1.4;">
+    <div class="mp-note info">
       <re-icon icon="info-circle"></re-icon> Verification Policy: Submit your certificate or completion evidence within 7 days of event completion to keep your OD attendance record valid.
     </div>
 
-    <div class="fg" style="margin-bottom:14px;">
+    <div class="fg">
       <label for="input-od-outcome-summary" class="fl">Outcome Summary / Achievements</label>
       <input type="text" class="fc2" id="input-od-outcome-summary" placeholder="e.g. Won 1st Prize / Participated / Paper Published" required>
     </div>
 
-    <div class="fg" style="margin-bottom:14px;">
+    <div class="fg">
       <label for="input-od-outcome-cert-count" class="fl">Certificates Earned (Count)</label>
       <input type="number" min="0" class="fc2" id="input-od-outcome-cert-count" value="1">
     </div>
 
-    <div class="fg" style="margin-bottom:18px;">
+    <div class="fg">
       <label for="input-od-outcome-evidence" class="fl">Evidence Link / Certificate Drive ID <span style="color:#ef4444;">*</span></label>
       <input type="text" class="fc2" id="input-od-outcome-evidence" placeholder="Drive file ID or direct web link to certificate" required>
       <div style="font-size:11px;color:var(--tdi);margin-top:4px;">Anti-fraud duplicate file detection will inspect submitted evidence.</div>
     </div>
 
-    <div style="display:flex;gap:10px;">
-      <button type="button" class="btn-out" data-action="close-modal" data-modal="modal-od-outcome" style="flex:1;">Cancel</button>
-      <button type="button" class="btn-pri" id="btn-submit-od-outcome" data-action="submit-od-outcome" style="flex:2;background:#16a34a;"><re-icon icon="send" size="14"></re-icon> Submit Outcome &amp; Evidence</button>
+    <div class="modal-ft">
+      <button type="button" class="btn-out" data-action="close-modal" data-modal="modal-od-outcome">Cancel</button>
+      <button type="button" class="btn-pri" id="btn-submit-od-outcome" data-action="submit-od-outcome"><re-icon icon="send" size="14"></re-icon> Submit Outcome &amp; Evidence</button>
     </div>
   </div>
 </div>
 
 
-<div class="modal-bg" id="modal-replacement-request" style="display:none;" data-action="close-modal-backdrop" data-modal="modal-replacement-request">
-  <div class="modal" style="max-width:480px;padding:24px;">
-    <div class="modal-hd" style="margin-bottom:14px;">
-      <div class="modal-title" style="font-size:17px;display:flex;align-items:center;gap:8px;">
-        <span><re-icon icon="refresh"></re-icon></span> Request Device Replacement
+<div class="modal-bg" id="modal-replacement-request" style="display:none;" data-action="close-modal-backdrop" data-modal="modal-replacement-request" data-pop="md">
+  <div class="modal">
+    <div class="modal-hd">
+      <div class="modal-title">
+        <re-icon icon="refresh"></re-icon> Request Device Replacement
       </div>
-      <div class="modal-close" data-action="close-modal" data-modal="modal-replacement-request"><re-icon icon="x" size="18"></re-icon></div>
+      <button class="modal-close" data-action="close-modal" data-modal="modal-replacement-request" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
     </div>
 
-    <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:12px;margin-bottom:16px;font-size:12px;color:#1e40af;line-height:1.45;">
+    <div class="mp-note info">
       <re-icon icon="info-circle"></re-icon> <b>Device Replacement Policy:</b><br>
       Submit a request if your phone was lost, factory-reset, repaired, or replaced with a new phone. Your Class Advisor or Department Admin will review and generate a new registration credential for your new phone.
     </div>
 
-    <div class="fg" style="margin-bottom:14px;">
+    <div class="fg">
       <label for="input-replacement-reason" class="fl">Reason for Replacement <span style="color:#ef4444;">*</span></label>
       <select class="fc2" id="input-replacement-reason">
         <option value="new_phone" selected>New Phone / Upgraded Device</option>
@@ -975,14 +971,14 @@
       </select>
     </div>
 
-    <div class="fg" style="margin-bottom:18px;">
+    <div class="fg">
       <label for="input-replacement-note" class="fl">Explanation &amp; New Phone Model <span style="font-size:11px;color:var(--tmu);font-weight:normal;">(Optional)</span></label>
       <textarea class="fc2" id="input-replacement-note" rows="3" placeholder="e.g. Bought a new Samsung Galaxy M34, need to register it for attendance..." style="resize:vertical;font-size:13px;line-height:1.4;"></textarea>
     </div>
 
-    <div style="display:flex;gap:10px;">
-      <button type="button" class="btn-out" data-action="close-modal" data-modal="modal-replacement-request" style="flex:1;">Cancel</button>
-      <button type="button" class="btn-pri" id="btn-submit-replacement" data-action="submit-device-replacement" style="flex:2;background:#0284c7;">
+    <div class="modal-ft">
+      <button type="button" class="btn-out" data-action="close-modal" data-modal="modal-replacement-request">Cancel</button>
+      <button type="button" class="btn-pri" id="btn-submit-replacement" data-action="submit-device-replacement">
         <re-icon icon="send" size="14"></re-icon> Submit Request
       </button>
     </div>
@@ -990,27 +986,27 @@
 </div>
 
 
-<div class="modal-bg" id="m-self-absent" style="display:none;" data-action="close-modal-backdrop" data-modal="m-self-absent">
-  <div class="modal" style="max-width:540px;width:94%;">
-    <div class="modal-hd" style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--brl);padding-bottom:14px;margin-bottom:14px;">
-      <div style="display:flex;align-items:center;gap:10px;">
-        <span style="display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:10px;background:#fee2e2;color:#dc2626;"><re-icon icon="user-x" size="18"></re-icon></span>
+<div class="modal-bg" id="m-self-absent" style="display:none;" data-action="close-modal-backdrop" data-modal="m-self-absent" data-pop="md">
+  <div class="modal">
+    <div class="modal-hd">
+      <div>
+        <span class="mp-ic"><re-icon icon="user-x" size="18"></re-icon></span>
         <div>
-          <h3 style="margin:0;font-size:16px;font-weight:700;color:var(--td);">Mark Self Period Absent</h3>
-          <div style="font-size:11.5px;color:var(--tmu);margin-top:2px;">Declare periods you cannot attend; subject teacher will auto-mark you absent.</div>
+          <h3 class="modal-title">Mark Self Period Absent</h3>
+          <div class="modal-sub">Declare periods you cannot attend; subject teacher will auto-mark you absent.</div>
         </div>
       </div>
-      <button class="modal-close" data-action="close-modal" data-modal="m-self-absent" aria-label="Close modal" style="background:none;border:none;cursor:pointer;color:var(--tmu);"><re-icon icon="x" size="18"></re-icon></button>
+      <button class="modal-close" data-action="close-modal" data-modal="m-self-absent" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
     </div>
-    <div class="modal-body" style="padding:4px 0 16px;">
+    <div class="modal-body">
       
-      <div class="fg" style="margin-bottom:14px;">
+      <div class="fg">
         <label for="sa-date" class="fl">Date *</label>
         <input type="date" id="sa-date" class="fc2" style="font-family:Poppins,sans-serif;" data-change="change-sa-date">
       </div>
 
       
-      <div class="fg" style="margin-bottom:14px;">
+      <div class="fg">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
           <label class="fl" style="margin:0;">Select Period(s) to Mark Absent *</label>
           <div style="display:flex;gap:6px;">
@@ -1026,7 +1022,7 @@
       </div>
 
       
-      <div class="fg" style="margin-bottom:14px;">
+      <div class="fg">
         <label for="sa-reason-preset" class="fl">Reason / Cause *</label>
         <select id="sa-reason-preset" class="fc2" style="margin-bottom:8px;font-family:Poppins,sans-serif;" data-change="change-sa-preset">
           <option value="Medical / Health indisposition">Medical / Health indisposition</option>
@@ -1040,19 +1036,14 @@
       </div>
 
       
-      <div style="background:#fef2f2;border:1.5px solid #fecaca;border-radius:10px;padding:10px 14px;display:flex;align-items:flex-start;gap:10px;">
-        <span style="color:#dc2626;font-size:16px;line-height:1;"><re-icon icon="alert-triangle"></re-icon></span>
-        <div style="font-size:11.5px;color:#991b1b;line-height:1.4;">
-          <strong>Automatic Attendance Marking:</strong> When your subject teacher takes attendance for the marked period(s), the system will automatically pre-fill and record your status as <b>Absent</b>.
-        </div>
-      </div>
+      <div class="mp-note danger"><re-icon icon="alert-triangle"></re-icon> <strong>Automatic Attendance Marking:</strong> When your subject teacher takes attendance for the marked period(s), the system will automatically pre-fill and record your status as <b>Absent</b>.</div>
 
       
       <div id="sa-active-list" style="display:none;margin-top:14px;"></div>
     </div>
-    <div style="display:flex;justify-content:flex-end;gap:10px;padding-top:14px;border-top:1px solid var(--brl);">
+    <div class="modal-ft">
       <button type="button" class="btn-out" data-action="close-modal" data-modal="m-self-absent">Cancel</button>
-      <button type="button" class="btn-pri" data-action="submit-self-absent" style="background:#dc2626;border-color:#dc2626;color:#fff;">Confirm Self-Absence</button>
+      <button type="button" class="btn-danger" data-action="submit-self-absent">Confirm Self-Absence</button>
     </div>
   </div>
 </div>
@@ -1062,12 +1053,12 @@
 <script src="/js/core/session.js?v=3.0.0-sb1"></script>
 <script src="/js/core/toast.js?v=20261217"></script>
 <script src="/js/core/btnState.js"></script>
-<script src="/js/core/modal.js"></script>
-<script src="/js/core/popup.js"></script>
+<script src="/js/core/modal.js?v=3.11.4"></script>
+<script src="/js/core/popup.js?v=3.11.4"></script>
 <script src="/js/core/deviceKey.js"></script>
 <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1"></script>
-<script src="/js/core/guard.js?v=3.0.0-sb1"></script>
-<script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
+<script src="/js/core/guard.js?v=3.0.1-sb1"></script>
+<script src="/js/shared/sidebar.shared.js?v=3.11.4"></script>
 <script src="/js/shared/requestTracker.js"></script>
 <script src="/js/shared/studentDay.shared.js"></script>
 <script src="/js/shared/ttNotice.shared.js"></script>
@@ -1075,11 +1066,12 @@
 <script src="/js/core/notifications.page.js?v=20261224b"></script>
 <script src="/js/core/forgotPw.js?v=3.11.0"></script>
 <script src="/js/shared/recentLogins.shared.js?v=3.11.1"></script>
-<script src="/js/pages/student.page.js?v=20261225a"></script>
+<script src="/js/pages/student.page.js?v=3.11.4"></script>
 <script src="/js/pages/student/sx.core.js"></script>
 <script src="/js/pages/student/sx.dashboard.js?v=20261223b"></script>
 <script src="/js/pages/student/sx.attendance.js"></script>
-<script src="/js/pages/student/sx.requests.js?v=20261223b"></script>
+<script src="/js/pages/student/sx.requests.js?v=20261225a"></script>
+<script src="/js/pages/student.mobile.js"></script>
 <script src="/js/pages/student.routes.js"></script>
 
 </body>

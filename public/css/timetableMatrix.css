@@ -1982,7 +1982,7 @@
 }
 
 .tt-wm-modal .tt-custom-dropdown .tt-dropdown-trigger-icon {
-  color: #2e7d32;
+  color: var(--gM);
 }
 
 .tt-wm-modal .tt-custom-dropdown .tt-dropdown-trigger-text {
@@ -2056,10 +2056,6 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 14px;
-  padding: 20px 22px 16px;
-  background: linear-gradient(135deg, #161430 0%, #24204c 100%);
-  color: #ffffff;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 .tt-cov-hero-left {
   display: flex;
@@ -2074,16 +2070,13 @@
   border-radius: 12px;
   background: rgba(255, 107, 74, 0.18);
   border: 1px solid rgba(255, 107, 74, 0.35);
-  color: #ff8c72;
+  color: #c2410c;
   display: grid;
   place-items: center;
   flex-shrink: 0;
 }
 .tt-cov-hero-title {
   margin: 0;
-  font-size: 17.5px;
-  font-weight: 700;
-  color: #ffffff;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2091,20 +2084,20 @@
   line-height: 1.25;
 }
 .tt-cov-kind-pill {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 700;
   padding: 2px 9px;
   border-radius: 999px;
   letter-spacing: 0.02em;
 }
 .tt-cov-kind-pill.lab {
-  background: rgba(254, 243, 199, 0.16);
-  color: #fcd34d;
+  background: #fef3c7;
+  color: #92400e;
   border: 1px solid rgba(252, 211, 77, 0.3);
 }
 .tt-cov-kind-pill.theory {
-  background: rgba(236, 235, 247, 0.16);
-  color: #d3d0ee;
+  background: #ecebf7;
+  color: #3b3770;
   border: 1px solid rgba(211, 208, 238, 0.28);
 }
 .tt-cov-meta-row {
@@ -2118,10 +2111,10 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.86);
-  background: rgba(255, 255, 255, 0.09);
+  color: #3b3770;
+  background: #f4f4f9;
   padding: 3px 10px;
   border-radius: 999px;
 }
@@ -2135,7 +2128,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   padding: 4px 11px;
   border-radius: 999px;
@@ -2143,12 +2136,12 @@
 }
 .tt-cov-env-pill.prod {
   background: rgba(255, 107, 74, 0.2);
-  color: #ffb19f;
+  color: #9a3412;
   border: 1px solid rgba(255, 107, 74, 0.36);
 }
 .tt-cov-env-pill.dev {
-  background: rgba(211, 208, 238, 0.16);
-  color: #e4e3f6;
+  background: #ecebf7;
+  color: #3b3770;
   border: 1px solid rgba(211, 208, 238, 0.28);
 }
 .tt-cov-env-dot {

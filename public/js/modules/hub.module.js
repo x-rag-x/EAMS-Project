@@ -118,8 +118,7 @@
     const el = document.createElement('div');
     el.id = id;
     el.className = 'modal-bg open tt-hub-dialog';
-    el.setAttribute('role', 'dialog');
-    el.setAttribute('aria-modal', 'true');
+    el.dataset.pop = wide ? 'lg' : 'md';
     el.setAttribute('aria-label', title);
     el.innerHTML = `
       <div class="modal ${wide ? 'modal-lg' : 'modal-md'}">
@@ -134,13 +133,8 @@
         <div class="modal-body">${body}</div>
         <div class="modal-ft">${foot}</div>
       </div>`;
-    const onKey = e => { if (e.key === 'Escape') close(); };
-    function close() {
-      document.removeEventListener('keydown', onKey);
-      el.remove();
-    }
+    function close() { el.remove(); }
     el.addEventListener('click', e => { if (e.target.closest('[data-close]')) close(); });
-    document.addEventListener('keydown', onKey);
     document.body.appendChild(el);
     const first = el.querySelector('input:not([type=checkbox]), select, button:not([data-close])');
     if (first) first.focus();
@@ -1091,7 +1085,7 @@
         const ok = await ask(
           `Permanently delete "${wsLabel}" and all of its class drafts, comments, and history? This cannot be undone.`,
           'Delete workspace',
-          'Delete',
+          'Delete the workspace',
           true
         );
         if (!ok) return null;
@@ -1596,21 +1590,22 @@
 
       const backdrop = document.createElement('div');
       backdrop.id = 'tt-push-modal';
-      backdrop.className = 'tt-pub-backdrop';
+      backdrop.className = 'modal-bg open tt-pub-backdrop';
+      backdrop.dataset.pop = 'lg';
       backdrop.innerHTML = `
         <div class="tt-pub-modal" role="dialog" aria-modal="true" aria-labelledby="tt-pub-ttl">
-          <header class="tt-pub-hd">
+          <header class="tt-pub-hd mp-hd">
             <div>
               <div class="tt-pub-steps" aria-label="${esc(stepText)}"><i></i><i></i><span>${esc(stepText)}</span></div>
-              <h2 id="tt-pub-ttl">Push drafts to Production</h2>
+              <h2 class="mp-ttl" id="tt-pub-ttl">Push drafts to Production</h2>
               <p>The HoD reviews the drafts you select. Each class gets its live Production ID (TR-PTT) once approved and deployed.</p>
             </div>
-            <button type="button" class="tt-pub-x" id="tt-pub-close" data-close aria-label="Close">
+            <button type="button" class="tt-pub-x mp-x" id="tt-pub-close" data-close aria-label="Close">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
             </button>
           </header>
-          <div id="tt-push-controls" class="tt-pub-bd-host"></div>
-          <footer class="tt-pub-ft">
+          <div id="tt-push-controls" class="tt-pub-bd-host mp-bd"></div>
+          <footer class="tt-pub-ft mp-ft">
             <button type="button" class="tt-pub-btn ghost" id="tt-pub-later" data-close>Later</button>
             <button type="button" class="tt-pub-btn" id="tt-push-recheck">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5"/></svg>
@@ -1619,7 +1614,7 @@
             <span class="tt-pub-sp"></span>
             <button type="button" class="tt-pub-btn pri" id="tt-push-ok" disabled><span>${classIds.length ? `Submit ${classIds.length} draft${classIds.length === 1 ? '' : 's'} to HoD` : 'Select a draft'}</span></button>
           </footer>
-          <div class="tt-pub-done">
+          <div class="tt-pub-done" data-pop-wide>
             <div class="tt-pub-done-ok">&#10003;</div>
             <h2>Sent to the HoD</h2>
             <p id="tt-pub-done-msg"></p>
@@ -1638,9 +1633,7 @@
       let submitting = false;
       let submitted = false;
 
-      const onKey = e => { if (e.key === 'Escape') closeDialog(true); };
       function closeDialog(shouldReload = false) {
-        document.removeEventListener('keydown', onKey);
         backdrop.remove();
         if (shouldReload) {
           this.reloadPage().catch(() => {});
@@ -1648,10 +1641,6 @@
       }
       const closeBound = closeDialog.bind(this);
 
-      document.addEventListener('keydown', onKey);
-      backdrop.addEventListener('mousedown', e => {
-        if (e.target === backdrop) closeBound(!submitted);
-      });
       backdrop.addEventListener('click', e => {
         if (e.target.closest('[data-close]')) closeBound(!submitted);
       });

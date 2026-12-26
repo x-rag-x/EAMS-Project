@@ -94,6 +94,7 @@
 
   function render() {
     if (!root) return;
+    if (SX.phone) { SX.phone.attendance(root, { data: data, error: loadError, cls: cls }); return; } // phone layout: student.mobile.js
     if (!data) { root.innerHTML = loadError ? SX.errorState(loadError, 'retry') : SX.loading('Loading attendance…'); return; }
     var d = data, today = d.days[d.days.length - 1];
     var info = today ? infoOf(today) : { cls: 'n', date: '', text: '' };
@@ -119,10 +120,9 @@
     var cells = document.getElementById('sx-cells'); if (!cells || !data) return;
     var byDate = {}; data.days.forEach(function (x) { byDate[x.d] = x; });
     var todayDay = data.days[data.days.length - 1];
-    var over = function (e) { var c = e.target.closest('[data-d]'); if (c && byDate[c.getAttribute('data-d')]) showInfo(byDate[c.getAttribute('data-d')]); };
-    cells.addEventListener('mouseover', over);
-    cells.addEventListener('focusin', over);
-    cells.addEventListener('mouseleave', function () { if (todayDay) showInfo(todayDay); });
+    var over = function (e) { if (e.pointerType !== 'mouse') return; var c = e.target.closest('[data-d]'); if (c && byDate[c.getAttribute('data-d')]) showInfo(byDate[c.getAttribute('data-d')]); };
+    cells.addEventListener('pointerover', over);
+    cells.addEventListener('pointerleave', function () { if (todayDay) showInfo(todayDay); });
   }
 
   function load() {

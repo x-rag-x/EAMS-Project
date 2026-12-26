@@ -667,8 +667,7 @@ function openLogDetail(idOrTrackId) {
   if (!modal || !body) return;
 
   body.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.modal(4) : '<div style="text-align:center;padding:40px;color:var(--text-muted);">Loading audit details…</div>';
-  modal.style.display = 'flex';
-  modal.classList.add('open');
+  openModal('m-log-detail');
 
   fetch('/api/logs/detail/' + encodeURIComponent(idOrTrackId), {
     headers: { 'Authorization': 'Bearer ' + TOKEN }
@@ -689,10 +688,7 @@ function openLogDetail(idOrTrackId) {
 }
 
 function closeDetailModal() {
-  var modal = document.getElementById('m-log-detail');
-  if (!modal) return;
-  modal.classList.remove('open');
-  modal.style.display = 'none';
+  closeModal('m-log-detail');
 }
 
 function renderModalDetailContent(log) {
@@ -923,33 +919,12 @@ function exportFilteredCSV() {
 
 // CLEAR LOGS (ADMIN ONLY MODAL FLOW)
 function openClearLogsModal() {
-  var modal = document.getElementById('m-clear-logs');
-  if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
-  }
+  openModal('m-clear-logs');
 }
 
 function closeClearLogsModal() {
-  var modal = document.getElementById('m-clear-logs');
-  if (modal) {
-    modal.classList.remove('open');
-    modal.style.display = 'none';
-  }
+  closeModal('m-clear-logs');
 }
-
-document.addEventListener('keydown', function (e) {
-  if (e.key !== 'Escape') return;
-  var clearModal = document.getElementById('m-clear-logs');
-  if (clearModal && clearModal.classList.contains('open')) {
-    closeClearLogsModal();
-    return;
-  }
-  var detailModal = document.getElementById('m-log-detail');
-  if (detailModal && detailModal.classList.contains('open')) {
-    closeDetailModal();
-  }
-});
 
 function confirmClearLogs() {
   var btn = document.getElementById('btn-confirm-clear-logs');

@@ -3,15 +3,13 @@
  * Global hover tooltip explaining why any disabled / locked / `cursor: not-allowed` control
  * is unavailable, styled identically to `.cs-tip` (the `.cs-tab-btn.act` hover tooltip).
  *
- * Automatically handles:
- *  - Elements with `cursor: not-allowed`
- *  - `:disabled`, `[aria-disabled="true"]`, `.is-locked`, `.muster-feature-locked-tab`
- *  - Native disabled controls that still carry `pointer-events: none` (via rAF hit-test)
+ * Strictly mouse-hover only: shows ONLY while the mouse pointer is directly over the control,
+ * never on focus/keyboard/touch/scroll/unload/click.
  *
  * Reason priority (never invents false permissions):
  *  1. `data-disabled-reason` (+ optional `data-disabled-title` / `data-disabled-foot`)
- *  2. `title` (moved to `data-dtip-title` while shown so native tooltip never overlaps)
- *  3. `aria-describedby` element text (excluding `#cs-hover-tip` and `#muster-disabled-tip`)
+ *  2. `title` (stashed while shown so native tooltip never overlaps)
+ *  3. `aria-describedby` element text (excluding `#cs-hover-tip`, `#slot-tip`, `#muster-disabled-tip`)
  *  4. Nearby `[data-disabled-hint]` text
  *  5. Concise truthful fallback based on element role / label
  */
@@ -21,7 +19,10 @@
 
   var TIP_ID = 'muster-disabled-tip';
   var OWNED_BY_OTHER_TIP = '#cs-type-tabs .cs-tab-btn, #dept-filter-pills .t-pill, .env-toggle .env-side';
-  var DISABLED_SEL = 'button:disabled, input:disabled, select:disabled, textarea:disabled, [aria-disabled="true"], .is-locked, .muster-feature-locked-tab, [style*="not-allowed"]';
+  var DISABLED_SEL = 'button:disabled, input:disabled, select:disabled, textarea:disabled, [aria-disabled="true"], .is-locked, .muster-feature-locked-tab, [data-disabled-reason], [style*="not-allowed"]';
+  var CONTROL_TAGS = { BUTTON: 1, INPUT: 1, SELECT: 1, TEXTAREA: 1, A: 1 };
+  var CONTROL_ROLES = { button: 1, tab: 1, menuitem: 1, switch: 1, option: 1, checkbox: 1, radio: 1, link: 1 };
+  var CONTROL_CLASSES = ['btn', 'btn-pri', 'btn-sec', 'btn-out', 'btn-ghost', 'cs-tab-btn', 't-pill', 'tab', 'sb-item', 'msb-item', 'is-locked', 'muster-feature-locked-tab'];
   var GAP = 10;
   var EDGE = 8;
   var SHOW_DELAY_MS = 110;
@@ -35,7 +36,10 @@
   var pendingEl = null;
   var timer = 0;
   var rafId = 0;
-  var lastEvent = null;
+  var hasMouse = false;
+  var lastX = -1;
+  var lastY = -1;
+  var lastTarget = null;
   var suppressed = null;
   var titleStash = new WeakMap();
 
@@ -102,6 +106,20 @@
     return false;
   }
 
+  function isInteractiveControl(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (CONTROL_TAGS[el.tagName]) return true;
+    var role = el.getAttribute('role');
+    if (role && CONTROL_ROLES[role]) return true;
+    if (el.hasAttribute('data-disabled-reason')) return true;
+    if (el.classList) {
+      for (var i = 0; i < CONTROL_CLASSES.length; i++) {
+        if (el.classList.contains(CONTROL_CLASSES[i])) return true;
+      }
+    }
+    return false;
+  }
+
   function isDisabledEl(el) {
     if (isExcluded(el)) return false;
     try {
@@ -109,8 +127,11 @@
     } catch (_) { /* ignore */ }
     if (el.getAttribute('aria-disabled') === 'true') return true;
     if (el.classList && (el.classList.contains('is-locked') || el.classList.contains('muster-feature-locked-tab'))) return true;
-    var cs = window.getComputedStyle(el);
-    if (cs && cs.cursor === 'not-allowed') return true;
+    // Only check inherited cursor: not-allowed on actual controls so container whitespace never triggers a button tooltip
+    if (isInteractiveControl(el)) {
+      var cs = window.getComputedStyle(el);
+      if (cs && cs.cursor === 'not-allowed') return true;
+    }
     return false;
   }
 
@@ -118,24 +139,47 @@
     return r && r.width > 0 && r.height > 0;
   }
 
+  function isVisibleEl(el) {
+    if (!el || !el.isConnected) return false;
+    var r = el.getBoundingClientRect();
+    if (!isVisibleRect(r)) return false;
+    var cs = window.getComputedStyle(el);
+    return Boolean(cs && cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) !== 0);
+  }
+
   function pointInRect(x, y, r) {
     return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  }
+
+  function isPointerDirectlyOver(el, x, y) {
+    if (!isVisibleEl(el)) return false;
+    var r = el.getBoundingClientRect();
+    if (!pointInRect(x, y, r)) return false;
+    if (typeof document.elementFromPoint !== 'function') return true;
+    var top = document.elementFromPoint(x, y);
+    if (!top) return false;
+    if (top === el || el.contains(top)) return true;
+    // Native disabled button with pointer-events: none sits beneath its direct wrapper
+    var cs = window.getComputedStyle(el);
+    return Boolean(cs && cs.pointerEvents === 'none' && top.contains && top.contains(el));
   }
 
   function findTargetFromPoint(rawTarget, x, y) {
     if (!rawTarget || rawTarget.nodeType !== 1) return null;
     if (rawTarget.closest && rawTarget.closest(OWNED_BY_OTHER_TIP)) return null;
+    if (typeof x !== 'number' || typeof y !== 'number') return null;
 
     // 1. Walk up from direct hit target
     var cur = rawTarget;
     while (cur && cur !== document.body && cur !== document.documentElement) {
-      if (isDisabledEl(cur)) return cur;
+      if (isDisabledEl(cur)) {
+        return isPointerDirectlyOver(cur, x, y) ? cur : null;
+      }
       cur = cur.parentElement;
     }
 
     // 2. Fallback hit-test for disabled controls carrying pointer-events: none
     if (rawTarget === document.body || rawTarget === document.documentElement) return null;
-    if (typeof x !== 'number' || typeof y !== 'number') return null;
 
     var list;
     try {
@@ -147,11 +191,9 @@
     var bestArea = Infinity;
     for (var i = 0; i < list.length; i++) {
       var cand = list[i];
-      if (isExcluded(cand)) continue;
+      if (isExcluded(cand) || !isDisabledEl(cand) || !isVisibleEl(cand)) continue;
       var r = cand.getBoundingClientRect();
-      if (!isVisibleRect(r) || !pointInRect(x, y, r)) continue;
-      var cs = window.getComputedStyle(cand);
-      if (!cs || cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) === 0) continue;
+      if (!pointInRect(x, y, r) || !isPointerDirectlyOver(cand, x, y)) continue;
       var area = r.width * r.height;
       if (area < bestArea) {
         bestArea = area;
@@ -281,8 +323,9 @@
     tipEl.style.setProperty('--cs-tip-arrow', Math.max(14, Math.min(tipW - 14, centre - left)) + 'px');
   }
 
-  function show(el) {
+  function show(el, force) {
     if (!el || !el.isConnected || !isDisabledEl(el)) return hide();
+    if (!force && (!hasMouse || !isPointerDirectlyOver(el, lastX, lastY))) return hide();
     suppressNativeTitle(el);
     var info = describeDisabled(el);
     buildTip();
@@ -320,10 +363,11 @@
   }
 
   function scheduleShow(el) {
-    if (el === suppressed) return;
+    if (!hasMouse || el === suppressed) return;
     suppressed = null;
     if (el === anchor && tipEl && tipEl.classList.contains('is-open')) {
-      positionTip(el);
+      if (!isPointerDirectlyOver(el, lastX, lastY)) hide();
+      else positionTip(el);
       return;
     }
     if (el === pendingEl && timer) return;
@@ -331,27 +375,25 @@
     clearTimeout(timer);
     pendingEl = el;
     if (immediate) {
-      show(el);
+      show(el, false);
     } else {
       timer = setTimeout(function () {
         timer = 0;
-        if (pendingEl === el) show(el);
+        if (pendingEl === el) show(el, false);
       }, SHOW_DELAY_MS);
     }
   }
 
   function processPointer() {
     rafId = 0;
-    var e = lastEvent;
-    if (!e || e.pointerType === 'touch') return;
-    // Fast path: keep current tip while cursor remains inside its rect and element stays disabled
-    if (anchor && anchor.isConnected) {
-      var ar = anchor.getBoundingClientRect();
-      if (isVisibleRect(ar) && pointInRect(e.clientX, e.clientY, ar) && isDisabledEl(anchor)) {
-        return;
-      }
+    if (!hasMouse) {
+      if (anchor || pendingEl) hide();
+      return;
     }
-    var hit = findTargetFromPoint(e.target, e.clientX, e.clientY);
+    if (anchor && isDisabledEl(anchor) && isPointerDirectlyOver(anchor, lastX, lastY)) {
+      return;
+    }
+    var hit = findTargetFromPoint(lastTarget, lastX, lastY);
     if (hit) scheduleShow(hit);
     else {
       suppressed = null;
@@ -359,44 +401,69 @@
     }
   }
 
+  function hideAndClearMouse() {
+    hasMouse = false;
+    lastTarget = null;
+    suppressed = null;
+    hide();
+  }
+
   document.addEventListener('pointermove', function (e) {
-    if (e.pointerType === 'touch') return;
-    lastEvent = e;
+    if (e.pointerType !== 'mouse') { hideAndClearMouse(); return; }
+    hasMouse = true;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    lastTarget = e.target;
     if (!rafId) rafId = window.requestAnimationFrame(processPointer);
   }, { passive: true });
 
   document.addEventListener('pointerover', function (e) {
-    if (e.pointerType === 'touch') return;
-    lastEvent = e;
+    if (e.pointerType !== 'mouse') return;
+    hasMouse = true;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    lastTarget = e.target;
     var hit = findTargetFromPoint(e.target, e.clientX, e.clientY);
     if (hit) scheduleShow(hit);
+    else if (anchor || pendingEl) hide();
   }, { passive: true });
 
-  document.addEventListener('focusin', function (e) {
-    var t = e.target;
-    if (!t || !t.matches) return;
-    var matchesVis = false;
-    try { matchesVis = t.matches(':focus-visible'); } catch (_) { matchesVis = true; }
-    if (matchesVis && isDisabledEl(t)) show(t);
-  });
+  document.addEventListener('pointerout', function (e) {
+    if (!anchor && !pendingEl) return;
+    var active = anchor || pendingEl;
+    if (active && (!e.relatedTarget || !active.contains(e.relatedTarget))) {
+      hide();
+    }
+  }, { passive: true });
 
-  document.addEventListener('focusout', function () {
-    if (anchor) hide();
-  });
+  document.addEventListener('pointerdown', function (e) {
+    var hit = findTargetFromPoint(e.target, e.clientX, e.clientY);
+    suppressed = hit || anchor || pendingEl;
+    hide();
+  }, true);
+
+  document.addEventListener('click', function () {
+    hide();
+  }, true);
 
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' && anchor) {
-      suppressed = anchor;
+    if (e.key === 'Escape' && (anchor || pendingEl)) {
+      suppressed = anchor || pendingEl;
       hide();
     }
   }, true);
 
-  window.addEventListener('scroll', function () {
-    if (anchor) positionTip(anchor);
-  }, { capture: true, passive: true });
-
+  window.addEventListener('scroll', hide, { capture: true, passive: true });
+  window.addEventListener('wheel', hide, { capture: true, passive: true });
   window.addEventListener('resize', hide);
-  document.documentElement.addEventListener('pointerleave', hide);
+  window.addEventListener('blur', hideAndClearMouse);
+  window.addEventListener('pagehide', hideAndClearMouse);
+  window.addEventListener('popstate', hideAndClearMouse);
+  window.addEventListener('hashchange', hideAndClearMouse);
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) hideAndClearMouse();
+  });
+  document.documentElement.addEventListener('pointerleave', hideAndClearMouse);
 
-  window.DisabledTip = { hide: hide, showFor: show };
+  window.DisabledTip = { hide: hide, showFor: function (el) { return show(el, true); } };
 })();

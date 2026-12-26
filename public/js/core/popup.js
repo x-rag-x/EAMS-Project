@@ -10,6 +10,16 @@
 
   var _activePopup = null;
   var _activeResolve = null;
+  var _opener = null;          // what had the focus before, and gets it back
+  var _lockedByUs = false;     // whether this popup stopped the page behind from scrolling
+
+  // "Reject Leave", "Delete Set": a title that names the action is also the text of the button
+  var ACTION_TITLE = /^(approve|cancel|clear|copy|decline|delete|deny|dismiss|issue|lock|notify|pause|reject|remove|rename|reset|return|revert|revoke|send|unlock|withdraw)\b[^?]{0,32}$/i;
+  var DANGER_TITLE = /^(clear|delete|purge|remove|revoke)\b/i;
+  function _actionText(opts, fallback) {
+    if (opts.confirmText) return opts.confirmText;
+    return ACTION_TITLE.test(opts.title || '') ? opts.title : fallback;
+  }
 
   function _getIconForType(type, iconOverride) {
     if (iconOverride) return iconOverride;
@@ -40,30 +50,33 @@
       bg = document.createElement('div');
       bg.id = 'eams-popup-window-bg';
       bg.className = 'modal-bg muster-popup-bg eams-popup-bg';
+      bg.dataset.pop = 'sm';
       bg.style.zIndex = '12000';
       bg.setAttribute('role', 'dialog');
       bg.setAttribute('aria-modal', 'true');
+      bg.setAttribute('aria-labelledby', 'eams-popup-title');
+      bg.setAttribute('aria-describedby', 'eams-popup-message');
       bg.innerHTML =
-        '<div class="modal modal-popup" id="eams-popup-window-card">' +
-          '<div class="modal-hd" style="display:flex;align-items:center;gap:12px;margin-bottom:16px;">' +
+        '<div class="modal modal-popup mp-card" id="eams-popup-window-card">' +
+          '<div class="modal-hd mp-hd">' +
             '<div id="eams-popup-icon-badge" class="popup-icon-badge info">' +
               '<re-icon id="eams-popup-icon" icon="info-circle" size="20"></re-icon>' +
             '</div>' +
-            '<div style="flex:1;min-width:0;">' +
-              '<div class="modal-title" id="eams-popup-title" style="font-size:17px;font-weight:700;line-height:1.3;">Notification</div>' +
-              '<div class="modal-sub" id="eams-popup-sub" style="display:none;font-size:11.5px;color:var(--tmu);margin-top:2px;"></div>' +
+            '<div>' +
+              '<div class="modal-title mp-ttl" id="eams-popup-title">Notification</div>' +
+              '<div class="modal-sub mp-sub" id="eams-popup-sub" style="display:none;"></div>' +
             '</div>' +
-            '<button type="button" class="modal-close" id="eams-popup-close-btn" title="Close" aria-label="Close popup">' +
-              '<re-icon icon="x" size="14"></re-icon>' +
-            '</button>' +
+            '<button type="button" class="modal-close mp-x" id="eams-popup-close-btn" title="Close" aria-label="Close popup"></button>' +
           '</div>' +
-          '<div class="modal-body mbody" id="eams-popup-message" style="font-size:13.5px;color:var(--td);line-height:1.6;margin-bottom:16px;white-space:pre-line;word-break:break-word;"></div>' +
-          '<div id="eams-popup-input-wrap" style="display:none;margin-bottom:18px;">' +
-            '<label id="eams-popup-input-label" class="fl" style="display:none;margin-bottom:6px;font-size:11px;"></label>' +
-            '<input type="text" class="fc" id="eams-popup-input" style="width:100%;box-sizing:border-box;font-size:13px;padding:8px 12px;border-radius:10px;">' +
-            '<textarea class="fc2" id="eams-popup-textarea" style="width:100%;box-sizing:border-box;font-size:13px;padding:8px 12px;border-radius:10px;display:none;min-height:75px;resize:vertical;"></textarea>' +
+          '<div class="mp-bd">' +
+            '<div class="modal-body mbody" id="eams-popup-message"></div>' +
+            '<div id="eams-popup-input-wrap" style="display:none;">' +
+              '<label id="eams-popup-input-label" class="fl" for="eams-popup-input" style="display:none;"></label>' +
+              '<input type="text" class="fc" id="eams-popup-input">' +
+              '<textarea class="fc2" id="eams-popup-textarea" style="display:none;"></textarea>' +
+            '</div>' +
           '</div>' +
-          '<div class="modal-ft" id="eams-popup-ft" style="display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:16px;">' +
+          '<div class="modal-ft mp-ft" id="eams-popup-ft">' +
             '<button type="button" class="btn-out" id="eams-popup-cancel-btn" style="display:none;">Cancel</button>' +
             '<button type="button" class="btn-pri" id="eams-popup-confirm-btn">OK</button>' +
           '</div>' +
@@ -147,6 +160,12 @@
       }
       bg.classList.remove('open');
       bg.style.display = 'none';
+      if (_lockedByUs && document.body) {
+        _lockedByUs = false;
+        if (!document.querySelector('.modal-bg.open, .modal-overlay.open, .modal-backdrop.open')) document.body.classList.remove('modal-open');
+      }
+      if (_opener && _opener.isConnected && typeof _opener.focus === 'function') _opener.focus();
+      _opener = null;
     }
 
     var popup = _activePopup;
@@ -283,7 +302,7 @@
       var pType = (opts.type || (opts.isPrompt ? 'info' : (opts.isConfirm ? 'warn' : 'info'))).toLowerCase();
       if (pType === 'error') pType = 'danger';
       if (badgeEl) {
-        badgeEl.className = 'popup-icon-badge ' + pType;
+        badgeEl.className = 'popup-icon-badge ' + (opts.danger ? 'danger' : pType);
       }
       var iconName = _getIconForType(pType, opts.icon);
       if (iconEl) {
@@ -292,21 +311,8 @@
 
       // Confirm Button
       if (confirmBtn) {
-        confirmBtn.textContent = opts.confirmText || (opts.isPrompt ? 'OK' : (opts.isConfirm ? 'Confirm' : 'OK'));
+        confirmBtn.textContent = _actionText(opts, opts.isConfirm ? 'Confirm' : 'OK');
         confirmBtn.className = (pType === 'danger' || opts.danger) ? 'btn btn-pri btn-danger' : 'btn btn-pri';
-        if (pType === 'success') {
-          confirmBtn.style.background = '#16a34a';
-          confirmBtn.style.borderColor = '#15803d';
-          confirmBtn.style.color = '#ffffff';
-        } else if (pType === 'danger') {
-          confirmBtn.style.background = '#dc2626';
-          confirmBtn.style.borderColor = '#b91c1c';
-          confirmBtn.style.color = '#ffffff';
-        } else {
-          confirmBtn.style.background = '';
-          confirmBtn.style.borderColor = '';
-          confirmBtn.style.color = '';
-        }
         confirmBtn.onclick = function () {
           closePopup(true);
         };
@@ -333,8 +339,14 @@
       }
 
       // Open Modal
+      if (!bg.classList.contains('open')) _opener = document.activeElement;
       bg.style.display = 'flex';
+      void bg.offsetWidth;         // lets the fade start from the closed state
       bg.classList.add('open');
+      if (!document.body.classList.contains('modal-open')) {
+        _lockedByUs = true;
+        document.body.classList.add('modal-open');
+      }
 
       // Autofocus
       setTimeout(function () {
@@ -346,7 +358,9 @@
             targetInp.focus();
             if (typeof targetInp.select === 'function') targetInp.select();
           }
-        } else if (confirmBtn) {
+        } else if (/btn-danger/.test(confirmBtn.className) && cancelBtn.style.display !== 'none') {
+          cancelBtn.focus();       // Enter must not delete anything by accident
+        } else {
           confirmBtn.focus();
         }
       }, 50);
@@ -372,7 +386,6 @@
         title: title || 'Confirm Action',
         type: 'warn',
         isConfirm: true,
-        confirmText: 'Confirm',
         cancelText: 'Cancel',
         onConfirm: onConfirm,
         onCancel: onCancel
@@ -381,15 +394,14 @@
     opts.isConfirm = true;
     opts.showCancel = true;
     if (opts.backdropClose === undefined) opts.backdropClose = false;
+    if (opts.danger === undefined && DANGER_TITLE.test(opts.title || '')) opts.danger = true;
 
     // Smart UX inference: if type was left as default 'warn' but action is affirmative (e.g. approve, permit, publish)
-    if (!opts.type || opts.type === 'warn') {
+    if (!opts.danger && (!opts.type || opts.type === 'warn')) {
       var strCheck = (opts.title || '') + ' ' + (typeof opts.message === 'string' ? opts.message : '') + ' ' + (opts.confirmText || '');
       if (/\b(approve|publish|endorse|grant|permit|accept)\b/i.test(strCheck)) {
         opts.type = 'success';
-        if (!opts.confirmText || opts.confirmText === 'Confirm') {
-          opts.confirmText = 'Approve';
-        }
+        if (!opts.confirmText) opts.confirmText = _actionText(opts, 'Approve');
       }
     }
 
@@ -421,7 +433,6 @@
     opts.isPrompt = true;
     opts.showCancel = true;
     if (opts.backdropClose === undefined) opts.backdropClose = false;
-    opts.confirmText = opts.confirmText || 'OK';
     opts.cancelText = opts.cancelText || 'Cancel';
     return showPopup(opts);
   }

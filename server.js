@@ -1,7 +1,14 @@
 const pkg = require('./package.json');
-console.log('\n  ┌─────────────────────────────────────────────────────────────┐');
-console.log(`  │   Muster — Attendance Management System             v${pkg.version}   │`);
-console.log('  └─────────────────────────────────────────────────────────────┘\n');
+const BANNER_WIDTH = 61;
+const bannerTitle = '   Muster — Attendance Management System';
+const bannerVersion = `v${pkg.version}   `;
+const bannerContentWidth = [...bannerTitle].length + 1 + [...bannerVersion].length;
+const bannerInnerWidth = Math.max(BANNER_WIDTH, bannerContentWidth);
+const bannerPad = ' '.repeat(bannerInnerWidth - [...bannerTitle].length - [...bannerVersion].length);
+const bannerRule = '─'.repeat(bannerInnerWidth);
+console.log(`\n  ┌${bannerRule}┐`);
+console.log(`  │${bannerTitle}${bannerPad}${bannerVersion}│`);
+console.log(`  └${bannerRule}┘\n`);
 
 require('dotenv').config();
 // Hosts run in UTC, 5:30 behind the college. Set before anything reads the clock; a TZ from the environment wins.
@@ -30,7 +37,7 @@ const server = http.createServer(app);
 // Prevent Node's 5s default keepAliveTimeout from closing idle sockets mid-POST under Chrome reuse
 server.keepAliveTimeout = 65000;
 server.headersTimeout = 66000;
-// Unified WebSocket upgrade router (B10): single router for /ws/board, /ws/board-view, /ws/monitor, /ws/timetable; closes unknown paths
+// Unified WebSocket upgrade router (B10): single router for /ws/board, /ws/board-view, /ws/monitor, /ws/timetable, /ws/notify; closes unknown paths
 const { initBoardSocket, handleBoardUpgrade } = require('./services/board.socket');
 initBoardSocket(server, { attachUpgrade: false });
 const { initTimetableSocket, handleTimetableUpgrade } = require('./services/timetable.socket');
@@ -115,12 +122,12 @@ function startBackgroundServices() {
   substitutionExpiry.startJob(15 * 60 * 1000);
   timetableVersionClose.startJob(5 * 60 * 1000);
   actingRoles.startJob(60 * 60 * 1000);
-    notifyRetention.startJob();
-    notifyDigest.startJob();
-    grievanceAutoClose.startJob();
-    archiveCleanup.startJob();
-    grievanceArchive.startJob();
-    archiveIntegrity.startJob();
+  notifyRetention.startJob();
+  notifyDigest.startJob();
+  grievanceAutoClose.startJob();
+  archiveCleanup.startJob();
+  grievanceArchive.startJob();
+  archiveIntegrity.startJob();
   dayStart.startJob(60 * 60 * 1000);
   workspaceShareExpiry.startJob(6 * 60 * 60 * 1000);
   approvalReminders.startJob();
@@ -153,29 +160,77 @@ if (mongoose.connection && mongoose.connection.readyState === 1) {
   });
 }
 
+function describeEnvironment(env) {
+  const normalized = String(env || 'production');
+  if (normalized === 'production') {
+    return {
+      label: `PRODUCTION (live) · NODE_ENV=${normalized}`,
+      details: [
+        '• Policy      : Strict secrets, secure cookies, rate limits & devtools block ON',
+        '• Monitoring  : opsAlert, errorReports, attendanceWarning & beforeBell ON',
+        '• Timetable   : Standard mode (effective-date & go-live waits ON)',
+      ],
+    };
+  }
+  if (normalized === 'development') {
+    return {
+      label: `DEVELOPMENT (local) · NODE_ENV=${normalized}`,
+      details: [
+        '• Policy      : Rate limits & devtools block OFF · login location relaxed · dev-login ON',
+        '• Monitoring  : opsAlert, errorReports, attendanceWarning & beforeBell OFF',
+        '• Timetable   : Dev mode (effective-date & go-live waits OFF)',
+      ],
+    };
+  }
+  if (normalized === 'test') {
+    return {
+      label: `TEST (automated) · NODE_ENV=${normalized}`,
+      details: [
+        '• Policy      : Automated test mode (devtools block OFF)',
+        '• Monitoring  : opsAlert, errorReports, attendanceWarning & beforeBell OFF',
+      ],
+    };
+  }
+  return {
+    label: `${normalized.toUpperCase()} (custom) · NODE_ENV=${normalized}`,
+    details: [
+      '• Policy      : Non-production mode (devtools block OFF)',
+      '• Monitoring  : opsAlert, errorReports, attendanceWarning & beforeBell OFF',
+    ],
+  };
+}
+
 const PORT = process.env.PORT || cfg.PORT;
 const LISTEN_HOST = process.env.HOST || undefined;
 const onServerListen = () => {
   if (cfg.isDevServer()) {
     try { require('./utils/devRuntimeRegistry').registerStart(PORT); } catch (_) {}
   }
-  console.log(`  [1/4] Environment   →  ${cfg.NODE_ENV}`);
-  if (cfg.NODE_ENV === 'development') {
-    console.log('        • Timetable   : TEST MODE, effective-date and go-live waits are OFF');
+  const isProd = cfg.NODE_ENV === 'production';
+  const envInfo = describeEnvironment(cfg.NODE_ENV);
+  const bgDeferSec = Math.round(DEV_BG_DEFER_MS / 1000);
+  const bgSuffix = isDevFastBoot ? ` [deferred ${bgDeferSec}s · fast boot]` : ' [active]';
+  const jobsLabel = isProd ? 'Jobs (23)   ' : 'Jobs (21/23)';
+  const jobsSummary = isProd
+    ? '20s–60s (5) · 5m–15m (6) · 1h–6h (6) · daily (4) · prod-only (2)'
+    : '20s–60s (5) · 5m–15m (6) · 1h–6h (6) · daily (4) · 2 prod-only OFF';
+  console.log(`  [1/4] Environment   →  ${envInfo.label}`);
+  console.log(`        • Runtime     : Node ${process.version} · TZ ${process.env.TZ} · PID ${process.pid}`);
+  for (const line of envInfo.details) {
+    console.log(`        ${line}`);
   }
   console.log(`  [2/4] HTTP Server   →  http://${LISTEN_HOST || 'localhost'}:${PORT}`);
-  console.log(`        • WebSockets  : /ws/board, /ws/monitor, /ws/timetable active`);
+  console.log('        • WebSockets  : /ws/board, /ws/board-view, /ws/monitor, /ws/timetable, /ws/notify');
+  console.log(`        • Schedulers  : 4 core — Bell (30s) · SubAdmin (24h) · Trust (24h) · Bulk sweeper (60s/24h)${bgSuffix}`);
+  console.log(`        • ${jobsLabel}: ${jobsSummary}${bgSuffix}`);
+  console.log('        • Workers     : AutoGen recovery queued on DB ready');
   if (isDevFastBoot) {
-    console.log(`        • Schedulers  : Bell (30s) · SubAdmin (60s) · Trust (24h) [deferred ${Math.round(DEV_BG_DEFER_MS / 1000)}s in dev]`);
-    console.log(`        • Background  : Bulk sweeper & GoLive workers [deferred ${Math.round(DEV_BG_DEFER_MS / 1000)}s in dev]`);
     deferredBackgroundTimer = setTimeout(() => {
       deferredBackgroundTimer = null;
       startBackgroundServices();
+      console.log(`  [Background] Deferred schedulers (4) & jobs (${isProd ? 23 : 21}) started`);
     }, DEV_BG_DEFER_MS);
     if (deferredBackgroundTimer.unref) deferredBackgroundTimer.unref();
-  } else {
-    console.log(`        • Schedulers  : Bell (30s) · SubAdmin (60s) · Trust (24h)`);
-    console.log(`        • Background  : Bulk sweeper & GoLive workers active`);
   }
 };
 if (LISTEN_HOST) {
@@ -206,12 +261,12 @@ function gracefulShutdown(signal) {
   try { substitutionExpiry.stopJob(); } catch (_) {}
   try { timetableVersionClose.stopJob(); } catch (_) {}
   try { actingRoles.stopJob(); } catch (_) {}
-    try { notifyRetention.stopJob(); } catch (_) {}
-    try { notifyDigest.stopJob(); } catch (_) {}
-    try { grievanceAutoClose.stopJob(); } catch (_) {}
-    try { archiveCleanup.stopJob(); } catch (_) {}
-    try { grievanceArchive.stopJob(); } catch (_) {}
-    try { archiveIntegrity.stopJob(); } catch (_) {}
+  try { notifyRetention.stopJob(); } catch (_) {}
+  try { notifyDigest.stopJob(); } catch (_) {}
+  try { grievanceAutoClose.stopJob(); } catch (_) {}
+  try { archiveCleanup.stopJob(); } catch (_) {}
+  try { grievanceArchive.stopJob(); } catch (_) {}
+  try { archiveIntegrity.stopJob(); } catch (_) {}
   try { dayStart.stopJob(); } catch (_) {}
   try { workspaceShareExpiry.stopJob(); } catch (_) {}
   try { approvalReminders.stopJob(); } catch (_) {}
@@ -223,6 +278,7 @@ function gracefulShutdown(signal) {
   try { systemBackupJob.stopJob(); } catch (_) {}
   try { attendanceWarning.stopJob(); } catch (_) {}
   try { beforeBell.stopJob(); } catch (_) {}
+  console.log('[Server] Background schedulers and jobs stopped.');
 
   // Stop HTTP server after terminating active AutoGen worker threads cleanly
   Promise.resolve(autoGenRunner.gracefulShutdown(2500)).catch(() => {}).finally(() => {

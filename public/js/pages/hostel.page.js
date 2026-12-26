@@ -138,7 +138,10 @@ function renderRoster() {
     return;
   }
 
-  container.innerHTML = filtered.map(item => {
+  // A phone shows 20 at a time (js/shared/phonePortal.shared.js)
+  const phone = window.MusterPhone;
+  const shown = phone ? phone.part('residents', filtered, renderRoster) : filtered;
+  container.innerHTML = shown.map(item => {
     const s = item.student || {};
     const room = item.roomId || {};
     const isLocked = item.locked;
@@ -185,7 +188,7 @@ function renderRoster() {
         </div>
       </div>
     `;
-  }).join('');
+  }).join('') + (phone ? phone.moreButton('residents') : '');
 }
 
 // Quick Mark Attendance Exception

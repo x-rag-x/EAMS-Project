@@ -11,15 +11,18 @@
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js"></script>
-  <script src="/js/shared/disabledTip.shared.js" defer></script>
+  <script src="/js/shared/disabledTip.shared.js?v=3.11.3" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js"></script>
   <link rel="stylesheet" href="/css/base.css?v=20261223">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
   <link rel="stylesheet" href="/css/bell.css?v=20261223n">
-  <link rel="stylesheet" href="/css/export.css?v=3.8.5">
+  <link rel="stylesheet" href="/css/export.css?v=3.11.4">
   <link rel="stylesheet" href="/css/envToggle.css?v=1.0.0">
-  <link rel="stylesheet" href="/css/sidebar.css?v=5.1.1-head">
+  <link rel="stylesheet" href="/css/sidebar.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/popup.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/phone.bar.css?v=3.11.0" media="(max-width:720px)">
+  <link rel="stylesheet" href="/css/phone.portal.css?v=3.11.4" media="(max-width:720px)">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
   <script src="/js/pages/export.boot.js?v=1.0.0"></script>
 </head>
@@ -654,8 +657,8 @@
   </div>
 
   
-  <div class="modal-bg" id="modal-report-config" data-no-draft="true">
-    <div class="modal modal-md">
+  <div class="modal-bg" id="modal-report-config" data-no-draft="true" data-pop="md">
+    <div class="modal">
       <div class="modal-header">
         <div>
           <h3 id="config-report-title">Configure Report</h3>
@@ -663,46 +666,51 @@
         </div>
         <button class="btn-close" onclick="closeModal('modal-report-config')" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
-      <div class="modal-body">
-        <form id="form-report-config" onsubmit="handleConfigFormSubmit(event)">
-          <input type="hidden" id="config-report-type" value="">
-
-          <div id="cfg-header-tier-note" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;margin-bottom:14px;border-radius:10px;background:var(--gLr,#f0fdf4);border:1px solid var(--br,#d1fae5);font-size:12px;color:var(--gD,#14532d);">
-            <span id="cfg-header-tier-text"><strong>Official Header</strong> · Muster Logo + Unique TR-EXP Track ID</span>
-            <span id="cfg-header-tier-pill" class="card-badge badge-pdf" style="margin:0;">Tier 1</span>
-          </div>
-
-          <div id="cfg-adaptive-fields"></div>
-          <div id="cfg-adaptive-options"></div>
-          <div id="cfg-adaptive-schedule" style="display:none;"></div>
-
-          <div class="form-group">
-            <label>Output File Format</label>
-            <div class="format-buttons" id="cfg-adaptive-formats"></div>
-          </div>
-
-          <div class="form-group">
-            <label for="config-template-name">Save configuration as reusable template (optional)</label>
-            <input type="text" id="config-template-name" class="form-control" placeholder="e.g. Monthly CSE 3rd Year Defaulters">
-          </div>
-
-          <div class="modal-actions">
-            <button type="button" class="btn-modal-ghost" onclick="closeModal('modal-report-config')">Cancel</button>
-            <button type="button" class="btn-modal-secondary" id="btn-preview" onclick="handlePreviewClick()"><re-icon icon="grid" size="14"></re-icon> Preview Count</button>
-            <button type="submit" class="btn-modal-primary" id="btn-generate"><re-icon icon="rocket" size="14"></re-icon> Generate &amp; Download</button>
-          </div>
-        </form>
-      </div>
+      <form id="form-report-config" class="cfg-form" data-step="1" onsubmit="handleConfigFormSubmit(event)">
+        <input type="hidden" id="config-report-type" value="">
+        <div class="cfg-steps" role="group" aria-label="Steps">
+          <button type="button" class="cfg-step" data-go="1" aria-current="step"><b>1</b> Choose</button>
+          <button type="button" class="cfg-step" data-go="2"><b>2</b> Format</button>
+        </div>
+        <div class="modal-body">
+          <section data-cfg-step="1" aria-label="Choose what the report holds">
+            <div id="cfg-adaptive-fields"></div>
+            <div id="cfg-adaptive-options"></div>
+            <div id="cfg-adaptive-schedule" style="display:none;"></div>
+          </section>
+          <section data-cfg-step="2" aria-label="Choose the format" hidden>
+            <div class="form-group">
+              <label>File format</label>
+              <div class="format-buttons" id="cfg-adaptive-formats"></div>
+            </div>
+            <div id="cfg-header-tier-note" class="cfg-note">
+              <span id="cfg-header-tier-text"><strong>Official Header</strong> · Muster Logo + Unique TR-EXP Track ID</span>
+              <span id="cfg-header-tier-pill" class="card-badge badge-pdf">Tier 1</span>
+            </div>
+            <div class="form-group">
+              <label for="config-template-name">Save these choices as a template (optional)</label>
+              <input type="text" id="config-template-name" class="form-control" placeholder="e.g. Monthly CSE 3rd Year Defaulters">
+            </div>
+          </section>
+        </div>
+        <div class="cfg-sum" id="cfg-summary" data-pop-wide aria-live="polite"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn-modal-ghost" id="btn-cfg-cancel" onclick="closeModal('modal-report-config')">Cancel</button>
+          <button type="button" class="btn-modal-ghost" id="btn-cfg-back" data-go="1" hidden>Back</button>
+          <button type="button" class="btn-modal-secondary" id="btn-preview" onclick="handlePreviewClick()" hidden><re-icon icon="grid" size="14"></re-icon> Preview Count</button>
+          <button type="submit" class="btn-modal-primary" id="btn-generate" hidden><re-icon icon="rocket" size="14"></re-icon> Generate &amp; Download</button>
+          <button type="button" class="btn-modal-primary" id="btn-cfg-next" data-go="2">Next: Format <re-icon icon="arrow-right"></re-icon></button>
+        </div>
+      </form>
     </div>
   </div>
 
-  
-  <div class="modal-bg" id="modal-preview-counts">
+  <div class="modal-bg" id="modal-preview-counts" data-pop="sm">
     <div class="modal modal-sm">
       <div class="modal-header">
         <div>
-          <h3>Export Pre-Flight Summary</h3>
-          <div class="modal-subtitle">Verify estimated scope before generating document.</div>
+          <h3>Check before you export</h3>
+          <div class="modal-subtitle">An estimate of what the file will hold.</div>
         </div>
         <button class="btn-close" onclick="closeModal('modal-preview-counts')" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
@@ -725,42 +733,42 @@
             <span class="preview-value" id="preview-size">—</span>
           </div>
         </div>
-        <div class="modal-actions">
+      </div>
+      <div class="modal-actions">
           <button type="button" class="btn-modal-ghost" onclick="closeModal('modal-preview-counts')">Back</button>
           <button type="button" class="btn-modal-primary" onclick="closeModal('modal-preview-counts'); executeGenerateFromModal();">
             Continue to Export <re-icon icon="arrow-right"></re-icon>
           </button>
         </div>
-      </div>
     </div>
   </div>
 
   
-  <div class="modal-bg" id="modal-delete-template">
-    <div class="modal modal-sm" style="max-width:440px;">
-      <div class="modal-header" style="border-bottom:none;padding-bottom:4px;">
-        <div style="display:flex;align-items:center;gap:12px;">
-          <div style="width:42px;height:42px;border-radius:12px;background:#fee2e2;color:#dc2626;display:flex;align-items:center;justify-content:center;font-size:22px;flex-shrink:0;">
+  <div class="modal-bg" id="modal-delete-template" data-pop="sm">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <div>
+          <div class="mp-ic danger">
             <re-icon icon="trash2"></re-icon>
           </div>
           <div>
-            <h3 style="color:#b91c1c;margin:0;font-size:16.5px;">Delete Template?</h3>
-            <div class="modal-subtitle" style="margin-top:2px;">This action cannot be undone.</div>
+            <h3 class="modal-title">Delete Template?</h3>
+            <div class="modal-subtitle modal-sub">This action cannot be undone.</div>
           </div>
         </div>
-        <button class="btn-close" onclick="closeModal('modal-delete-template')" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <button class="btn-close modal-close" onclick="closeModal('modal-delete-template')" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
-      <div class="modal-body" style="padding-top:14px;">
-        <p style="margin:0 0 16px 0;font-size:13.5px;color:var(--t,#374151);line-height:1.55;">
-          Are you sure you want to delete <strong id="delete-template-name" style="color:var(--th,#111827);">this template</strong>? All saved filter criteria and presets will be permanently removed.
+      <div class="modal-body">
+        <p>
+          Are you sure you want to delete <strong id="delete-template-name">this template</strong>? All saved filter criteria and presets will be permanently removed.
         </p>
-        <div class="modal-actions" style="margin-top:12px;padding-top:14px;">
+      </div>
+      <div class="modal-actions">
           <button type="button" class="btn-modal-ghost" onclick="closeModal('modal-delete-template')">Cancel</button>
           <button type="button" class="btn-modal-danger" id="btn-confirm-delete-template" onclick="confirmDeleteTemplateAction()">
             <re-icon icon="trash2" size="14"></re-icon> Delete Template
           </button>
         </div>
-      </div>
     </div>
   </div>
 
@@ -772,19 +780,20 @@
   <script src="/js/core/notifications.page.js?v=20261224a"></script>
   <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js"></script>
+  <script src="/js/shared/phonePortal.shared.js?v=3.11.4"></script>
   <script src="/js/core/toast.js?v=20261217"></script>
   <script src="/js/core/btnState.js"></script>
-  <script src="/js/core/modal.js?v=3.8.7"></script>
-  <script src="/js/core/popup.js"></script>
+  <script src="/js/core/modal.js?v=3.11.4"></script>
+  <script src="/js/core/popup.js?v=3.11.4"></script>
   <script src="/js/core/searchableDropdown.js?v=3.8.3"></script>
   <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1"></script>
-  <script src="/js/core/guard.js?v=3.0.0-sb1"></script>
-  <script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
+  <script src="/js/core/guard.js?v=3.0.1-sb1"></script>
+  <script src="/js/shared/sidebar.shared.js?v=3.11.4"></script>
   <script src="/js/pages/pages.routes.js"></script>
   <script src="/js/shared/exportLibs.shared.js?v=1.0.0"></script>
   <script src="/js/shared/timetableExport.shared.js?v=20261223"></script>
   <script src="/js/shared/exportTrigger.shared.js?v=3.8.4"></script>
-  <script src="/js/shared/envToggle.shared.js?v=1.0.0"></script>
-  <script src="/js/pages/export.page.js?v=3.8.9"></script>
+  <script src="/js/shared/envToggle.shared.js?v=1.0.1"></script>
+  <script src="/js/pages/export.page.js?v=3.11.4"></script>
 </body>
 </html>

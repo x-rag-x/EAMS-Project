@@ -262,11 +262,8 @@ async function buildRegistry(params) {
     }
   });
 
-  // Load Students
-  const studentQueries = [
-    { classId: { $in: validClassIds } },
-    { classId: cls._id }
-  ];
+  // Load Students (their classId is an ObjectId, so the class track id must not be searched here)
+  const studentQueries = [{ classId: cls._id }];
   if (cls.name) studentQueries.push({ class: cls.name });
 
   const students = await M.Student.find({ $or: studentQueries })

@@ -195,16 +195,16 @@
       settle();
     }
 
-    const refuse = (side) => {
-      showTip(side);
+    const refuse = (side, fromMouse) => {
+      if (fromMouse) showTip(side);
       sides[side].classList.remove('is-refused');
       void sides[side].offsetWidth; // restart the shake
       sides[side].classList.add('is-refused');
     };
 
-    const choose = (next) => {
+    const choose = (next, fromMouse) => {
       if (next === mode) { settle(); return; }
-      if (isLocked(next)) { refuse(next); settle(); return; }
+      if (isLocked(next)) { refuse(next, fromMouse); settle(); return; }
       Promise.resolve(opts.onChange(next)).finally(settle);
     };
 
@@ -212,7 +212,7 @@
       if (e.button !== 0) return;
       const target = other(mode);
       if (isLocked(target)) { // nothing to drag to
-        if (sideAt(e.clientX) === target) refuse(target);
+        if (sideAt(e.clientX) === target) refuse(target, e.pointerType === 'mouse');
         return;
       }
       try { btn.setPointerCapture(e.pointerId); } catch (_) { /* already released */ }
@@ -222,8 +222,9 @@
     });
     btn.addEventListener('pointermove', (e) => {
       if (!drag) {
+        if (e.pointerType !== 'mouse') { hideTip(); return; }
         const side = sideAt(e.clientX);
-        if (e.pointerType !== 'touch' && side !== tipSide) showTip(side);
+        if (side !== tipSide) showTip(side);
         return;
       }
       const dx = e.clientX - drag.x;
@@ -231,30 +232,32 @@
       pos = Math.min(1, Math.max(0, drag.p + dx / (btn.clientWidth / 2)));
       paint();
     });
-    const release = () => {
+    const release = (e) => {
       if (!drag) return;
       const moved = drag.moved;
       drag = null;
       btn.classList.remove('is-dragging');
       // A drag snaps to whichever half it lands in; a click toggles environments.
-      if (moved) choose(pos > 0.5 ? PROD : DEV);
-      else choose(other(mode));
+      const fromMouse = Boolean(e && e.pointerType === 'mouse');
+      if (moved) choose(pos > 0.5 ? PROD : DEV, fromMouse);
+      else choose(other(mode), fromMouse);
     };
     btn.addEventListener('pointerup', release);
     btn.addEventListener('pointercancel', release);
     btn.addEventListener('pointerleave', () => { if (!drag) hideTip(); });
-    btn.addEventListener('focus', () => { if (btn.matches(':focus-visible')) showTip(focusSide()); });
     btn.addEventListener('blur', hideTip);
     btn.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { hideTip(); return; }
       const next = { ArrowLeft: DEV, ArrowRight: PROD, Enter: other(mode), ' ': other(mode) }[e.key];
       if (!next) return;
       e.preventDefault();
-      if (tipSide) showTip(next); // the text follows the side the keys move to
-      choose(next);
+      choose(next, false);
     });
-    window.addEventListener('scroll', () => { if (tipSide) showTip(tipSide); }, { capture: true, passive: true });
+    window.addEventListener('scroll', hideTip, { capture: true, passive: true });
     window.addEventListener('resize', hideTip);
+    window.addEventListener('blur', hideTip);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) hideTip(); });
+    document.documentElement.addEventListener('pointerleave', hideTip);
 
     sync();
     paint();

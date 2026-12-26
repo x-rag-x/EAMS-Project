@@ -25,80 +25,16 @@
 
   const STYLES = `
 /* ── ROOM PICKER POPUP MODAL (CAMPUS FACILITY REGISTRY) ────────── */
-#room-picker-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 950;
-  background: rgba(0, 0, 0, 0.48);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  opacity: 0;
-  transition: opacity 0.2s ease;
-  box-sizing: border-box;
-}
 
-#room-picker-modal-backdrop.rp-active {
-  opacity: 1;
-}
 
-.rp-modal-window {
-  position: relative;
-  width: 94%;
-  max-width: 820px;
-  max-height: 86vh;
-  display: flex;
-  flex-direction: column;
-  background: #ffffff;
-  border: 1px solid var(--br, rgba(27, 94, 32, 0.16));
-  border-radius: 20px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.24), 0 4px 16px rgba(0, 0, 0, 0.06);
-  overflow: hidden;
-  font-family: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  color: var(--td, #1a2e1a);
-  transform: scale(0.96);
-  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  box-sizing: border-box;
-}
 
-#room-picker-modal-backdrop.rp-active .rp-modal-window {
-  transform: scale(1);
-}
 
 /* Header */
-.rp-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 18px 24px;
-  border-bottom: 1px solid var(--br, rgba(27, 94, 32, 0.12));
-  background: #ffffff;
-  flex-shrink: 0;
-}
 
-.rp-eyebrow {
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.8px;
-  color: var(--gM, #2e7d32);
-}
 
-.rp-title {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--td, #1a2e1a);
-  margin: 3px 0 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 
 .rp-lab-badge {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 9999px;
@@ -107,32 +43,13 @@
   border: 1px solid #ddd6fe;
 }
 
-.rp-close-btn {
-  background: none;
-  border: none;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--tmu, #5a7a5a);
-  cursor: pointer;
-  transition: all 0.15s ease;
-  padding: 0;
-  margin: 0;
-}
 
-.rp-close-btn:hover {
-  background: var(--gLt, #e8f5e9);
-  color: var(--td, #1a2e1a);
-}
 
 /* Filter Bar */
 .rp-filter-bar {
   padding: 12px 24px;
-  border-bottom: 1px solid var(--br, rgba(27, 94, 32, 0.1));
-  background: var(--gP, #fbfdfb);
+  border-bottom: 1px solid var(--br, rgba(29, 27, 58, 0.1));
+  background: var(--gP, #f7f6fb);
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
@@ -155,7 +72,7 @@
   transform: translateY(-50%);
   width: 16px;
   height: 16px;
-  color: var(--tmu, #5a7a5a);
+  color: var(--tmu, #5c5a80);
   pointer-events: none;
 }
 
@@ -164,31 +81,31 @@
   height: 38px;
   padding: 0 12px 0 38px;
   background: #ffffff;
-  border: 1.5px solid var(--br, rgba(27, 94, 32, 0.2));
+  border: 1.5px solid var(--br, rgba(29, 27, 58, 0.2));
   border-radius: 10px;
   font-size: 13px;
   font-family: inherit;
-  color: var(--td, #1a2e1a);
+  color: var(--td, #1d1b3a);
   box-sizing: border-box;
   transition: all 0.15s ease;
   outline: none;
 }
 
 .rp-search-input::placeholder {
-  color: #8da48d;
+  color: #8a88a8;
 }
 
 .rp-search-input:focus {
-  border-color: var(--gM, #2e7d32);
-  box-shadow: 0 0 0 3px rgba(46, 125, 50, 0.12);
+  border-color: var(--gM, #3b3770);
+  box-shadow: 0 0 0 3px rgba(59, 55, 112, 0.12);
 }
 
 .rp-category-tabs {
   display: inline-flex;
   gap: 4px;
   padding: 3px;
-  background: #eef4ee;
-  border: 1px solid var(--br, rgba(27, 94, 32, 0.15));
+  background: #ecebf7;
+  border: 1px solid var(--br, rgba(29, 27, 58, 0.15));
   border-radius: 10px;
 }
 
@@ -199,20 +116,20 @@
   border-radius: 7px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--tmu, #5a7a5a);
+  color: var(--tmu, #5c5a80);
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
 .rp-tab-btn:hover {
-  color: var(--gD, #1b5e20);
-  background: rgba(27, 94, 32, 0.06);
+  color: var(--gD, #1d1b3a);
+  background: rgba(29, 27, 58, 0.06);
 }
 
 .rp-tab-btn.active {
-  background: var(--gD, #1b5e20);
+  background: var(--gD, #1d1b3a);
   color: #ffffff;
-  box-shadow: 0 2px 6px rgba(27, 94, 32, 0.25);
+  box-shadow: 0 2px 6px rgba(29, 27, 58, 0.25);
 }
 
 /* Body / Room List */
@@ -220,7 +137,7 @@
   flex: 1;
   overflow-y: auto;
   padding: 20px 24px;
-  background: #fafdfa;
+  background: #ffffff;
   min-height: 280px;
   max-height: 52vh;
   box-sizing: border-box;
@@ -231,12 +148,12 @@
 }
 
 .rp-body::-webkit-scrollbar-thumb {
-  background: var(--gLr, #a5d6a7);
+  background: var(--gLr, #d3d0ee);
   border-radius: 3px;
 }
 
 .rp-body::-webkit-scrollbar-track {
-  background: var(--gLt, #e8f5e9);
+  background: var(--gLt, #ecebf7);
 }
 
 /* Loading State */
@@ -245,7 +162,7 @@
   align-items: center;
   justify-content: center;
   height: 220px;
-  color: var(--tmu, #5a7a5a);
+  color: var(--tmu, #5c5a80);
   gap: 10px;
   font-size: 13px;
   font-weight: 500;
@@ -254,8 +171,8 @@
 .rp-spinner {
   width: 20px;
   height: 20px;
-  border: 2.5px solid var(--gLt, #e8f5e9);
-  border-top-color: var(--gM, #2e7d32);
+  border: 2.5px solid var(--gLt, #ecebf7);
+  border-top-color: var(--gM, #3b3770);
   border-radius: 50%;
   animation: rpSpin 0.75s linear infinite;
 }
@@ -268,27 +185,27 @@
 .rp-empty {
   text-align: center;
   padding: 48px 20px;
-  color: var(--tmu, #5a7a5a);
+  color: var(--tmu, #5c5a80);
 }
 
 .rp-empty-icon {
   width: 44px;
   height: 44px;
   margin: 0 auto 12px;
-  color: #a5d6a7;
+  color: #d3d0ee;
   display: block;
 }
 
 .rp-empty-title {
   font-size: 15px;
   font-weight: 700;
-  color: var(--td, #1a2e1a);
+  color: var(--td, #1d1b3a);
   margin-bottom: 4px;
 }
 
 .rp-empty-desc {
   font-size: 12px;
-  color: var(--tmu, #5a7a5a);
+  color: var(--tmu, #5c5a80);
 }
 
 /* Building Section */
@@ -304,16 +221,16 @@
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.6px;
-  color: var(--gD, #1b5e20);
+  color: var(--gD, #1d1b3a);
   padding-bottom: 7px;
-  border-bottom: 1.5px solid var(--br, rgba(27, 94, 32, 0.12));
+  border-bottom: 1.5px solid var(--br, rgba(29, 27, 58, 0.12));
   margin-bottom: 12px;
 }
 
 .rp-building-icon {
   width: 15px;
   height: 15px;
-  color: var(--gM, #2e7d32);
+  color: var(--gM, #3b3770);
   flex-shrink: 0;
 }
 
@@ -323,9 +240,9 @@
 }
 
 .rp-floor-title {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
-  color: var(--tmu, #5a7a5a);
+  color: var(--tmu, #5c5a80);
   text-transform: uppercase;
   letter-spacing: 0.4px;
   margin-bottom: 8px;
@@ -342,7 +259,7 @@
 .rp-room-card {
   position: relative;
   background: #ffffff;
-  border: 1.5px solid var(--br, rgba(27, 94, 32, 0.16));
+  border: 1.5px solid var(--br, rgba(29, 27, 58, 0.16));
   border-radius: 12px;
   padding: 10px 12px;
   display: flex;
@@ -360,22 +277,22 @@
 }
 
 .rp-room-card.is-clickable:hover {
-  border-color: var(--gM, #2e7d32);
+  border-color: var(--gM, #3b3770);
   background: #ffffff;
   transform: translateY(-1px);
-  box-shadow: 0 6px 16px rgba(27, 94, 32, 0.12);
+  box-shadow: 0 6px 16px rgba(29, 27, 58, 0.12);
 }
 
 .rp-room-card.is-selected {
-  border-color: var(--gD, #1b5e20);
-  background: var(--gLt, #e8f5e9);
-  box-shadow: 0 4px 14px rgba(27, 94, 32, 0.18);
+  border-color: var(--gD, #1d1b3a);
+  background: var(--gLt, #ecebf7);
+  box-shadow: 0 4px 14px rgba(29, 27, 58, 0.18);
   cursor: pointer;
 }
 
 .rp-room-card.is-disabled {
   opacity: 0.55;
-  background: #f8faf8;
+  background: #f7f6fb;
   border-color: rgba(0, 0, 0, 0.08);
   cursor: not-allowed;
 }
@@ -397,9 +314,9 @@
   font-family: 'DM Mono', monospace;
   font-size: 12.5px;
   font-weight: 700;
-  color: var(--gD, #1b5e20);
-  background: var(--gLt, #e8f5e9);
-  border: 1px solid var(--br, rgba(27, 94, 32, 0.22));
+  color: var(--gD, #1d1b3a);
+  background: var(--gLt, #ecebf7);
+  border: 1px solid var(--br, rgba(29, 27, 58, 0.22));
   padding: 2px 7px;
   border-radius: 6px;
   letter-spacing: 0.3px;
@@ -413,7 +330,7 @@
 
 /* Status Badges */
 .rp-status-badge {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   padding: 2px 7px;
   border-radius: 10px;
@@ -445,7 +362,7 @@
 .rp-room-name {
   font-size: 12px;
   font-weight: 600;
-  color: var(--td, #1a2e1a);
+  color: var(--td, #1d1b3a);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -457,11 +374,11 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11px;
-  color: var(--tmu, #5a7a5a);
+  font-size: 12px;
+  color: var(--tmu, #5c5a80);
   font-weight: 500;
   padding-top: 6px;
-  border-top: 1px solid var(--brl, rgba(27, 94, 32, 0.08));
+  border-top: 1px solid var(--brl, rgba(29, 27, 58, 0.08));
 }
 
 .rp-workstations {
@@ -470,7 +387,7 @@
 }
 
 .rp-ineligible-reason {
-  font-size: 10px;
+  font-size: 12px;
   color: #dc2626;
   font-style: italic;
   white-space: nowrap;
@@ -480,23 +397,13 @@
 }
 
 /* Footer */
-.rp-footer {
-  padding: 14px 24px;
-  border-top: 1px solid var(--br, rgba(27, 94, 32, 0.12));
-  background: #ffffff;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-shrink: 0;
-  box-sizing: border-box;
-}
 
 .rp-legend {
   display: flex;
   align-items: center;
   gap: 14px;
-  font-size: 11.5px;
-  color: var(--tmu, #5a7a5a);
+  font-size: 12px;
+  color: var(--tmu, #5c5a80);
   font-weight: 500;
   flex-wrap: wrap;
 }
@@ -518,23 +425,7 @@
 .rp-legend-dot.busy { background: #b45309; }
 .rp-legend-dot.maintenance { background: #64748b; }
 
-.rp-cancel-btn {
-  padding: 8px 18px;
-  border-radius: 10px;
-  font-size: 12.5px;
-  font-weight: 600;
-  border: 1.5px solid var(--br, rgba(27, 94, 32, 0.22));
-  background: #ffffff;
-  color: var(--td, #1a2e1a);
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
 
-.rp-cancel-btn:hover {
-  background: var(--gLt, #e8f5e9);
-  color: var(--gD, #1b5e20);
-  border-color: var(--gM, #2e7d32);
-}
 `;
 
   function ensureStyles() {
@@ -567,22 +458,21 @@
     // Create modal backdrop & container
     const modal = document.createElement('div');
     modal.id = 'room-picker-modal-backdrop';
-    modal.setAttribute('role', 'dialog');
-    modal.setAttribute('aria-modal', 'true');
-    modal.setAttribute('aria-labelledby', 'rp-modal-title');
+    modal.className = 'modal-bg open';
+    modal.dataset.pop = 'lg';
 
     modal.innerHTML = `
       <div class="rp-modal-window">
         <!-- Header -->
-        <div class="rp-header">
+        <div class="rp-header mp-hd">
           <div>
             <div class="rp-eyebrow">Campus Facility Registry</div>
-            <h3 class="rp-title" id="rp-modal-title">
+            <h3 class="rp-title mp-ttl" id="rp-modal-title">
               <span>Select Room for ${escapeHtml(slotType)} Slot</span>
               ${isLab ? '<span class="rp-lab-badge">Lab Required</span>' : ''}
             </h3>
           </div>
-          <button type="button" id="rp-close-btn" class="rp-close-btn" aria-label="Close dialog" title="Close">
+          <button type="button" id="rp-close-btn" class="rp-close-btn mp-x" aria-label="Close dialog" title="Close">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <line x1="18" y1="6" x2="6" y2="18"></line>
               <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -610,12 +500,12 @@
         </div>
 
         <!-- Room List / Tree View -->
-        <div id="rp-rooms-container" class="rp-body">
+        <div id="rp-rooms-container" class="rp-body mp-bd">
           ${window.MusterSkeleton ? window.MusterSkeleton.cards(4, false) : '<div class="rp-loading"><div class="rp-spinner"></div><span>Loading registered campus rooms...</span></div>'}
         </div>
 
         <!-- Footer -->
-        <div class="rp-footer">
+        <div class="rp-footer mp-ft">
           <div class="rp-legend">
             <span class="rp-legend-item"><span class="rp-legend-dot available"></span> Available</span>
             <span class="rp-legend-item"><span class="rp-legend-dot busy"></span> Busy</span>
@@ -641,15 +531,6 @@
     modal.addEventListener('click', (e) => {
       if (e.target === modal) close();
     });
-
-    // Escape key handler
-    keydownHandler = (e) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        close();
-      }
-    };
-    window.addEventListener('keydown', keydownHandler);
 
     // Focus search input
     setTimeout(() => {

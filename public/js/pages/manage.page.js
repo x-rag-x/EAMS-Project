@@ -56,7 +56,9 @@ function examDates(ex){
 
 function isManageReadOnly() {
   try {
-    var access = JSON.parse(sessionStorage.getItem('eams_access') || '{}');
+    var stored = sessionStorage.getItem('eams_access');
+    if (!stored) return false; // the rights are still on their way: checked again on eams:guard:ready
+    var access = JSON.parse(stored);
     if (access && access.flags && access.flags.isSudo) return false;
     var pageInfo = access && access.pages && access.pages.manage;
     if (!pageInfo) return true;
@@ -83,6 +85,7 @@ function applyManageReadOnlyRestrictions() {
     'button[onclick*="deleteExam"]',
     'button[onclick*="saveExam"]',
     'button[onclick*="deleteYear"]',
+    'button[onclick*="setYearAsCurrent"]',
     'button[onclick*="saveYear"]',
     'button[onclick*="saveBatch"]',
     'button[onclick*="confirmDeleteCalendarMonth"]',
@@ -106,6 +109,8 @@ function applyManageReadOnlyRestrictions() {
     });
   });
 }
+
+window.addEventListener('eams:guard:ready', applyManageReadOnlyRestrictions);
 
 // Boot
 (function() {
@@ -3226,7 +3231,7 @@ function smConfirm(opts) {
     titleEl.textContent = opts.title || 'Confirm action';
     msgEl.textContent = opts.message || '';
     okBtn.textContent = opts.confirmText || 'Confirm';
-    okBtn.className = 'sm-pill-btn ' + (opts.tone === 'green' ? 'sm-pill-pri' : 'sm-pill-dark');
+    okBtn.className = 'sm-pill-btn ' + (opts.tone === 'green' ? 'sm-pill-pri' : 'btn-danger');
 
     okBtn.onclick = function () { finish(true); };
     cancelBtn.onclick = function () { finish(false); };
@@ -4378,7 +4383,7 @@ async function removeSubjectFromSet(subjId) {
     icon: 'trash2',
     title: 'Remove subject',
     message: 'Remove this subject from the semester set?',
-    confirmText: 'Remove',
+    confirmText: 'Remove subject',
     tone: 'dark'
   });
   if (!ok) return;

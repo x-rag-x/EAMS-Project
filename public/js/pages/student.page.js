@@ -4106,7 +4106,9 @@ function loadStudentGroupODInvites() {
 
 window.loadStudentGroupODInvites = loadStudentGroupODInvites;
 
-function openStudentGroupODModal() {
+function openStudentGroupODModal(invite) {
+
+  if (invite) _activeStudentGroupInvite = invite;
 
   if (!_activeStudentGroupInvite) return;
 
@@ -4116,6 +4118,14 @@ function openStudentGroupODModal() {
 
   var nameInp = document.getElementById('st-god-event-name');
 
+  // Another invitation starts empty; the same one keeps what was typed
+
+  if (idInp && idInp.value !== inv.inviteId) {
+
+    ['st-god-start-date', 'st-god-end-date', 'st-god-venue', 'st-god-desc'].forEach(function(id) { var el = document.getElementById(id); if (el) el.value = ''; });
+
+  }
+
   if (idInp) idInp.value = inv.inviteId;
 
   if (nameInp) nameInp.value = inv.eventDetails ? (inv.eventDetails.name || '') : '';
@@ -4124,27 +4134,13 @@ function openStudentGroupODModal() {
 
   renderStudentGroupMemberChips();
 
-  // Fetch student roster for dropdown
+  var search = document.getElementById('st-god-member-search');
 
-  fetch('/api/od/students-search', {
+  if (search) search.value = '';
 
-    headers: { 'Authorization': 'Bearer ' + (sessionStorage.getItem('eams_token') || '') }
+  filterStudentGroupMembers('');
 
-  })
 
-  .then(function(r) { return r.json(); })
-
-  .then(function(res) {
-
-    if (res.ok && Array.isArray(res.students)) {
-
-      _stGodAllStudents = res.students;
-
-      populateStudentGroupMemberDropdown(res.students);
-
-    }
-
-  });
 
   if (typeof openModal === 'function') {
 
@@ -4162,7 +4158,7 @@ function openStudentGroupODModal() {
 
 window.openStudentGroupODModal = openStudentGroupODModal;
 
-function populateStudentGroupMemberDropdown(list) {
+function populateStudentGroupMemberDropdown(list, note) {
 
   var sel = document.getElementById('st-god-member-select');
 
@@ -4170,7 +4166,7 @@ function populateStudentGroupMemberDropdown(list) {
 
   if (!list || !list.length) {
 
-    sel.innerHTML = '<option value="">No students found</option>';
+    sel.innerHTML = '<option value="">' + escapeHtml(note || 'No students found') + '</option>';
 
     sel.style.display = 'block';
 
@@ -4190,31 +4186,53 @@ function populateStudentGroupMemberDropdown(list) {
 
 }
 
+// Searches as the student types, from the third letter (the server takes no shorter search).
+
+var _stGodSearch = null; // the newest search; the answer of an older one is dropped
+
 function filterStudentGroupMembers(query) {
 
-  query = (query || '').toLowerCase().trim();
+  query = (query || '').trim();
 
-  if (!query) {
+  clearTimeout(_stGodSearch);
 
-    populateStudentGroupMemberDropdown(_stGodAllStudents);
+  _stGodSearch = null;
+
+  if (query.length < 3) {
+
+    populateStudentGroupMemberDropdown([], 'Type 3 letters of a name or register number');
 
     return;
 
   }
 
-  var filtered = _stGodAllStudents.filter(function(s) {
+  var mine = _stGodSearch = setTimeout(function() {
 
-    return (s.name && s.name.toLowerCase().includes(query)) ||
+    fetch('/api/od/students-search?q=' + encodeURIComponent(query), {
 
-           (s.fullName && s.fullName.toLowerCase().includes(query)) ||
+      headers: { 'Authorization': 'Bearer ' + (sessionStorage.getItem('eams_token') || '') }
 
-           (s.registerNo && s.registerNo.toLowerCase().includes(query)) ||
+    })
 
-           (s.trackId && s.trackId.toLowerCase().includes(query));
+    .then(function(r) { return r.json(); })
 
-  });
+    .then(function(res) {
 
-  populateStudentGroupMemberDropdown(filtered);
+      if (_stGodSearch !== mine) return;
+
+      _stGodAllStudents = (res.ok && res.students) || [];
+
+      populateStudentGroupMemberDropdown(_stGodAllStudents, res.error);
+
+    })
+
+    .catch(function() {
+
+      if (_stGodSearch === mine) populateStudentGroupMemberDropdown([], 'The search did not work. Please try again.');
+
+    });
+
+  }, 300);
 
 }
 
@@ -4348,6 +4366,7 @@ function submitStudentGroupODDetails(btn) {
         if (m) m.style.display = 'none';
       }
       loadStudentGroupODInvites();
+      if (window.StudentSx && window.StudentSx.requests) window.StudentSx.requests.loadInvites();
     }
   }, function() {
     return fetch('/api/od/group-invites/' + encodeURIComponent(_activeStudentGroupInvite.inviteId) + '/student-submit', {
@@ -5173,7 +5192,8 @@ window.submitRepConfirmedAttendance = function() {
         'Authorization': 'Bearer ' + t
       },
       body: JSON.stringify({
-        records: records,
+        // the server takes only these two fields; on-duty counts as present, as in the shared draft
+        records: records.map(function(r) { return { studentTrackId: r.studentTrackId, status: r.status === 'Absent' ? 'Absent' : 'Present' }; }),
         repConfirmedCount: count
       })
     })
@@ -5435,7 +5455,7 @@ function applyPulseData(d) {
   if (rep.hasPending) {
     if (navRep) navRep.style.display = 'flex';
     if (repBadge) { repBadge.style.display = 'inline-block'; repBadge.textContent = '1'; }
-    if (_currentView === 'rep-att') {
+    if (_currentView === 'rep-att' && !_repDraftTimer) { // an open list updates itself (repDraftPoll); drawing it again would set everyone back to Present
       loadRepPendingSession();
     }
   } else {
@@ -6233,7 +6253,7 @@ async function submitSelfAbsent(btn) {
 window.submitSelfAbsent = submitSelfAbsent;
 
 async function revokeSelfAbsent(id, btn) {
-  var ok = await showConfirm('Are you sure you want to revoke this self-absence declaration?', 'Revoke Self-Absence', null, null, { danger: true, confirmText: 'Revoke' });
+  var ok = await showConfirm('Are you sure you want to revoke this self-absence declaration?', 'Revoke Self-Absence', null, null, { danger: true, confirmText: 'Revoke Declaration' });
   if (!ok) return;
 
   var targetBtn = btn || document.querySelector('[data-action="revoke-self-absent"][data-id="' + id + '"]');

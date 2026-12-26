@@ -88,43 +88,45 @@
     var overlay = document.createElement('div');
     overlay.id = 'drv-action-modal';
     overlay.className = 'modal-overlay';
-    overlay.style.display = 'none';
-    overlay.style.alignItems = 'center';
-    overlay.style.justifyContent = 'center';
+    overlay.dataset.pop = 'sm';
 
     var box = document.createElement('div');
-    box.style.cssText = 'background:#fff;border-radius:16px;padding:24px;width:440px;max-width:94vw;box-shadow:0 20px 60px rgba(0,0,0,.28);';
+    box.className = 'modal-box';
 
     var head = document.createElement('div');
-    head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;';
+    head.className = 'modal-hd';
     var title = document.createElement('div');
     title.id = 'drv-modal-title';
-    title.style.cssText = 'font-size:15px;font-weight:700;color:var(--td);';
+    title.className = 'modal-title';
     var closeBtn = document.createElement('button');
     closeBtn.type = 'button';
-    closeBtn.setAttribute('aria-label', 'Close modal');
-    closeBtn.style.cssText = 'background:none;border:none;cursor:pointer;color:var(--tmu);padding:4px;';
-    closeBtn.appendChild(makeIcon('x', 16));
-    closeBtn.addEventListener('click', function () { overlay.style.display = 'none'; });
+    closeBtn.className = 'modal-close';
+    closeBtn.setAttribute('aria-label', 'Close');
+    closeBtn.addEventListener('click', function () { closeModal(overlay); });
     head.appendChild(title);
     head.appendChild(closeBtn);
 
-    var desc = document.createElement('div');
+    var body = document.createElement('div');
+    body.className = 'mbody';
+    var desc = document.createElement('p');
     desc.id = 'drv-modal-desc';
-    desc.style.cssText = 'font-size:12.5px;color:var(--tmu);margin-bottom:12px;line-height:1.5;';
+    desc.className = 'mp-text';
 
     var input = document.createElement('input');
     input.id = 'drv-modal-input';
     input.type = 'text';
-    input.style.cssText = 'width:100%;padding:9px 12px;border:1px solid var(--br);border-radius:8px;font-size:13px;margin-bottom:16px;box-sizing:border-box;';
+    input.className = 'form-input drv-modal-input';
+    input.setAttribute('aria-labelledby', 'drv-modal-title');
+    body.appendChild(desc);
+    body.appendChild(input);
 
     var foot = document.createElement('div');
-    foot.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;';
+    foot.className = 'modal-ft';
     var cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
     cancelBtn.className = 'btn btn-out';
     cancelBtn.textContent = 'Cancel';
-    cancelBtn.addEventListener('click', function () { overlay.style.display = 'none'; });
+    cancelBtn.addEventListener('click', function () { closeModal(overlay); });
 
     var okBtn = document.createElement('button');
     okBtn.id = 'drv-modal-ok';
@@ -135,13 +137,9 @@
     foot.appendChild(cancelBtn);
     foot.appendChild(okBtn);
     box.appendChild(head);
-    box.appendChild(desc);
-    box.appendChild(input);
+    box.appendChild(body);
     box.appendChild(foot);
     overlay.appendChild(box);
-    overlay.addEventListener('click', function (e) {
-      if (e.target === overlay) overlay.style.display = 'none';
-    });
     document.body.appendChild(overlay);
     return overlay;
   }
@@ -175,7 +173,7 @@
         busy: 'Working…',
         done: 'Done',
         doneMs: 500,
-        onDone: function () { overlay.style.display = 'none'; }
+        onDone: function () { closeModal(overlay); }
       }, function () {
         return Promise.resolve(opts.onConfirm(val));
       }).catch(function (_dbErr) {
@@ -183,7 +181,7 @@
       });
     });
 
-    overlay.style.display = 'flex';
+    openModal(overlay);
     if (!opts.hideInput) {
       setTimeout(function () { input.focus(); input.select(); }, 30);
     }

@@ -236,6 +236,20 @@
 .sxr .sx-requests .ringw{position:relative;flex:none;width:58px;height:58px;border-radius:50%;background:conic-gradient(#2e7d32 calc(var(--p)*1%),#dfeadb 0);display:grid;place-items:center;font-size:13px;font-weight:700}
 .sxr .sx-requests .ringw::before{content:"";position:absolute;inset:6px;border-radius:50%;background:#fff}
 .sxr .sx-requests .ringw span{position:relative}
+.sxr .sx-requests .sw .sx-inv-n{display:grid;place-items:center;min-width:22px;height:22px;padding:0 6px;border-radius:99px;background:#1b5e20;color:#fff;font-size:12px;font-weight:700;box-sizing:border-box}
+.sxr .sx-requests .sw .sx-inv-n[hidden]{display:none}
+.sxr .sx-requests #m2:checked~.sw .sx-inv-n{background:#fff;color:#1b5e20}
+.sxr .sx-requests .sx-inv{display:flex;align-items:center;gap:16px;margin-bottom:22px;padding:18px 22px;border:1px solid var(--br);border-radius:20px;background:#fff}
+.sxr .sx-requests .sx-inv.is-open{border-color:#a5d6a7;background:var(--gLt)}
+.sxr .sx-requests .sx-inv .ti2{display:grid;place-items:center;flex:none;width:42px;height:42px;border-radius:13px;background:var(--gLt);color:#2e7d32}
+.sxr .sx-requests .sx-inv.is-open .ti2{background:#fff}
+.sxr .sx-requests .sx-inv>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.sxr .sx-requests .sx-inv h2{margin:0;font-size:16px}
+.sxr .sx-requests .sx-inv p{margin:4px 0 0;font-size:13.5px;line-height:1.5;color:var(--td)}
+.sxr .sx-requests .sx-inv .sx-inv-q{color:var(--tmu)}
+.sxr .sx-requests .sx-inv .bt{flex:none;height:44px;padding:0 22px;border-color:#1b5e20;background:#1b5e20;color:#fff}
+.sxr .sx-requests .sx-inv .bt:hover{background:#2e7d32}
+@media(max-width:620px){.sxr .sx-requests .sx-inv{flex-wrap:wrap;gap:12px;margin-bottom:16px;padding:16px;align-items:flex-start}.sxr .sx-requests .sx-inv .bt{width:100%;justify-content:center}}
 .sxr .sx-requests .cols{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:22px;align-items:start}
 .sxr .sx-requests .card{background:#fff;border:1px solid var(--br);border-radius:24px;padding:26px 28px;box-shadow:0 2px 14px rgba(27,94,32,.05)}
 .sxr .sx-requests .ch{display:flex;align-items:center;gap:12px;margin-bottom:20px}
@@ -379,7 +393,7 @@
 /* ── legacy student.css / base.css rules that share a class name with the design: neutralised here ── */
 .sxr{display:block}
 
-.sxr .app>.main{max-width:none;margin:0 0 0 var(--sb-w,256px);padding:0;width:auto;transition:margin-left 520ms cubic-bezier(.22,1,.36,1)}
+.sxr .app>.main{max-width:none;margin:0 0 0 var(--sb-w,256px);padding:0;width:auto}
 .sxr .card{overflow:visible}
 
 .sxr .pf {cursor:pointer}

@@ -1227,8 +1227,7 @@ function openConfirmEx(cfg) {
     btn.className = "btn " + (cfg.cls || "btn-danger");
     btn.disabled = false;
   }
-  var modal = document.getElementById("confirm-modal");
-  if (modal) modal.classList.add("open");
+  openModal("confirm-modal");
 }
 
 // Legacy Backup & Recycle Bin handlers moved to public/js/pages/control.dataSafety.js
@@ -2435,7 +2434,7 @@ async function ugBulkAction(action) {
       "Bulk Delete Users",
       null,
       null,
-      { danger: true, confirmText: "Delete Users" }
+      { danger: true, confirmText: "Delete " + selected.length + (selected.length === 1 ? " user" : " users") }
     );
     if (!ok) return;
   } else if (action === "restrict" || action === "unlock") {

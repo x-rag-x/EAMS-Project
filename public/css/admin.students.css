@@ -101,6 +101,7 @@
 .stx-av.xl{width:68px;height:68px;border-radius:20px;font-size:22px}
 .stx-cls{display:inline-block;padding:2px 8px;border-radius:7px;background:var(--st-p);box-shadow:inset 0 0 0 1px var(--st-line);font-size:12px;font-weight:700}
 .stx-pill{display:inline-block;margin:0 4px 2px 0;padding:3px 8px;border-radius:7px;background:var(--st-p);color:var(--st-mut);font-size:11.5px;font-weight:600;white-space:nowrap}
+.stx-pill::first-letter{text-transform:uppercase}
 .stx-pill.blue{background:var(--st-blubg);color:var(--st-blu)}
 .stx-pill.pink{background:#fdecf3;color:#b0225f}
 .stx-pill.amber{background:var(--st-ambbg);color:var(--st-amb)}
@@ -209,14 +210,6 @@
 .stx-secret code{flex:1;font-size:15px;font-weight:700;overflow-wrap:anywhere}
 
 /* profile popup */
-#m-stu-detail .modal.stx-drawer,#student-record-modal .modal.stx-drawer{width:980px;max-width:96vw;height:90vh;max-height:92vh;display:flex;flex-direction:column;padding:0;border-radius:24px;overflow:hidden;background:#fff}
-.stx-dhead{display:flex;align-items:center;gap:16px;flex-shrink:0;padding:20px 24px 12px;background:linear-gradient(135deg,#e8f5e9,#fff)}
-.stx-dhead h3{margin:0;font-size:22px}
-.stx-dhead p{margin:4px 0 0;font-size:12.5px;color:var(--st-mut)}
-.stx-tabs{display:flex;gap:18px;flex-shrink:0;padding:0 24px;border-bottom:1px solid var(--st-line2);overflow-x:auto}
-.stx .stx-tabs button{padding:12px 0;border-bottom:3px solid transparent;font-size:13px;font-weight:600;color:var(--st-mut);white-space:nowrap}
-.stx .stx-tabs button[aria-pressed="true"]{border-bottom-color:var(--st-d);color:var(--st-d)}
-.stx-dbody{flex:1;min-height:0;overflow-y:auto;padding:20px 24px}
 .stx-tiles,.stx-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px;align-items:stretch}
 .stx-tiles.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .stx-tile{padding:14px;border-radius:14px;background:var(--st-p)}
@@ -256,4 +249,28 @@
   .stx-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
   .stx-table th:nth-child(5),.stx-table td:nth-child(5){display:none}
   .stx-tiles,.stx-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+/* The student record: its frame is css/popup.css */
+.stx-drawer{min-height:min(620px,100%)!important}
+.stx-drawer .stx-dhead>.stx-btn{flex:none}
+/* the trust view (js/pages/admin.trust.js) */
+.tv-top{display:flex;align-items:center;flex-wrap:wrap;gap:14px 22px;padding:16px 20px;border-radius:18px;background:linear-gradient(135deg,var(--gLt,#e8f5e9),#f6fbf6)}
+.tv-score{display:flex;align-items:baseline;gap:8px}
+.tv-score b{font-size:34px;font-weight:600;line-height:1.1;color:var(--tv,var(--gD))}
+.tv-score span{font-size:13px;color:var(--tmu)}
+.tv-band{padding:4px 12px;border-radius:99px;background:#fff;color:var(--tv,var(--gD));font-size:12.5px;font-weight:600}
+.tv-lock{flex:1 1 220px;font-size:13px;line-height:1.5}
+.tv-lock small{color:var(--tmu)}
+.tv-acts{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.stx .tv-item{align-items:flex-start}
+.tv-item .tv-id{font-family:'DM Mono',ui-monospace,monospace;font-size:12px;color:var(--tmu)}
+.tv-item b{text-transform:none}
+.tv-item>span:first-child{min-width:0;overflow-wrap:anywhere}
+.tv-item>span:last-child{flex:none;text-align:right}
+@media (max-width:720px){
+  .stx-drawer .mp-hd .stx-av,.stx-drawer .mp-hd .st-av{display:none}
+  .stx-drawer .mp-hd{align-items:flex-start}
+  .tv-item{flex-wrap:wrap}
+  .tv-item>span:first-child{flex:1 1 100%}
 }

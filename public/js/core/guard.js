@@ -1000,7 +1000,7 @@
       }
 
       // Mount right after sticky topbar inside main content column (fixes sidebar overlap on flex-row shells)
-      var topbar = document.querySelector('.mc > header.top, .mc > .topbar, .mc > .ctrl-topbar, .main > .topbar, #bulk-main > header, .hostel-header, .sel-topbar');
+      var topbar = document.querySelector('.mc > header.top, .main > header.top, .mc > .topbar, .mc > .ctrl-topbar, .main > .topbar, #bulk-main > header, .hostel-header, .sel-topbar');
       if (topbar && topbar.parentNode) {
         existing.classList.remove('mgb-fixed-fallback');
         if (topbar.nextSibling !== existing) {

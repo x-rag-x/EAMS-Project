@@ -757,7 +757,7 @@
     if (typeof global.openModal === 'function') global.openModal('m-edit-teacher-mgmt');
     else {
       var m = document.getElementById('m-edit-teacher-mgmt');
-      if (m) { m.style.display = 'flex'; m.classList.add('open'); }
+      if (m) { openModal(m); }
     }
   }
 

@@ -56,7 +56,7 @@ body.bulk-body{margin:0}
 .bulk-app .dot.run{background:#2563eb;animation:bk-pulse 1.2s ease-in-out infinite}
 .bulk-app .unr{position:absolute;right:8px;top:11px;width:8px;height:8px;border-radius:50%;background:#2563eb;box-shadow:0 0 0 2px var(--gP)}
 .bulk-app .ch.on .unr{box-shadow:0 0 0 2px #fff}
-.bulk-app .main{position:relative;flex:1;min-width:0;margin-left:var(--sb-w,226px);display:flex;flex-direction:column;transition:margin-left 520ms cubic-bezier(.22,1,.36,1)}
+.bulk-app .main{position:relative;flex:1;min-width:0;margin-left:var(--sb-w,226px);display:flex;flex-direction:column}
 .bulk-app.sb-off .main{margin-left:0}
 .bulk-app .top{flex:none;display:flex;align-items:center;gap:12px;height:60px;padding:0 18px 0 14px;border-bottom:1px solid var(--line2)}
 .bulk-app .top .ttl{display:flex;align-items:center;gap:10px;min-width:0;flex:1}

@@ -254,7 +254,6 @@ button.cx-num:hover { background: var(--cx-soft); }
 .ov-row.is-static:hover { background: none; }
 
 /* A student's record opens in the centre (size and shape: admin.students.css) */
-#student-record-modal { background: rgba(26, 46, 26, .45); }
 [data-student]:not([data-student=""]) { cursor: pointer; }
 .ctrl-page tr[data-student]:not([data-student=""]):hover > td { background: var(--cx-soft); }
 [data-student]:focus-visible { outline: 2px solid var(--gK); outline-offset: -2px; }
@@ -262,23 +261,46 @@ button.cx-num:hover { background: var(--cx-soft); }
 .cx-note.is-low { color: #92400e; }
 
 /* One right-hand panel for every teacher, class and request */
-.modal-backdrop.cx-panel { position: fixed; inset: 0; z-index: 1000; padding: 0; background: rgba(26, 46, 26, .38); backdrop-filter: none; align-items: stretch; justify-content: flex-end; }
-.cx-panel .modal-box { width: min(620px, 80vw); height: 100%; background: #fff; display: flex; flex-direction: column; box-shadow: var(--elev-3); animation: slideLeft .25s var(--ease-out); }
-.cx-panel .modal-box > :first-child { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 18px 22px 14px; border-bottom: 1px solid var(--br); }
-.cx-panel .modal-box > :first-child h2 { margin: 0; font-size: 18px; font-weight: 700; color: var(--td); }
-.cx-panel .modal-box > :first-child h2 + div { font-size: 13px; color: var(--tdi); margin-top: 2px; }
-.cx-panel .modal-box > :first-child > button { border: 0; background: none; color: var(--tdi); cursor: pointer; padding: 4px; }
-.cx-panel .modal-box > :nth-child(2) { flex: 1; overflow-y: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 16px; }
-.cx-panel .modal-box > :last-child { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 22px; border-top: 1px solid var(--br); }
-#staff-panel .drawer-panel { max-width: 460px; }
 #staff-panel h3 { margin: 18px 0 8px; font-size: 14px; font-weight: 600; color: var(--td); }
 #staff-panel h3:first-child { margin-top: 0; }
-#staff-panel-acts { padding: 14px 20px; border-top: 1px solid var(--br); margin-top: auto; }
+#staff-panel-acts:empty { display: none; }
 .cx-dl { margin: 0; }
 .cx-dl > div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-bottom: 1px solid var(--brl); font-size: 13.5px; }
-.cx-dl dt { color: var(--tdi); }
-.cx-dl dd { margin: 0; font-weight: 500; color: var(--td); text-align: right; }
+.cx-dl dt { flex: none; color: var(--tdi); }
+.cx-dl dd { min-width: 0; margin: 0; font-weight: 500; color: var(--td); text-align: right; overflow-wrap: anywhere; }
 
 @media (prefers-reduced-motion: reduce) {
-  .cx-panel .modal-box, .drawer-panel, .ctrl-page.act, .ctrl-tab-panel.act { animation: none; }
+  .ctrl-page.act, .ctrl-tab-panel.act { animation: none; }
 }
+
+/* ── Popups: only what stands in them (the frame is css/popup.css) ── */
+.mp-bd .form-group { margin: 0; }
+.mp-bd :is(.form-group, .mp-two, .mp-text, .mp-note, .pop-check, .pop-four, .cx-note, .pop-tabs) + :is(.form-group, .mp-two, .mp-note, .pop-check, .pop-part, .pop-tabs, div:has(> .form-group)) { margin-top: 14px; }
+.mp-bd :is(.mp-two, .pop-four) > .form-group + .form-group { margin-top: 0; }
+.mp-bd .form-group > :is(label, .pop-lbl) { font-size: 12.5px; font-weight: 600; color: var(--td); }
+.mp-bd :is(.form-input, .form-ctrl) { box-sizing: border-box; width: 100%; min-height: 42px; padding: 9px 12px; border: 1px solid var(--br, #d7e5d8); border-radius: 12px; font-size: 13.5px; }
+.mp-bd textarea:is(.form-input, .form-ctrl) { resize: vertical; }
+.mp-bd .req { color: #dc2626; }
+.pop-part { margin-bottom: 8px; font-size: 13.5px; font-weight: 600; color: var(--gD); }
+.pop-part > span { margin-left: 6px; font-size: 12px; font-weight: 400; color: var(--tmu); }
+.pop-four { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.pop-four + .mp-note { margin-top: 14px; }
+.pop-check { display: flex; align-items: center; gap: 10px; min-height: 40px; font-size: 13.5px; color: var(--td); cursor: pointer; }
+.pop-check input { flex: none; width: 18px; height: 18px; accent-color: var(--gD); }
+.mp-card > .pop-tabs { align-self: flex-start; }
+
+.sub-fields { margin-bottom: 16px !important; }
+.sub-plan-sum { display: flex; flex-wrap: wrap; gap: 8px; }
+.sub-plan-sum:empty { display: none; }
+.sub-plan-note { flex: 1 1 260px; margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--tmu); }
+#auto-sub-body { display: flex; flex-direction: column; gap: 10px; }
+#part-reject-dates-wrap { display: flex; flex-wrap: wrap; gap: 8px; }
+#retro-claims-list { font-size: 13.5px; color: var(--tmu); }
+.wl-body { background: var(--gP); }
+#mg-choose-list { height: auto; min-height: 220px; max-height: none; }
+@media (max-width: 720px) {
+  .pop-four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  
+}
+:is(#fl-rev-body, #part-detail-body) { display: flex; flex-direction: column; gap: 16px; }
+:is(#fl-rev-body, #part-detail-body, #auto-sub-body) > * { flex-shrink: 0; }

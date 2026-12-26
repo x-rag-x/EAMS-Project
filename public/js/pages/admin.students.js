@@ -149,16 +149,18 @@
       }));
       return section('Leaves and on duty', all.length ? all.join('') : none('No leaves yet.'));
     },
+    // The day of the roster: js/shared/studentDayView.shared.js fills it (afterPaint)
+    days: function () { return '<div class="stx-days"></div>'; },
     trust: function (d) {
       var t = d.trust;
-      return '<div class="stx-tiles two">' + tile('Trust score', Number(t.score), t.locked ? 'Self-attendance locked' : 'out of 100') +
+      return '<div class="stx-trust"><div class="stx-tiles two">' + tile('Trust score', Number(t.score), t.locked ? 'Self-attendance locked' : 'out of 100') +
         tile('Devices', t.devices.length, 'registered') + '</div>' +
         section('Bound devices', t.devices.length ? t.devices.map(function (x) {
           return listRow(val(x.name), 'Bound ' + date(x.boundAt) + ' · last seen ' + date(x.lastSeenAt), '<span class="stx-pill">' + val(x.status) + '</span>');
         }).join('') : none('No device is bound.')) +
         section('Score history', t.history.length ? t.history.map(function (h) {
           return listRow(val(String(h.type || '').replace(/_/g, ' ').toLowerCase()), date(h.at), '<b class="' + (h.delta < 0 ? 'neg' : 'pos') + '">' + (h.delta > 0 ? '+' : '') + Number(h.delta) + '</b> <small>now ' + Number(h.after) + '</small>');
-        }).join('') : none('No changes yet.'));
+        }).join('') : none('No changes yet.')) + '</div>';
     },
     actions: function (d) {
       var restricted = d.profile.status !== 'active';
@@ -171,7 +173,7 @@
         action('delete', 'Delete student', 'Kept in the recycle bin for 10 days.', 'danger'));
     }
   };
-  var TABS = [['overview', 'Overview'], ['attendance', 'Attendance'], ['academic', 'Activities'], ['leaves', 'Leaves'], ['trust', 'Trust & devices'], ['actions', 'Actions']];
+  var TABS = [['overview', 'Overview'], ['attendance', 'Attendance'], ['days', 'Day by day'], ['academic', 'Activities'], ['leaves', 'Leaves'], ['trust', 'Trust & devices'], ['actions', 'Actions']];
 
   function isTrustPortalHidden() {
     if (window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageTrust')) return true;
@@ -182,18 +184,28 @@
   function drawerHtml(data, tab, opts) {
     var p = data.profile;
     var ro = Boolean(opts && opts.readOnlyActions);
-    var trustHidden = isTrustPortalHidden();
+    var trustHidden = !(opts && opts.trust) && isTrustPortalHidden();
     var visibleTabs = TABS.filter(function (t) {
       if (trustHidden && t[0] === 'trust') return false;
       if (ro && t[0] === 'actions') return false;
       return true;
     });
     var current = (DRAWER[tab] && !(trustHidden && tab === 'trust') && !(ro && tab === 'actions')) ? tab : 'overview';
-    return '<header class="stx-dhead">' + avatar(p.name, 'xl') + '<div><h3>' + val(p.name) + '</h3><p><span class="mono">' + val(p.regNo) + '</span> · <span class="stx-cls">' + val(p.className) + '</span> ' +
-      esc([p.deptCode || p.deptName, p.batch].filter(Boolean).join(' · ')) + ' ' + statusMark(p) + '</p></div>' +
-      '<span class="push">' + (ro ? '' : '<button type="button" class="stx-btn" data-act="edit">' + icon('edit-3') + 'Edit</button>') + '<button type="button" class="stx-ib" data-act="close-drawer" aria-label="Close">' + icon('x', 16) + '</button></span></header>' +
-      '<nav class="stx-tabs">' + visibleTabs.map(function (t) { return '<button type="button" data-dtab="' + t[0] + '" aria-pressed="' + (t[0] === current) + '">' + t[1] + '</button>'; }).join('') + '</nav>' +
-      '<div class="stx-dbody">' + DRAWER[current](data) + '</div>';
+    return '<header class="mp-hd stx-dhead">' + avatar(p.name, 'l') + '<div><h3 class="mp-ttl">' + val(p.name) + '</h3><p class="mp-sub"><span class="mono">' + val(p.regNo) + '</span> <span class="stx-cls">' + val(p.className) + '</span> ' +
+      esc([p.deptCode || p.deptName, p.batch].filter(Boolean).join(', ')) + ' ' + statusMark(p) + '</p></div>' +
+      ((opts && opts.buttons) || (ro ? '' : '<button type="button" class="stx-btn" data-act="edit">' + icon('edit-3') + 'Edit</button>')) +
+      '<button type="button" class="mp-x" data-act="close-drawer" aria-label="Close"></button></header>' +
+      '<nav class="pop-tabs" aria-label="Parts of the record">' + visibleTabs.map(function (t) { return '<button type="button" data-dtab="' + t[0] + '" aria-pressed="' + (t[0] === current) + '">' + t[1] + '</button>'; }).join('') + '</nav>' +
+      '<div class="mp-bd">' + DRAWER[current](data) + '</div>';
+  }
+
+  // Two tabs load their own content after the record is drawn: the day of the roster and, in Admin, the trust view
+  function afterPaint(el, data) {
+    var days = el.querySelector('.stx-days'), trust = el.querySelector('.stx-trust'), p = data.profile, bar = el.querySelector('.pop-tabs');
+    var on = bar && bar.querySelector('[aria-pressed="true"]');
+    if (on) bar.scrollLeft = on.offsetLeft - bar.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2;
+    if (days && root.MusterStudentDay) root.MusterStudentDay.mount(days, { classId: p.classId, trackId: p.trackId });
+    if (trust && root.MusterTrustView && p.id) root.MusterTrustView.mount(trust, p.id);
   }
 
   if (inNode) {
@@ -210,7 +222,7 @@
   var seq = 0;
   var summarySeq = 0;
   var searchTimer = null;
-  var drawer = { id: '', tab: 'overview', data: null };
+  var drawer = { id: '', tab: 'overview', data: null, own: {} };
 
   var toast = function (text, kind) { if (root.showToast) root.dbToast(text, kind); };
   var errToast = function (text, err) { if (root.dbToast) root.dbToast(text, 'error', err); };
@@ -657,29 +669,43 @@
   /* ── profile drawer (lives in #m-stu-detail so links and other tabs can open it) ── */
   var drawerBox = function () { return document.getElementById('stx-drawer'); };
 
+  // the frame with one line, for a record that is on its way or could not be opened
+  var plainRecord = function (title, body) {
+    return '<header class="mp-hd stx-dhead"><h3 class="mp-ttl">' + title + '</h3><button type="button" class="mp-x" data-act="close-drawer" aria-label="Close"></button></header><div class="mp-bd">' + body + '</div>';
+  };
+
   function paintDrawer() {
     var el = drawerBox();
     if (!el) return;
-    el.innerHTML = drawer.data ? drawerHtml(drawer.data, drawer.tab, { readOnlyActions: readOnlyActions() }) : (window.MusterSkeleton ? window.MusterSkeleton.modal(5) : '<p class="stx-none">Loading…</p>');
+    if (!drawer.data) {
+      el.innerHTML = plainRecord('Student record', root.MusterSkeleton ? root.MusterSkeleton.modal(5) : '<p class="stx-none">Loading…</p>');
+      if (drawer.own.wait) drawer.own.wait(el.querySelector('.mp-bd'));
+      return;
+    }
+    el.innerHTML = drawerHtml(drawer.data, drawer.tab, { readOnlyActions: readOnlyActions(), trust: drawer.own.trust, buttons: drawer.own.buttons });
+    afterPaint(el, drawer.data);
   }
 
   function loadDrawer() {
     var id = drawer.id;
-    return call('GET', '/' + encodeURIComponent(id) + '/overview').then(function (r) {
+    return (drawer.own.load ? drawer.own.load() : call('GET', '/' + encodeURIComponent(id) + '/overview')).then(function (r) {
       if (drawer.id !== id) return;
       drawer.data = r.data;
       paintDrawer();
     }).catch(function () {
       if (drawer.id !== id) return;
+      if (drawer.own.fail) return drawer.own.fail();
       var el = drawerBox();
-      if (el) el.innerHTML = '<div class="stx-empty"><b>Could not open this student</b><span>Loading the student didn’t work. Try again, or reload the page if it keeps happening.</span><button type="button" class="stx-btn" data-act="close-drawer">Close</button></div>';
+      if (el) el.innerHTML = plainRecord('Could not open this student', '<p class="stx-none">Loading the student didn’t work. Try again, or reload the page if it keeps happening.</p>');
       errToast('Loading the student didn’t work. Try again, or reload the page if it keeps happening.');
     });
   }
 
-  function openDrawer(id, tab) {
+  // own: what another page does itself: load() gives { data }, buttons for the head, trust: always show that tab,
+  // wait(el) draws what stands there while it loads, fail() when it cannot be loaded, close()
+  function openDrawer(id, tab, own) {
     if (!id) return;
-    drawer = { id: String(id), tab: tab || 'overview', data: null };
+    drawer = { id: String(id), tab: tab || 'overview', data: null, own: own || {} };
     var mid = drawerModalId();
     if (typeof root.openModalBg === 'function') root.openModalBg(mid);
     else { var m = document.getElementById(mid); if (m) m.classList.add('open'); }
@@ -744,7 +770,7 @@
       toast('Add student from the Admin portal.', 'info');
       return;
     }
-    if (name === 'close-drawer') return closeDrawer();
+    if (name === 'close-drawer') return drawer.own.close ? drawer.own.close() : closeDrawer();
     if (name === 'bulk-clear') { state.selected = {}; return render(); }
     if (name === 'bulk-restrict' || name === 'bulk-allow' || name === 'bulk-delete') return askBulk(name.slice(5));
   }
@@ -957,6 +983,7 @@
   root.refreshStudentList = function () { return box && state.summary ? refresh() : Promise.resolve(); };
   root.openStuDetail = openDrawer;
   root.switchStuDetailTab = switchTab;
+  root.closeStuDetail = closeDrawer;
   root.refreshStudentDrawer = function () { if (drawer.id) loadDrawer(); };
   root.showStudentAdded = function (student) {
     showPassword({ title: 'Student added', id: student._id, name: student.name || student.fullName, username: student.username, password: student.oneTimePassword, email: student.email, emailed: false, added: true });

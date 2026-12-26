@@ -2053,6 +2053,22 @@ body {
   max-width: 580px;
 }
 
+/* Push Notice to Smart Boards popup */
+.board-notice-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.board-notice-form .fg[hidden] {
+  display: none;
+}
+.board-notice-clear {
+  margin-right: auto;
+}
+#modal-board-broadcast .form-actions {
+  flex-wrap: wrap;
+}
+
 /* Smart Board Diagnostics & Telemetry Modal */
 .diag-grid {
   display: grid;
@@ -2430,3 +2446,20 @@ button.modal-close {
   cursor: wait !important;
   opacity: .88 !important;
 }
+
+/* Forms in popups: fields side by side, one under the other on a phone */
+.form-grid { display: grid; gap: 14px; }
+.form-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.form-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+:is(.mbody, .pop-fold) > * + .fg, :is(.mbody, .pop-fold) > * + .form-grid { margin-top: 14px; }
+:is(.mbody, .pop-fold) > :is(input[type=hidden], summary) + * { margin-top: 0; }
+.board-notice-form > * + * { margin-top: 0; }
+#confirm-modal-msg, #alert-modal-msg { white-space: pre-line; }
+.rm-pop-box { margin-top: 14px; padding: 14px; border: 1px solid var(--br); border-radius: 12px; background: var(--gLt); }
+.rm-pop-box.info { border-color: rgba(59, 130, 246, .2); background: rgba(59, 130, 246, .08); }
+.rm-pop-code { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rm-pop-code > input { flex: 1 1 150px; min-width: 0; }
+.form-grid .fg { margin: 0; min-width: 0; }
+.form-grid .fg > .btn-sm { min-height: 42px; width: 100%; justify-content: center; }
+@media (max-width: 720px) { .form-grid-2, .form-grid-3 { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 720px) { #modal-register-board .fg > div { flex-wrap: wrap; gap: 6px 10px; } }

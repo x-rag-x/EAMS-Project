@@ -1194,6 +1194,20 @@ var _memStore = {};
 
   var _apprIndicatorInit = false;
   // ══ C6: UNIFIED APPROVALS INBOX CONTROLLER ══
+  /** The days of an on-duty request: "11 to 12 Jan", or every day when some are left out. */
+  function odDateText(item) {
+    var ev = item.eventDetails || {};
+    var days = (item.dates || []).slice().sort();
+    var first = days[0] || ev.startDate || item.startDate;
+    var last = days[days.length - 1] || ev.endDate || item.endDate || first;
+    if (!first) return '';
+    var a = parseDateSafe(first), b = parseDateSafe(last);
+    var word = function(d) { return d.getDate() + ' ' + d.toLocaleString('en-GB', { month: 'short' }); };
+    if (days.length && Math.round((b - a) / 86400000) + 1 !== days.length) return days.map(function(v) { return word(parseDateSafe(v)); }).join(', ');
+    if (+a === +b) return word(a);
+    return (a.getMonth() === b.getMonth() ? a.getDate() : word(a)) + ' to ' + word(b);
+  }
+
   window.ApprovalsInbox = {
     activeTab: 'leaves',
     searchQuery: '',
@@ -1237,12 +1251,24 @@ var _memStore = {};
         ttTab.style.display = showTtTab ? '' : 'none';
       }
       if ((this.activeTab === 'devices' && !showDevTab) || (this.activeTab === 'timetable' && !showTtTab)) {
+        var asked = this.activeTab;
         this.switchTab('leaves');
+        this.waitingTab = asked;
       }
+    },
+
+    /** The device advisor check ends after the tabs are drawn: draw them again and open the tab the link asked for. */
+    onDeviceAccessKnown: function() {
+      var page = document.getElementById('pg-approvals');
+      if (!page || !page.classList.contains('act')) return;
+      this.updateRoleTabVisibility();
+      if (this.waitingTab === 'devices' && !document.getElementById('appr-tab-devices').hidden) this.switchTab('devices');
+      updateExecTabIndicator('appr-tabs-bar', 'appr-tab-ind', false);
     },
 
     switchTab: function(tabName) {
       if (!tabName) tabName = 'leaves';
+      this.waitingTab = null; // a tab that was hidden before the rights were known
       this.activeTab = tabName;
       this.selectedIds.clear();
       this.focusedIndex = -1;
@@ -1570,11 +1596,10 @@ var _memStore = {};
         name = (item.student && item.student.name) || item.studentName || 'Student';
         regNo = (item.student && item.student.regNo) || item.studentRegNo || '';
         typeLabel = item.kind || item.category || 'On-Duty';
-        extraLabel = item.eventTitle || '';
-        bodyText = item.description || item.reason || item.eventTitle || 'On-Duty Authorization Request';
-        var sDate = item.startDate ? new Date(item.startDate).toLocaleDateString() : '';
-        var eDate = item.endDate ? new Date(item.endDate).toLocaleDateString() : '';
-        dateMeta = sDate + (eDate && eDate !== sDate ? ' → ' + eDate : '');
+        var ev = item.eventDetails || {};
+        extraLabel = item.coverageLabel || '';
+        bodyText = [ev.name || item.eventTitle, ev.hostCollege].filter(Boolean).join(', ') || item.description || item.reason || 'On-Duty Authorization Request';
+        dateMeta = odDateText(item);
         if (item.proofUrl && item.proofUrl.startsWith('https:')) attachUrl = item.proofUrl;
       } else if (tab === 'devices') {
         name = item.name || (item.student && item.student.name) || 'Student';
@@ -1894,7 +1919,7 @@ var _memStore = {};
       var ids = Array.from(this.selectedIds);
       if (!ids.length) return;
       var btn = _clickedBtn('[onclick*="bulkApproveSelected"]');
-      var ok = await showConfirm('Are you sure you want to approve ' + ids.length + ' selected requests?', 'Approve Selected Requests', null, null, { confirmText: 'Approve All' });
+      var ok = await showConfirm('Are you sure you want to approve ' + ids.length + ' selected requests?', 'Approve Selected Requests', null, null, { confirmText: 'Approve ' + ids.length + (ids.length === 1 ? ' request' : ' requests') });
       if (!ok) return;
 
       withBtn(btn, { busy: 'Approving…', done: 'Approved' }, function() {
@@ -1927,7 +1952,7 @@ var _memStore = {};
       var ids = Array.from(this.selectedIds);
       if (!ids.length) return;
       var btn = _clickedBtn('[onclick*="bulkRejectSelected"]');
-      var ok = await showConfirm('Are you sure you want to reject ' + ids.length + ' selected requests?', 'Reject Selected Requests', null, null, { danger: true, confirmText: 'Reject All' });
+      var ok = await showConfirm('Are you sure you want to reject ' + ids.length + ' selected requests?', 'Reject Selected Requests', null, null, { danger: true, confirmText: 'Reject ' + ids.length + (ids.length === 1 ? ' request' : ' requests') });
       if (!ok) return;
 
       withBtn(btn, { busy: 'Rejecting…', done: 'Rejected' }, function() {
@@ -6719,11 +6744,11 @@ var _memStore = {};
   function showQuickPassModal(code) {
     var modal = document.getElementById('modal-quick-pass');
     if (!modal) return;
-    modal.style.display = 'flex';
+    openModal(modal);
     updateQuickPassCodeDisplay(code);
     updateQuickPassRotationBadge();
     var tb = document.getElementById('qp-live-tbody');
-    if (tb) tb.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:16px;color:#94a3b8;">Waiting for students to enter code…</td></tr>';
+    if (tb) tb.innerHTML = '<tr><td colspan="5" class="live-empty">Waiting for students to enter the code…</td></tr>';
     var comp = document.getElementById('qp-count-completed');
     if (comp) comp.textContent = '0';
     var rem = document.getElementById('qp-count-remaining');
@@ -6733,7 +6758,7 @@ var _memStore = {};
 
   function closeQuickPassModal() {
     var modal = document.getElementById('modal-quick-pass');
-    if (modal) modal.style.display = 'none';
+    if (modal) closeModal(modal);
   }
   window.closeQuickPassModal = closeQuickPassModal;
 
@@ -6827,7 +6852,7 @@ var _memStore = {};
     var tbody = document.getElementById('qp-live-tbody');
     if (!tbody) return;
     if (!records || !records.length) {
-      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:16px;color:#94a3b8;">Waiting for students to enter code…</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="5" class="live-empty">Waiting for students to enter the code…</td></tr>';
       return;
     }
     tbody.innerHTML = records.map(function(r, idx) {
@@ -6837,11 +6862,11 @@ var _memStore = {};
       var rowClass = isNewlyJoined ? 'live-join-row' : '';
       var joinBadge = isNewlyJoined ? ' <span class="live-join-badge"><re-icon icon="sparkles" size="10"></re-icon> Just Joined</span>' : '';
       return '<tr class="' + rowClass + '">'
-        + '<td style="font-weight:700;color:#94a3b8;">' + (idx + 1) + '</td>'
-        + '<td style="font-weight:600;font-family:monospace;">' + (r.regNo || '—') + '</td>'
-        + '<td style="font-weight:600;">' + (r.studentName || 'Student') + joinBadge + '</td>'
-        + '<td><span style="font-size:11px;padding:1px 6px;border-radius:6px;background:#fef3c7;color:#92400e;font-weight:700;">R' + (r.rotation || 1) + '</span></td>'
-        + '<td style="font-size:11px;color:#64748b;">' + timeStr + '</td>'
+        + '<td>' + (idx + 1) + '</td>'
+        + '<td>' + escapeHtml(r.regNo || '—') + '</td>'
+        + '<td><b>' + escapeHtml(r.studentName || 'Student') + '</b>' + joinBadge + '</td>'
+        + '<td>' + escapeHtml(r.rotation || 1) + '</td>'
+        + '<td>' + timeStr + '</td>'
         + '</tr>';
     }).join('');
   }
@@ -6977,14 +7002,14 @@ var _memStore = {};
   function openQrBoardChoiceModal(triggerBtn) {
     pendingQrStartBtn = triggerBtn || null;
     const modal = document.getElementById('modal-qr-board-choice');
-    if (modal) modal.style.display = 'flex';
+    if (modal) openModal(modal);
     else startLiveSession('qr', { showOnBoard: false, boardChoiceResolved: true });
   }
 
   function closeQrBoardChoiceModal() {
     pendingQrStartBtn = null;
     const modal = document.getElementById('modal-qr-board-choice');
-    if (modal) modal.style.display = 'none';
+    if (modal) closeModal(modal);
   }
 
   function confirmQrBoardChoice(pushToBoard) {
@@ -6997,13 +7022,8 @@ var _memStore = {};
     activeQrOnBoard = Boolean(isOnBoard);
     const b = document.getElementById('btn-qr-push-board');
     if (!b) return;
-    if (activeQrOnBoard) {
-      b.innerHTML = '<re-icon icon="tv" size="14"></re-icon> On Board ✓';
-      b.style.background = '#10b981';
-    } else {
-      b.innerHTML = '<re-icon icon="tv" size="14"></re-icon> Push to Board';
-      b.style.background = '#059669';
-    }
+    b.innerHTML = '<re-icon icon="tv" size="14"></re-icon> ' + (activeQrOnBoard ? 'On the board' : 'Push to Board');
+    b.classList.toggle('is-on', activeQrOnBoard);
   }
 
   function pushActiveQrToBoard() {
@@ -7026,11 +7046,11 @@ var _memStore = {};
 
   function openFacultyBoardPromptModal() {
     const m = document.getElementById('modal-faculty-board-prompt');
-    if (m) m.style.display = 'flex';
+    if (m) openModal(m);
   }
   function closeFacultyBoardPromptModal() {
     const m = document.getElementById('modal-faculty-board-prompt');
-    if (m) m.style.display = 'none';
+    if (m) closeModal(m);
   }
   function setFacultyBoardPreset(text) {
     const ta = document.getElementById('fac-board-msg');
@@ -7164,13 +7184,13 @@ var _memStore = {};
 
   function showQrModal() {
     var modal = document.getElementById('modal-qr-session');
-    if (modal) modal.style.display = 'flex';
+    if (modal) openModal(modal);
   }
   window.showQrModal = showQrModal;
 
   function hideQrModal() {
     var modal = document.getElementById('modal-qr-session');
-    if (modal) modal.style.display = 'none';
+    if (modal) closeModal(modal);
   }
   window.hideQrModal = hideQrModal;
 
@@ -7358,7 +7378,7 @@ var _memStore = {};
       return;
     }
     var modal = document.getElementById('modal-qr-review');
-    if (modal) modal.style.display = 'flex';
+    if (modal) openModal(modal);
 
     var tbody = document.getElementById('qr-review-tbody');
     if (tbody) tbody.innerHTML = UIStates.skeletonTableRows(4, 6);
@@ -7387,7 +7407,7 @@ var _memStore = {};
 
   function closeQrReviewModal() {
     var modal = document.getElementById('modal-qr-review');
-    if (modal) modal.style.display = 'none';
+    if (modal) closeModal(modal);
   }
   window.closeQrReviewModal = closeQrReviewModal;
 
@@ -8698,10 +8718,7 @@ var _memStore = {};
 
   function openFacultyGroupODModal() {
     var el = document.getElementById('m-faculty-group-od');
-    if (el) {
-      el.style.display = 'flex';
-      el.classList.add('open');
-    }
+    if (el) openModal(el);
 
     // Reset selection state
     clearGroupODHead();
@@ -8709,35 +8726,46 @@ var _memStore = {};
     renderGroupODMemberChips();
     switchGroupODTab('invite');
 
-    // Fetch students list for search dropdown
-    fetchGroupODStudents();
+    // Both pickers start empty and search as the teacher types
+    var memberSearch = document.getElementById('god-member-search');
+    if (memberSearch) memberSearch.value = '';
+    filterGroupODHeadStudents('');
+    filterGroupODMemberStudents('');
 
     // Fetch teacher's pending group invites and student-submitted drafts
     loadTeacherGroupODQueue();
   }
   window.openFacultyGroupODModal = openFacultyGroupODModal;
 
-  function fetchGroupODStudents(query) {
-    var url = '/api/od/students-search' + (query ? ('?q=' + encodeURIComponent(query)) : '');
-    api(url, { headers: authHeaders() })
-      .then(function(r) { return r.json(); })
-      .then(function(res) {
-        if (res.ok && Array.isArray(res.students)) {
-          _godAllStudents = res.students;
-          populateGroupODHeadDropdown(res.students);
-          populateGroupODMemberDropdown(res.students);
-        }
-      })
-      .catch(function(err) {
-        console.warn('[GroupOD] Student fetch error:', err.message);
-      });
+  var _godSearch = {}; // the newest search of each picker; the answer of an older one is dropped
+
+  /** Searches students from the third letter (the server takes no shorter search). fill(students, note): note is what an empty list says. */
+  function searchGroupODStudents(picker, query, fill) {
+    query = (query || '').trim();
+    clearTimeout(_godSearch[picker]);
+    _godSearch[picker] = null;
+    if (query.length < 3) return fill([], 'Type 3 letters of a name or register number');
+    var mine = _godSearch[picker] = setTimeout(function() {
+      api('/api/od/students-search?q=' + encodeURIComponent(query), { headers: authHeaders() })
+        .then(function(r) { return r.json(); })
+        .then(function(res) {
+          if (_godSearch[picker] !== mine) return;
+          var students = (res.ok && res.students) || [];
+          _godAllStudents = students.concat(_godAllStudents); // the other picker still shows its own results
+          fill(students, res.error);
+        })
+        .catch(function(err) {
+          console.warn('[GroupOD] Student fetch error:', err.message);
+          if (_godSearch[picker] === mine) fill([], 'The search did not work. Please try again.');
+        });
+    }, 300);
   }
 
-  function populateGroupODHeadDropdown(list) {
+  function populateGroupODHeadDropdown(list, note) {
     var sel = document.getElementById('god-head-select');
     if (!sel) return;
     if (!list || !list.length) {
-      sel.innerHTML = '<option value="">No matching students found</option>';
+      sel.innerHTML = '<option value="">' + escapeHtml(note || 'No matching students found') + '</option>';
       sel.style.display = 'block';
       return;
     }
@@ -8749,24 +8777,7 @@ var _memStore = {};
   }
 
   function filterGroupODHeadStudents(query) {
-    query = (query || '').toLowerCase().trim();
-    if (!query) {
-      populateGroupODHeadDropdown(_godAllStudents);
-      return;
-    }
-    var filtered = _godAllStudents.filter(function(s) {
-      return (s.name && s.name.toLowerCase().includes(query)) ||
-             (s.fullName && s.fullName.toLowerCase().includes(query)) ||
-             (s.registerNo && s.registerNo.toLowerCase().includes(query)) ||
-             (s.trackId && s.trackId.toLowerCase().includes(query)) ||
-             (s.class && s.class.toLowerCase().includes(query)) ||
-             (s.deptCode && s.deptCode.toLowerCase().includes(query));
-    });
-    if (!filtered.length && query.length >= 2) {
-      fetchGroupODStudents(query);
-    } else {
-      populateGroupODHeadDropdown(filtered);
-    }
+    searchGroupODStudents('head', query, populateGroupODHeadDropdown);
   }
   window.filterGroupODHeadStudents = filterGroupODHeadStudents;
 
@@ -8776,6 +8787,8 @@ var _memStore = {};
     var found = _godAllStudents.find(function(s) { return s.trackId === trackId; });
     if (!found) return;
 
+    clearTimeout(_godSearch.head); // a search still on its way must not reopen the list
+    _godSearch.head = null;
     _godSelectedHead = found;
     var badgeEl = document.getElementById('god-head-selected-badge');
     var nameEl = document.getElementById('god-head-name');
@@ -8866,11 +8879,11 @@ var _memStore = {};
   }
   window.submitGroupODInvite = submitGroupODInvite;
 
-  function populateGroupODMemberDropdown(list) {
+  function populateGroupODMemberDropdown(list, note) {
     var sel = document.getElementById('god-member-select');
     if (!sel) return;
     if (!list || !list.length) {
-      sel.innerHTML = '<option value="">No matching students found</option>';
+      sel.innerHTML = '<option value="">' + escapeHtml(note || 'No matching students found') + '</option>';
       sel.style.display = 'block';
       return;
     }
@@ -8882,18 +8895,7 @@ var _memStore = {};
   }
 
   function filterGroupODMemberStudents(query) {
-    query = (query || '').toLowerCase().trim();
-    if (!query) {
-      populateGroupODMemberDropdown(_godAllStudents);
-      return;
-    }
-    var filtered = _godAllStudents.filter(function(s) {
-      return (s.name && s.name.toLowerCase().includes(query)) ||
-             (s.fullName && s.fullName.toLowerCase().includes(query)) ||
-             (s.registerNo && s.registerNo.toLowerCase().includes(query)) ||
-             (s.trackId && s.trackId.toLowerCase().includes(query));
-    });
-    populateGroupODMemberDropdown(filtered);
+    searchGroupODStudents('member', query, populateGroupODMemberDropdown);
   }
   window.filterGroupODMemberStudents = filterGroupODMemberStudents;
 
@@ -9150,20 +9152,10 @@ function openChangePwModal() {
   ['changePwCur','changePwNew','changePwConf'].forEach(function(id){ document.getElementById(id).value=''; });
   document.getElementById('changePwErr').style.display='none';
   document.getElementById('changePwOk').style.display='none';
-  if (typeof openModal === 'function') {
-    openModal('changePwModal');
-  } else {
-    var m = document.getElementById('changePwModal');
-    if (m) { m.style.display='flex'; m.classList.add('open'); }
-  }
+  openModal('changePwModal');
 }
 function closeChangePwModal() {
-  if (typeof closeModal === 'function') {
-    closeModal('changePwModal');
-  } else {
-    var m = document.getElementById('changePwModal');
-    if (m) { m.classList.remove('open'); m.style.display='none'; }
-  }
+  closeModal('changePwModal');
 }
 function submitChangePw() {
   var cur=document.getElementById('changePwCur').value.trim();
@@ -9220,7 +9212,7 @@ function forwardToRepModal() {
   }
 
   var modal = document.getElementById('modal-rep-share');
-  if (modal) modal.style.display = 'flex';
+  if (modal) openModal(modal);
   var spinner = document.getElementById('rep-loading-spinner');
   var list = document.getElementById('rep-list-container');
   if (spinner) spinner.style.display = 'block';
@@ -9233,40 +9225,29 @@ function forwardToRepModal() {
   .then(function(data) {
     if (spinner) spinner.style.display = 'none';
     if (!list) return;
-    list.style.display = 'flex';
+    list.style.display = 'grid';
     var reps = data.reps || [];
     if (!reps.length) {
-      list.innerHTML = '<div style="text-align:center;padding:24px;color:#64748b;">'
-        + '<div style="font-size:28px;margin-bottom:8px;"><re-icon icon="alert-triangle"></re-icon></div>'
-        + '<div style="font-size:13px;font-weight:600;">No students found in this class roster.</div>'
-        + '</div>';
+      list.innerHTML = '<div class="live-empty">There are no students in this class yet.</div>';
       return;
     }
 
-    var html = '';
-    reps.forEach(function(rep) {
-      var initials = (rep.fullName || 'R').split(' ').map(function(w){return w[0];}).join('').slice(0,2).toUpperCase();
-      var repBadge = rep.isRep ? '<span style="background:#dcfce7;color:#166534;font-size:11px;font-weight:700;padding:2px 7px;border-radius:10px;margin-left:6px;">Class Rep</span>' : '';
-      html += '<div style="background:#f8fafc;border:1.5px solid #e2e8f0;border-radius:12px;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;">'
-        + '<div style="display:flex;align-items:center;gap:12px;">'
-        + '  <div style="width:38px;height:38px;border-radius:50%;background:#e0f2fe;color:#0369a1;font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center;">' + initials + '</div>'
-        + '  <div>'
-        + '    <div style="font-size:13.5px;font-weight:700;color:#0f172a;">' + (rep.fullName || '—') + repBadge + '</div>'
-        + '    <div style="font-size:11.5px;color:#64748b;font-family:monospace;margin-top:2px;">Reg No: ' + (rep.registerNo || '—') + '</div>'
-        + '  </div>'
-        + '</div>'
-        + '<button class="btn-pri" onclick="delegateAttendanceToRep(\'' + rep._id + '\', \'' + (rep.fullName || '').replace(/'/g, "\\'") + '\')" style="font-size:12px;padding:7px 14px;background:#059669;">'
-        + '  Delegate <re-icon icon="arrow-right"></re-icon>'
-        + '</button>'
-        + '</div>';
+    list.innerHTML = reps.map(function(rep, i) {
+      var name = rep.fullName || '—';
+      var initials = name.split(' ').map(function(w) { return w[0]; }).join('').slice(0, 2).toUpperCase();
+      return '<div class="rep-one"><span class="rep-pic" aria-hidden="true">' + escapeHtml(initials) + '</span>'
+        + '<div class="rep-who"><b>' + escapeHtml(name) + '</b>' + (rep.isRep ? '<span class="live-count is-in">Class Rep</span>' : '') + '<small>' + escapeHtml(rep.registerNo || '—') + '</small></div>'
+        + '<button type="button" class="btn-pri btn-sm" data-rep="' + i + '">Choose</button></div>';
+    }).join('');
+    list.querySelectorAll('[data-rep]').forEach(function(b) {
+      b.addEventListener('click', function() { var rep = reps[b.getAttribute('data-rep')]; delegateAttendanceToRep(rep._id, rep.fullName || ''); });
     });
-    list.innerHTML = html;
   })
   .catch(function() {
     if (spinner) spinner.style.display = 'none';
     if (list) {
       list.style.display = 'block';
-      list.innerHTML = '<div style="color:#dc2626;font-size:13px;text-align:center;padding:16px;">Unable to load class representatives right now.</div>';
+      list.innerHTML = '<div class="live-empty">The class representatives could not be loaded. Close this window and try again.</div>';
     }
     _dbErr('Unable to load class representatives right now. Please try again.');
   });
@@ -9275,7 +9256,7 @@ window.forwardToRepModal = forwardToRepModal;
 
 function closeRepShareModal() {
   var modal = document.getElementById('modal-rep-share');
-  if (modal) modal.style.display = 'none';
+  if (modal) closeModal(modal);
 }
 window.closeRepShareModal = closeRepShareModal;
 
@@ -9325,7 +9306,7 @@ function delegateAttendanceToRep(repId, repName) {
 
       var methodInd = document.getElementById('att-method-indicator');
       if (methodInd) {
-        methodInd.innerHTML = '<re-icon icon="users"></re-icon> Rep Share (' + repName + ' Pending)';
+        methodInd.innerHTML = '<re-icon icon="users"></re-icon> Rep Share (' + escapeHtml(repName) + ' Pending)';
         methodInd.style.display = 'inline-block';
       }
 
@@ -10477,13 +10458,13 @@ function runFreeSlotSearch() {
   if (!cont) return;
 
   if (!date || !period) {
-    if (summaryEl) summaryEl.textContent = 'Select a date and target period to check availability.';
-    cont.innerHTML = '<div class="fsf-empty">Select date and target period above.</div>';
+    if (summaryEl) summaryEl.textContent = '';
+    cont.innerHTML = MusterSubPicker.note('Choose a date and a period above.');
     return;
   }
 
   var reqSeq = ++_fsfSearchSeq;
-  if (summaryEl) summaryEl.textContent = 'Checking live faculty availability…';
+  if (summaryEl) summaryEl.textContent = 'Looking for free teachers…';
   cont.innerHTML = _fsfSkeletonHtml();
 
   api('/api/leave/substitutes/available?date=' + encodeURIComponent(date) + '&periodNumber=' + encodeURIComponent(period), {
@@ -10511,38 +10492,23 @@ function runFreeSlotSearch() {
       return true;
     });
 
+    teachers.sort(function(a, b) {
+      return Number(a.workloadToday || 0) - Number(b.workloadToday || 0) || Number(a.covers || 0) - Number(b.covers || 0);
+    });
     if (summaryEl) {
-      summaryEl.textContent = teachers.length + ' available faculty found for Period ' + period + ' on ' + formatDDMMYYYY(date);
+      summaryEl.textContent = teachers.length + (teachers.length === 1 ? ' teacher is' : ' teachers are') + ' free in period ' + period + ' on ' + formatDDMMYYYY(date);
     }
-
     if (teachers.length === 0) {
-      cont.innerHTML = '<div class="fsf-empty fsf-empty--error">No free teachers found matching these filters. You may adjust filters or mark the slot as emergency.</div>';
+      cont.innerHTML = MusterSubPicker.note('No free teacher matches these filters. Change them, or mark the class as an emergency.');
       return;
     }
 
-    cont.innerHTML = teachers.map(function(t, idx) {
-      var tName = t.name || t.fullName || 'Faculty';
-      var deptLabel = t.deptCode || t.department || '—';
-      var load = Number(t.workloadToday || 0);
-      return '<div class="fsf-card">'
-        + '<div class="fsf-card-info">'
-        + '  <div class="fsf-card-name">' + escapeHtml(tName) + '</div>'
-        + '  <div class="fsf-card-meta">'
-        + '    <span class="tt-slot-badge badge-theory">' + escapeHtml(deptLabel) + '</span>'
-        + '    <span>' + load + ' slot(s) today</span>'
-        + '  </div>'
-        + '</div>'
-        + '<div class="fsf-card-actions">'
-        + '  <span class="fsf-free-badge"><re-icon icon="check" size="12"></re-icon> Free</span>'
-        + '  <button type="button" class="btn-pri bxs fsf-assign-btn" data-idx="' + idx + '">Assign</button>'
-        + '</div>'
-        + '</div>';
-    }).join('');
-
-    var btns = cont.querySelectorAll('.fsf-assign-btn');
-    btns.forEach(function(btn) {
+    cont.innerHTML = MusterSubPicker.rows(teachers.map(function(t, idx) {
+      return { id: idx, name: t.name || t.fullName || 'Teacher', detail: t.department || t.deptCode || '', today: Number(t.workloadToday || 0) };
+    }), { label: 'Choose' });
+    cont.querySelectorAll('.sub-go[data-sub]').forEach(function(btn) {
       btn.addEventListener('click', function() {
-        var t = teachers[Number(btn.getAttribute('data-idx'))];
+        var t = teachers[Number(btn.dataset.sub)];
         if (t) selectSubstituteTeacher(t.trackId, t.name || t.fullName || 'Faculty', t._id || '');
       });
     });
@@ -10550,7 +10516,7 @@ function runFreeSlotSearch() {
   .catch(function(err) {
     if (reqSeq !== _fsfSearchSeq) return;
     if (summaryEl) summaryEl.textContent = 'Unable to load faculty availability.';
-    cont.innerHTML = '<div class="fsf-empty fsf-empty--error">' + escapeHtml((err && err.message) || 'Error querying free slots.') + '</div>';
+    cont.innerHTML = MusterSubPicker.note((err && err.message) || 'The free teachers could not be loaded.', 'bad');
   });
 }
 
@@ -10794,7 +10760,7 @@ var LiveSlotPrompt = (function () {
     var isSub = primarySlot.role === 'substitute';
     var kickerEl = document.getElementById('mls-kicker');
     if (kickerEl) {
-      kickerEl.innerHTML = '<span class="mls-live-dot" aria-hidden="true"></span> ' + (isSub ? 'Substitution Slot' : 'Starting Now');
+      kickerEl.innerHTML = '<i></i>' + (isSub ? 'Substitution' : 'Starting Now');
     }
     if (titleEl) {
       titleEl.textContent = (slots.length > 1)
@@ -10816,9 +10782,7 @@ var LiveSlotPrompt = (function () {
       var roomStr = rawRoom ? (/^(room|lh|hall|lab)/i.test(rawRoom) ? rawRoom : 'Room ' + rawRoom) : 'Room TBD';
       var pSpan = Math.max(1, Number(primarySlot.span) || 1);
       var pLbl = pSpan > 1 ? ('P' + primarySlot.periodNumber + '–P' + (Number(primarySlot.periodNumber) + pSpan - 1)) : ('P' + primarySlot.periodNumber);
-      subEl.innerHTML =
-        '<span class="mls-meta-pill">' + escapeHtml(pLbl) + ' · ' + escapeHtml(fmtT(primarySlot.start)) + ' – ' + escapeHtml(fmtT(primarySlot.end)) + '</span>' +
-        '<span class="mls-meta-pill"><re-icon icon="pin" size="11"></re-icon> ' + escapeHtml(roomStr) + '</span>';
+      subEl.textContent = pLbl + ' · ' + fmtT(primarySlot.start) + ' – ' + fmtT(primarySlot.end) + ' · ' + roomStr;
     }
 
     if (bodyEl) {
@@ -10832,7 +10796,7 @@ var LiveSlotPrompt = (function () {
           +   '<span class="mls-type-pill' + (s.isLab ? ' lab' : '') + '">' + escapeHtml(s.type || 'Theory') + '</span>'
           + '</div>'
           + '<div class="mls-subject-name">' + escapeHtml(s.subjectName || s.subject) + '</div>'
-          + (subBadge ? '<div style="margin-top:6px;">' + subBadge + '</div>' : '')
+          + (subBadge ? '<div>' + subBadge + '</div>' : '')
           + '</div>';
       }).join('');
     }
@@ -10847,8 +10811,7 @@ var LiveSlotPrompt = (function () {
     var qrBtn = document.getElementById('mls-qr');
     if (qrBtn) qrBtn.style.display = (att.liveSessions === false) ? 'none' : 'inline-flex';
 
-    modalEl.classList.add('open');
-    modalEl.style.display = 'flex';
+    openModal(modalEl);
 
     var manualBtn = document.getElementById('mls-manual');
     if (manualBtn) manualBtn.focus();
@@ -10868,10 +10831,7 @@ var LiveSlotPrompt = (function () {
     });
 
     var modalEl = document.getElementById('m-live-slot');
-    if (modalEl) {
-      modalEl.classList.remove('open');
-      modalEl.style.display = 'none';
-    }
+    if (modalEl) closeModal(modalEl);
     _currentSlots = [];
   }
 
@@ -10891,10 +10851,7 @@ var LiveSlotPrompt = (function () {
     });
 
     var modalEl = document.getElementById('m-live-slot');
-    if (modalEl) {
-      modalEl.classList.remove('open');
-      modalEl.style.display = 'none';
-    }
+    if (modalEl) closeModal(modalEl);
     _currentSlots = [];
 
     navigateToAttendance(slot.classTrackId || toClassTrackId(slot.classId), slot.subjectId, slot.periodNumber, today);
@@ -10907,15 +10864,6 @@ var LiveSlotPrompt = (function () {
       }
     }, 450);
   }
-
-  document.addEventListener('keydown', function(e) {
-    if (e.key === 'Escape') {
-      var m = document.getElementById('m-live-slot');
-      if (m && (m.classList.contains('open') || m.style.display === 'flex')) {
-        close('dismiss');
-      }
-    }
-  });
 
   function startClass() {
     var due = _currentSlots.slice();
@@ -11065,18 +11013,12 @@ var HardOverduePrompt = (function () {
 
   function open() {
     var modal = document.getElementById('m-hard-overdue');
-    if (modal) {
-      modal.classList.add('open');
-      modal.style.display = 'flex';
-    }
+    if (modal && !modal.classList.contains('open')) openModal(modal);
   }
 
   function close() {
     var modal = document.getElementById('m-hard-overdue');
-    if (modal) {
-      modal.classList.remove('open');
-      modal.style.display = 'none';
-    }
+    if (modal && modal.classList.contains('open')) closeModal(modal);
   }
 
   function takeAttendanceNow() {

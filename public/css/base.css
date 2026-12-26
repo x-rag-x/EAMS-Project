@@ -111,7 +111,7 @@ re-icon[weight="filled"] .reicon-o { display: none; }
 
 .mc {
   margin-left: var(--sb-w, 247px); flex: 1; display: flex; flex-direction: column;
-  min-height: 100vh; transition: margin-left 520ms cubic-bezier(.22,1,.36,1), max-width 520ms cubic-bezier(.22,1,.36,1);
+  min-height: 100vh;
   max-width: calc(100vw - var(--sb-w, 247px));
 }
 
@@ -1036,33 +1036,103 @@ button.btn-icon.is-error {
   .page-wrap { padding: 16px }
 }
 
-/* ── LOGOUT / AUTO-LOGOUT FREEZE OVERLAY ── */
-.logout-freeze-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(15, 35, 15, 0.75);
-  backdrop-filter: blur(8px);
-  z-index: 9999999;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  color: #fff;
-  font-family: 'Poppins', sans-serif;
-  pointer-events: all !important;
-  cursor: not-allowed !important;
-  user-select: none !important;
-  animation: freezeFadeIn 0.2s ease forwards;
+/* ── SIGN-OUT SCREEN ────────────────────────────────────
+   js/core/session.js shows it. The two covers of the register close over the page, sheet by sheet; light and dark green
+   change sides while it stands (two seconds); then the dark green of the sign-in page spreads from the middle.
+   Its greens are fixed because the timetable page has other colours. The styles without animations are the closed
+   register, so the screen is complete when nothing may move. */
+.signout {
+  --so-ink: #0c3311; --so-deep: #1b5e20; --so-mid: #2e7d32; --so-moss: #388e3c; --so-leaf: #4caf50;
+  --so-fresh: #66bb6a; --so-mint: #a5d6a7; --so-mist: #f4f7f4;
+  --so-ease: cubic-bezier(.22, 1, .36, 1);
+  --so-dark: linear-gradient(160deg, var(--so-mid), var(--so-deep) 55%, #154a1a);
+  --so-light: linear-gradient(160deg, var(--so-mint), var(--so-fresh) 50%, var(--so-leaf));
+  position: fixed; inset: 0 auto auto 0; z-index: 2147483647;
+  width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
+  display: grid; place-items: center; overflow: hidden;
+  background: none; color: #1a2e1a; font-family: 'Poppins', sans-serif; text-align: center;
+  cursor: default; user-select: none; pointer-events: auto;
+}
+html.signout-shut { overflow: hidden !important; }
+
+/* covers: three sheets a side, round at the front. The right side is the left one mirrored, with light and dark swapped */
+.signout-side { position: absolute; inset: 0 50% 0 0; overflow: hidden; }
+.signout-side--r { inset: 0 0 0 50%; transform: scaleX(-1); }
+.signout-sheet {
+  position: absolute; inset: 0 -30% 0 0; border-radius: 0 23% 23% 0 / 0 50% 50% 0; background: var(--so-mint);
+  animation: signout-shut 560ms var(--so-ease) both;
+}
+.signout-sheet:nth-child(2) { background: var(--so-leaf); animation-delay: 90ms; }
+.signout-sheet:nth-child(3) { background: var(--so-dark); animation-delay: 180ms; }
+.signout-side--r .signout-sheet { background: var(--so-deep); }
+.signout-side--r .signout-sheet:nth-child(2) { background: var(--so-mid); }
+.signout-side--r .signout-sheet:nth-child(3) { background: var(--so-light); }
+
+/* two turns while it stands: light sheets run from the spine over the dark cover and dark ones over the light cover,
+   then both come back from the outside. The hard shadows are the other greens running ahead */
+.signout-turn {
+  position: absolute; inset: 0 0 0 -30%; border-radius: 23% 0 0 23% / 50% 0 0 50%; background: var(--so-light);
+  box-shadow: -3.5vw 0 0 var(--so-leaf), -8vw 0 0 var(--so-moss);
+  animation: signout-out 1000ms cubic-bezier(.6, .05, .25, 1) 860ms both;
+}
+.signout-turn--back {
+  inset: 0 -30% 0 0; border-radius: 0 23% 23% 0 / 0 50% 50% 0; background: var(--so-dark);
+  box-shadow: 3.5vw 0 0 var(--so-moss), 8vw 0 0 var(--so-leaf);
+  animation: signout-back 1000ms cubic-bezier(.6, .05, .25, 1) 1700ms both;
+}
+.signout-side--r .signout-turn { background: var(--so-dark); box-shadow: -3.5vw 0 0 var(--so-moss), -8vw 0 0 var(--so-leaf); }
+.signout-side--r .signout-turn--back { background: var(--so-light); box-shadow: 3.5vw 0 0 var(--so-leaf), 8vw 0 0 var(--so-moss); }
+
+/* the label on the cover */
+.signout-label {
+  position: relative; width: min(360px, calc(100vw - 40px)); padding: 42px 32px 38px; border-radius: 24px; background: var(--so-mist);
+  box-shadow: 0 34px 70px -22px rgba(12, 51, 17, .6), 0 6px 18px rgba(12, 51, 17, .18);
+  animation: signout-label 620ms var(--so-ease) 340ms both;
+}
+.signout-label::after { content: ""; position: absolute; inset: 8px; border: 1px solid rgba(46, 125, 50, .2); border-radius: 17px; }
+.signout-mark { position: relative; width: 104px; height: 82px; margin: 0 auto 22px; }
+.signout-mark svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.signout-page { transform-origin: 50% 60%; animation: signout-page 620ms cubic-bezier(.34, 1.4, .64, 1) 520ms both; }
+.signout-page--r { --so-from: -1; animation-delay: 600ms; }
+.signout-rule { stroke-dasharray: 1; animation: signout-draw 320ms ease-out 900ms both; }
+.signout-rule + .signout-rule { animation-delay: 1010ms; }
+.signout-check { stroke-dasharray: 1; animation: signout-draw 420ms var(--so-ease) 1250ms both; }
+.signout-ring {
+  position: absolute; left: 50%; top: 50%; width: 148px; height: 148px; margin: -74px 0 0 -74px; border-radius: 50%;
+  border: 2px solid var(--so-fresh); opacity: 0; animation: signout-ring 760ms ease-out 1300ms forwards;
+}
+.signout-title { display: grid; font-size: 21px; font-weight: 700; line-height: 1.3; letter-spacing: -.01em; }
+.signout-title > * { grid-area: 1 / 1; animation: signout-word-in 320ms var(--so-ease) 1280ms both; }
+.signout-title > :first-child { opacity: 0; animation: signout-word-out 860ms ease 420ms both; }
+.signout-why { margin: 6px 0 0; font-size: 13.5px; line-height: 1.5; color: #4f6b4f; }
+.signout-line { height: 4px; margin: 22px 22px 0; border-radius: 4px; background: #dbe8db; overflow: hidden; }
+.signout-line > i {
+  display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--so-deep), var(--so-leaf) 60%, var(--so-mint));
+  transform-origin: 0 50%; animation: signout-line 2340ms cubic-bezier(.4, .1, .4, 1) 500ms both;
 }
 
-@keyframes freezeFadeIn {
-  from { opacity: 0; transform: scale(0.98); }
-  to { opacity: 1; transform: scale(1); }
+/* leaving: the sign-in page starts on this green */
+.signout-ink {
+  position: absolute; left: 50%; top: 50%; width: 150vmax; height: 150vmax; margin: -75vmax 0 0 -75vmax; border-radius: 50%;
+  background: var(--so-ink); transform: scale(0);
 }
+.signout.is-leaving .signout-ink { animation: signout-ink 420ms cubic-bezier(.55, 0, .3, 1) both; }
+.signout.is-leaving .signout-label { animation: signout-label-out 260ms ease-in both; z-index: 1; }
 
-@keyframes spinLoader {
-  to { transform: rotate(360deg); }
+@keyframes signout-shut { from { transform: translateX(-101%); } }
+@keyframes signout-out { from { transform: translateX(calc(100% + 9vw)); } }
+@keyframes signout-back { from { transform: translateX(calc(-100% - 9vw)); } }
+@keyframes signout-label { from { opacity: 0; transform: translateY(26px) scale(.92); } }
+@keyframes signout-label-out { to { opacity: 0; transform: scale(.9); } }
+@keyframes signout-page { from { opacity: 0; transform: scaleX(.12) skewY(calc(16deg * var(--so-from, 1))); } }
+@keyframes signout-draw { from { stroke-dashoffset: 1; opacity: 0; } 12% { opacity: 1; } to { stroke-dashoffset: 0; } }
+@keyframes signout-ring { from { opacity: .9; transform: scale(.55); } to { opacity: 0; transform: scale(1.25); } }
+@keyframes signout-word-in { from { opacity: 0; transform: translateY(10px); } }
+@keyframes signout-word-out { 0% { opacity: 0; transform: translateY(10px); } 32%, 78% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-10px); } }
+@keyframes signout-line { from { transform: scaleX(0); } }
+@keyframes signout-ink { to { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .signout * { animation: none !important; }
 }
 
 /* ══════════════════════════════════════════════════════════ */

@@ -114,8 +114,9 @@
     return new Promise(resolve => {
       const bg = document.createElement('div');
       bg.className = 'modal-bg open tt-wsd-submodal';
+      bg.dataset.pop = 'md';
       bg.innerHTML = `
-        <div class="modal tt-hub-dialog" style="max-width:440px;">
+        <div class="modal tt-hub-dialog">
           <div class="modal-hd">
             <div class="tt-hub-dialog-head">
               <div class="tt-hub-dialog-ico ${danger ? 'is-danger' : ''}">
@@ -134,25 +135,17 @@
           </div>
           <div class="modal-ft">
             <button type="button" class="btn-out" data-wsd-cancel>Cancel</button>
-            <button type="button" class="${danger ? 'btn-dan' : 'btn-pri'}" data-wsd-ok>${esc(confirmText)}</button>
+            <button type="button" class="${danger ? 'btn-danger' : 'btn-pri'}" data-wsd-ok>${esc(confirmText)}</button>
           </div>
         </div>`;
       const finish = val => {
-        document.removeEventListener('keydown', onKey);
         bg.remove();
         resolve(val);
-      };
-      const onKey = e => {
-        if (e.key === 'Escape') {
-          e.stopPropagation();
-          finish(false);
-        }
       };
       bg.addEventListener('click', e => {
         if (e.target === bg || e.target.closest('[data-wsd-cancel]')) return finish(false);
         if (e.target.closest('[data-wsd-ok]')) return finish(true);
       });
-      document.addEventListener('keydown', onKey);
       document.body.appendChild(bg);
     });
   }
@@ -252,7 +245,7 @@
     if (!state.keyHandlerBound) {
       state.keyHandlerBound = true;
       document.addEventListener('keydown', e => {
-        if (!state.isOpen || e.key !== 'Escape') return;
+        if (!state.isOpen || e.key !== 'Escape' || e.defaultPrevented) return; // prevented: a popup above it was closed
         // Let any top-level submodal / share modal handle Escape first
         if (document.querySelector('.tt-wsd-submodal') || document.querySelector('#tt-share-modal-bg.open, #tt-share-modal-bg:not([hidden])')) {
           return;
@@ -815,8 +808,9 @@
 
       const bg = document.createElement('div');
       bg.className = 'modal-bg open tt-wsd-submodal';
+      bg.dataset.pop = 'md';
       bg.innerHTML = `
-        <div class="modal modal-lg" style="max-width:760px;">
+        <div class="modal modal-lg">
           <div class="modal-hd">
             <div>
               <span class="modal-eyebrow">VERSION ACTION LOG</span>
@@ -825,7 +819,7 @@
             </div>
             <button type="button" class="modal-close" data-wsd-close aria-label="Close">&times;</button>
           </div>
-          <div class="modal-body" style="max-height:58vh;overflow-y:auto;padding:16px;">
+          <div class="modal-body">
             ${!actions.length
               ? '<p class="tt-wsd-modal-empty">No individual cell actions recorded for this snapshot.</p>'
               : `<table class="table tt-wsd-table">
@@ -841,25 +835,15 @@
                   </tbody>
                 </table>`}
           </div>
-          <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:8px;">
+          <div class="modal-ft">
             <button type="button" class="btn-out" data-wsd-close>Close</button>
           </div>
         </div>`;
 
-      const cleanup = () => {
-        document.removeEventListener('keydown', onKey);
-        bg.remove();
-      };
-      const onKey = e => {
-        if (e.key === 'Escape') {
-          e.stopPropagation();
-          cleanup();
-        }
-      };
+      const cleanup = () => bg.remove();
       bg.addEventListener('click', e => {
         if (e.target === bg || e.target.closest('[data-wsd-close]')) cleanup();
       });
-      document.addEventListener('keydown', onKey);
       document.body.appendChild(bg);
     } catch (err) {
       notifyUser(err?.message || 'Couldn’t load snapshot actions.', 'error');
@@ -953,8 +937,9 @@
       const bg = document.createElement('div');
       bg.id = 'tt-wsd-compare-modal';
       bg.className = 'modal-bg open tt-wsd-submodal';
+      bg.dataset.pop = 'lg';
       bg.innerHTML = `
-        <div class="modal modal-lg" style="max-width:860px;">
+        <div class="modal modal-lg">
           <div class="modal-hd">
             <div>
               <span class="modal-eyebrow">VERSION COMPARE</span>
@@ -965,7 +950,7 @@
             </div>
             <button type="button" class="modal-close" data-wsd-close aria-label="Close">&times;</button>
           </div>
-          <div class="modal-body" style="max-height:60vh;overflow-y:auto;padding:16px;">
+          <div class="modal-body">
             ${classes.length > 1 ? `
               <div style="margin-bottom:12px;display:flex;align-items:center;gap:8px;">
                 <label for="tt-wsd-cmp-cls" style="font-size:12px;font-weight:700;color:var(--tmu);">Class:</label>
@@ -981,21 +966,12 @@
                   <tbody>${rows.join('')}</tbody>
                 </table>`}
           </div>
-          <div class="modal-ft" style="display:flex;justify-content:flex-end;">
+          <div class="modal-ft">
             <button type="button" class="btn-out" data-wsd-close>Close</button>
           </div>
         </div>`;
 
-      const cleanup = () => {
-        document.removeEventListener('keydown', onKey);
-        bg.remove();
-      };
-      const onKey = e => {
-        if (e.key === 'Escape') {
-          e.stopPropagation();
-          cleanup();
-        }
-      };
+      const cleanup = () => bg.remove();
       bg.addEventListener('click', e => {
         if (e.target === bg || e.target.closest('[data-wsd-close]')) cleanup();
       });
@@ -1004,7 +980,6 @@
         cleanup();
         compareSelectedVersions(state.compareClassId);
       });
-      document.addEventListener('keydown', onKey);
       document.body.appendChild(bg);
     } catch (err) {
       notifyUser(err?.message || 'Failed to compare selected versions.', 'error');

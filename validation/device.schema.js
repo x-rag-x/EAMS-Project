@@ -124,8 +124,8 @@ module.exports = {
   },
   'GET /replacement-requests': {
     query: z.object({
-      status: z.enum(['PENDING', 'FORWARDED', 'ISSUED', 'REJECTED', 'pending', 'forwarded', 'issued', 'rejected', 'all']).optional(),
-      type: z.enum(['new', 'replacement', 'rebind', 'all']).optional(),
+      status: f.enumOf(M.DeviceReplacementRequest, 'status').optional(),
+      type: f.enumOf(M.DeviceReplacementRequest, 'type').optional(),
       deptId: z.union([z.literal('all'), f.ref]).optional(),
       classId: z.union([z.literal('all'), f.ref]).optional(),
       _t: optCacheBuster

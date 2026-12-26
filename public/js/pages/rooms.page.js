@@ -61,34 +61,27 @@ function customAlert(message, title = 'Notification') {
   const msgEl = document.getElementById('alert-modal-msg');
   if (titleEl) titleEl.textContent = title;
   if (msgEl) msgEl.textContent = message;
-  if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
-  }
+  if (modal) openModal('modal-alert');
 }
 
-function customConfirm(message, title = 'Confirm Action', onConfirm) {
+/** action: what the button says and does ("Delete Block"). It is red unless { danger: false }. */
+function customConfirm(message, title, action, onConfirm, { danger = true } = {}) {
   const modal = document.getElementById('modal-confirm');
   const titleEl = document.getElementById('confirm-modal-title');
   const msgEl = document.getElementById('confirm-modal-msg');
   if (titleEl) titleEl.textContent = title;
-  if (msgEl) {
-    if (typeof message === 'string' && message.includes('<')) msgEl.innerHTML = message;
-    else msgEl.textContent = message;
+  if (msgEl) msgEl.textContent = message;
+  const actionBtn = document.getElementById('confirm-modal-btn');
+  if (actionBtn) {
+    actionBtn.textContent = action;
+    actionBtn.className = danger ? 'btn-danger' : 'btn-pri';
   }
   pendingConfirmCallback = onConfirm;
-  if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
-  }
+  if (modal) openModal('modal-confirm');
 }
 
 function executeConfirmCallback() {
-  const modal = document.getElementById('modal-confirm');
-  if (modal) {
-    modal.classList.remove('open');
-    modal.style.display = 'none';
-  }
+  closeModal('modal-confirm');
   if (typeof pendingConfirmCallback === 'function') {
     const cb = pendingConfirmCallback;
     pendingConfirmCallback = null;
@@ -857,12 +850,13 @@ function confirmDeleteFloor(blockId, floorNum) {
 
   const floorLabel = floorNum === 0 ? 'Ground Floor' : `Floor ${floorNum}`;
   const roomMsg = fRooms.length > 0
-    ? `\n\n<re-icon icon="alert-triangle"></re-icon> Caution: ${fRooms.length} room(s)/lab(s) exist on this floor and will be permanently deleted:\n${fRooms.map(r => '• ' + r.hallNo).slice(0, 5).join('\n')}${fRooms.length > 5 ? '\n...and more' : ''}`
+    ? `\n\n${fRooms.length === 1 ? 'The room on this floor is' : `The ${fRooms.length} rooms on this floor are`} deleted with it, for good:\n${fRooms.map(r => '• ' + r.hallNo).slice(0, 5).join('\n')}${fRooms.length > 5 ? '\n...and more' : ''}`
     : '\n\nThere are currently no rooms on this floor.';
 
   customConfirm(
     `Are you sure you want to delete ${floorLabel} in "${block.name}"?${roomMsg}`,
     'Delete Floor',
+    `Delete ${floorLabel}`,
     async () => {
       try {
         await withBtn(btn, { busy: 'Deleting…', done: 'Deleted' }, async () => {
@@ -1222,13 +1216,7 @@ function openAddBlockModal() {
     saveBtn.innerHTML = '<re-icon icon="save" size="14"></re-icon> Save Block';
   }
 
-  const modal = document.getElementById('modal-block');
-  if (modal) {
-    const modalBox = modal.querySelector('.modal');
-    if (modalBox) modalBox.scrollTop = 0;
-    modal.style.display = 'flex';
-    modal.classList.add('open');
-  }
+  openModal('modal-block');
 }
 
 function openEditBlockModal(blockId) {
@@ -1258,13 +1246,7 @@ function openEditBlockModal(blockId) {
     saveBtn.innerHTML = '<re-icon icon="save" size="14"></re-icon> Save Changes';
   }
 
-  const modal = document.getElementById('modal-block');
-  if (modal) {
-    const modalBox = modal.querySelector('.modal');
-    if (modalBox) modalBox.scrollTop = 0;
-    modal.style.display = 'flex';
-    modal.classList.add('open');
-  }
+  openModal('modal-block');
 }
 
 async function saveBlockForm() {
@@ -1367,6 +1349,7 @@ function confirmDeleteBlock(blockId) {
   customConfirm(
     `Are you sure you want to delete the block "${block.name}" (${block.code})? All associated rooms must be deleted or reassigned first.`,
     'Delete Campus Block',
+    'Delete Block',
     async () => {
       try {
         await withBtn(btn, { busy: 'Deleting…', done: 'Deleted' }, async () => {
@@ -1391,11 +1374,7 @@ function openAddFloorModal() {
   document.getElementById('floor-input-number').value = nextFloorNum;
   document.getElementById('floor-input-label').value = `Floor ${nextFloorNum}`;
 
-  const modal = document.getElementById('modal-floor');
-  if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
-  }
+  openModal('modal-floor');
 }
 
 async function saveFloorForm() {
@@ -1501,11 +1480,7 @@ function openAddUnitModal(targetBlockId = null, targetFloorNum = null, targetCat
   selectUnitCategory(targetCat || 'Room');
   updateUnitMapPreviewLink('', '');
 
-  const modal = document.getElementById('modal-unit');
-  if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
-  }
+  openModal('modal-unit');
 }
 
 function openEditUnitModal(unitId) {
@@ -1557,11 +1532,7 @@ function openEditUnitModal(unitId) {
 
   updateUnitMapPreviewLink(room.latitude, room.longitude);
 
-  const modal = document.getElementById('modal-unit');
-  if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
-  }
+  openModal('modal-unit');
 }
 
 function updateUnitMapPreviewLink(lat, lng) {
@@ -1674,6 +1645,7 @@ async function saveUnitForm() {
     return;
   }
   if (isNaN(geofenceRadius) || geofenceRadius < 5 || geofenceRadius > 1000) {
+    document.getElementById('unit-fold-location').open = true;
     customAlert('Geofence radius must be between 5 and 1000 meters.', 'Validation Error');
     return;
   }
@@ -1744,6 +1716,7 @@ function confirmDeleteUnit(unitId) {
   customConfirm(
     `Are you sure you want to delete unit "${room.hallNo}" (${room.name || ''})? This action will be recorded in the audit log.`,
     'Delete Unit',
+    `Delete ${room.hallNo}`,
     async () => {
       try {
         await withBtn(btn, { busy: 'Deleting…', done: 'Deleted' }, async () => {
@@ -1995,11 +1968,7 @@ function openPreBookModal(roomId) {
   document.getElementById('prebook-input-end').value = '12:00';
   document.getElementById('prebook-input-notes').value = '';
 
-  const modal = document.getElementById('modal-prebook-hall');
-  if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
-  }
+  openModal('modal-prebook-hall');
 }
 
 async function submitPreBookHall() {
@@ -2052,6 +2021,7 @@ function cancelPreBooking(roomId, bookingId) {
   const btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
   customConfirm(
     'Are you sure you want to cancel this hall reservation? This action will be audited.',
+    'Cancel Reservation',
     'Cancel Reservation',
     async () => {
       try {
@@ -2512,14 +2482,17 @@ function openBoardLogsModal(boardId) {
   const contentEl = document.getElementById('board-logs-content');
 
   if (titleEl) titleEl.innerHTML = `<re-icon icon="radio" size="18"></re-icon> Logs: ${board ? esc(board.boardName) : 'Smart Board'}`;
-  if (subEl) subEl.textContent = `Device ID: ${board ? board.deviceId : '—'} • Current IP: ${board?.currentIp || '192.168.10.15'}`;
+  if (subEl) subEl.textContent = `Device ID: ${board ? board.deviceId : '—'} • Current IP: ${board?.currentIp || 'Not recorded'}`;
 
+  // Only what the server has stored about this board
+  const known = v => esc(v || 'Not recorded');
+  const when = v => (v ? new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
   if (metricsEl) {
     metricsEl.innerHTML = `
-      <div class="diag-card"><div class="dc-title">Status</div><div class="dc-val" style="color:var(--gD);">${board?.status || 'Active'}</div></div>
-      <div class="diag-card"><div class="dc-title">Latency</div><div class="dc-val">12 ms</div></div>
-      <div class="diag-card"><div class="dc-title">Firmware</div><div class="dc-val">${esc(board?.firmwareVersion || 'v2.4.1')}</div></div>
-      <div class="diag-card"><div class="dc-title">Uptime</div><div class="dc-val">99.8%</div></div>
+      <div class="diag-card"><div class="dc-title">Status</div><div class="dc-val">${known(board?.status)}</div></div>
+      <div class="diag-card"><div class="dc-title">Connection</div><div class="dc-val">${board?.connectionStatus === 'Connected' ? 'Online' : 'Offline'}</div></div>
+      <div class="diag-card"><div class="dc-title">Firmware</div><div class="dc-val">${known(board?.firmwareVersion)}</div></div>
+      <div class="diag-card"><div class="dc-title">Last seen</div><div class="dc-val">${known(when(board?.lastSeenAt))}</div></div>
     `;
   }
 
@@ -2572,19 +2545,14 @@ function openBoardLogsModal(boardId) {
   }
 
   if (contentEl) {
-    const logs = [
-      `[${new Date().toLocaleTimeString()}] Telemetry handshake OK (Ping: 12ms, Packet Loss: 0%)`,
-      `[${new Date(Date.now() - 3600000).toLocaleTimeString()}] IP lease confirmed: ${board?.currentIp || '192.168.10.15'}`,
-      `[${new Date(Date.now() - 7200000).toLocaleTimeString()}] Kiosk board heartbeat normal (Resolution: 1920x1080)`
-    ];
-    contentEl.innerHTML = logs.map(l => `<div class="board-log-line">${esc(l)}</div>`).join('');
+    const seen = (Array.isArray(board?.ipHistory) ? board.ipHistory : []).filter(h => h && h.ip)
+      .sort((a, b) => new Date(b.detectedAt || 0) - new Date(a.detectedAt || 0));
+    const logs = seen.map(h => `[${when(h.detectedAt) || 'Not recorded'}] Connected from ${h.ip}`);
+    contentEl.removeAttribute('aria-busy');
+    contentEl.innerHTML = (logs.length ? logs : ['No board activity recorded yet']).map(l => `<div class="board-log-line">${esc(l)}</div>`).join('');
   }
 
-  const modal = document.getElementById('modal-board-logs');
-  if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
-  }
+  openModal('modal-board-logs');
 }
 window.openBoardLogsModal = openBoardLogsModal;
 
@@ -2807,8 +2775,7 @@ function openRegisterBoardModal(boardId = null) {
     }
   }
 
-  modal.style.display = 'flex';
-  modal.classList.add('open');
+  openModal('modal-register-board');
 }
 
 async function onRegisterBoardBuildingChange() {
@@ -2932,6 +2899,7 @@ function confirmRegenerateBoardKey() {
   customConfirm(
     'Generating a new 6-digit login code will invalidate the current code immediately. You will need the new code to sign back in on the board. Continue?',
     'Generate New 6-Digit Code',
+    'Replace Code',
     async () => {
       await regenerateBoardApiKey(btn);
     }
@@ -3217,28 +3185,27 @@ function openBoardBroadcastModal() {
   const modal = document.getElementById('modal-board-broadcast');
   if (!modal) return;
   const bSel = document.getElementById('bc-board-building');
-  if (bSel && Array.isArray(ALL_BUILDINGS)) {
-    bSel.innerHTML = ALL_BUILDINGS.map(b => `<option value="${esc(String(b._id))}">${esc(b.name || b.code || 'Building')}</option>`).join('');
+  if (bSel && Array.isArray(ALL_BLOCKS)) {
+    bSel.innerHTML = ALL_BLOCKS.map(b => `<option value="${esc(String(b._id))}">${esc(b.name || b.code || 'Building')}</option>`).join('');
   }
   const rSel = document.getElementById('bc-board-room');
   if (rSel && Array.isArray(ALL_ROOMS)) {
     rSel.innerHTML = ALL_ROOMS.map(r => `<option value="${esc(String(r._id))}">${esc(r.hallNo || r.name || 'Room')}</option>`).join('');
   }
   onBoardBroadcastScopeChange();
-  modal.style.display = 'flex';
+  openModal('modal-board-broadcast');
 }
 
 function closeBoardBroadcastModal() {
-  const modal = document.getElementById('modal-board-broadcast');
-  if (modal) modal.style.display = 'none';
+  closeModal('modal-board-broadcast');
 }
 
 function onBoardBroadcastScopeChange() {
   const scope = (document.getElementById('bc-board-scope') && document.getElementById('bc-board-scope').value) || 'all';
   const bw = document.getElementById('bc-board-building-wrap');
   const rw = document.getElementById('bc-board-room-wrap');
-  if (bw) bw.style.display = scope === 'building' ? 'block' : 'none';
-  if (rw) rw.style.display = scope === 'room' ? 'block' : 'none';
+  if (bw) bw.hidden = scope !== 'building';
+  if (rw) rw.hidden = scope !== 'room';
 }
 
 async function submitBoardBroadcast(active) {
@@ -3356,7 +3323,7 @@ function renderHallShiftsTable() {
       + '<td>' + examTitle + '</td>'
       + '<td>' + clsName + '<div style="font-size:11.5px;color:var(--tmu);">Current: ' + curHall + '</div></td>'
       + '<td>' + selHtml + '</td>'
-      + '<td><span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:600;text-transform:capitalize;background:' + badgeBg + ';color:' + badgeColor + ';">' + _hsEsc(st) + '</span></td>'
+      + '<td><span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:600;text-transform:capitalize;background:' + badgeBg + ';color:' + badgeColor + ';">' + _hsEsc(st === 'pending' ? 'open' : st) + '</span></td>'
       + '<td>' + actionsHtml + '</td>'
       + '</tr>';
   }).join('');

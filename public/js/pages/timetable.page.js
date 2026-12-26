@@ -4309,100 +4309,48 @@ function openSyllabusCoverageModal() {
 
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-bg open';
+  backdrop.dataset.pop = 'lg';
   backdrop.id = 'syllabus-coverage-modal';
 
   backdrop.innerHTML = `
-    <div class="modal modal-lg" style="max-width:760px">
+    <div class="modal">
       <div class="modal-hd">
         <div>
-          <div class="modal-eyebrow" style="color:var(--gM,#388e3c)">ACADEMIC CALENDAR PLANNING HORIZON</div>
-          <h2 class="modal-title"><re-icon icon="book-open"></re-icon> Teaching Periods &amp; Syllabus Coverage</h2>
-          <div class="modal-sub">
-            Class: <b>${esc(state.filterSection || 'Current Section')}</b> · <b>${workingDays}</b> Instructional Days Remaining (~<b>${weeks}</b> Teaching Weeks)
-          </div>
+          <h2 class="modal-title">Teaching time left</h2>
+          <div class="modal-sub">${esc(state.filterSection || 'This class')}</div>
         </div>
-        <button type="button" class="modal-close" id="close-coverage-modal">×</button>
+        <button type="button" class="modal-close" id="close-coverage-modal" aria-label="Close">×</button>
       </div>
-
-      <div class="modal-body" style="padding:10px 0 16px">
-        <!-- KPI summary -->
-        <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:10px;margin-bottom:14px">
-          <div class="publish-impact-card">
-            <div class="publish-impact-val">${workingDays}</div>
-            <div class="publish-impact-lbl">Working Days</div>
-          </div>
-          <div class="publish-impact-card">
-            <div class="publish-impact-val">~${weeks}</div>
-            <div class="publish-impact-lbl">Weeks Remaining</div>
-          </div>
-          <div class="publish-impact-card green">
-            <div class="publish-impact-val" style="color:#16a34a">${totalPeriods}</div>
-            <div class="publish-impact-lbl">Total Periods</div>
-          </div>
-          <div class="publish-impact-card amber">
-            <div class="publish-impact-val" style="color:#d97706">${totalHours}h</div>
-            <div class="publish-impact-lbl">Instruction Hours</div>
-          </div>
+      <div class="modal-body tp-stack">
+        <div class="tp-nums">
+          <div><b>${workingDays}</b><span>working days</span></div>
+          <div><b>${weeks}</b><span>weeks, about</span></div>
+          <div><b>${totalPeriods}</b><span>periods</span></div>
+          <div><b>${totalHours}</b><span>hours</span></div>
         </div>
-
-        <!-- Subject breakdown table -->
-        <div style="border:1px solid var(--br);border-radius:10px;overflow:hidden;margin-bottom:14px">
-          <table class="table" style="font-size:12px;margin:0">
-            <thead>
-              <tr>
-                <th>Subject Name</th>
-                <th>Periods / Wk</th>
-                <th>Est. Syllabus Hours</th>
-                <th>Faculty Assigned</th>
-              </tr>
-            </thead>
+        <div class="tp-scroll">
+          <table class="tp-table">
+            <thead><tr><th>Subject</th><th>Periods a week</th><th>Hours left</th><th>Teacher</th></tr></thead>
             <tbody>
               ${subjects.length ? subjects.map(s => `<tr>
-                <td>
-                  <b>${esc(s.subject)}</b>
-                  <span class="pill ${isLabSubject(s) ? 'warn' : ''}" style="margin-left:6px;font-size:10px">${isLabSubject(s) ? 'Lab' : 'Theory'}</span>
-                </td>
-                <td><span style="font-family:'DM Mono',monospace;font-weight:700">${s.periodsPerWeek} / wk</span></td>
-                <td><span style="font-family:'DM Mono',monospace;font-weight:600;color:var(--td)">${s.estimatedSyllabusHours} hrs</span></td>
-                <td style="color:var(--tmu);font-size:11.5px"><re-icon icon="user"></re-icon> ${esc(s.teacher || 'Unassigned')}</td>
-              </tr>`).join('') : `<tr><td colspan="4" style="text-align:center;padding:24px;color:var(--tmu)">No subjects allocated in current schedule.</td></tr>`}
+                <td><b>${esc(s.subject)}</b>${isLabSubject(s) ? ' <span class="pill warn">Lab</span>' : ''}</td>
+                <td>${esc(s.periodsPerWeek)}</td>
+                <td>${esc(s.estimatedSyllabusHours)}</td>
+                <td>${esc(s.teacher || 'Nobody yet')}</td>
+              </tr>`).join('') : '<tr><td colspan="4" class="tp-none">This class has no subjects in the timetable yet.</td></tr>'}
             </tbody>
           </table>
         </div>
-
-        <!-- Upcoming Holidays & Working Saturdays -->
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-          <div style="padding:10px 14px;background:var(--gP);border:1px solid var(--br);border-radius:10px">
-            <div style="font-size:11.5px;font-weight:700;color:#b91c1c;text-transform:uppercase;margin-bottom:6px">
-              <re-icon icon="tree"></re-icon> Upcoming Holidays (${hols.length})
-            </div>
-            <div style="display:flex;flex-direction:column;gap:4px;max-height:100px;overflow-y:auto">
-              ${hols.length ? hols.map(h => `
-                <div style="font-size:11.5px;color:var(--td);display:flex;justify-content:space-between">
-                  <span>${esc(h.name)}</span>
-                  <span style="font-family:'DM Mono',monospace;color:var(--tmu)">${esc(h.date)}</span>
-                </div>
-              `).join('') : '<span style="font-size:11px;color:var(--tmu)">No holidays in current window.</span>'}
-            </div>
-          </div>
-
-          <div style="padding:10px 14px;background:var(--gP);border:1px solid var(--br);border-radius:10px">
-            <div style="font-size:11.5px;font-weight:700;color:#b45309;text-transform:uppercase;margin-bottom:6px">
-              <re-icon icon="package"></re-icon> Instructional Saturdays (${sats.length})
-            </div>
-            <div style="display:flex;flex-direction:column;gap:4px;max-height:100px;overflow-y:auto">
-              ${sats.length ? sats.map(s => `
-                <div style="font-size:11.5px;color:var(--td);display:flex;justify-content:space-between">
-                  <span>${esc(s.note)}</span>
-                  <span style="font-family:'DM Mono',monospace;color:var(--tmu)">${esc(s.date)}</span>
-                </div>
-              `).join('') : '<span style="font-size:11px;color:var(--tmu)">No working Saturdays scheduled.</span>'}
-            </div>
-          </div>
+        <div class="mp-two">
+          ${[['Next holidays', hols, 'name', 'No holidays soon.'], ['Working Saturdays', sats, 'note', 'No working Saturdays are planned.']].map(([title, rows, key, none]) => `
+          <section>
+            <h3 class="tp-h">${title}</h3>
+            ${rows.length ? `<dl class="tp-dates">${rows.map(x => `<div><dt>${esc(x[key])}</dt><dd>${esc(x.date)}</dd></div>`).join('')}</dl>` : `<p class="tp-small">${none}</p>`}
+          </section>`).join('')}
         </div>
       </div>
 
-      <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px">
+      <div class="modal-ft">
         <button type="button" class="btn-pri" id="dismiss-coverage-modal">Close</button>
       </div>
     </div>
@@ -5020,11 +4968,12 @@ function openSubjectCoverageSlotModal(entry) {
 
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-bg open tt-wm-modal';
+  backdrop.dataset.pop = 'lg';
   backdrop.id = 'subject-coverage-slot-modal';
 
   backdrop.innerHTML = `
-    <div class="mod" style="max-width:740px;padding:0;overflow:hidden;">
-      <div class="tt-cov-hero">
+    <div class="mod">
+      <div class="tt-cov-hero mp-hd">
         <div class="tt-cov-hero-left">
           <div class="tt-cov-hero-ico" aria-hidden="true">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -5033,7 +4982,7 @@ function openSubjectCoverageSlotModal(entry) {
             </svg>
           </div>
           <div style="min-width:0;flex:1;">
-            <h2 class="tt-cov-hero-title">
+            <h2 class="tt-cov-hero-title mp-ttl">
               <span>${esc(formattedSubject)}</span>
               <span class="tt-cov-kind-pill ${isLab ? 'lab' : 'theory'}">${esc(partBadgeText)}</span>
             </h2>
@@ -5054,11 +5003,11 @@ function openSubjectCoverageSlotModal(entry) {
             <span class="tt-cov-env-dot" aria-hidden="true"></span>
             ${isDev ? 'Development Draft' : 'Live Production'}
           </span>
-          <button type="button" class="tt-cov-close" id="close-subj-coverage-slot-modal" aria-label="Close">×</button>
+          <button type="button" class="tt-cov-close mp-x" id="close-subj-coverage-slot-modal" aria-label="Close">×</button>
         </div>
       </div>
 
-      <div class="tt-cov-body">
+      <div class="tt-cov-body mp-bd">
         <div class="tt-cov-kpis">
           <div class="tt-cov-kpi primary">
             <span class="tt-cov-kpi-lbl">Weekly Schedule</span>
@@ -5349,10 +5298,11 @@ function openSubjectOnlySwapModal(currentSubject, currentTeacher, partFilter = n
 
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-bg open tt-wm-modal';
+  backdrop.dataset.pop = 'md';
   backdrop.id = 'subject-swap-modal';
 
   backdrop.innerHTML = `
-    <div class="mod" style="max-width:500px;">
+    <div class="mod">
       <div class="mh">
         <div style="flex:1;min-width:0;">
           <h2>Swap subject</h2>
@@ -5376,7 +5326,7 @@ function openSubjectOnlySwapModal(currentSubject, currentTeacher, partFilter = n
           </div>
         ` : ''}
 
-        <div id="swap-subject-options-list" style="display:flex;flex-direction:column;gap:8px;max-height:280px;overflow-y:auto;">
+        <div class="tp-options" id="swap-subject-options-list">
           ${candidateRows.length ? candidateRows.map(r => `
             <button type="button" class="tt-wm-opt-card" data-value="${esc(r.name)}" data-search="${esc(r.searchStr)}" ${r.incompatibleReason ? 'disabled' : ''}>
               <div style="min-width:0;text-align:left;flex:1;">
@@ -5404,11 +5354,11 @@ function openSubjectOnlySwapModal(currentSubject, currentTeacher, partFilter = n
             <div id="subj-swap-exchange-msg" style="font-size:12.5px;"></div>
             <div style="display:flex;flex-direction:column;gap:6px;font-size:12px;">
               <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
-                <input type="radio" name="subj-swap-mode" value="reassign" checked style="accent-color:#16182e;cursor:pointer;" />
+                <input type="radio" name="subj-swap-mode" value="reassign" checked style="accent-color:var(--gD);cursor:pointer;" />
                 <span><strong>Reassign selected slots only:</strong> Keep existing faculty on other slots.</span>
               </label>
               <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
-                <input type="radio" name="subj-swap-mode" value="exchange" style="accent-color:#16182e;cursor:pointer;" />
+                <input type="radio" name="subj-swap-mode" value="exchange" style="accent-color:var(--gD);cursor:pointer;" />
                 <span><strong>Reciprocal swap:</strong> Exchange subjects between both faculty members.</span>
               </label>
             </div>
@@ -5420,12 +5370,12 @@ function openSubjectOnlySwapModal(currentSubject, currentTeacher, partFilter = n
             <span style="font-size:12px;font-weight:700;color:var(--ink);">Slots to update (${slots.length})</span>
             <button type="button" id="toggle-all-subj-slots" class="fl-link">Deselect all</button>
           </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;max-height:96px;overflow-y:auto;">
+          <div class="tp-tools">
             ${slots.map(s => {
               const sId = String(s.id || s._id);
               return `
                 <label class="bt" style="cursor:pointer;height:28px;font-size:11.5px;">
-                  <input type="checkbox" class="swap-subj-slot-cb" value="${esc(sId)}" checked style="accent-color:#16182e;cursor:pointer;" />
+                  <input type="checkbox" class="swap-subj-slot-cb" value="${esc(sId)}" checked style="accent-color:var(--gD);cursor:pointer;" />
                   <span>${esc(String(s.day || '').slice(0, 3))} ${esc(s.period)}</span>
                 </label>
               `;
@@ -5696,12 +5646,13 @@ function openTeacherOnlySwapModal(currentSubject, currentTeacher, partFilter = n
 
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-bg open tt-wm-modal';
+  backdrop.dataset.pop = 'md';
   backdrop.id = 'teacher-swap-modal';
 
   const partText = partFilter ? ` ${partFilter}` : (slots.some(s => isSlotLabPart(s)) ? ' lab' : ' theory');
 
   backdrop.innerHTML = `
-    <div class="mod" style="max-width:500px;">
+    <div class="mod">
       <div class="mh">
         <div style="flex:1;min-width:0;">
           <h2>Swap teacher</h2>
@@ -5718,14 +5669,14 @@ function openTeacherOnlySwapModal(currentSubject, currentTeacher, partFilter = n
 
         ${teachersList.length > 6 ? `
           <div class="fv-search-wrap">
-            <input type="text" class="fv-input" id="swap-teacher-search-input" placeholder="Search CSE faculty by name" autocomplete="off" spellcheck="false" style="height:38px;font-size:13px;">
+            <input type="text" class="fv-input" id="swap-teacher-search-input" placeholder="Search by name" autocomplete="off" spellcheck="false" style="height:38px;font-size:13px;">
             <span class="fv-search-ico">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
             </span>
           </div>
         ` : ''}
 
-        <div id="swap-teacher-options-list" style="display:flex;flex-direction:column;gap:8px;max-height:280px;overflow-y:auto;">
+        <div class="tp-options" id="swap-teacher-options-list">
           ${teachersList.map(t => `
             <button type="button" class="tt-wm-opt-card ${t.isCurr ? 'selected' : ''}" data-value="${esc(t.name)}" data-search="${esc(t.searchStr)}" ${t.isBusy ? 'disabled' : ''}>
               <div style="min-width:0;text-align:left;flex:1;">
@@ -5750,12 +5701,12 @@ function openTeacherOnlySwapModal(currentSubject, currentTeacher, partFilter = n
             <span style="font-size:12px;font-weight:700;color:var(--ink);">Slots to reassign (${slots.length})</span>
             <button type="button" id="toggle-all-teacher-slots" class="fl-link">Deselect all</button>
           </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;max-height:96px;overflow-y:auto;">
+          <div class="tp-tools">
             ${slots.map(s => {
               const sId = String(s.id || s._id);
               return `
                 <label class="bt" style="cursor:pointer;height:28px;font-size:11.5px;">
-                  <input type="checkbox" class="swap-teacher-slot-cb" value="${esc(sId)}" checked style="accent-color:#16182e;cursor:pointer;" />
+                  <input type="checkbox" class="swap-teacher-slot-cb" value="${esc(sId)}" checked style="accent-color:var(--gD);cursor:pointer;" />
                   <span>${esc(String(s.day || '').slice(0, 3))} ${esc(s.period)}</span>
                 </label>
               `;
@@ -6911,68 +6862,38 @@ window.openAttendanceInspector = function(sessionId) {
 
   const overlayBackdrop = document.createElement('div');
   overlayBackdrop.className = 'modal-bg open';
+  overlayBackdrop.dataset.pop = 'sm';
   overlayBackdrop.id = 'tt-att-inspector-modal';
-  overlayBackdrop.style.zIndex = '10500';
 
-  const modalHtml = `
-    <div class="modal" style="max-width:440px;width:90%;border-radius:12px;padding:24px;background:#fff;box-shadow:0 20px 25px -5px rgba(0,0,0,0.1),0 10px 10px -5px rgba(0,0,0,0.04);position:relative;">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
+  const stateText = { marked: 'Taken', missed: 'Missed' }[sess.state] || sess.state || 'Not recorded';
+  overlayBackdrop.innerHTML = `
+    <div class="modal">
+      <div class="modal-hd">
         <div>
-          <div style="font-size:11px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.5px;">Attendance Inspector</div>
-          <h3 style="font-size:16px;font-weight:700;margin:4px 0 0;color:#0f172a;">${esc(sess.subjectName || 'Class Session')}</h3>
+          <h2 class="modal-title">${esc(sess.subjectName || 'Class')}</h2>
+          <p class="modal-sub">Period ${esc(sess.periodNumber)}, ${esc(sess.start || '')} to ${esc(sess.end || '')}</p>
         </div>
-        <button type="button" class="btn-out" onclick="document.getElementById('tt-att-inspector-modal')?.remove()" style="padding:4px 8px;font-size:12px;cursor:pointer;">✕</button>
+        <button type="button" class="modal-close" aria-label="Close">×</button>
       </div>
-
-      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px 16px;margin-bottom:16px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-          <span style="font-size:12px;color:#64748b;">Schedule</span>
-          <span style="font-size:12px;font-weight:600;">${esc(sess.slotKey || 'Slot')} · Period ${sess.periodNumber} (${esc(sess.start || '')}–${esc(sess.end || '')})</span>
-        </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-          <span style="font-size:12px;color:#64748b;">Faculty</span>
-          <span style="font-size:12px;font-weight:600;">${esc(sess.actualTeacher?.name || sess.scheduledTeacher?.name || '—')}</span>
-        </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-          <span style="font-size:12px;color:#64748b;">Room</span>
-          <span style="font-size:12px;font-weight:600;">${esc(sess.room || '—')}</span>
-        </div>
-        <div style="display:flex;align-items:center;justify-content:space-between;">
-          <span style="font-size:12px;color:#64748b;">Attendance State</span>
-          <span style="font-size:12px;font-weight:700;text-transform:capitalize;color:${sess.state === 'marked' ? '#166534' : (sess.state === 'missed' ? '#dc2626' : '#92400e')}">${esc(sess.state)}</span>
-        </div>
+      <div class="modal-body">
+        <dl class="tp-list">
+          <div><dt>Attendance</dt><dd class="is-${esc(sess.state)}">${esc(stateText)}${sess.state === 'marked' ? `<small>${esc(sess.present)} of ${esc(sess.total)} present, ${esc(sess.percentage)}%</small>` : ''}</dd></div>
+          ${sess.state === 'marked' ? `<div><dt>Taken by</dt><dd>${esc(sess.markedBy || 'The teacher')}${sess.markedAt ? `<small>${esc(new Date(sess.markedAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }))}</small>` : ''}</dd></div>` : ''}
+          <div><dt>Teacher</dt><dd>${esc(sess.actualTeacher?.name || sess.scheduledTeacher?.name || 'Not recorded')}</dd></div>
+          <div><dt>Room</dt><dd>${esc(sess.room || 'Not recorded')}</dd></div>
+        </dl>
       </div>
-
-      ${sess.state === 'marked' ? `
-      <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:12px 16px;margin-bottom:16px;">
-        <div style="font-size:13px;font-weight:700;color:#166534;margin-bottom:4px;">${sess.present} Present / ${sess.total} Total (${sess.percentage}%)</div>
-        <div style="font-size:11px;color:#15803d;">Marked by: ${esc(sess.markedBy || 'Teacher')} ${sess.markedAt ? 'at ' + new Date(sess.markedAt).toLocaleTimeString() : ''}</div>
-      </div>
-      ` : ''}
-
-      <div style="display:flex;gap:10px;justify-content:flex-end;">
-        <button type="button" class="btn-out" onclick="document.getElementById('tt-att-inspector-modal')?.remove()" style="cursor:pointer;">Close</button>
-        <a href="${esc(typeof safeHref === 'function' ? safeHref(sess.markAttendanceUrl) : '#')}" class="btn-pri" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">
-          Open Full Attendance Session &rarr;
-        </a>
+      <div class="modal-ft">
+        <button type="button" class="btn-out">Close</button>
+        <a href="${esc(typeof safeHref === 'function' ? safeHref(sess.markAttendanceUrl) : '#')}" class="btn-pri">Open the attendance</a>
       </div>
     </div>
   `;
 
-  overlayBackdrop.innerHTML = modalHtml;
   document.body.appendChild(overlayBackdrop);
-  const closeInspector = () => {
-    document.removeEventListener('keydown', onInspectorKey);
-    overlayBackdrop.remove();
-  };
-  const onInspectorKey = (e) => { if (e.key === 'Escape') closeInspector(); };
-  document.addEventListener('keydown', onInspectorKey);
+  const closeInspector = () => overlayBackdrop.remove();
   overlayBackdrop.addEventListener('click', (e) => { if (e.target === overlayBackdrop) closeInspector(); });
-  overlayBackdrop.querySelectorAll('button.btn-out').forEach(b => b.addEventListener('click', closeInspector));
-  return;
-
-  overlayBackdrop.innerHTML = modalHtml;
-  document.body.appendChild(overlayBackdrop);
+  overlayBackdrop.querySelectorAll('button').forEach(b => b.addEventListener('click', closeInspector));
 };
 
 function renderMatrixFooterStrip(entries, readOnly = false) {
@@ -9458,17 +9379,25 @@ function subjectsView() {
   const subjBadgeLabel = curSubjObj ? `${curSubjObj.code ? curSubjObj.code + ' ' : ''}${curSubjObj.shortName || curSubjObj.name}`.trim() : state.subjectFilter;
   const viewMode = state.subjectViewMode === 'list' ? 'list' : 'grid';
 
+  // A phone shows 20 at a time (js/shared/phonePortal.shared.js); the headings keep the full numbers
+  const phone = window.MusterPhone;
+  const shownSubjects = phone ? phone.part('tt-subjects', displaySubjects, redrawSubjectsView) : displaySubjects;
+  const moreSubjects = phone ? phone.moreButton('tt-subjects') : '';
+
   const renderGridCards = () => {
+    const regOf = s => (s.regulation ? `Regulation ${s.regulation}` : 'Unassigned Regulation');
     const groups = new Map();
-    displaySubjects.forEach(s => {
-      const regKey = s.regulation ? `Regulation ${s.regulation}` : 'Unassigned Regulation';
+    shownSubjects.forEach(s => {
+      const regKey = regOf(s);
       if (!groups.has(regKey)) groups.set(regKey, []);
       groups.get(regKey).push(s);
     });
+    const totals = new Map();
+    displaySubjects.forEach(s => totals.set(regOf(s), (totals.get(regOf(s)) || 0) + 1));
 
     return `<div class="cs-pn">${Array.from(groups.entries()).map(([regTitle, items]) => `
       <section class="cs-grp">
-        <h4 class="cs-gl">${esc(regTitle.toUpperCase())} &middot; ${items.length} SUBJECT${items.length === 1 ? '' : 'S'}</h4>
+        <h4 class="cs-gl">${esc(regTitle.toUpperCase())} &middot; ${totals.get(regTitle)} SUBJECT${totals.get(regTitle) === 1 ? '' : 'S'}</h4>
         <div class="cs-gd">
           ${items.map(s => {
             const dept = depts.find(d => String(d._id) === String(s.deptId?._id || s.deptId));
@@ -9503,6 +9432,7 @@ function subjectsView() {
           }).join('')}
         </div>
       </section>`).join('')}
+      ${moreSubjects}
     </div>`;
   };
 
@@ -9554,7 +9484,7 @@ function subjectsView() {
                   </tr>
                 </thead>
                 <tbody>
-                  ${displaySubjects.map(s => {
+                  ${shownSubjects.map(s => {
                     const deptObj = depts.find(d => String(d._id) === String(s.deptId?._id || s.deptId));
                     const deptName = s.deptId?.name || s.deptId?.code || (deptObj ? deptObj.name || deptObj.code : '—');
                     const isLab = s.type === 'Lab' || (s.name && s.name.toLowerCase().includes('lab'));
@@ -9620,9 +9550,16 @@ function subjectsView() {
                   }).join('')}
                 </tbody>
               </table>
-            </div>`))
+            </div>${moreSubjects}`))
         }
     </div>`;
+}
+
+function redrawSubjectsView() {
+  const fullPage = document.getElementById('tt-full-page-container');
+  if (!fullPage || state.view !== 'subjects') return;
+  fullPage.innerHTML = subjectsView();
+  bindSubjectsView();
 }
 
 function bindSubjectsView() {
@@ -10049,9 +9986,9 @@ function openTtAddSubjectModal() {
   const titleEl = document.getElementById('tt-subj-modal-title');
   if (titleEl) titleEl.textContent = 'Add subject';
   const subEl = document.getElementById('tt-subj-modal-sub');
-  if (subEl) subEl.textContent = 'Create a department subject with credits, classification & blend schedule';
+  if (subEl) subEl.textContent = 'Name, code, credits and how many classes a week';
   const saveBtn = document.getElementById('tt-subj-save-btn');
-  if (saveBtn) saveBtn.textContent = '+ Add Subject';
+  if (saveBtn) saveBtn.textContent = 'Add subject';
   document.getElementById('tt-subj-id').value = '';
   document.getElementById('tt-subj-name').value = '';
   document.getElementById('tt-subj-code').value = '';
@@ -10117,9 +10054,9 @@ function openTtEditSubjectModal(id) {
   const titleEl = document.getElementById('tt-subj-modal-title');
   if (titleEl) titleEl.textContent = 'Edit subject';
   const subEl = document.getElementById('tt-subj-modal-sub');
-  if (subEl) subEl.textContent = 'Update course code, credits, weekly load & blend configuration';
+  if (subEl) subEl.textContent = 'Name, code, credits and how many classes a week';
   const saveBtn = document.getElementById('tt-subj-save-btn');
-  if (saveBtn) saveBtn.textContent = 'Save Changes';
+  if (saveBtn) saveBtn.textContent = 'Save changes';
   document.getElementById('tt-subj-id').value = sub._id;
   document.getElementById('tt-subj-name').value = sub.name || '';
   document.getElementById('tt-subj-code').value = sub.courseCode || sub.code || '';
@@ -11779,20 +11716,16 @@ function openLiveGridModal(d) {
   const modal = document.createElement('div');
   modal.id = 'tt-cockpit-detail-modal';
   modal.className = 'modal-bg open';
-  modal.style.display = 'flex';
-  modal.setAttribute('role', 'dialog');
-  modal.setAttribute('aria-modal', 'true');
+  modal.dataset.pop = 'lg';
 
   modal.innerHTML = `
     <div class="modal modal-cockpit-window" id="tt-live-grid-modal-card">
       <div class="modal-hd">
         <div>
           <span class="modal-eyebrow">ACADEMIC OPERATIONS COMMAND MATRIX</span>
-          <h2 class="modal-title" style="display:flex;align-items:center;gap:8px;">
-            <re-icon icon="grid" size="20"></re-icon> Live Class Status Matrix &amp; Period Intelligence
-          </h2>
+          <h2 class="modal-title">All classes today</h2>
           <div class="modal-sub">
-            Real-time schedule tracking, teacher attendance verification, substitute coverage, and room allocations across periods P1–P9.
+            Who teaches where, and which attendance is taken
           </div>
         </div>
         <button type="button" class="modal-close" id="btn-close-live-grid-modal" aria-label="Close dialog">
@@ -11805,21 +11738,21 @@ function openLiveGridModal(d) {
         <div class="tt-modal-kpi-bar">
           <div class="tt-modal-kpi-chip highlight">
             <span class="tt-modal-kpi-val">
-              ${curPeriod ? `${esc(curPeriod.label || curPeriod.code)} • ${curPeriod.timeRemainingMinutes}m left` : 'Outside Timetable Hours'}
+              ${curPeriod ? `${esc(curPeriod.label || curPeriod.code)} • ${curPeriod.timeRemainingMinutes}m left` : 'No class now'}
             </span>
-            <span class="tt-modal-kpi-lbl">Current Active Period</span>
+            <span class="tt-modal-kpi-lbl">Now</span>
           </div>
           <div class="tt-modal-kpi-chip">
             <span class="tt-modal-kpi-val">${classes.length} Classes</span>
-            <span class="tt-modal-kpi-lbl">Tracked Cohorts</span>
+            <span class="tt-modal-kpi-lbl">Today</span>
           </div>
           <div class="tt-modal-kpi-chip highlight">
             <span class="tt-modal-kpi-val" style="color:#1b5e20;">${markedCount} Marked (${markedPct}%)</span>
-            <span class="tt-modal-kpi-lbl">Verified Attendance</span>
+            <span class="tt-modal-kpi-lbl">Attendance</span>
           </div>
           <div class="tt-modal-kpi-chip ${unmarkedCount > 0 ? 'warn' : ''}">
             <span class="tt-modal-kpi-val" style="color:${unmarkedCount > 0 ? '#b45309' : '#1a2e1a'};">${unmarkedCount} Pending</span>
-            <span class="tt-modal-kpi-lbl">Unmarked / Running</span>
+            <span class="tt-modal-kpi-lbl">Not taken yet</span>
           </div>
           <div class="tt-modal-kpi-chip ${substitutedCount > 0 ? 'purple' : ''}">
             <span class="tt-modal-kpi-val" style="color:${substitutedCount > 0 ? '#7e22ce' : '#1a2e1a'};">${substitutedCount} Active</span>
@@ -11827,7 +11760,7 @@ function openLiveGridModal(d) {
           </div>
           <div class="tt-modal-kpi-chip ${cancelledCount > 0 ? 'danger' : ''}">
             <span class="tt-modal-kpi-val" style="color:${cancelledCount > 0 ? '#dc2626' : '#1a2e1a'};">${cancelledCount} Cancelled</span>
-            <span class="tt-modal-kpi-lbl">Disruptions</span>
+            <span class="tt-modal-kpi-lbl">Today</span>
           </div>
         </div>
 
@@ -11878,14 +11811,9 @@ function openLiveGridModal(d) {
       </div>
 
       <div class="modal-ft">
-        <div style="font-size:11.5px;color:var(--tmu,#5a7a5a);display:flex;align-items:center;gap:6px;">
-          <span class="status-dot green"></span> Live telemetry synced with Smart Board terminals &amp; biometric logs.
-        </div>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <button type="button" class="btn-out" id="btn-modal-refresh-data"><re-icon icon="rotate-cw" size="13"></re-icon> Refresh Live</button>
-          <button type="button" class="btn-out" id="btn-modal-jump-matrix"><re-icon icon="calendar" size="13"></re-icon> Open Matrix Editor</button>
-          <button type="button" class="btn-pri" id="btn-modal-close-ft">Close</button>
-        </div>
+        <button type="button" class="btn-out mp-left" id="btn-modal-refresh-data">Refresh</button>
+        <button type="button" class="btn-out" id="btn-modal-jump-matrix">Open the timetable</button>
+        <button type="button" class="btn-pri" id="btn-modal-close-ft">Close</button>
       </div>
     </div>
   `;
@@ -12132,15 +12060,6 @@ function openLiveGridModal(d) {
   // Close handlers
   function closeModalWindow() {
     modal.remove();
-    document.removeEventListener('keydown', handleEsc);
-  }
-
-  function handleEsc(e) {
-    if (e.key === 'Escape') {
-      const topInspector = document.getElementById('tt-slot-inspector-modal');
-      if (topInspector) return; // let slot inspector handle it first
-      closeModalWindow();
-    }
   }
 
   modal.querySelector('#btn-close-live-grid-modal')?.addEventListener('click', closeModalWindow);
@@ -12149,8 +12068,6 @@ function openLiveGridModal(d) {
   modal.addEventListener('click', e => {
     if (e.target === modal) closeModalWindow();
   });
-
-  document.addEventListener('keydown', handleEsc);
 }
 
 /**
@@ -12405,12 +12322,10 @@ function openCockpitPanelModal(panelKey, d) {
   const modal = document.createElement('div');
   modal.id = 'tt-cockpit-detail-modal';
   modal.className = 'modal-bg open';
-  modal.style.display = 'flex';
-  modal.setAttribute('role', 'dialog');
-  modal.setAttribute('aria-modal', 'true');
+  modal.dataset.pop = 'lg';
 
   modal.innerHTML = `
-    <div class="modal modal-cockpit-window" style="max-width:980px;">
+    <div class="modal modal-cockpit-window">
       <div class="modal-hd">
         <div>
           <span class="modal-eyebrow">${eyebrow}</span>
@@ -12421,7 +12336,7 @@ function openCockpitPanelModal(panelKey, d) {
           <re-icon icon="x" size="18"></re-icon>
         </button>
       </div>
-      <div class="modal-body" style="flex:1;overflow-y:auto;">
+      <div class="modal-body">
         ${bodyHtml}
       </div>
       <div class="modal-ft">
@@ -12437,11 +12352,6 @@ function openCockpitPanelModal(panelKey, d) {
 
   function closeModal() {
     modal.remove();
-    document.removeEventListener('keydown', handleEsc);
-  }
-
-  function handleEsc(e) {
-    if (e.key === 'Escape') closeModal();
   }
 
   modal.querySelector('#btn-close-cockpit-panel-modal')?.addEventListener('click', closeModal);
@@ -12449,7 +12359,6 @@ function openCockpitPanelModal(panelKey, d) {
   modal.addEventListener('click', e => {
     if (e.target === modal) closeModal();
   });
-  document.addEventListener('keydown', handleEsc);
 
   // Bind internal buttons
   modal.querySelectorAll('.btn-quick-assign-sub').forEach(btn => {
@@ -13112,53 +13021,27 @@ function openCockpitSlotInspector(slotData) {
   const modal = document.createElement('div');
   modal.id = 'tt-slot-inspector-modal';
   modal.className = 'modal-bg open';
-  modal.style.display = 'flex';
+  modal.dataset.pop = 'sm';
   modal.innerHTML = `
-    <div class="modal modal-sm" style="max-width:440px;">
+    <div class="modal">
       <div class="modal-hd">
         <div>
-          <span class="modal-eyebrow">PERIOD ALLOCATION</span>
-          <h2 class="modal-title">${esc(slotData.className || 'Class')} • ${esc(slotData.period)}</h2>
+          <h2 class="modal-title">${esc(slotData.className || 'Class')}, ${esc(slotData.period)}</h2>
+          <p class="modal-sub">${esc(formatSubjectDisplay(slotData.subject) || slotData.subject || 'Free period')}</p>
         </div>
-        <button type="button" class="modal-close" onclick="document.getElementById('tt-slot-inspector-modal').remove()"><re-icon icon="x"></re-icon></button>
+        <button type="button" class="modal-close" onclick="document.getElementById('tt-slot-inspector-modal').remove()" aria-label="Close">×</button>
       </div>
-      <div class="modal-body" style="padding:16px 20px;">
-        <div style="margin-bottom:12px;">
-          <div style="font-size:11px;font-weight:700;color:var(--tmu,#5a7a5a);">SUBJECT</div>
-          <div style="font-size:15px;font-weight:700;color:var(--td,#1a2e1a);">${esc(formatSubjectDisplay(slotData.subject) || slotData.subject || 'Free Period')}</div>
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">
-          <div>
-            <div style="font-size:11px;font-weight:700;color:var(--tmu,#5a7a5a);">INSTRUCTOR</div>
-            <div style="font-size:13px;font-weight:600;">${esc(slotData.teacher || 'Unassigned')}${slotData.subTeacher ? ` <span class="pill pri" style="font-size:10px;">Sub: ${esc(slotData.subTeacher)}</span>` : ''}</div>
-          </div>
-          <div>
-            <div style="font-size:11px;font-weight:700;color:var(--tmu,#5a7a5a);">ROOM ALLOCATION</div>
-            <div style="font-size:13px;font-weight:600;">${esc(slotData.room || 'Not Assigned')}</div>
-          </div>
-        </div>
-        ${slotData.isCombined === 'true' || (slotData.combinedWith && slotData.combinedWith.trim()) ? `
-        <div style="margin-bottom:14px;padding:8px 12px;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:6px;">
-          <div style="font-size:11px;font-weight:700;color:#6d28d9;display:flex;align-items:center;gap:4px;">
-            <span>👥</span> COMBINED SESSION
-          </div>
-          <div style="font-size:12px;color:#4c1d95;margin-top:2px;">
-            Sections: <b>${esc(slotData.combinedWith || 'Multiple sections')}</b>
-          </div>
-        </div>
-        ` : ''}
-        <div style="margin-bottom:16px;">
-          <div style="font-size:11px;font-weight:700;color:var(--tmu,#5a7a5a);">ATTENDANCE STATUS</div>
-          <div style="margin-top:4px;">
-            <span class="pill ${slotData.status === 'marked' ? 'pri' : (slotData.status === 'unmarked' ? 'warn' : '')}">
-              ${slotData.status === 'marked' ? '<span class="status-dot green"></span> Attendance Marked & Verified' : (slotData.status === 'unmarked' ? '<span class="status-dot amber"></span> Attendance Pending' : esc(slotData.status))}
-            </span>
-          </div>
-        </div>
-        <div style="display:flex;gap:8px;justify-content:flex-end;">
-          <button type="button" class="btn-out" onclick="document.getElementById('tt-slot-inspector-modal').remove()">Close</button>
-          <button type="button" class="btn-pri" id="btn-jump-class-matrix" data-class-id="${esc(slotData.classId)}" data-class-name="${esc(slotData.className)}">Open in Matrix Editor</button>
-        </div>
+      <div class="modal-body">
+        <dl class="tp-list">
+          <div><dt>Teacher</dt><dd>${esc(slotData.teacher || 'Nobody yet')}${slotData.subTeacher ? `<small>Today: ${esc(slotData.subTeacher)}</small>` : ''}</dd></div>
+          <div><dt>Room</dt><dd>${esc(slotData.room || 'No room yet')}</dd></div>
+          ${slotData.isCombined === 'true' || (slotData.combinedWith && slotData.combinedWith.trim()) ? `<div><dt>Together with</dt><dd>${esc(slotData.combinedWith || 'Other classes')}</dd></div>` : ''}
+          <div><dt>Attendance</dt><dd>${slotData.status === 'marked' ? '<span class="status-dot green"></span> Taken' : (slotData.status === 'unmarked' ? '<span class="status-dot amber"></span> Not taken yet' : esc(slotData.status || 'Not recorded'))}</dd></div>
+        </dl>
+      </div>
+      <div class="modal-ft">
+        <button type="button" class="btn-out" onclick="document.getElementById('tt-slot-inspector-modal').remove()">Close</button>
+        <button type="button" class="btn-pri" id="btn-jump-class-matrix" data-class-id="${esc(slotData.classId)}" data-class-name="${esc(slotData.className)}">Open the class timetable</button>
       </div>
     </div>
   `;
@@ -13181,34 +13064,31 @@ function openEmergencyRoomReassignModal(targetHallNo) {
   const modal = document.createElement('div');
   modal.id = 'tt-reassign-room-modal';
   modal.className = 'modal-bg open';
-  modal.style.display = 'flex';
+  modal.dataset.pop = 'sm';
   modal.innerHTML = `
-    <div class="modal modal-sm" style="max-width:460px;">
+    <div class="modal">
       <div class="modal-hd">
         <div>
-          <span class="modal-eyebrow">EMERGENCY ALLOCATION</span>
-          <h2 class="modal-title">Reassign Class to ${esc(targetHallNo)}</h2>
+          <h2 class="modal-title">Move a class to ${esc(targetHallNo)}</h2>
+          <p class="modal-sub">For the period that is running now. The room is free.</p>
         </div>
-        <button type="button" class="modal-close" onclick="document.getElementById('tt-reassign-room-modal').remove()"><re-icon icon="x"></re-icon></button>
+        <button type="button" class="modal-close" onclick="document.getElementById('tt-reassign-room-modal').remove()" aria-label="Close">×</button>
       </div>
-      <div class="modal-body" style="padding:16px 20px;">
-        <p style="font-size:12.5px;color:var(--tmu,#5a7a5a);margin-top:0;">
-          Select a class to immediately move into free room <b>${esc(targetHallNo)}</b> for today's active period.
-        </p>
-        <div style="margin-bottom:12px;">
-          <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Target Class:</label>
-          <select id="reassign-class-select" style="width:100%;padding:8px 10px;border-radius:6px;border:1px solid var(--br,#ccc);font-size:13px;">
+      <div class="modal-body tp-stack">
+        <div>
+          <label class="tp-lb" for="reassign-class-select">Class</label>
+          <select class="tp-in" id="reassign-class-select">
             ${classesList.map(c => `<option value="${esc(c.classId)}" data-name="${esc(c.className)}">${esc(c.className)}</option>`).join('')}
           </select>
         </div>
-        <div style="margin-bottom:14px;">
-          <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Reason for Reassignment:</label>
-          <input type="text" id="reassign-room-reason" value="Original room issue / projector repair" style="width:100%;padding:8px 10px;border-radius:6px;border:1px solid var(--br,#ccc);font-size:13px;box-sizing:border-box;">
+        <div>
+          <label class="tp-lb" for="reassign-room-reason">Reason</label>
+          <input type="text" class="tp-in" id="reassign-room-reason" value="Original room issue / projector repair">
         </div>
-        <div style="display:flex;gap:8px;justify-content:flex-end;">
-          <button type="button" class="btn-out" onclick="document.getElementById('tt-reassign-room-modal').remove()">Cancel</button>
-          <button type="button" class="btn-pri" id="btn-submit-emergency-room">Confirm Reassignment</button>
-        </div>
+      </div>
+      <div class="modal-ft">
+        <button type="button" class="btn-out" onclick="document.getElementById('tt-reassign-room-modal').remove()">Cancel</button>
+        <button type="button" class="btn-pri" id="btn-submit-emergency-room">Move the class</button>
       </div>
     </div>
   `;
@@ -14808,68 +14688,35 @@ function openSubstituteFinderModal(entry, target = {}) {
 
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-bg open';
+  backdrop.dataset.pop = 'md';
   backdrop.id = 'substitute-finder-modal';
 
-  backdrop.innerHTML = `<div class="modal modal-lg" style="max-width:720px">
+  backdrop.innerHTML = `<div class="modal">
     <div class="modal-hd">
       <div>
-        <div class="modal-eyebrow">FREE-TEACHER FINDER · ${esc((state.env || 'production').toUpperCase())} TIMETABLE</div>
-        <h2 class="modal-title"><re-icon icon="refresh"></re-icon> Find Available Substitute</h2>
-        <div class="modal-sub">
-          <b>${esc(entry.subject)}</b> · ${esc(dayName)} ${esc(periodCode)}${span > 1 ? ` (${span}p)` : ''} (${esc(clockLabel)}) · Section: <b>${esc(targetSection)}</b>
-        </div>
+        <h2 class="modal-title">Assign a substitute</h2>
+        <div class="modal-sub">${esc(entry.subject)}, ${esc(targetSection)}, ${esc(dayName)} ${esc(periodCode)}${span > 1 ? ` (${span} periods)` : ''}</div>
       </div>
-      <button type="button" class="modal-close" id="close-sub-finder">×</button>
+      <button type="button" class="modal-close" id="close-sub-finder" aria-label="Close">×</button>
     </div>
-
-    <div class="modal-body" style="padding:10px 0 16px">
-      <!-- Slot context info card -->
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding:12px 16px;background:var(--gP);border:1px solid var(--br);border-radius:12px;margin-bottom:14px;font-size:12.5px">
-        <div>
-          <div><re-icon icon="user"></re-icon> Regular Faculty: <b>${esc(originalTeacher)}</b></div>
-          <div style="font-size:11.5px;color:var(--tmu);margin-top:2px">
-            <re-icon icon="pin"></re-icon> Hall: <b>${esc(entry.room || 'Unassigned')}</b>
-            · <re-icon icon="clock"></re-icon> Clock Window: <b style="font-family:'DM Mono',monospace">${esc(clockLabel)}</b>
-          </div>
-        </div>
-        <div style="display:flex;align-items:center;gap:8px">
-          <label style="font-size:11.5px;font-weight:600;color:var(--td)">Target Date:</label>
-          <input type="date" id="sub-target-date" value="${todayStr}" style="padding:4px 8px;border:1px solid var(--br);border-radius:8px;font-size:12px">
-        </div>
+    <div class="modal-body tp-stack">
+      <div class="tp-facts">
+        <div><dt>Teacher</dt><dd>${esc(originalTeacher)}</dd></div>
+        <div><dt>Time</dt><dd>${esc(clockLabel)}</dd></div>
+        <div><dt>Room</dt><dd>${esc(entry.room || 'No room yet')}</dd></div>
+        <div><dt><label for="sub-target-date">Date</label></dt><dd><input type="date" class="tp-in" id="sub-target-date" value="${todayStr}"></dd></div>
       </div>
-
-      <!-- Active Substitution Banner if present -->
       ${existingSub ? `
-        <div style="background:#fffbeb;border:1.5px solid #fde68a;border-radius:12px;padding:12px 16px;margin-bottom:16px;display:flex;justify-content:space-between;align-items:center">
-          <div>
-            <div style="font-size:12.5px;font-weight:700;color:#92400e">
-              <re-icon icon="refresh"></re-icon> Currently Substituted: ${esc(existingSub.substituteTeacher)}
-            </div>
-            <div style="font-size:11.5px;color:#b45309;margin-top:2px">
-              Original: ${esc(existingSub.originalTeacher || originalTeacher)} · Status: <b>${esc(existingSub.status || 'Active')}</b>
-              ${existingSub.reason ? ` · Reason: ${esc(existingSub.reason)}` : ''}
-            </div>
-          </div>
-          <button type="button" class="btn-out" id="revert-sub-btn" style="color:#dc2626;border-color:#fca5a5;padding:5px 12px;font-size:12px">
-            <re-icon icon="x"></re-icon> Revert Substitution
-          </button>
+        <div class="mp-note warn tp-row">
+          <span><b>${esc(existingSub.substituteTeacher)}</b> takes this class now.${existingSub.reason ? ` ${esc(existingSub.reason)}` : ''}</span>
+          <button type="button" class="btn-out" id="revert-sub-btn">Remove the substitute</button>
         </div>
       ` : ''}
-
-      <!-- Candidate Teachers List -->
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
-        <div style="font-size:12px;font-weight:700;color:var(--td)">
-          Available Faculty at ${esc(clockLabel)} (${esc(dayName)}):
-        </div>
-        <span class="pill" style="font-size:10.5px">${state.env === 'development' ? 'Draft + Other Production Load' : 'Production Load'}</span>
-      </div>
-      <div id="sub-candidates-list" style="max-height:300px;overflow-y:auto;display:flex;flex-direction:column;gap:8px">
-        <div style="text-align:center;padding:24px 0;color:var(--tmu);font-size:12.5px">
-          Checking clock-time faculty availability…
-        </div>
+      <div>
+        <h3 class="tp-h">Free at this time</h3>
+        <div id="sub-candidates-list">${window.MusterSubPicker.note('Looking for free teachers…')}</div>
       </div>
     </div>
-
     <div class="modal-ft">
       <button type="button" class="btn-out" id="cancel-sub-finder">Close</button>
     </div>
@@ -14908,17 +14755,15 @@ function openSubstituteFinderModal(entry, target = {}) {
   async function fetchFreeCandidates(dateStr) {
     const listEl = backdrop.querySelector('#sub-candidates-list');
     if (!listEl) return;
-    listEl.innerHTML = '<div style="text-align:center;padding:20px 0;color:var(--tmu);font-size:12.5px">Querying clock-time schedules, leaves, and weekly workload…</div>';
+    const say = window.MusterSubPicker.note;
+    listEl.innerHTML = say('Looking for free teachers…');
 
     try {
       const envParam = encodeURIComponent(state.env || 'development');
       const url = `/timetable/free-teachers?day=${encodeURIComponent(dayName)}&periodNumber=${pNum}&period=${pNum}&span=${span}&timingSetCode=${encodeURIComponent(targetSetCode)}&classId=${encodeURIComponent(targetClassId)}&env=${envParam}&date=${encodeURIComponent(dateStr)}&excludeSelf=false`;
       const res = await apiCall('GET', url);
       if (res && res.isHoliday) {
-        listEl.innerHTML = `
-          <div style="text-align:center;padding:24px 10px;background:#fffbeb;border-radius:10px;border:1px solid #fde68a;color:#92400e;font-size:12.5px">
-            <b>${esc(res.holidayReason || 'Non-working Day')}</b> — No regular classes scheduled for substitution on ${esc(dateStr)}.
-          </div>`;
+        listEl.innerHTML = say(`${res.holidayReason || 'Not a working day'}. There are no classes on this date.`);
         return;
       }
 
@@ -14927,54 +14772,30 @@ function openSubstituteFinderModal(entry, target = {}) {
       const freeTeachers = teachers.filter(t => t.isFreeForTarget && String(t.fullName || '').trim().toLowerCase() !== origLower);
 
       if (!freeTeachers.length) {
-        listEl.innerHTML = `
-          <div style="text-align:center;padding:24px 10px;background:#f8fafc;border-radius:10px;border:1px dashed var(--br);color:var(--tmu);font-size:12.5px">
-            No faculty members are completely free at <b>${esc(clockLabel)}</b> on ${esc(dayName)}.<br>
-            All faculty are teaching in overlapping timing windows, on approved leave, or unavailable.
-          </div>
-        `;
+        listEl.innerHTML = say('No teacher is free at this time. They all have a class or are on leave.');
         return;
       }
 
-      const windowText = (res.targetInterval && res.targetInterval.time12) ? res.targetInterval.time12 : clockLabel;
-
-      listEl.innerHTML = freeTeachers.map(t => {
-        const wl = Number(t.workload || 0);
-        const prep = Number(t.prepLoad || 0);
-        const tot = Number(t.totalLoad !== undefined && t.totalLoad !== null ? t.totalLoad : (wl + prep));
-        const hasPolicy = t.allowedMax !== null && t.allowedMax !== undefined && Number.isFinite(Number(t.allowedMax));
-        const maxDisplay = hasPolicy ? String(t.allowedMax) : '—';
-        const isAtOrOver = hasPolicy && tot >= Number(t.allowedMax);
-        const loadPillStyle = !hasPolicy
-          ? 'background:#f1f5f9;color:#475569;border-color:#cbd5e1;'
-          : (isAtOrOver ? 'background:#fef2f2;color:#b91c1c;border-color:#fca5a5;' : 'background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe;');
-
-        return `
-        <div class="tt-sub-candidate-card">
-          <div>
-            <div style="font-size:12.5px;font-weight:700;color:var(--td)">
-              <re-icon icon="user"></re-icon> ${esc(t.fullName)}
-              ${t.designation ? `<span style="font-weight:500;color:var(--tmu);font-size:11px"> · ${esc(t.designation)}</span>` : ''}
-            </div>
-            <div class="tt-sub-load-pills">
-              <span style="font-size:11px;color:#16a34a;font-weight:600"><re-icon icon="check"></re-icon> Free ${esc(windowText)}</span>
-              <span class="pill" style="font-size:10.5px;padding:1px 7px;white-space:nowrap;${loadPillStyle}">
-                Load: <b>${tot}</b> / ${esc(maxDisplay)} (${wl}h + ${prep}p)
-              </span>
-              <span style="font-size:10.5px;color:var(--tmu)">ID: ${esc(t.trackId || t.employeeNo || 'Faculty')}</span>
-            </div>
-          </div>
-          <button type="button" class="btn-pri assign-this-sub" data-teacher="${esc(t.fullName)}" data-teacher-id="${esc(t._id)}" style="padding:6px 14px;font-size:12px;flex-shrink:0">
-            Assign Substitute
-          </button>
-        </div>`;
-      }).join('');
+      // The best match first: fewest classes that day, then the lightest week. Someone at the weekly limit comes last.
+      const today = t => Object.values(t.periodStatus || {}).filter(x => x === 'teaching').length;
+      const week = t => Number(t.totalLoad ?? (Number(t.workload || 0) + Number(t.prepLoad || 0)));
+      const limit = t => (t.allowedMax != null && Number.isFinite(Number(t.allowedMax)) ? Number(t.allowedMax) : null);
+      const full = t => limit(t) !== null && week(t) >= limit(t);
+      freeTeachers.sort((a, b) => full(a) - full(b) || today(a) - today(b) || week(a) - week(b));
+      listEl.innerHTML = window.MusterSubPicker.rows(freeTeachers.map(t => ({
+        id: t._id,
+        name: t.fullName,
+        detail: t.designation || '',
+        today: today(t),
+        week: `${week(t)}${limit(t) !== null ? ` of ${limit(t)}` : ''} periods this week`,
+        warn: full(t) ? ['At the weekly limit'] : []
+      })), { best: !full(freeTeachers[0]) });
 
       // Bind assign buttons
-      listEl.querySelectorAll('.assign-this-sub').forEach(btn => {
+      listEl.querySelectorAll('.sub-go[data-sub]').forEach(btn => {
         btn.addEventListener('click', async () => {
-          const subName = btn.dataset.teacher;
-          const subId = btn.dataset.teacherId;
+          const subId = btn.dataset.sub;
+          const subName = (freeTeachers.find(t => String(t._id) === subId) || {}).fullName;
           const curDate = backdrop.querySelector('#sub-target-date')?.value || todayStr;
           const assignTask = async () => {
             await apiCall('POST', '/timetable/assign-substitute', {
@@ -15006,7 +14827,7 @@ function openSubstituteFinderModal(entry, target = {}) {
         });
       });
     } catch (err) {
-      listEl.innerHTML = `<div style="text-align:center;padding:20px;color:#ef4444;font-size:12px">Error fetching free teachers: ${esc(err.message)}</div>`;
+      listEl.innerHTML = say('The free teachers could not be loaded. Close this and try again.', 'bad');
     }
   }
 
@@ -16264,61 +16085,28 @@ async function openFacultyConflictModal(conflict = null, candidate = null) {
   const targetRoom = cand.room || 'Classroom';
   const targetDuration = cand.duration || 1;
 
-  // Title & Subtitle
   const titleEl = document.getElementById('fcm-title');
-  if (titleEl) titleEl.textContent = `Faculty Schedule Conflict: ${teacherName}`;
-
+  if (titleEl) titleEl.textContent = `${teacherName} already has a class`;
   const subtitleEl = document.getElementById('fcm-subtitle');
-  if (subtitleEl) {
-    subtitleEl.innerHTML = `<b>${escapeHtml(teacherName)}</b> is already assigned in <b>${escapeHtml(conflictingClass)}</b> on <b>${escapeHtml(day)}</b> during <b>${escapeHtml(pCode)} (${timeFor(pCode)})</b>.`;
-  }
-
+  if (subtitleEl) subtitleEl.textContent = `${day}, ${pCode}, ${timeFor(pCode)}`;
   const headerEl = document.getElementById('fcm-teacher-tt-header');
-  if (headerEl) headerEl.textContent = `${teacherName} — Weekly Timetable Schedule`;
+  if (headerEl) headerEl.textContent = `Week of ${teacherName}`;
 
-  // Comparison Banner Cards
+  // The two classes side by side
+  const side = (kind, label, cls, subject, room, length) => `
+    <article class="fcm-card is-${kind}">
+      <span class="fcm-kind">${label}</span>
+      <h3>${escapeHtml(cls)}</h3>
+      <p>${escapeHtml(subject)}</p>
+      <dl>
+        <div><dt>When</dt><dd>${escapeHtml(day)}, ${escapeHtml(pCode)}${length > 1 ? `, ${Number(length)} periods` : ''}</dd></div>
+        <div><dt>Room</dt><dd>${escapeHtml(room)}</dd></div>
+      </dl>
+    </article>`;
   const comparisonEl = document.getElementById('fcm-comparison');
   if (comparisonEl) {
-    comparisonEl.innerHTML = `
-      <div class="fcm-comparison-grid">
-        <div class="fcm-card target">
-          <div class="fcm-card-hd">
-            <span style="display:inline-flex;align-items:center;gap:5px;">
-              <re-icon icon="clock" size="13"></re-icon> Attempted Allocation
-            </span>
-            <span style="background:#dcfce7;color:#166534;font-size:10.5px;padding:2px 8px;border-radius:6px;font-weight:700;">
-              ${escapeHtml(targetClass)}
-            </span>
-          </div>
-          <div style="font-size:14px;font-weight:800;color:#166534;margin-bottom:4px;">
-            ${escapeHtml(targetSubject)}
-          </div>
-          <div style="font-size:12px;color:#15803d;display:flex;flex-direction:column;gap:3px;">
-            <div><re-icon icon="calendar"></re-icon> <b>${escapeHtml(day)}</b> · ${escapeHtml(pCode)} (${timeFor(pCode)}) · ${targetDuration} Period${targetDuration > 1 ? 's' : ''}</div>
-            <div><re-icon icon="map-pin"></re-icon> Room: <b>${escapeHtml(targetRoom)}</b></div>
-            <div><re-icon icon="user"></re-icon> Faculty: <b>${escapeHtml(teacherName)}</b></div>
-          </div>
-        </div>
-        <div class="fcm-card conflict">
-          <div class="fcm-card-hd">
-            <span style="display:inline-flex;align-items:center;gap:5px;">
-              <re-icon icon="x-circle" size="13"></re-icon> Conflicting Assigned Class
-            </span>
-            <span style="background:#fee2e2;color:#991b1b;font-size:10.5px;padding:2px 8px;border-radius:6px;font-weight:700;">
-              ${escapeHtml(conflictingClass)}
-            </span>
-          </div>
-          <div style="font-size:14px;font-weight:800;color:#991b1b;margin-bottom:4px;">
-            ${escapeHtml(conflictingSubject || 'Already Scheduled Class')}
-          </div>
-          <div style="font-size:12px;color:#b91c1c;display:flex;flex-direction:column;gap:3px;">
-            <div><re-icon icon="calendar"></re-icon> <b>${escapeHtml(day)}</b> · ${escapeHtml(pCode)} (${timeFor(pCode)})</div>
-            <div><re-icon icon="map-pin"></re-icon> Room: <b>${escapeHtml(conflictingRoom || 'Assigned Room')}</b></div>
-            <div><re-icon icon="user"></re-icon> Faculty: <b>${escapeHtml(teacherName)}</b></div>
-          </div>
-        </div>
-      </div>
-    `;
+    comparisonEl.innerHTML = side('new', 'You are adding', targetClass, targetSubject, targetRoom, targetDuration)
+      + side('old', 'Already in the timetable', conflictingClass, conflictingSubject || 'Subject not recorded', conflictingRoom || 'Not recorded', 1);
   }
 
   // Open modal
@@ -16327,7 +16115,7 @@ async function openFacultyConflictModal(conflict = null, candidate = null) {
   // Loading state for timetable
   const ttContainer = document.getElementById('fcm-tt-container');
   if (ttContainer) {
-    ttContainer.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.timetable() : '<div style="text-align:center;padding:28px;color:var(--tdi);font-size:12px;">Loading teacher timetable…</div>';
+    ttContainer.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.timetable() : '<p class="fcm-none">Loading…</p>';
   }
 
   let teacherSlots = [];
@@ -16408,7 +16196,7 @@ function renderFacultyTimetableGrid(slots, conflictDay, conflictPeriod, teacherN
 
   let headerHtml = '<th class="day-col">Day</th>';
   PERIODS.forEach(p => {
-    headerHtml += `<th><div>${escapeHtml(p[0])}</div><div style="font-size:9.5px;font-weight:500;color:#64748b;margin-top:2px;">${format12h(p[1])}</div></th>`;
+    headerHtml += `<th><div>${escapeHtml(p[0])}</div><small>${format12h(p[1])}</small></th>`;
   });
 
   let rowsHtml = '';
@@ -16429,19 +16217,18 @@ function renderFacultyTimetableGrid(slots, conflictDay, conflictPeriod, teacherN
         cellsHtml += `
           <td>
             <div class="fcm-slot conflict" title="Double-booked in ${escapeHtml(cls)}">
-              <span style="font-size:10px;font-weight:800;letter-spacing:0.5px;color:#dc2626;"><re-icon icon="alert-circle" size="10"></re-icon> CONFLICT</span>
-              <span style="font-weight:700;font-size:11px;">${escapeHtml(cls)}</span>
-              <span style="font-size:10px;opacity:0.9;">${escapeHtml(subj)}</span>
-              ${rm ? `<span style="font-size:9px;opacity:0.8;">[${escapeHtml(rm)}]</span>` : ''}
+              <b>${escapeHtml(cls)}</b>
+              <span>${escapeHtml(subj)}</span>
+              ${rm ? `<span>${escapeHtml(rm)}</span>` : ''}
             </div>
           </td>`;
       } else if (match) {
         cellsHtml += `
           <td>
             <div class="fcm-slot booked" title="${escapeHtml(match.section)}: ${escapeHtml(match.subject)}">
-              <span style="font-weight:700;font-size:11px;">${escapeHtml(match.section || 'Class')}</span>
-              <span style="font-size:10px;opacity:0.9;">${escapeHtml(match.subject || '')}</span>
-              ${match.room ? `<span style="font-size:9px;opacity:0.8;">[${escapeHtml(match.room)}]</span>` : ''}
+              <b>${escapeHtml(match.section || 'Class')}</b>
+              <span>${escapeHtml(match.subject || '')}</span>
+              ${match.room ? `<span>${escapeHtml(match.room)}</span>` : ''}
             </div>
           </td>`;
       } else {
@@ -16449,16 +16236,11 @@ function renderFacultyTimetableGrid(slots, conflictDay, conflictPeriod, teacherN
         if (isConflictDay) {
           cellsHtml += `
             <td>
-              <div class="fcm-slot free" onclick="fcmSelectPeriod('${pCode}')" title="Click to choose ${escapeHtml(d)} ${escapeHtml(pCode)}">
-                <span style="font-size:10.5px;font-weight:700;">✓ Free</span>
-                <span style="font-size:9px;opacity:0.85;">Pick Slot</span>
-              </div>
+              <button type="button" class="fcm-slot free" data-fcm-period="${escapeHtml(pCode)}" onclick="fcmSelectPeriod('${pCode}')" aria-label="Use ${escapeHtml(d)} ${escapeHtml(pCode)}"><b>Free</b></button>
             </td>`;
         } else {
           cellsHtml += `
-            <td style="text-align:center;color:#cbd5e1;font-size:11px;vertical-align:middle;">
-              —
-            </td>`;
+            <td></td>`;
         }
       }
     });
@@ -16512,25 +16294,15 @@ async function renderConflictSuggestions(slots, conflictDay, conflictPeriod, tea
   let freePeriodsHtml = '';
   if (freePeriodsOnDay.length) {
     freePeriodsHtml = `
-      <div style="background:#fff;border:1px solid #bbf7d0;border-radius:12px;padding:12px 14px;margin-bottom:12px;">
-        <div style="font-size:12.5px;font-weight:700;color:#166534;margin-bottom:8px;display:flex;align-items:center;gap:6px;">
-          <re-icon icon="check-circle" size="14"></re-icon> Available Free Periods for <b>${escapeHtml(teacherName)}</b> on ${escapeHtml(conflictDay)}:
+      <section>
+        <h3>Move the class to a free period on ${escapeHtml(conflictDay)}</h3>
+        <div class="fcm-chips">
+          ${freePeriodsOnDay.map(fp => `<button type="button" class="fcm-chip" data-fcm-period="${escapeHtml(fp.period)}" onclick="fcmSelectPeriod('${fp.period}')" id="fcm-chip-${fp.period}" aria-pressed="false"><b>${escapeHtml(fp.period)}</b> <span>${escapeHtml(fp.time)}</span></button>`).join('')}
         </div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;">
-          ${freePeriodsOnDay.map(fp => `
-            <button type="button" class="chip-btn" onclick="fcmSelectPeriod('${fp.period}')" id="fcm-chip-${fp.period}" style="padding:6px 12px;font-size:12px;font-weight:600;background:#f0fdf4;border:1.5px solid #86efac;color:#166534;border-radius:8px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">
-              <span>${escapeHtml(fp.period)}</span> <span style="font-size:10.5px;color:#15803d;font-weight:500;">(${escapeHtml(fp.time)})</span>
-            </button>
-          `).join('')}
-        </div>
-      </div>
+      </section>
     `;
   } else {
-    freePeriodsHtml = `
-      <div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:10px 14px;margin-bottom:12px;font-size:12px;color:#c2410c;">
-        <re-icon icon="alert-triangle"></re-icon> ${escapeHtml(teacherName)} has no other free rule-clean windows on ${escapeHtml(conflictDay)}. Consider picking another faculty member below.
-      </div>
-    `;
+    freePeriodsHtml = `<div class="mp-note warn">${escapeHtml(teacherName)} has no other free period on ${escapeHtml(conflictDay)}. Choose another teacher.</div>`;
   }
 
   // Identify available free teachers using clock-time overlap across timing sets and STF-8 / STF-14 checks
@@ -16572,37 +16344,25 @@ async function renderConflictSuggestions(slots, conflictDay, conflictPeriod, tea
   let freeTeachersHtml = '';
   if (freeAlternativeTeachers.length) {
     freeTeachersHtml = `
-      <div style="background:#fff;border:1px solid var(--brl, #e5e7eb);border-radius:12px;padding:12px 14px;margin-bottom:12px;">
-        <div style="font-size:12.5px;font-weight:700;color:var(--td);margin-bottom:8px;display:flex;align-items:center;gap:6px;">
-          <re-icon icon="users" size="14"></re-icon> Alternative Faculty Available at ${escapeHtml(conflictDay)} ${escapeHtml(conflictPeriod)}:
-        </div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+      <section>
+        <h3>Or choose another teacher who is free then</h3>
+        <div class="fcm-chips">
           ${freeAlternativeTeachers.map(t => {
             const name = t.fullName || t.name;
-            const safeId = `fcm-tchip-${name.replace(/\s+/g, '_')}`;
-            return `
-              <button type="button" class="chip-btn" onclick="fcmSelectTeacher('${escapeHtml(name)}')" id="${safeId}" style="padding:6px 12px;font-size:12px;font-weight:600;background:#f8fafc;border:1px solid #cbd5e1;color:var(--td);border-radius:8px;cursor:pointer;display:inline-flex;align-items:center;gap:4px;">
-                <re-icon icon="user" size="12" style="color:var(--gD);"></re-icon> <span>${escapeHtml(name)}</span>
-              </button>
-            `;
+            return `<button type="button" class="fcm-chip" data-fcm-teacher="${escapeHtml(name)}" onclick="fcmSelectTeacher(this.dataset.fcmTeacher)" aria-pressed="false">${escapeHtml(name)}</button>`;
           }).join('')}
         </div>
-      </div>
+      </section>
     `;
   }
 
-  // Quick Action: Switch to conflicting class
+  // Or change the other class
   let switchClassHtml = '';
   if (conflictingClass && conflictingClass !== 'another class') {
     switchClassHtml = `
-      <div style="display:flex;align-items:center;justify-content:space-between;background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;padding:10px 14px;font-size:12px;color:#0369a1;">
-        <div style="display:flex;align-items:center;gap:6px;">
-          <re-icon icon="arrow-right-circle" size="14"></re-icon>
-          <span>Need to modify the schedule of <b>${escapeHtml(conflictingClass)}</b> instead?</span>
-        </div>
-        <button type="button" class="btn-out" onclick="fcmSwitchToClass('${escapeHtml(conflictingClass)}')" style="font-size:11.5px;padding:4px 12px;border-radius:6px;background:#fff;color:#0284c7;border-color:#7dd3fc;cursor:pointer;font-weight:700;">
-          <re-icon icon="external-link" size="12"></re-icon> Open ${escapeHtml(conflictingClass)}
-        </button>
+      <div class="fcm-other">
+        <span>Or change the timetable of ${escapeHtml(conflictingClass)}.</span>
+        <button type="button" class="btn-out" data-fcm-class="${escapeHtml(conflictingClass)}" onclick="fcmSwitchToClass(this.dataset.fcmClass)">Open ${escapeHtml(conflictingClass)}</button>
       </div>
     `;
   }
@@ -16610,64 +16370,32 @@ async function renderConflictSuggestions(slots, conflictDay, conflictPeriod, tea
   container.innerHTML = freePeriodsHtml + freeTeachersHtml + switchClassHtml;
 }
 
+/** Marks the chosen period or teacher and names it on the main button. */
+function fcmMarkChoice(attr, value, label) {
+  document.querySelectorAll('#faculty-conflict-modal [data-fcm-period], #faculty-conflict-modal [data-fcm-teacher]').forEach(el => {
+    const on = el.dataset[attr] === value;
+    el.classList.toggle('is-on', on);
+    el.setAttribute('aria-pressed', String(on));
+  });
+  const applyBtn = document.getElementById('fcm-apply-action-btn');
+  if (applyBtn) {
+    applyBtn.style.display = '';
+    applyBtn.textContent = label;
+  }
+  const hintEl = document.getElementById('fcm-footer-hint');
+  if (hintEl) hintEl.textContent = 'This fills the form. You still save the entry yourself.';
+}
+
 function fcmSelectPeriod(periodCode) {
   _fcmSelectedPeriod = periodCode;
   _fcmSelectedTeacher = null;
-
-  document.querySelectorAll('.fcm-slot.free').forEach(el => el.classList.remove('selected'));
-  document.querySelectorAll('[id^="fcm-chip-"]').forEach(el => {
-    el.style.background = '#f0fdf4';
-    el.style.borderColor = '#86efac';
-    el.style.color = '#166534';
-    el.querySelectorAll('span').forEach(s => s.style.color = '#166534');
-  });
-
-  const activeChip = document.getElementById(`fcm-chip-${periodCode}`);
-  if (activeChip) {
-    activeChip.style.background = '#16a34a';
-    activeChip.style.borderColor = '#15803d';
-    activeChip.style.color = '#fff';
-    activeChip.querySelectorAll('span').forEach(s => s.style.color = '#fff');
-  }
-
-  const applyBtn = document.getElementById('fcm-apply-action-btn');
-  const hintEl = document.getElementById('fcm-footer-hint');
-  if (applyBtn) {
-    applyBtn.style.display = 'inline-block';
-    applyBtn.textContent = `Switch Start Period to ${periodCode}`;
-  }
-  if (hintEl) {
-    hintEl.innerHTML = `<span style="color:#166534;font-weight:700;"><re-icon icon="check"></re-icon> Selected ${periodCode}.</span> Click "Switch Start Period to ${periodCode}" to apply directly to the entry form.`;
-  }
+  fcmMarkChoice('fcmPeriod', periodCode, `Start at ${periodCode}`);
 }
 
 function fcmSelectTeacher(teacherName) {
   _fcmSelectedTeacher = teacherName;
   _fcmSelectedPeriod = null;
-
-  document.querySelectorAll('[id^="fcm-tchip-"]').forEach(el => {
-    el.style.background = '#f8fafc';
-    el.style.borderColor = '#cbd5e1';
-    el.style.color = 'var(--td)';
-  });
-
-  const safeId = `fcm-tchip-${teacherName.replace(/\s+/g, '_')}`;
-  const activeChip = document.getElementById(safeId);
-  if (activeChip) {
-    activeChip.style.background = '#16a34a';
-    activeChip.style.borderColor = '#15803d';
-    activeChip.style.color = '#fff';
-  }
-
-  const applyBtn = document.getElementById('fcm-apply-action-btn');
-  const hintEl = document.getElementById('fcm-footer-hint');
-  if (applyBtn) {
-    applyBtn.style.display = 'inline-block';
-    applyBtn.textContent = `Assign ${teacherName} Instead`;
-  }
-  if (hintEl) {
-    hintEl.innerHTML = `<span style="color:#166534;font-weight:700;"><re-icon icon="check"></re-icon> Selected ${teacherName}.</span> Click "Assign ${teacherName} Instead" to update teaching faculty in the entry form.`;
-  }
+  fcmMarkChoice('fcmTeacher', teacherName, `Choose ${teacherName}`);
 }
 
 function fcmApplyAction() {
@@ -16803,17 +16531,17 @@ function confirmModal(opts = {}) {
         iconEl.style.borderColor = 'rgba(220, 38, 38, 0.18)';
         iconEl.style.color = '#dc2626';
       } else {
-        iconEl.style.background = 'rgba(46, 125, 50, 0.08)';
-        iconEl.style.borderColor = 'rgba(46, 125, 50, 0.18)';
-        iconEl.style.color = '#2e7d32';
+        iconEl.style.background = 'var(--gLt)';
+        iconEl.style.borderColor = 'var(--br)';
+        iconEl.style.color = 'var(--gM)';
       }
     }
 
     if (btnAccept) {
       btnAccept.innerHTML = opts.confirmText || (opts.danger ? 'Delete' : 'Confirm');
       if (opts.danger) {
-        btnAccept.className = 'btn-pri';
-        btnAccept.style.cssText = 'background:#dc2626;border-color:#dc2626;color:#ffffff;';
+        btnAccept.className = 'btn-danger';
+        btnAccept.style.cssText = '';
       } else {
         btnAccept.className = opts.confirmClass || 'btn-pri';
         if (opts.confirmStyle) {
@@ -16826,7 +16554,7 @@ function confirmModal(opts = {}) {
 
     modal.style.display = 'flex';
     modal.classList.add('open');
-    btnAccept?.focus();
+    (opts.danger ? $('#cancel-confirm-btn') : btnAccept)?.focus(); // Enter must not delete anything by accident
   });
 }
 
@@ -17064,10 +16792,11 @@ function openSavePublishModal() {
 
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-bg open';
+  backdrop.dataset.pop = 'lg';
   backdrop.id = 'save-publish-modal';
 
   backdrop.innerHTML = `
-    <div class="modal modal-lg" style="max-width:720px">
+    <div class="modal modal-lg">
       <div class="modal-hd">
         <div>
           <div class="modal-eyebrow" style="color:var(--gM,#388e3c)">PERSISTENCE &amp; DEPLOYMENT HUB</div>
@@ -17079,7 +16808,7 @@ function openSavePublishModal() {
         <button type="button" class="modal-close" id="close-save-publish-modal">×</button>
       </div>
 
-      <div class="modal-body" style="padding:10px 0 16px">
+      <div class="modal-body">
         ${conflicts.length ? `
           <div class="publish-conflict-banner" style="margin-bottom:14px">
             <div class="publish-conflict-title"><re-icon icon="alert-triangle"></re-icon> ${conflicts.length} Conflict(s) Detected in Draft</div>
@@ -17141,7 +16870,7 @@ function openSavePublishModal() {
         </div>
       </div>
 
-      <div class="modal-ft" style="display:flex;justify-content:flex-end;">
+      <div class="modal-ft">
         <button type="button" class="btn-out" id="cancel-save-publish-modal">Cancel</button>
       </div>
     </div>
@@ -18433,48 +18162,47 @@ function openTimetableExportModal({ kind = 'class', target = '' } = {}) {
     options = SECTIONS.slice();
   }
   const initialTarget = target && options.includes(target) ? target : (options[0] || target || '');
-  const kindTitle = resolvedKind === 'faculty' ? 'Faculty Timetable' : resolvedKind === 'room' ? 'Room Timetable' : 'Class Timetable';
 
   const backdrop = document.createElement('div');
   backdrop.id = 'tt-export-choice-modal';
   backdrop.className = 'modal-bg open';
-  backdrop.style.display = 'flex';
-  backdrop.innerHTML = `<div class="modal" style="max-width:480px;width:92%;">
+  backdrop.dataset.pop = 'sm';
+  backdrop.innerHTML = `<div class="modal">
     <div class="modal-hd">
       <div>
         <div class="modal-eyebrow">Timetable Export</div>
-        <h3 class="modal-title" style="margin:2px 0 0;">Export ${esc(kindTitle)}</h3>
-        <p class="modal-sub" style="margin:4px 0 0;">Generates a tracked file with a sequential <code>TR-EPTT</code> Track ID.</p>
+        <h3 class="modal-title">Export a timetable</h3>
+        <p class="modal-sub">The file gets its own track number.</p>
       </div>
       <button type="button" class="modal-close" id="tt-exp-modal-close" aria-label="Close">&times;</button>
     </div>
-    <div class="modal-bd" style="display:flex;flex-direction:column;gap:14px;">
-      <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:var(--td);">
-        <span>${resolvedKind === 'faculty' ? 'Faculty Member' : resolvedKind === 'room' ? 'Room / Hall' : 'Class / Section'}</span>
-        <select id="tt-exp-modal-target" class="in" style="width:100%;">
+    <div class="modal-bd tp-stack">
+      <label>
+        <span class="tp-lb">${resolvedKind === 'faculty' ? 'Teacher' : resolvedKind === 'room' ? 'Room' : 'Class'}</span>
+        <select id="tt-exp-modal-target" class="tp-in">
           ${options.length ? options.map(opt => `<option value="${esc(opt)}" ${opt === initialTarget ? 'selected' : ''}>${esc(opt)}</option>`).join('') : '<option value="">None available</option>'}
         </select>
       </label>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-        <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:var(--td);">
-          <span>Copy Style</span>
-          <select id="tt-exp-modal-copy" class="in" style="width:100%;">
-            <option value="sharable">Sharable Copy (Light Pastel)</option>
-            <option value="executive">Executive Copy (Greyscale + Logos)</option>
+      <div class="mp-two">
+        <label>
+          <span class="tp-lb">Look</span>
+          <select id="tt-exp-modal-copy" class="tp-in">
+            <option value="sharable">To share, in colour</option>
+            <option value="executive">Official, grey with logos</option>
           </select>
         </label>
-        <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:var(--td);">
-          <span>Format</span>
-          <select id="tt-exp-modal-format" class="in" style="width:100%;">
-            <option value="pdf">PDF (.pdf)</option>
-            <option value="xlsx">Excel (.xlsx)</option>
+        <label>
+          <span class="tp-lb">File</span>
+          <select id="tt-exp-modal-format" class="tp-in">
+            <option value="pdf">PDF</option>
+            <option value="xlsx">Excel</option>
           </select>
         </label>
       </div>
     </div>
     <div class="modal-ft">
       <button type="button" class="btn-out" id="tt-exp-modal-cancel">Cancel</button>
-      <button type="button" class="btn-pri" id="tt-exp-modal-go">Download Export</button>
+      <button type="button" class="btn-pri" id="tt-exp-modal-go">Download</button>
     </div>
   </div>`;
 
@@ -18545,69 +18273,47 @@ function openPublishWorkflowModal(preview) {
 
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-bg open';
+  backdrop.dataset.pop = 'lg';
   backdrop.id = 'publish-workflow-modal';
 
   backdrop.innerHTML = `
-    <div class="modal modal-lg" style="max-width:760px">
+    <div class="modal modal-lg">
       <div class="modal-hd">
         <div>
-          <div class="modal-eyebrow" style="color:var(--gM,#388e3c)">PRODUCTION DEPLOYMENT WORKFLOW</div>
-          <h2 class="modal-title"><re-icon icon="rocket"></re-icon> Publish Timetable to Production</h2>
-          <div class="modal-sub">
-            Deploying <b>${esc(preview.className)}</b> · Draft v${preview.draftVersion} <re-icon icon="arrow-right"></re-icon> Production v${targetVer}
-          </div>
+          <h2 class="modal-title">Send to Production</h2>
+          <div class="modal-sub">${esc(preview.className)}, draft ${esc(preview.draftVersion)} becomes version ${esc(targetVer)}</div>
         </div>
-        <button type="button" class="modal-close" id="close-publish-modal">×</button>
+        <button type="button" class="modal-close" id="close-publish-modal" aria-label="Close">×</button>
       </div>
 
-      <div class="modal-body" style="padding:10px 0 16px">
+      <div class="modal-body tp-stack">
         ${hasConflicts ? `
-          <div class="publish-conflict-banner">
-            <div class="publish-conflict-title"><re-icon icon="alert-triangle"></re-icon> Deployment Blocked: ${conflicts.length} Conflict(s) Detected</div>
-            <div>All scheduling clashes must be resolved in the draft editor before deploying to live production.</div>
+          <div class="mp-note danger">
+            <b>${conflicts.length} ${conflicts.length === 1 ? 'clash has' : 'clashes have'} to be solved in the draft first</b>
             <ul class="publish-conflict-list">
               ${conflicts.map(c => `<li>${esc(c.message || c)}</li>`).join('')}
             </ul>
           </div>
         ` : ''}
 
-        <!-- Impact Assessment KPI Grid -->
-        <div class="publish-impact-grid">
-          <div class="publish-impact-card">
-            <div class="publish-impact-val">${preview.stats.affectedStudentsCount}</div>
-            <div class="publish-impact-lbl">Students</div>
-          </div>
-          <div class="publish-impact-card">
-            <div class="publish-impact-val">${preview.stats.affectedTeachersCount}</div>
-            <div class="publish-impact-lbl">Faculty</div>
-          </div>
-          <div class="publish-impact-card green">
-            <div class="publish-impact-val" style="color:#16a34a">+${preview.stats.addedCount}</div>
-            <div class="publish-impact-lbl">Added</div>
-          </div>
-          <div class="publish-impact-card amber">
-            <div class="publish-impact-val" style="color:#d97706"><re-icon icon="refresh"></re-icon>${preview.stats.modifiedCount}</div>
-            <div class="publish-impact-lbl">Modified</div>
-          </div>
-          <div class="publish-impact-card rose">
-            <div class="publish-impact-val" style="color:#dc2626">−${preview.stats.removedCount}</div>
-            <div class="publish-impact-lbl">Removed</div>
-          </div>
-          <div class="publish-impact-card">
-            <div class="publish-impact-val">${preview.stats.unchangedCount}</div>
-            <div class="publish-impact-lbl">Unchanged</div>
-          </div>
+        <div class="tp-nums is-six">
+          <div class="is-add"><b>${esc(preview.stats.addedCount)}</b><span>added</span></div>
+          <div class="is-mod"><b>${esc(preview.stats.modifiedCount)}</b><span>changed</span></div>
+          <div class="is-del"><b>${esc(preview.stats.removedCount)}</b><span>removed</span></div>
+          <div><b>${esc(preview.stats.unchangedCount)}</b><span>the same</span></div>
+          <div><b>${esc(preview.stats.affectedStudentsCount)}</b><span>students</span></div>
+          <div><b>${esc(preview.stats.affectedTeachersCount)}</b><span>teachers</span></div>
         </div>
 
         <!-- Atomic Diff Breakdown Box -->
         <div class="publish-diff-container">
           <div class="publish-diff-header">
-            <div style="font-size:12px;font-weight:700;color:var(--td)">Atomic Grid Differences</div>
+            <h3 class="tp-h">What changes</h3>
             <div class="publish-diff-tabs" id="diff-tabs">
               <button type="button" class="publish-diff-tab active" data-tab="all">All (${totalChanges})</button>
-              <button type="button" class="publish-diff-tab" data-tab="added"><re-icon icon="plus"></re-icon> Added (${added.length})</button>
-              <button type="button" class="publish-diff-tab" data-tab="modified"><re-icon icon="refresh"></re-icon> Modified (${modified.length})</button>
-              <button type="button" class="publish-diff-tab" data-tab="removed"><re-icon icon="trash2"></re-icon> Removed (${removed.length})</button>
+              <button type="button" class="publish-diff-tab" data-tab="added">Added (${added.length})</button>
+              <button type="button" class="publish-diff-tab" data-tab="modified">Changed (${modified.length})</button>
+              <button type="button" class="publish-diff-tab" data-tab="removed">Removed (${removed.length})</button>
             </div>
           </div>
           <div class="publish-diff-scroll" id="diff-scroll"></div>
@@ -18616,9 +18322,7 @@ function openPublishWorkflowModal(preview) {
         <!-- Affected Faculty Chips -->
         ${preview.affectedTeachers && preview.affectedTeachers.length ? `
           <div class="publish-teachers-section">
-            <div style="font-size:11.5px;font-weight:700;color:var(--td);text-transform:uppercase;letter-spacing:0.3px">
-              Affected Faculty Members (${preview.affectedTeachers.length})
-            </div>
+            <h3 class="tp-h">Teachers with changes</h3>
             <div class="publish-teachers-list">
               ${preview.affectedTeachers.map(t => `
                 <div class="publish-teacher-chip">
@@ -18634,27 +18338,20 @@ function openPublishWorkflowModal(preview) {
         <div class="publish-opts-box">
           <label class="publish-notify-lbl">
             <input type="checkbox" id="publish-fanout-chk" checked>
-            <re-icon icon="bell"></re-icon> Fan-out notifications to ${preview.stats.affectedTeachersCount} affected faculty and ${preview.stats.affectedStudentsCount} enrolled students
+            Tell the ${esc(preview.stats.affectedTeachersCount)} teachers and ${esc(preview.stats.affectedStudentsCount)} students
           </label>
         </div>
 
-        <!-- Release Notes / Change Summary -->
-        <div class="fg" style="margin-bottom:0">
-          <label class="fl" style="font-weight:600;font-size:12px;margin-bottom:4px;display:block">
-            Publication Change Summary / Audit Note:
-          </label>
-          <input type="text" id="publish-summary-input" value="Published v${targetVer} from Development Workspace (${added.length} added, ${modified.length} modified, ${removed.length} removed)" style="width:100%;box-sizing:border-box;padding:8px 12px;border:1px solid var(--br);border-radius:8px;font-size:12.5px;background:var(--bg);color:var(--td)">
+        <div>
+          <label class="tp-lb" for="publish-summary-input">Note for the history</label>
+          <input type="text" class="tp-in" id="publish-summary-input" value="Published v${esc(targetVer)} from Development Workspace (${added.length} added, ${modified.length} modified, ${removed.length} removed)">
         </div>
       </div>
 
-      <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px">
+      <div class="modal-ft">
         <button type="button" class="btn-out" id="cancel-publish-btn">Cancel</button>
-        <button type="button" class="btn-sec" id="schedule-publish-btn" style="display:inline-flex;align-items:center;gap:6px;" ${hasConflicts ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''}>
-          <re-icon icon="clock"></re-icon> Deploy at…
-        </button>
-        <button type="button" class="btn-pri" id="confirm-publish-btn" ${hasConflicts ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''}>
-          ${hasConflicts ? '<re-icon icon="alert-triangle"></re-icon> Resolve Conflicts to Publish' : 'Submit for Approval <re-icon icon="rocket"></re-icon>'}
-        </button>
+        <button type="button" class="btn-out" id="schedule-publish-btn" ${hasConflicts ? 'disabled' : ''}>Choose a date</button>
+        <button type="button" class="btn-pri" id="confirm-publish-btn" ${hasConflicts ? 'disabled' : ''}>Send for approval</button>
       </div>
     </div>
   `;
@@ -18896,13 +18593,14 @@ async function openVersionCompare(aId, bId) {
     ];
     const backdrop = document.createElement('div');
     backdrop.className = 'modal-bg open';
+    backdrop.dataset.pop = 'lg';
     backdrop.id = 'compare-versions-modal';
-    backdrop.innerHTML = `<div class="modal modal-lg" style="max-width:840px;">
+    backdrop.innerHTML = `<div class="modal modal-lg">
       <div class="modal-hd"><div><span class="modal-eyebrow">COMPARE VERSIONS</span>
         <h2 class="modal-title">${label(res.a)} → ${label(res.b)}</h2>
         <div class="modal-sub">${res.summary.added} added · ${res.summary.removed} removed · ${res.summary.modified} changed · ${res.summary.unchanged} unchanged</div></div>
         <button type="button" class="modal-close close-compare-modal">&times;</button></div>
-      <div class="modal-body" style="max-height:60vh;overflow-y:auto;padding:16px;">
+      <div class="modal-body">
         ${rows.length ? `<table class="table" style="font-size:12px;"><thead><tr><th></th><th>Earlier version</th><th>Later version</th></tr></thead><tbody>${rows.join('')}</tbody></table>` : '<p style="text-align:center;color:var(--tmu);padding:24px;">These two versions are identical for this class.</p>'}
       </div></div>`;
     document.body.appendChild(backdrop);
@@ -19004,8 +18702,9 @@ function inspectVersion(vId) {
 
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-bg open';
+  backdrop.dataset.pop = 'lg';
   backdrop.id = 'inspect-version-modal';
-  backdrop.innerHTML = `<div class="modal modal-lg" style="max-width:840px;">
+  backdrop.innerHTML = `<div class="modal modal-lg">
     <div class="modal-hd">
       <div>
         <span class="modal-eyebrow">VERSION SNAPSHOT</span>
@@ -19014,7 +18713,7 @@ function inspectVersion(vId) {
       </div>
       <button type="button" class="modal-close close-inspect-modal">&times;</button>
     </div>
-    <div class="modal-body" style="max-height:60vh;overflow-y:auto;padding:16px;">
+    <div class="modal-body">
       ${!gridSlots.length ? '<p style="text-align:center;color:var(--tmu);padding:24px;">No slot records stored in this snapshot.</p>' : `
         <table class="table" style="font-size:12px;">
           <thead>
@@ -19040,7 +18739,7 @@ function inspectVersion(vId) {
         </table>
       `}
     </div>
-    <div class="modal-ft" style="display:flex;justify-content:space-between;align-items:center;">
+    <div class="modal-ft">
       <span style="font-size:12px;color:var(--tmu);">Change Note: ${esc(v.changeSummary || 'None')}</span>
       <div style="display:flex;gap:8px;">
         <button type="button" class="btn-out close-inspect-modal">Close</button>
@@ -19190,8 +18889,9 @@ async function inspectDevVersionActions(vId) {
     const actions = Array.isArray(res.actions) ? res.actions : [];
     const backdrop = document.createElement('div');
     backdrop.className = 'modal-bg open';
+    backdrop.dataset.pop = 'lg';
     backdrop.id = 'inspect-dev-version-modal';
-    backdrop.innerHTML = `<div class="modal modal-lg" style="max-width:780px;">
+    backdrop.innerHTML = `<div class="modal modal-lg">
       <div class="modal-hd">
         <div>
           <span class="modal-eyebrow">VERSION ACTION LOG</span>
@@ -19200,7 +18900,7 @@ async function inspectDevVersionActions(vId) {
         </div>
         <button type="button" class="modal-close close-dev-inspect">&times;</button>
       </div>
-      <div class="modal-body" style="max-height:58vh;overflow-y:auto;padding:16px;">
+      <div class="modal-body">
         ${!actions.length ? '<p style="text-align:center;color:var(--tmu);padding:24px;">No individual actions recorded for this version.</p>' : `
           <table class="table" style="font-size:12px;">
             <thead><tr><th>#</th><th>Type</th><th>Action / Details</th><th>By</th><th>When</th></tr></thead>
@@ -19216,7 +18916,7 @@ async function inspectDevVersionActions(vId) {
           </table>
         `}
       </div>
-      <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:8px;">
+      <div class="modal-ft">
         <button type="button" class="btn-out close-dev-inspect">Close</button>
       </div>
     </div>`;
@@ -19311,55 +19011,34 @@ function openDuplicateDayModal(sourceDay) {
   const otherDays = getActiveDays().filter(d => d !== sourceDay);
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-bg open';
+  backdrop.dataset.pop = 'md';
   backdrop.id = 'duplicate-day-modal';
 
   backdrop.innerHTML = `
-    <div class="modal modal-md" style="max-width:540px">
+    <div class="modal modal-md">
       <div class="modal-hd">
         <div>
-          <div class="modal-eyebrow" style="color:var(--gM,#388e3c)">DAY SCHEDULE REPLICATION</div>
-          <h2 class="modal-title"><re-icon icon="clipboard-list"></re-icon> Duplicate ${esc(sourceDay)}'s Schedule</h2>
-          <div class="modal-sub">
-            Copy all <b>${sourceSlots.length}</b> periods from ${esc(sourceDay)} to another day for <b>${esc(currentSection || 'Current Class')}</b>.
-          </div>
+          <h2 class="modal-title">Copy ${esc(sourceDay)} to another day</h2>
+          <div class="modal-sub">${sourceSlots.length} ${sourceSlots.length === 1 ? 'period' : 'periods'} of ${esc(currentSection || 'this class')}</div>
         </div>
-        <button type="button" class="modal-close" id="close-dup-modal">×</button>
+        <button type="button" class="modal-close" id="close-dup-modal" aria-label="Close">×</button>
       </div>
-
-      <div class="modal-body" style="padding:12px 0 16px">
-        <div class="form-grid" style="grid-template-columns:1fr;gap:14px">
-          <label>
-            Target Day *
-            <select id="dup-target-day" style="width:100%;box-sizing:border-box;padding:8px 12px;border:1px solid var(--br);border-radius:8px;font-size:13px;background:var(--bg);color:var(--td)">
-              ${otherDays.map(d => `<option value="${d}">${d}</option>`).join('')}
-            </select>
-          </label>
-
-          <div>
-            <span style="font-weight:600;font-size:12px;color:var(--td);display:block;margin-bottom:8px">Replication Strategy:</span>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-              <label class="dup-strat-card" id="lbl-dup-overwrite" style="display:flex;align-items:flex-start;gap:10px;background:#f0fdf4;padding:11px 13px;border-radius:10px;border:1.5px solid var(--gM,#2e7d32);cursor:pointer;transition:all .15s ease;">
-                <input type="radio" name="dup-mode" value="overwrite" checked style="width:16px;height:16px;margin-top:2px;accent-color:var(--gM,#2e7d32);cursor:pointer;flex-shrink:0;">
-                <div>
-                  <div style="font-weight:700;font-size:12.5px;color:var(--td);line-height:1.3;">Overwrite Target Day</div>
-                  <div style="font-size:11px;color:var(--tmu);margin-top:3px;line-height:1.3;">Replace existing day schedule</div>
-                </div>
-              </label>
-              <label class="dup-strat-card" id="lbl-dup-merge" style="display:flex;align-items:flex-start;gap:10px;background:#ffffff;padding:11px 13px;border-radius:10px;border:1.5px solid var(--br,rgba(27,94,32,0.18));cursor:pointer;transition:all .15s ease;">
-                <input type="radio" name="dup-mode" value="merge" style="width:16px;height:16px;margin-top:2px;accent-color:var(--gM,#2e7d32);cursor:pointer;flex-shrink:0;">
-                <div>
-                  <div style="font-weight:700;font-size:12.5px;color:var(--td);line-height:1.3;">Merge Schedule</div>
-                  <div style="font-size:11px;color:var(--tmu);margin-top:3px;line-height:1.3;">Keep non-empty target slots</div>
-                </div>
-              </label>
-            </div>
-          </div>
+      <div class="modal-body tp-stack">
+        <div>
+          <label class="tp-lb" for="dup-target-day">Copy to</label>
+          <select class="tp-in" id="dup-target-day">
+            ${otherDays.map(d => `<option value="${d}">${d}</option>`).join('')}
+          </select>
         </div>
+        <fieldset class="tp-picks">
+          <legend class="tp-lb">Periods that are already on that day</legend>
+          <label class="tp-pick" id="lbl-dup-overwrite"><input type="radio" name="dup-mode" value="overwrite" checked><span><b>Replace them</b><small>Pinned periods stay</small></span></label>
+          <label class="tp-pick" id="lbl-dup-merge"><input type="radio" name="dup-mode" value="merge"><span><b>Keep them</b><small>Only empty periods are filled</small></span></label>
+        </fieldset>
       </div>
-
-      <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:10px;margin-top:16px">
+      <div class="modal-ft">
         <button type="button" class="btn-out" id="cancel-dup-btn">Cancel</button>
-        <button type="button" class="btn-pri" id="confirm-dup-btn">Duplicate Schedule <re-icon icon="clipboard-list"></re-icon></button>
+        <button type="button" class="btn-pri" id="confirm-dup-btn">Copy the day</button>
       </div>
     </div>
   `;
@@ -19373,23 +19052,6 @@ function openDuplicateDayModal(sourceDay) {
 
   backdrop.querySelector('#close-dup-modal')?.addEventListener('click', closeModal);
   backdrop.querySelector('#cancel-dup-btn')?.addEventListener('click', closeModal);
-
-  const cardOverwrite = backdrop.querySelector('#lbl-dup-overwrite');
-  const cardMerge = backdrop.querySelector('#lbl-dup-merge');
-
-  backdrop.querySelectorAll('input[name="dup-mode"]').forEach(r => {
-    r.addEventListener('change', () => {
-      const isOverwrite = backdrop.querySelector('input[name="dup-mode"]:checked')?.value === 'overwrite';
-      if (cardOverwrite) {
-        cardOverwrite.style.background = isOverwrite ? '#f0fdf4' : '#ffffff';
-        cardOverwrite.style.borderColor = isOverwrite ? 'var(--gM,#2e7d32)' : 'var(--br,rgba(27,94,32,0.18))';
-      }
-      if (cardMerge) {
-        cardMerge.style.background = !isOverwrite ? '#f0fdf4' : '#ffffff';
-        cardMerge.style.borderColor = !isOverwrite ? 'var(--gM,#2e7d32)' : 'var(--br,rgba(27,94,32,0.18))';
-      }
-    });
-  });
 
   backdrop.querySelector('#confirm-dup-btn')?.addEventListener('click', async () => {
     const targetDay = backdrop.querySelector('#dup-target-day')?.value;
@@ -19648,46 +19310,29 @@ function promptMergeAdjacentDoubleIfApplicable(placedEntry) {
 
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-bg open tt-wm-modal';
+  backdrop.dataset.pop = 'sm';
   backdrop.id = 'tt-merge-double-modal';
   backdrop.innerHTML = `
-    <div class="mod" style="max-width:440px;">
+    <div class="mod">
       <div class="mh">
-        <div style="flex:1;min-width:0;">
-          <h2>Merge into Double Period?</h2>
-          <p>Adjacent periods of the same subject detected</p>
+        <div>
+          <h2>Join the two periods?</h2>
+          <p class="mp-sub">${esc(displaySub)}, ${esc(first.day)}</p>
         </div>
-        <button type="button" class="mx" id="tt-merge-close-x" aria-label="Close">×</button>
+        <button type="button" class="mx mp-x" id="tt-merge-close-x" aria-label="Close">×</button>
       </div>
-      <div class="mb" style="display:flex;flex-direction:column;gap:12px;">
-        <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;background:${pal.t};border-left:4px solid ${pal.b};">
-          <div style="flex:1;min-width:0;">
-            <div style="font-weight:700;font-size:14px;color:var(--ink,#1d1b3a);">${esc(displaySub)}</div>
-            <div style="font-size:12px;color:#4a486b;margin-top:2px;">
-              ${esc(first.day)} · <b>${esc(first.period)}</b> + <b>${esc(second.period)}</b> → <b>${esc(first.period)}–${esc(second.period)} (Double)</b>
-            </div>
-            ${first.teacher || first.room ? `<div style="font-size:11.5px;color:#626085;margin-top:2px;">${esc(first.teacher || '')}${first.teacher && first.room ? ' · ' : ''}${esc(first.room || '')}</div>` : ''}
-          </div>
-        </div>
-        <p style="margin:0;font-size:13px;color:var(--mut,#5c5a80);line-height:1.5;">
-          Two single periods of <b>${esc(displaySub)}</b> are right next to each other. Would you like to merge them into one 2-period <b>Double</b> block?
-        </p>
+      <div class="mb">
+        <p class="mp-text">${esc(first.period)} and ${esc(second.period)} are the same subject, one after the other. Joined, they become one double period, ${esc(first.period)} to ${esc(second.period)}.</p>
       </div>
-      <div class="mf" style="display:flex;justify-content:flex-end;gap:8px;">
-        <button type="button" class="btn-out" id="tt-merge-keep-btn">Keep Separate</button>
-        <button type="button" class="btn-pri" id="tt-merge-confirm-btn">Merge into Double</button>
+      <div class="mf">
+        <button type="button" class="btn-out" id="tt-merge-keep-btn">Keep them apart</button>
+        <button type="button" class="btn-pri" id="tt-merge-confirm-btn">Join them</button>
       </div>
     </div>`;
 
   document.body.appendChild(backdrop);
 
-  const close = () => {
-    document.removeEventListener('keydown', onKeyDown);
-    backdrop.remove();
-  };
-  const onKeyDown = (e) => {
-    if (e.key === 'Escape') close();
-  };
-  document.addEventListener('keydown', onKeyDown);
+  const close = () => backdrop.remove();
 
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) close();
@@ -19809,8 +19454,9 @@ function openDragConflictModal(conflictInfo, onHighlightFreeWindows = null) {
   const bg = document.createElement('div');
   bg.id = 'tt-drag-conflict-modal';
   bg.className = 'modal-bg tt-wm-modal open';
+  bg.dataset.pop = 'md';
   bg.innerHTML = `
-    <div class="modal mod" style="max-width:480px;">
+    <div class="modal mod">
       <div class="mh">
         <div class="mh-ico warn" aria-hidden="true">
           <svg width="20" height="20" viewBox="0 0 24 24"><path d="M12 4L3 20h18z"></path><path d="M12 10v4M12 17h.01"></path></svg>
@@ -20247,56 +19893,44 @@ function openScheduleDeployModal(commitTrackId = null) {
   document.getElementById('schedule-deploy-modal')?.remove();
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-bg open';
+  backdrop.dataset.pop = 'md';
   backdrop.id = 'schedule-deploy-modal';
-  backdrop.style.zIndex = '10500';
 
-  const minIso = new Date(Date.now() + 5 * 60 * 1000).toISOString().slice(0, 16);
+  // The field shows the clock of this computer, so its earliest time is written in the same clock
+  const soon = new Date(Date.now() + 5 * 60 * 1000);
+  const minIso = new Date(soon.getTime() - soon.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
   backdrop.innerHTML = `
-    <div class="modal" style="max-width:500px;border-radius:12px;overflow:hidden;">
-      <div class="modal-hd" style="background:#f0fdf4;border-bottom:1px solid #bbf7d0;padding:16px 20px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
+    <div class="modal">
+      <div class="modal-hd">
         <div>
-          <div style="display:flex;align-items:center;gap:8px;color:#166534;">
-            <span style="font-size:20px;">🕒</span>
-            <h3 style="margin:0;font-size:16px;font-weight:700;">Scheduled Production Deployment</h3>
-          </div>
-          <p style="margin:4px 0 0;font-size:12px;color:#15803d;">
-            Schedule an approved timetable commit for future activation (e.g. semester start date).
-          </p>
+          <h2 class="modal-title">Go live on a date</h2>
+          <p class="modal-sub">The approved timetable replaces the one in Production at this time.</p>
         </div>
         <button type="button" class="modal-close" id="close-schedule-modal-x" aria-label="Close">×</button>
       </div>
-      <div class="modal-bd" style="padding:20px;display:flex;flex-direction:column;gap:14px;">
-        <div class="fg">
-          <label class="fl" style="font-weight:600;font-size:12px;margin-bottom:4px;display:block">Go-Live Date & Time (IST):</label>
-          <input type="datetime-local" id="schedule-golive-input" class="fi" min="${minIso}" style="width:100%;box-sizing:border-box;padding:8px 12px;font-size:14px;">
+      <div class="modal-body tp-stack">
+        <div>
+          <label class="tp-lb" for="schedule-golive-input">Date and time</label>
+          <input type="datetime-local" class="tp-in" id="schedule-golive-input" min="${minIso}">
         </div>
-        <div id="schedule-countdown-chip" style="background:#f8fafc;border:1px solid #e2e8f0;padding:10px 14px;border-radius:8px;font-size:12px;color:#475569;display:flex;align-items:center;gap:6px;">
-          <span>🕒</span> <span>Select a future date and time above.</span>
-        </div>
-        <div style="background:#fffbeb;border:1px solid #fef3c7;padding:10px 14px;border-radius:8px;font-size:11.5px;color:#92400e;">
-          <b>Pre-Flight Notice:</b> If physical room maintenance or faculty leaves are scheduled prior to this date, Stage 0 Deploy Gate will verify them automatically at go-live.
-        </div>
+        <div class="tp-when" id="schedule-countdown-chip" role="status">Choose a date and a time.</div>
+        <p class="tp-small">Rooms under maintenance and teachers on leave are checked again before it goes live.</p>
       </div>
-      <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:10px;padding:14px 20px;background:#f9fafb;border-top:1px solid #e5e7eb;">
+      <div class="modal-ft">
         <button type="button" class="btn-out" id="cancel-schedule-modal">Cancel</button>
-        <button type="button" class="btn-pri" id="confirm-schedule-btn" disabled style="display:inline-flex;align-items:center;gap:6px;opacity:0.5;cursor:not-allowed;">
-          🕒 Confirm Scheduled Deploy
-        </button>
+        <button type="button" class="btn-pri" id="confirm-schedule-btn" disabled>Schedule it</button>
       </div>
     </div>
   `;
 
   document.body.appendChild(backdrop);
 
-  const onScheduleKey = (e) => { if (e.key === 'Escape') closeModal(); };
   const closeModal = () => {
-    document.removeEventListener('keydown', onScheduleKey);
     backdrop.classList.remove('open');
     setTimeout(() => backdrop.remove(), 150);
   };
 
-  document.addEventListener('keydown', onScheduleKey);
   backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeModal(); });
   backdrop.querySelector('#close-schedule-modal-x')?.addEventListener('click', closeModal);
   backdrop.querySelector('#cancel-schedule-modal')?.addEventListener('click', closeModal);
@@ -20305,31 +19939,16 @@ function openScheduleDeployModal(commitTrackId = null) {
   const chip = backdrop.querySelector('#schedule-countdown-chip');
   const confirmBtn = backdrop.querySelector('#confirm-schedule-btn');
 
+  const say = (text, kind = '') => { chip.textContent = text; chip.className = `tp-when${kind ? ` is-${kind}` : ''}`; };
   input?.addEventListener('input', () => {
-    const val = input.value;
-    if (!val) {
-      confirmBtn.disabled = true;
-      confirmBtn.style.opacity = '0.5';
-      confirmBtn.style.cursor = 'not-allowed';
-      chip.innerHTML = '<span>🕒</span> <span>Select a future date and time above.</span>';
-      return;
-    }
-    const targetDate = new Date(val);
-    const diffMs = targetDate.getTime() - Date.now();
-    if (diffMs <= 0) {
-      confirmBtn.disabled = true;
-      confirmBtn.style.opacity = '0.5';
-      confirmBtn.style.cursor = 'not-allowed';
-      chip.innerHTML = '<span style="color:#dc2626;">⚠ Go-live timestamp must be in the future.</span>';
-      return;
-    }
-    const days = Math.floor(diffMs / (24 * 3600 * 1000));
-    const hours = Math.floor((diffMs % (24 * 3600 * 1000)) / (3600 * 1000));
-    const mins = Math.floor((diffMs % (3600 * 1000)) / (60 * 1000));
-    chip.innerHTML = `<span style="color:#166534;font-weight:600;">🕒 Deploys in ${days}d ${hours}h ${mins}m (${targetDate.toLocaleString('en-IN')})</span>`;
-    confirmBtn.disabled = false;
-    confirmBtn.style.opacity = '1';
-    confirmBtn.style.cursor = 'pointer';
+    const target = input.value ? new Date(input.value) : null;
+    const left = target ? target.getTime() - Date.now() : 0;
+    confirmBtn.disabled = left <= 0;
+    if (!target) return say('Choose a date and a time.');
+    if (left <= 0) return say('This time has passed. Choose a later one.', 'bad');
+    const count = (n, word) => (n ? `${n} ${word}${n === 1 ? '' : 's'}` : '');
+    const span = [count(Math.floor(left / 864e5), 'day'), count(Math.floor(left % 864e5 / 36e5), 'hour'), count(Math.floor(left % 36e5 / 6e4), 'minute')].filter(Boolean).slice(0, 2).join(' and ');
+    return say(`${target.toLocaleString('en-IN', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })}, in ${span || 'less than a minute'}`, 'set');
   });
 
   confirmBtn?.addEventListener('click', async () => {
@@ -21675,6 +21294,7 @@ function bindGlobal() {
       closeCascadeDropdowns();
       closeFacultyDropdown();
       closeRoomDropdown();
+      if (e.defaultPrevented) return; // js/core/modal.js has closed the popup on top
       if ($('#confirm-modal')?.classList.contains('open')) {
         closeConfirmModal(false);
         return;

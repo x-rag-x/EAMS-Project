@@ -574,7 +574,10 @@
       return;
     }
 
-    var html = students.map(function (s) {
+    // A phone shows 20 at a time (js/shared/phonePortal.shared.js)
+    var phone = window.MusterPhone;
+    var shown = phone ? phone.part('trust-students', students, function () { renderTrustStudentsTable(_trustState.students); }) : students;
+    var html = shown.map(function (s) {
       var scoreColor = getScoreColor(s.trustScore);
       var bandBadge = getBandBadge(s.band, s.trustScore);
 
@@ -625,183 +628,100 @@
         '</td>' +
       '</tr>';
     }).join('');
+    var more = phone ? phone.moreButton('trust-students') : '';
+    if (more) html += '<tr class="phn-row-more"><td colspan="8">' + more + '</td></tr>';
 
     tbody.innerHTML = html;
   }
 
   // ─
-  //  STUDENT DRAWER & LEDGER
+  //  TRUST VIEW: score, lock, devices and score history of one student
   // ─
-  function openTrustStudentDrawer(studentId) {
-    var btn = (typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest)
-      ? event.target.closest('button[onclick*="openTrustStudentDrawer"]')
-      : null;
-    if (typeof openModal_ === 'function') {
-      openModal_('m-trust-drawer');
-    } else {
-      var d = document.getElementById('m-trust-drawer');
-      if (d) { d.style.display = 'flex'; d.classList.add('open'); }
-    }
+  // It is the tab "Trust & devices" of the student record (admin.students.js draws the record and calls mount).
+  var BANDS = { normal: ['Normal', '#1b5e20'], monitor: ['Keep an eye on', '#a16207'], verify: ['Teacher must confirm', '#c2410c'], restricted: ['High risk', '#b91c1c'] };
+  var EVENTS = {
+    INITIAL: 'First score', UNINFORMED_ABSENCE: 'Absent without telling', FREQUENT_ABSENCE: 'Often absent', TEACHER_DENIED: 'A teacher refused the mark',
+    DEVICE_SHARED: 'Phone shared with another student', ADMIN_ADJUST: 'Changed by an admin', ADMIN_RESET: 'Set back to 100', LEAVE_APPROVED_REVERSAL: 'Leave approved, points given back',
+    DISPUTE_ACCEPTED_CORRECTION: 'Dispute accepted, corrected', LOCK: 'Self-attendance locked', UNLOCK: 'Self-attendance unlocked'
+  };
+  var DEVICE_STATUS = { PENDING: 'Waiting', TRUSTED: 'Registered', REVOKED: 'Removed', REPLACED: 'Replaced', FAILED: 'Failed' };
+  var trustHost = null;
 
-    var nameEl = document.getElementById('trust-drawer-name');
-    var subEl = document.getElementById('trust-drawer-sub');
-    var scoreEl = document.getElementById('trust-drawer-score');
-    var bandEl = document.getElementById('trust-drawer-band');
-    var lockEl = document.getElementById('trust-drawer-lock-status');
-    var consentBox = document.getElementById('trust-drawer-consent-box');
-    var unlockBtn = document.getElementById('btn-drawer-unlock');
+  function day(v) { return v ? new Date(v).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; }
 
-    var ledgerTbody = document.getElementById('trust-drawer-ledger-tbody');
-    var devicesTbody = document.getElementById('trust-drawer-devices-tbody');
+  function trustViewHtml(data) {
+    var s = data.student, band = BANDS[String(s.band || 'normal').toLowerCase()] || BANDS.restricted, ok = s.advisorConsent && s.advisorConsent.consented;
+    var button = function (id, icon, text, run) { return '<button type="button" class="stx-btn"' + (id ? ' id="' + id + '"' : '') + ' onclick="' + run + '()"><re-icon icon="' + icon + '" size="15"></re-icon> ' + text + '</button>'; };
+    return '<div class="tv-top" style="--tv:' + band[1] + '"><div class="tv-score"><b id="trust-drawer-score">' + Number(s.trustScore) + '</b><span>of 100</span></div><span class="tv-band" id="trust-drawer-band">' + band[0] + '</span>' +
+      '<div class="tv-lock" id="trust-drawer-lock-status">' + (s.isLocked
+        ? '<b>Self-attendance is locked' + (s.lockedUntil ? ' until ' + day(s.lockedUntil) : '') + '</b>' + (s.lockReason ? '<small>' + escapeHtml(s.lockReason) + '</small>' : '')
+        : 'Can mark their own attendance') + '</div></div>' +
+      '<div class="tv-acts">' + button('', 'sliders', 'Adjust score', 'openAdjustScoreModal') + button('', 'rotate-ccw', 'Reset to 100', 'doResetStudentScore') +
+      (s.isLocked ? button('btn-drawer-unlock', 'lock-open', 'Unlock self-attendance', 'doUnlockStudent') : '') + '</div>' +
+      '<div class="mp-note' + (ok ? '' : ' info') + '" id="trust-drawer-consent-box" style="margin-bottom:16px">' + (ok
+        ? 'The class advisor, ' + escapeHtml(s.advisorConsent.by && s.advisorConsent.by.name || 'name not known') + ', agreed on ' + day(s.advisorConsent.at) + (s.advisorConsent.note ? ': “' + escapeHtml(s.advisorConsent.note) + '”' : '') + '. A Super Admin can now reset the score or unlock attendance.'
+        : 'A Super Admin needs the agreement of the class advisor before a reset or an unlock. A Sudo Admin does not.') + '</div>' +
+      '<section class="stx-box" id="drawer-tab-devices"><h4>Devices</h4>' + devicesHtml(data.devices || []) + '</section>' +
+      '<section class="stx-box" id="drawer-tab-ledger"><h4>Score history</h4>' + ledgerHtml(data.ledger || []) + '</section>';
+  }
 
-    if (nameEl) nameEl.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.inline('140px') : 'Loading student…';
-    if (ledgerTbody) ledgerTbody.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.tableRows(7, 4) : '<tr><td colspan="7" style="text-align:center;padding:16px;color:var(--tmu);">Loading ledger…</td></tr>';
-    if (devicesTbody) devicesTbody.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.tableRows(7, 3) : '<tr><td colspan="7" style="text-align:center;padding:16px;color:var(--tmu);">Loading device history…</td></tr>';
-
-    return withBtn(btn, { busy: 'Loading…', done: 'Loaded' }, function () {
-      return apiCall('GET', '/trust/students/' + studentId).then(function (data) {
-      if (!data || !data.student) return;
-      var s = data.student;
+  // Draws the view in el. Without an answer from the server el keeps what the record already shows.
+  function mountTrustView(el, studentId) {
+    trustHost = el;
+    return apiCall('GET', '/trust/students/' + encodeURIComponent(studentId)).then(function (data) {
+      if (!data || !data.student || trustHost !== el) return data;
       _trustState.selectedStudent = data;
-
-      if (nameEl) nameEl.textContent = s.fullName;
-      if (subEl) subEl.textContent = (s.registerNo || s.username) + ' • Class: ' + (s.class || 'N/A') + ' • Dept: ' + (s.deptName || s.deptCode || 'N/A');
-
-      if (scoreEl) {
-        scoreEl.textContent = s.trustScore;
-        scoreEl.style.color = getScoreColor(s.trustScore);
-      }
-
-      if (bandEl) {
-        bandEl.textContent = (s.band || 'Normal').toUpperCase();
-        if (s.band === 'normal') {
-          bandEl.style.background = '#dcfce7'; bandEl.style.color = '#15803d';
-        } else if (s.band === 'monitor') {
-          bandEl.style.background = '#fef9c3'; bandEl.style.color = '#a16207';
-        } else if (s.band === 'verify') {
-          bandEl.style.background = '#ffedd5'; bandEl.style.color = '#c2410c';
-        } else {
-          bandEl.style.background = '#fee2e2'; bandEl.style.color = '#b91c1c';
-        }
-      }
-
-      if (lockEl) {
-        if (s.isLocked) {
-          var lockDate = s.lockedUntil ? new Date(s.lockedUntil).toLocaleDateString() : '';
-          lockEl.innerHTML = '<span style="color:#dc2626;">🔒 Locked until ' + lockDate + '<br><small style="color:var(--tmu);font-weight:400;">' + escapeHtml(s.lockReason || '') + '</small></span>';
-          if (unlockBtn) unlockBtn.style.display = 'inline-flex';
-        } else {
-          lockEl.innerHTML = '<span style="color:#16a34a;">✅ Active (Self-attendance permitted)</span>';
-          if (unlockBtn) unlockBtn.style.display = 'none';
-        }
-      }
-
-      // Consent Box
-      if (consentBox) {
-        if (s.advisorConsent && s.advisorConsent.consented) {
-          consentBox.style.display = 'block';
-          consentBox.style.background = '#f0fdf4';
-          consentBox.style.border = '1px solid #bbf7d0';
-          consentBox.style.color = '#166534';
-          consentBox.innerHTML = '<strong>✅ Advisor Consent on Record:</strong> Class Advisor ' +
-            escapeHtml(s.advisorConsent.by?.name || 'Advisor') + ' consented on ' +
-            new Date(s.advisorConsent.at).toLocaleDateString() + ' (Note: <em>"' +
-            escapeHtml(s.advisorConsent.note || 'None') + '"</em>). Two-person rule satisfied; Super Admin / Sudo may proceed with Reset or Unlock.';
-        } else {
-          consentBox.style.display = 'block';
-          consentBox.style.background = '#f8fafc';
-          consentBox.style.border = '1px solid #e2e8f0';
-          consentBox.style.color = '#475569';
-          consentBox.innerHTML = '<strong>ℹ️ Two-Person Rule:</strong> Super Admin requires advisor consent before unlocking attendance or resetting score to 100. (Sudo Admin retains institution override privilege).';
-        }
-      }
-
-      // Ledger Table
-      renderDrawerLedger(data.ledger || []);
-
-      // Devices Table
-      renderDrawerDevices(data.devices || []);
+      el.innerHTML = trustViewHtml(data);
       return data;
-      });
     }).catch(function (err) {
       console.error('Failed to load student trust detail:', err);
-      if (nameEl) nameEl.textContent = 'Error loading student';
-      if (ledgerTbody) ledgerTbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:16px;color:#dc2626;">Unable to load trust details right now.</td></tr>';
       if (typeof dbToast === 'function') dbToast('We couldn’t load the student’s trust details just now. Give it another try.', 'error');
     });
   }
 
+  // After a change: the open view again. Otherwise the record on its trust tab; a person who may see the trust
+  // view but not the student record gets the view alone, in #m-trust-drawer.
+  function openTrustStudentDrawer(studentId) {
+    if (trustHost && trustHost.isConnected && trustHost.closest('.open')) return mountTrustView(trustHost, studentId);
+    window.openStuDetail(studentId, 'trust', { fail: function () { window.closeStuDetail(); openTrustAlone(studentId); } });
+  }
+
+  function openTrustAlone(studentId) {
+    var body = document.getElementById('trust-drawer-body');
+    body.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.modal(5) : '';
+    openModal_('m-trust-drawer');
+    return mountTrustView(body, studentId).then(function (data) {
+      var s = data && data.student;
+      if (!s) return closeModalBg('m-trust-drawer');
+      document.getElementById('trust-drawer-name').textContent = s.fullName || s.username || 'Trust and devices';
+      document.getElementById('trust-drawer-sub').textContent = [s.registerNo, s.classId && s.classId.name, s.deptId && s.deptId.code].filter(Boolean).join(', ');
+    });
+  }
+
+  // Old addresses name a part of the view ("ledger", "devices")
   function switchDrawerTab(tabName) {
-    var isLedger = tabName === 'ledger';
-    var btnLedger = document.getElementById('drawer-tab-btn-ledger');
-    var btnDevices = document.getElementById('drawer-tab-btn-devices');
-    var tabLedger = document.getElementById('drawer-tab-ledger');
-    var tabDevices = document.getElementById('drawer-tab-devices');
-
-    if (btnLedger) btnLedger.classList.toggle('act', isLedger);
-    if (btnDevices) btnDevices.classList.toggle('act', !isLedger);
-    if (tabLedger) tabLedger.style.display = isLedger ? 'block' : 'none';
-    if (tabDevices) tabDevices.style.display = !isLedger ? 'block' : 'none';
+    var part = document.getElementById(tabName === 'devices' ? 'drawer-tab-devices' : 'drawer-tab-ledger');
+    if (part) part.scrollIntoView({ block: 'start' });
   }
 
-  function renderDrawerLedger(events) {
-    var tbody = document.getElementById('trust-drawer-ledger-tbody');
-    if (!tbody) return;
-
-    if (!events || events.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:16px;color:var(--tmu);">No trust ledger events recorded yet. Score is baseline (100).</td></tr>';
-      return;
-    }
-
-    var html = events.map(function (e) {
-      var deltaText = e.delta > 0 ? '+' + e.delta : (e.delta === 0 ? '0' : String(e.delta));
-      var deltaColor = e.delta > 0 ? '#16a34a' : (e.delta < 0 ? '#dc2626' : '#64748b');
-
-      return '<tr>' +
-        '<td style="font-family:\'JetBrains Mono\',monospace;font-size:11px;">' + escapeHtml(e.eventId) + '</td>' +
-        '<td><span style="font-weight:600;font-size:11.5px;">' + escapeHtml(e.type) + '</span></td>' +
-        '<td style="font-weight:700;color:' + deltaColor + ';font-family:\'JetBrains Mono\',monospace;">' + deltaText + '</td>' +
-        '<td style="font-family:\'JetBrains Mono\',monospace;font-size:11px;">' + e.before + ' → ' + e.after + '</td>' +
-        '<td style="max-width:240px;word-break:break-word;">' + escapeHtml(e.reason) + '</td>' +
-        '<td>' + escapeHtml(e.actor?.name || 'System') + ' <small style="color:var(--tmu);">(' + escapeHtml(e.actor?.role || 'system') + ')</small></td>' +
-        '<td style="white-space:nowrap;font-size:11px;color:var(--tmu);">' + new Date(e.at).toLocaleString('en-IN') + '</td>' +
-      '</tr>';
+  function ledgerHtml(events) {
+    if (!events.length) return '<p class="stx-none">No changes yet. Every student starts with 100.</p>';
+    return events.map(function (e) {
+      var delta = Number(e.delta) || 0;
+      return '<div class="stx-item tv-item"><span><b>' + escapeHtml(EVENTS[e.type] || e.type) + '</b><small>' + escapeHtml(e.reason) + '</small><small>' +
+        escapeHtml((e.actor && e.actor.name) || 'System') + ', ' + escapeHtml(new Date(e.at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })) + ' <span class="tv-id">' + escapeHtml(e.eventId) + '</span></small></span>' +
+        '<span><b class="' + (delta < 0 ? 'neg' : 'pos') + '">' + (delta > 0 ? '+' : '') + delta + '</b><small>' + Number(e.before) + ' to ' + Number(e.after) + '</small></span></div>';
     }).join('');
-
-    tbody.innerHTML = html;
   }
 
-  function renderDrawerDevices(devices) {
-    var tbody = document.getElementById('trust-drawer-devices-tbody');
-    if (!tbody) return;
-
-    if (!devices || devices.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:16px;color:var(--tmu);">No registered devices found.</td></tr>';
-      return;
-    }
-
-    var html = devices.map(function (d) {
-      var statusColor = d.status === 'TRUSTED' ? '#16a34a' : (d.status === 'REVOKED' ? '#dc2626' : '#d97706');
-      var actionHtml = '—';
-      if (d.status === 'TRUSTED') {
-        actionHtml = '<button class="btn-sm btn-out" style="color:#dc2626;border-color:#fecaca;" onclick="openRevokeDeviceModal(\'' + d.deviceTrackId + '\')">Revoke</button>';
-      }
-
-      var hw = (d.info?.model || 'Device') + ' (' + (d.info?.os || 'OS') + ')';
-      var browser = d.info?.browser || 'Browser';
-
-      return '<tr>' +
-        '<td style="font-family:\'JetBrains Mono\',monospace;font-weight:600;">' + escapeHtml(d.deviceTrackId) + '</td>' +
-        '<td>' + escapeHtml(hw) + '</td>' +
-        '<td>' + escapeHtml(browser) + '</td>' +
-        '<td><span style="font-weight:700;color:' + statusColor + ';">' + escapeHtml(d.status) + '</span></td>' +
-        '<td style="font-size:11px;color:var(--tmu);">' + (d.verifiedAt ? new Date(d.verifiedAt).toLocaleDateString() : '—') + '</td>' +
-        '<td style="font-size:11px;color:var(--tmu);">' + (d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleDateString() : '—') + '</td>' +
-        '<td>' + actionHtml + '</td>' +
-      '</tr>';
+  function devicesHtml(devices) {
+    if (!devices.length) return '<p class="stx-none">No registered device.</p>';
+    return devices.map(function (d) {
+      var info = d.info || {}, on = d.status === 'TRUSTED';
+      return '<div class="stx-item tv-item"><span><b>' + escapeHtml([info.model, info.browser, info.os].filter(Boolean).join(', ') || 'Phone') + '</b><small>' +
+        [d.verifiedAt ? 'Registered ' + day(d.verifiedAt) : '', d.lastSeenAt ? 'last used ' + day(d.lastSeenAt) : ''].filter(Boolean).join(', ') + '</small><small class="tv-id">' + escapeHtml(d.deviceTrackId) + '</small></span>' +
+        '<span><span class="stx-pill">' + escapeHtml(DEVICE_STATUS[d.status] || d.status) + '</span>' + (on ? '<button type="button" class="stx-btn danger" onclick="openRevokeDeviceModal(\'' + escapeHtml(d.deviceTrackId) + '\')">Remove device</button>' : '') + '</span></div>';
     }).join('');
-
-    tbody.innerHTML = html;
   }
 
   // ─
@@ -822,25 +742,8 @@
     var deltaEl = document.getElementById('adjust-delta');
     var hintEl = document.getElementById('adjust-hint');
     if (!deltaEl || !hintEl) return;
-
-    var orig = deltaEl.dataset.originalScore !== undefined ? parseInt(deltaEl.dataset.originalScore, 10) : 100;
-    if (isNaN(orig)) orig = 100;
-
-    if (deltaEl.value === '') {
-      hintEl.innerHTML = 'Current score: <strong>' + orig + '</strong>. Score is clamped between 0 and 100.';
-      return;
-    }
-
-    var val = parseInt(deltaEl.value, 10);
-    if (isNaN(val)) return;
-
-    var d = val - orig;
-    var deltaStr = d > 0 ? ('+' + d) : String(d);
-    if (d === 0) {
-      hintEl.innerHTML = 'Current score: <strong>' + orig + '</strong> (No change). Score is clamped between 0 and 100.';
-    } else {
-      hintEl.innerHTML = 'Current: <strong>' + orig + '</strong> &rarr; New: <strong>' + val + '</strong> (Delta: <strong style="color:' + (d > 0 ? '#16a34a' : '#dc2626') + ';">' + deltaStr + '</strong>). Clamped between 0 and 100.';
-    }
+    var orig = parseInt(deltaEl.dataset.originalScore, 10), val = parseInt(deltaEl.value, 10), d = val - orig;
+    hintEl.textContent = isNaN(val) ? 'A number from 0 to 100.' : (d === 0 ? 'The same as now.' : Math.abs(d) + (Math.abs(d) === 1 ? ' point ' : ' points ') + (d > 0 ? 'more' : 'less') + ' than now.');
   }
 
   function openAdjustScoreModal() {
@@ -852,7 +755,7 @@
     var reasonEl = document.getElementById('adjust-reason');
 
     if (idEl) idEl.value = s._id;
-    if (nameEl) nameEl.value = s.fullName + ' (' + (s.registerNo || s.username) + ')';
+    if (nameEl) nameEl.textContent = s.fullName + ', ' + (s.registerNo || s.username);
 
     var currentScore = typeof s.trustScore === 'number' ? s.trustScore : (s.trust && typeof s.trust.score === 'number' ? s.trust.score : 100);
     currentScore = Math.max(0, Math.min(100, Math.round(currentScore)));
@@ -861,6 +764,8 @@
       deltaEl.value = currentScore;
       deltaEl.dataset.originalScore = currentScore;
     }
+    var oldEl = document.getElementById('adjust-old');
+    if (oldEl) oldEl.textContent = currentScore;
     if (reasonEl) reasonEl.value = '';
 
     updateAdjustHint();
@@ -1176,6 +1081,19 @@
     });
   }
 
+  /** What two students of a sharing case have in common, in plain words: one label for each signal that has a value. */
+  var CASE_SIGNALS = {
+    installId: 'Same app install',
+    keyThumbprint: 'Same security key',
+    fingerprint: 'Same device fingerprint',
+    ip: 'Same network address',
+    sessionTrackId: 'Same class session'
+  };
+  function _caseSignals(c) {
+    var found = (c && c.signals) || {};
+    return Object.keys(CASE_SIGNALS).filter(function (key) { return found[key]; }).map(function (key) { return CASE_SIGNALS[key]; });
+  }
+
   // ─
   //  QUEUES & REQUESTS
   // ─
@@ -1400,6 +1318,13 @@
     tbody.innerHTML = html;
   }
 
+  // "PENDING_ADMIN" reads "Pending admin"
+  function plainWord(v) { v = String(v || '').replace(/_/g, ' ').toLowerCase(); return v.charAt(0).toUpperCase() + v.slice(1); }
+
+  function said(title, words, who) {
+    return words ? '<section class="rec-part"><header><h4>' + title + '</h4></header><blockquote class="ts-said">' + escapeHtml(words) + (who ? '<small>' + escapeHtml(who) + '</small>' : '') + '</blockquote></section>' : '';
+  }
+
   function openAdminDisputeDrawer(disputeId) {
     var dispute = (_trustState.disputes || []).find(function (d) { return String(d._id) === String(disputeId); });
     if (!dispute) return;
@@ -1409,72 +1334,35 @@
     var actEl = document.getElementById('admin-disp-actions');
     if (!bodyEl || !actEl) return;
 
-    if (titleEl) titleEl.textContent = 'Dispute Decision · ' + dispute.disputeTrackId;
+    if (titleEl) titleEl.textContent = 'Attendance dispute by ' + (dispute.studentName || 'a student');
 
-    var snap = dispute.evidenceSnapshot || {};
-    var devSnap = snap.deviceSnapshot || {};
+    var snap = dispute.evidenceSnapshot || {}, devSnap = snap.deviceSnapshot || {}, points = Number(dispute.pointsDeducted) || 0;
+    var teacher = dispute.teacherInvolved || {}, advisor = dispute.advisorReview || {};
+    var html = window.MusterRec.pairs([
+      { label: 'Student', value: dispute.studentName, sub: [dispute.regNo, dispute.className].filter(Boolean).join(', ') },
+      { label: 'Number', value: dispute.disputeTrackId },
+      { label: 'What happened', value: EVENTS[dispute.eventType] || dispute.eventType, sub: points ? points + (points === 1 ? ' point' : ' points') + ' taken away' : '' },
+      { label: 'Day', value: day(dispute.eventDate) }
+    ]) + said('The student says', dispute.reason) + said('The teacher says', teacher.statement, teacher.teacherName) + said('The class advisor says', advisor.note, advisor.advisorName) +
+      '<section class="rec-part"><header><h4>What was recorded at that time</h4></header>' + window.MusterRec.pairs([
+        { label: 'Class', value: (snap.attendanceSession && (snap.attendanceSession.sessionTrackId || (snap.attendanceSession.date && 'On ' + day(snap.attendanceSession.date)))) || 'Live class' },
+        { label: 'Teacher check', value: plainWord(snap.teacherVerification && snap.teacherVerification.result) },
+        { label: 'Device score', value: devSnap.deviceScoreAtMark !== undefined ? devSnap.deviceScoreAtMark + ' of 50' : '' },
+        { label: 'Risk', value: plainWord(devSnap.riskLevelAtMark) },
+        { label: 'Trust score', value: (snap.trustBefore || 100) + ' before, ' + (snap.trustAfter || 100) + ' after' },
+        { label: 'Reasons', value: (snap.riskReasons || []).join(', ') || 'None' }
+      ]) + '</section>';
 
-    var html = '<div style="background:#f8fafc;border:1px solid var(--bdr);border-radius:12px;padding:16px;margin-bottom:16px;">'
-      + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">'
-      + '<div><span style="font-size:16px;font-weight:800;">' + escapeHtml(dispute.studentName) + '</span> <span style="font-size:12px;color:var(--tmu);font-family:\'JetBrains Mono\',monospace;">(' + escapeHtml(dispute.regNo) + ')</span></div>'
-      + '<span style="font-size:12px;font-weight:700;color:var(--tmu);">' + escapeHtml(dispute.className) + '</span>'
-      + '</div>'
-      + '<div style="font-size:12px;color:var(--tmu);margin-bottom:12px;">Disputed Event: <b>' + escapeHtml(dispute.eventType) + '</b> · Deduction: <b style="color:#dc2626;">-' + (dispute.pointsDeducted || 0) + ' pts</b> · Date: ' + (dispute.eventDate ? new Date(dispute.eventDate).toLocaleDateString() : '—') + '</div>'
-      + '<div style="background:#fff;border:1px solid var(--bdr);border-radius:8px;padding:12px;">'
-      + '<div style="font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Student Explanation</div>'
-      + '<div style="font-size:13px;color:var(--td);margin-top:4px;line-height:1.45;">"' + escapeHtml(dispute.reason) + '"</div>'
-      + '</div>'
-      + '</div>';
-
-    // Frozen Evidence Card
-    html += '<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:16px;margin-bottom:16px;font-size:12.5px;color:#1e40af;">'
-      + '<div style="font-weight:800;font-size:13.5px;margin-bottom:8px;display:flex;align-items:center;gap:6px;"><re-icon icon="camera" size="14"></re-icon> Frozen Evidence Snapshot</div>'
-      + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">'
-      + '<div>• Session: <b>' + escapeHtml(snap.attendanceSession?.sessionTrackId || snap.attendanceSession?.date || 'Live Session') + '</b></div>'
-      + '<div>• Verification Result: <b>' + escapeHtml(snap.teacherVerification?.result || 'N/A') + '</b></div>'
-      + '<div>• Device Score at mark: <b>' + (devSnap.deviceScoreAtMark !== undefined ? devSnap.deviceScoreAtMark + '/50' : 'N/A') + '</b></div>'
-      + '<div>• Assessed Risk Level: <b>' + escapeHtml(devSnap.riskLevelAtMark || 'N/A') + '</b></div>'
-      + '<div>• Trust Before: <b>' + (snap.trustBefore || 100) + '</b> → After: <b>' + (snap.trustAfter || 100) + '</b></div>'
-      + '<div>• Risk Reasons: <b>' + escapeHtml((snap.riskReasons || []).join(', ') || 'None') + '</b></div>'
-      + '</div>'
-      + '</div>';
-
-    // Statements Review
-    if (dispute.teacherInvolved?.statement) {
-      html += '<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:14px;margin-bottom:16px;">'
-        + '<div style="font-size:11.5px;font-weight:700;color:#166534;text-transform:uppercase;">Teacher Statement (' + escapeHtml(dispute.teacherInvolved.teacherName || 'Session Teacher') + ')</div>'
-        + '<div style="font-size:13px;color:#14532d;margin-top:4px;">"' + escapeHtml(dispute.teacherInvolved.statement) + '"</div>'
-        + '</div>';
-    }
-    if (dispute.advisorReview?.note) {
-      html += '<div style="background:#fefce8;border:1px solid #fef08a;border-radius:12px;padding:14px;margin-bottom:16px;">'
-        + '<div style="font-size:11.5px;font-weight:700;color:#854d0e;text-transform:uppercase;">Advisor Review (' + escapeHtml(dispute.advisorReview.action) + ' by ' + escapeHtml(dispute.advisorReview.advisorName || 'Advisor') + ')</div>'
-        + '<div style="font-size:13px;color:#713f12;margin-top:4px;">"' + escapeHtml(dispute.advisorReview.note) + '"</div>'
-        + '</div>';
-    }
-
-    // Decision Form
-    var isPending = ['PENDING_ADMIN', 'PENDING_ADVISOR'].includes(dispute.status);
-    if (isPending) {
-      html += '<div class="card" style="padding:14px;border:1.5px dashed var(--bdr);margin-bottom:8px;">'
-        + '<div style="font-size:13px;font-weight:800;color:var(--td);margin-bottom:10px;">Department Administrative Decision</div>'
-        + '<div class="fg" style="margin-bottom:12px;">'
-        + '<label class="fl">Decision Note <span style="color:#ef4444;">*</span></label>'
-        + '<textarea class="fc" id="admin-disp-note" rows="2" placeholder="Required explanation for the decision ledger and student notification..." required></textarea>'
-        + '</div>'
-        + '<div class="fg">'
-        + '<label class="fl">Override Target Trust Score (Optional, Leave blank to restore exact +' + (dispute.pointsDeducted || 0) + ' pts)</label>'
-        + '<input type="number" class="fc" id="admin-disp-new-score" placeholder="e.g. 100" min="0" max="100">'
-        + '</div>'
-        + '</div>';
-
-      actEl.innerHTML = '<button type="button" class="btn-out" onclick="closeModalBg(\'m-admin-dispute-drawer\')">Cancel</button>'
-        + '<button type="button" class="btn-pri" style="background:#dc2626;border-color:#dc2626;" onclick="submitAdminDisputeDecision(\'' + dispute._id + '\', \'REJECT\')">✕ Reject Dispute</button>'
-        + '<button type="button" class="btn-pri" style="background:#16a34a;border-color:#16a34a;" onclick="submitAdminDisputeDecision(\'' + dispute._id + '\', \'ACCEPT\')">✓ Accept Dispute &amp; Execute Correction</button>';
+    if (['PENDING_ADMIN', 'PENDING_ADVISOR'].includes(dispute.status)) {
+      html += '<section class="rec-part"><header><h4>Your decision</h4></header>' +
+        '<div class="fg"><label class="fl" for="admin-disp-note">Note for the student <span class="req">*</span></label><textarea class="fc" id="admin-disp-note" rows="3" placeholder="Why you accept or reject it" required></textarea></div>' +
+        '<div class="fg"><label class="fl" for="admin-disp-new-score">New trust score (optional)</label><input type="number" class="fc" id="admin-disp-new-score" min="0" max="100" inputmode="numeric" aria-describedby="admin-disp-hint">' +
+        '<p class="ts-hint" id="admin-disp-hint">Leave it empty to give back ' + (points === 1 ? 'the 1 point.' : 'the ' + points + ' points.') + '</p></div></section>';
+      actEl.innerHTML = '<button type="button" class="btn-out" onclick="closeModalBg(\'m-admin-dispute-drawer\')">Cancel</button>' +
+        '<button type="button" class="btn btn-danger" onclick="submitAdminDisputeDecision(\'' + dispute._id + '\', \'REJECT\')">Reject dispute</button>' +
+        '<button type="button" class="btn-pri" onclick="submitAdminDisputeDecision(\'' + dispute._id + '\', \'ACCEPT\')">Accept and correct</button>';
     } else {
-      html += '<div style="text-align:center;padding:14px;background:#f8fafc;border-radius:10px;font-size:12.5px;color:var(--tmu);">'
-        + 'Dispute was finalized with status <b>' + escapeHtml(dispute.status) + '</b>.'
-        + '</div>';
+      html += '<div class="mp-note" style="margin-top:20px">This dispute is closed: ' + escapeHtml(plainWord(dispute.status).toLowerCase()) + '.</div>';
       actEl.innerHTML = '<button type="button" class="btn-out" onclick="closeModalBg(\'m-admin-dispute-drawer\')">Close</button>';
     }
 
@@ -1573,7 +1461,7 @@
         return '<div style="margin-bottom:3px;"><span style="font-weight:600;">' + escapeHtml(sName) + '</span> <small style="color:var(--tmu);font-family:\'JetBrains Mono\',monospace;">(' + escapeHtml(sReg) + ')</small></div>';
       }).join('');
 
-      var signalsHtml = (c.signals || []).map(function (sig) {
+      var signalsHtml = _caseSignals(c).map(function (sig) {
         return '<span style="display:inline-block;background:#f1f5f9;color:#334155;padding:1px 6px;border-radius:6px;font-size:10.5px;font-family:\'JetBrains Mono\',monospace;margin:1px 2px;">' + escapeHtml(sig) + '</span>';
       }).join(' ');
 
@@ -1620,94 +1508,39 @@
     var actEl = document.getElementById('admin-case-actions');
     if (!bodyEl || !actEl) return;
 
-    if (titleEl) titleEl.textContent = 'Device Sharing Case · ' + c.caseId;
+    if (titleEl) titleEl.textContent = 'One device, two students';
 
-    var devInfo = c.deviceInfo || {};
-    var statusColor = c.status === 'CONFIRMED' ? '#dc2626' : (c.status === 'DISMISSED' ? '#64748b' : '#d97706');
+    var devInfo = c.deviceInfo || {}, note = c.decision && c.decision.note;
+    var html = window.MusterRec.pairs((c.students || []).map(function (st, n) {
+      var who = st.studentId || {};
+      return { label: n === 0 ? 'Used it first' : 'Used it later', value: who.fullName || who.name || 'Student', sub: [who.registerNo || st.studentTrackId, who.currentSemester ? 'semester ' + who.currentSemester : ''].filter(Boolean).join(', ') };
+    }).concat([
+      { label: 'Case', value: c.caseId, sub: c.deptId && c.deptId.name },
+      { label: 'Found', value: c.createdAt ? new Date(c.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : '', sub: c.detectionSource === 'REGISTRATION' ? 'when a phone was registered' : 'when attendance was marked' }
+    ])) + '<section class="rec-part"><header><h4>What is the same</h4></header><div class="rd-flags">' + _caseSignals(c).map(function (x) { return '<span>' + escapeHtml(x) + '</span>'; }).join('') + '</div>' +
+      window.MusterRec.pairs([
+        { label: 'IP address', value: devInfo.ip },
+        { label: 'Device mark', value: (devInfo.rawFingerprint || '').slice(0, 16) },
+        { label: 'Browser', value: devInfo.userAgent },
+        { label: 'Class', value: c.attendanceSessionId }
+      ].filter(function (x) { return x.value; })) + '</section>';
 
-    var html = '<div style="background:#f8fafc;border:1px solid var(--bdr);border-radius:12px;padding:16px;margin-bottom:16px;">'
-      + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">'
-      + '<div><span style="font-size:16px;font-weight:800;color:var(--td);">' + escapeHtml(c.caseId) + '</span> · <span style="font-weight:600;color:var(--tmu);">' + escapeHtml(c.deptId?.name || 'Department') + '</span></div>'
-      + '<span style="font-size:12px;font-weight:700;color:' + statusColor + ';">Status: ' + escapeHtml(c.status) + '</span>'
-      + '</div>'
-      + '<div style="font-size:12px;color:var(--tmu);">'
-      + 'Source: <b>' + escapeHtml(c.detectionSource) + '</b> · Detected on: <b>' + new Date(c.createdAt).toLocaleString('en-IN') + '</b>'
-      + '</div>'
-      + '</div>';
-
-    // Students Involved Card
-    html += '<div class="card" style="padding:14px;margin-bottom:16px;border:1px solid var(--bdr);">'
-      + '<div style="font-size:13px;font-weight:800;color:var(--td);margin-bottom:10px;display:flex;align-items:center;gap:6px;"><re-icon icon="users" size="14"></re-icon> Involved Students (' + (c.students || []).length + ')</div>'
-      + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">';
-
-    (c.students || []).forEach(function (st, idx) {
-      var sObj = st.studentId || {};
-      html += '<div style="background:#fff;border:1px solid var(--bdr);border-radius:8px;padding:10px;">'
-        + '<div style="font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">Student ' + (idx === 0 ? 'A (Registered / Earlier)' : 'B (Colliding / Attempted)') + '</div>'
-        + '<div style="font-size:14px;font-weight:800;color:var(--td);margin-top:2px;">' + escapeHtml(sObj.fullName || sObj.name || 'Student') + '</div>'
-        + '<div style="font-size:11.5px;color:var(--tmu);font-family:\'JetBrains Mono\',monospace;">' + escapeHtml(sObj.registerNo || st.studentTrackId || '—') + '</div>'
-        + (sObj.currentSemester ? '<div style="font-size:11px;color:var(--tmu);margin-top:2px;">Semester: ' + sObj.currentSemester + '</div>' : '')
-        + '</div>';
-    });
-
-    html += '</div></div>';
-
-    // Collision Signals & Device Hardware Card
-    html += '<div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:16px;margin-bottom:16px;font-size:12.5px;color:#9a3412;">'
-      + '<div style="font-weight:800;font-size:13px;margin-bottom:8px;display:flex;align-items:center;gap:6px;"><re-icon icon="shield-alert" size="14"></re-icon> Collision Signals &amp; Device Identity</div>'
-      + '<div style="margin-bottom:8px;">Signals: ' + (c.signals || []).map(function (s) { return '<span style="background:#ffedd5;color:#c2410c;padding:2px 6px;border-radius:4px;font-weight:700;font-size:11px;margin-right:4px;">' + escapeHtml(s) + '</span>'; }).join('') + '</div>'
-      + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:11.5px;color:#7c2d12;">'
-      + '<div>• IP Address: <b>' + escapeHtml(devInfo.ip || '—') + '</b></div>'
-      + '<div>• Fingerprint Hash: <b style="font-family:\'JetBrains Mono\',monospace;">' + escapeHtml((devInfo.rawFingerprint || '').slice(0, 16) || '—') + '…</b></div>'
-      + '<div style="grid-column:1 / -1;">• User Agent: <span style="font-size:11px;color:var(--tmu);">' + escapeHtml(devInfo.userAgent || '—') + '</span></div>'
-      + (c.attendanceSessionId ? ('<div>• Attendance Session ID: <b>' + escapeHtml(c.attendanceSessionId) + '</b></div>') : '')
-      + '</div>'
-      + '</div>';
-
-    // Penalties or Decision info
+    var close = '<button type="button" class="btn-out" onclick="closeModalBg(\'m-admin-case-drawer\')">';
     if (c.status === 'CONFIRMED') {
       var pen = c.penalties || {};
-      html += '<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:12px;padding:14px;margin-bottom:16px;color:#991b1b;">'
-        + '<div style="font-size:13px;font-weight:800;margin-bottom:4px;">⚠️ Confirmed Friend-Marking Penalties Applied</div>'
-        + '<div style="font-size:12px;line-height:1.5;">'
-        + '• Converted past <b>' + (pen.absentDaysApplied || 7) + ' days</b> of self-marked attendance to Absent for both students.<br>'
-        + '• Self-attendance locked for <b>' + (pen.lockDaysApplied || 15) + ' days</b>.<br>'
-        + '• Recorded <b>-' + (pen.adjustmentPercentage || 5) + '%</b> institutional attendance adjustment.<br>'
-        + '• Ledger events recorded with reason: <em>"' + escapeHtml(c.decision?.note || 'Confirmed friend-marking') + '"</em>.'
-        + '</div>'
-        + '</div>';
-      actEl.innerHTML = '<button type="button" class="btn-out" onclick="closeModalBg(\'m-admin-case-drawer\')">Close</button>';
+      html += '<div class="mp-note danger" style="margin-top:20px"><b>Friend marking was confirmed.</b> For both students the marks they made themselves in the last ' + (pen.absentDaysApplied || 7) + ' days became absent, ' +
+        'self-attendance is locked for ' + (pen.lockDaysApplied || 15) + ' days, and ' + (pen.adjustmentPercentage || 5) + '% is taken off their attendance.' + (note ? ' Note: “' + escapeHtml(note) + '”' : '') + '</div>';
+      actEl.innerHTML = close + 'Close</button>';
     } else if (c.status === 'DISMISSED') {
-      html += '<div style="background:#f1f5f9;border:1px solid #cbd5e1;border-radius:12px;padding:14px;margin-bottom:16px;color:#334155;">'
-        + '<div style="font-size:13px;font-weight:800;margin-bottom:4px;">Case Dismissed</div>'
-        + '<div style="font-size:12px;">Dismissal note: "' + escapeHtml(c.decision?.note || 'No malicious activity confirmed') + '"</div>'
-        + '</div>';
-      actEl.innerHTML = '<button type="button" class="btn-out" onclick="closeModalBg(\'m-admin-case-drawer\')">Close</button>';
+      html += '<div class="mp-note" style="margin-top:20px"><b>Closed without a penalty.</b>' + (note ? ' Note: “' + escapeHtml(note) + '”' : '') + '</div>';
+      actEl.innerHTML = close + 'Close</button>';
     } else {
-      // OPEN status: Decision form
-      html += '<div class="card" style="padding:16px;border:1.5px dashed var(--bdr);margin-bottom:8px;">'
-        + '<div style="font-size:13px;font-weight:800;color:var(--td);margin-bottom:12px;">Execute Administrative Decision</div>'
-        + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">'
-        + '<div class="fg">'
-        + '<label class="fl">Days to Convert to Absent (Past N Days)</label>'
-        + '<input type="number" class="fc" id="admin-case-absent-days" value="7" min="1" max="60">'
-        + '<small style="color:var(--tmu);font-size:11px;">Default 7 days policy</small>'
-        + '</div>'
-        + '<div class="fg">'
-        + '<label class="fl">Self-Attendance Lock Duration (Days)</label>'
-        + '<input type="number" class="fc" id="admin-case-lock-days" value="15" min="1" max="90">'
-        + '<small style="color:var(--tmu);font-size:11px;">Default 15 days policy</small>'
-        + '</div>'
-        + '</div>'
-        + '<div class="fg">'
-        + '<label class="fl">Investigation &amp; Decision Note <span style="color:#ef4444;">*</span></label>'
-        + '<textarea class="fc" id="admin-case-note" rows="2" placeholder="Required explanation for the audit log, student dispute ledger, and records..." required></textarea>'
-        + '</div>'
-        + '</div>';
-
-      actEl.innerHTML = '<button type="button" class="btn-out" onclick="closeModalBg(\'m-admin-case-drawer\')">Cancel</button>'
-        + '<button type="button" class="btn-out" style="color:#64748b;" onclick="submitDeviceShareDecision(\'' + c._id + '\', \'DISMISS\')">Dismiss Case (No Penalty)</button>'
-        + '<button type="button" class="btn-pri" style="background:#dc2626;border-color:#dc2626;" onclick="submitDeviceShareDecision(\'' + c._id + '\', \'CONFIRM\')">🚨 Confirm &amp; Penalize Both Students</button>';
+      html += '<section class="rec-part"><header><h4>Your decision</h4></header><div class="mp-two">' +
+        '<div class="fg"><label class="fl" for="admin-case-absent-days">Days that become absent</label><input type="number" class="fc" id="admin-case-absent-days" value="7" min="1" max="60"><p class="ts-hint">Counted back from today. The usual is 7.</p></div>' +
+        '<div class="fg"><label class="fl" for="admin-case-lock-days">Days without self-attendance</label><input type="number" class="fc" id="admin-case-lock-days" value="15" min="1" max="90"><p class="ts-hint">The usual is 15.</p></div></div>' +
+        '<div class="fg"><label class="fl" for="admin-case-note">Note <span class="req">*</span></label><textarea class="fc" id="admin-case-note" rows="3" placeholder="Why you decide this. Both students can read it" required></textarea></div></section>';
+      actEl.innerHTML = close + 'Cancel</button><button type="button" class="btn-out" onclick="submitDeviceShareDecision(\'' + c._id + '\', \'DISMISS\')">Close without a penalty</button>' +
+        '<button type="button" class="btn btn-danger" onclick="submitDeviceShareDecision(\'' + c._id + '\', \'CONFIRM\')">Penalise both students</button>';
     }
 
     bodyEl.innerHTML = html;
@@ -1808,6 +1641,7 @@
   window.loadTrustStudents = loadTrustStudents;
   window.openTrustStudentDrawer = openTrustStudentDrawer;
   window.switchDrawerTab = switchDrawerTab;
+  window.MusterTrustView = { mount: mountTrustView };
   window.openAdjustScoreModal = openAdjustScoreModal;
   window.onAdjustDeltaInput = onAdjustDeltaInput;
   window.submitAdjustScore = submitAdjustScore;

@@ -540,9 +540,21 @@
       document.body.appendChild(tooltipEl);
     }
 
+    var hideRegTip = function () { tooltipEl.style.display = 'none'; };
+    if (!window._regTipGlobalsBound) {
+      window._regTipGlobalsBound = true;
+      window.addEventListener('scroll', hideRegTip, { capture: true, passive: true });
+      window.addEventListener('resize', hideRegTip);
+      window.addEventListener('blur', hideRegTip);
+      document.addEventListener('pointerdown', hideRegTip, true);
+      document.addEventListener('visibilitychange', function () { if (document.hidden) hideRegTip(); });
+      document.documentElement.addEventListener('pointerleave', hideRegTip);
+    }
+
     var cells = document.querySelectorAll('.reg-cell-interactive');
     cells.forEach(function (cell) {
-      cell.addEventListener('mouseenter', function (e) {
+      cell.addEventListener('pointerenter', function (e) {
+        if (e.pointerType !== 'mouse') return;
         var tip = cell.getAttribute('data-tip');
         if (!tip) return;
         tooltipEl.textContent = tip;
@@ -552,9 +564,7 @@
         tooltipEl.style.left = Math.min(window.innerWidth - 260, rect.left) + 'px';
         tooltipEl.style.top = (rect.bottom + 6) + 'px';
       });
-      cell.addEventListener('mouseleave', function () {
-        tooltipEl.style.display = 'none';
-      });
+      cell.addEventListener('pointerleave', hideRegTip);
     });
   }
 

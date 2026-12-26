@@ -12,6 +12,9 @@
   let owner = null;   // the slot the box describes
   let clicked = null; // clicked or dismissed with Escape: stays quiet until the pointer leaves
   let timer = 0;
+  let hasMouse = false;
+  let lastX = -1;
+  let lastY = -1;
 
   function build() {
     tip = document.createElement('div');
@@ -22,15 +25,21 @@
   }
 
   function show(el) {
+    if (!hasMouse || !el || !el.isConnected) return hide();
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0 || lastX < r.left || lastX > r.right || lastY < r.top || lastY > r.bottom) return hide();
+    if (typeof document.elementFromPoint === 'function') {
+      const top = document.elementFromPoint(lastX, lastY);
+      if (!top || (top !== el && !el.contains(top))) return hide();
+    }
     const lines = (el.getAttribute('data-slot-tip') || '').split('\n').filter(Boolean);
-    if (!lines.length || !el.isConnected) return hide();
+    if (!lines.length) return hide();
     if (!tip) build();
     tip.replaceChildren(...lines.map((text, i) => {
       const line = document.createElement(i ? 'span' : 'b');
       line.textContent = text;
       return line;
     }));
-    const r = el.getBoundingClientRect();
     const centre = r.left + r.width / 2;
     const maxLeft = document.documentElement.clientWidth - tip.offsetWidth - EDGE;
     const left = Math.max(EDGE, Math.min(centre - tip.offsetWidth / 2, maxLeft));
@@ -60,27 +69,32 @@
     timer = setTimeout(show, moving ? 0 : wait, el);
   }
 
-  // Moves count too: after a scroll the pointer can rest on a slot it never entered
+  // Strictly mouse pointer only; moves count too after scroll or DOM updates
   const onPointer = (e) => {
-    if (e.pointerType === 'touch') return;
+    if (e.pointerType !== 'mouse') { hasMouse = false; hide(); return; }
+    hasMouse = true;
+    lastX = e.clientX;
+    lastY = e.clientY;
     const el = e.target.closest ? e.target.closest(SEL) : null;
     if (!el) clicked = null;
     if (el || owner) enter(el, 120);
   };
+  const onLeave = () => { hasMouse = false; hide(); };
   document.addEventListener('pointerover', onPointer);
   document.addEventListener('pointermove', onPointer, { passive: true });
-  document.addEventListener('focusin', (e) => {
-    const el = e.target.closest ? e.target.closest(SEL) : null;
-    enter(el && el.matches(':focus-visible') ? el : null, 0);
-  });
-  document.addEventListener('focusout', hide);
   document.addEventListener('pointerdown', (e) => {
     clicked = e.target.closest ? e.target.closest(SEL) : null;
     hide();
   }, true);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { clicked = owner; hide(); } }, true);
   document.addEventListener('scroll', hide, true);
-  document.documentElement.addEventListener('pointerleave', hide);
+  window.addEventListener('wheel', hide, { capture: true, passive: true });
+  window.addEventListener('resize', hide);
+  window.addEventListener('blur', onLeave);
+  window.addEventListener('popstate', onLeave);
+  window.addEventListener('hashchange', onLeave);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) onLeave(); });
+  document.documentElement.addEventListener('pointerleave', onLeave);
 
   window.SlotTip = { hide };
 })();

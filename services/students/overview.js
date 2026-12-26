@@ -6,6 +6,7 @@
  */
 const M = require('../../models');
 const { percentageOf } = require('./attendance');
+const { findSubjects } = require('../attendanceInsights');
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const isPresent = status => status === 'P' || status === 'PRESENT' || status === 'present';
@@ -56,9 +57,7 @@ async function attendance(stu, identifiers) {
   const held = records.reduce((n, r) => n + (r.classesHeld || 0), 0);
   const present = records.reduce((n, r) => n + (r.classesAttended || 0), 0);
 
-  const ids = records.map(r => r.subjectTrackId);
-  const subjects = ids.length ? await M.Subject.find({ subjectTrackId: { $in: ids } }).lean() : [];
-  const byId = new Map(subjects.map(s => [s.subjectTrackId, s]));
+  const byId = await findSubjects(records.map(r => r.subjectTrackId));
   const bySubject = records.filter(r => r.classesHeld > 0).map(r => {
     const s = byId.get(r.subjectTrackId);
     return {

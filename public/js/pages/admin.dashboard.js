@@ -321,7 +321,7 @@
     }).catch(function () { store.grievances = []; });
 
     var devicesP = Promise.all([
-      authFetch('/api/devices/replacement-requests?status=pending').then(function (r) { return (r && r.requests) || []; }).catch(function () { return []; }),
+      authFetch('/api/devices/replacement-requests?status=FORWARDED_TO_ADMIN').then(function (r) { return (r && r.requests) || []; }).catch(function () { return []; }),
       authFetch('/api/trust/cases?status=OPEN').then(function (r) { return (r && r.cases) || []; }).catch(function () { return []; })
     ]).then(function (pair) {
       var reqs = pair[0].map(function (r) {
@@ -748,11 +748,11 @@
       tip.style.left = Math.min(box.width - half, Math.max(half, r.left - box.left + r.width / 2)) + 'px';
       tip.style.top = Math.max(tip.offsetHeight, r.top - box.top + r.height * (1 - (x.off ? 0.03 : x.pct / 100)) - 8) + 'px';
     };
-    chart.addEventListener('pointerover', function (e) { var b = e.target.closest('.bar'); if (b) show(b); });
+    chart.addEventListener('pointerover', function (e) { if (e.pointerType !== 'mouse') return; var b = e.target.closest('.bar'); if (b) show(b); });
     chart.addEventListener('pointerleave', hide);
-    chart.addEventListener('focusin', function (e) { var b = e.target.closest('.bar'); if (b) show(b); });
-    chart.addEventListener('focusout', hide);
-    chart.addEventListener('click', function (e) { var b = e.target.closest('.bar'); if (b) show(b); });
+    chart.addEventListener('pointerdown', hide, true);
+    window.addEventListener('scroll', hide, { capture: true, passive: true });
+    window.addEventListener('blur', hide);
   }
 
   function inboxItems(tab) {

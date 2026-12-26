@@ -1523,25 +1523,6 @@ body {
   border-radius: 0 0 var(--mu-r-xl) var(--mu-r-xl);
 }
 
-/* Override inline red styles in #modal-delete-template -> pure Muster */
-#modal-delete-template .modal-header > div:first-child > div:first-child {
-  background: var(--mu-100) !important;
-  color: var(--mu-950) !important;
-  border: 1px solid var(--mu-300);
-}
-
-#modal-delete-template .modal-header h3 {
-  color: var(--mu-950) !important;
-}
-
-#modal-delete-template .modal-body p {
-  color: var(--mu-ink-soft) !important;
-}
-
-#modal-delete-template #delete-template-name {
-  color: var(--mu-950) !important;
-}
-
 .modal-actions {
   display: flex;
   gap: 10px;
@@ -1622,28 +1603,27 @@ body {
   transform: none;
 }
 
-/* Deepest Muster forest ink for delete confirmation (zero red) */
 .btn-modal-danger {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   padding: 9px 20px;
-  background: var(--mu-950);
+  background: #dc2626;
   color: var(--mu-surface);
-  border: 1px solid var(--mu-950);
+  border: 1px solid #dc2626;
   border-radius: var(--mu-r-sm);
   font-family: 'Poppins', sans-serif;
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.18s var(--mu-ease);
-  box-shadow: 0 4px 14px rgba(12, 51, 17, 0.26);
+  box-shadow: 0 4px 14px rgba(220, 38, 38, .25);
 }
 
 .btn-modal-danger:hover {
-  background: var(--mu-900);
+  background: #b91c1c;
   transform: translateY(-1px);
-  box-shadow: 0 6px 18px rgba(12, 51, 17, 0.34);
+  box-shadow: 0 6px 18px rgba(220, 38, 38, .32);
 }
 
 .btn-modal-danger:disabled {
@@ -2796,3 +2776,18 @@ html.export-authorize-only #pg-authorize {
   gap: 10px;
   flex-wrap: wrap;
 }
+
+/* Report settings: two steps, and a line that repeats the choices */
+.cfg-steps { display: flex; gap: 8px; }
+.cfg-step { flex: 1 1 0; display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 42px; padding: 6px 14px; border: 1px solid var(--br); border-radius: 12px; background: #fff; color: var(--tmu); font: 600 13.5px/1.3 'Poppins', sans-serif; cursor: pointer; transition: background-color .16s, border-color .16s, color .16s; }
+.cfg-step b { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--gLt); color: var(--gD); font-size: 12px; }
+.cfg-step:hover { border-color: var(--gK); }
+.cfg-step[aria-current] { border-color: var(--gD); background: var(--gLt); color: var(--gD); }
+.cfg-step[aria-current] b { background: var(--gD); color: #fff; }
+#form-report-config [data-cfg-step] > :last-child, #form-report-config [data-cfg-step] > div:not([id]):last-child { margin-bottom: 0; }
+.cfg-note { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 18px; padding: 10px 14px; border: 1px solid var(--br); border-radius: 12px; background: var(--gLt); font-size: 12.5px; color: var(--td); }
+.cfg-note .card-badge { flex: none; margin: 0; }
+#modal-report-config .cfg-sum { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0; padding: 11px 24px; border-top: 1px solid var(--br); background: var(--gLt); font-size: 12.5px; line-height: 1.5; color: var(--td); }
+.cfg-sum b { margin-right: 4px; font-weight: 600; color: var(--gD); }
+#modal-report-config .cfg-sum + .modal-actions { border-top: 0; }
+@media (max-width: 720px) { #modal-report-config .cfg-sum { padding: 9px 18px; } .cfg-note { flex-wrap: wrap; } }

@@ -945,7 +945,7 @@
     if (!b) return;
     var id = b.getAttribute('data-mat-id');
     if (b.getAttribute('data-lib-act') === 'add') { attachFromLibrary(id, b); return; }
-    global.showConfirm('Delete this material permanently from your library and from every class it was added to?', 'Delete Material', null, null, { danger: true, confirmText: 'Delete' }).then(function (ok) {
+    global.showConfirm('Delete this material permanently from your library and from every class it was added to?', 'Delete Material', null, null, { danger: true, confirmText: 'Delete Material' }).then(function (ok) {
       if (!ok) return;
       return api('/api/board-materials/library/' + encodeURIComponent(id), { method: 'DELETE' }).then(function () {
         toast('Material deleted from library.', 'info');
@@ -1114,23 +1114,23 @@
     if (bg) return bg;
     bg = document.createElement('div');
     bg.id = 'm-teacher-boards';
-    bg.className = 'tbm-bg';
+    bg.className = 'modal-bg';
+    bg.setAttribute('data-pop', 'lg');
+    bg.setAttribute('data-own-close', '');
     bg.setAttribute('role', 'dialog');
     bg.setAttribute('aria-modal', 'true');
     bg.setAttribute('aria-labelledby', 'tbm-title');
     bg.innerHTML =
-      '<div class="tbm-modal">' +
-        '<div class="tbm-hd">' +
-          '<div class="tbm-hd-left">' +
-            '<span class="tbm-hd-ico" aria-hidden="true"><re-icon icon="tv" size="18"></re-icon></span>' +
-            '<div>' +
-              '<h2 id="tbm-title">Smart Boards &amp; Login Codes</h2>' +
-              '<p>Find your classroom Hall No, copy the Device ID, or generate a 10-minute 6-digit login code.</p>' +
-            '</div>' +
+      '<div class="modal">' +
+        '<div class="modal-hd">' +
+          '<span class="mp-ic" aria-hidden="true"><re-icon icon="tv" size="18"></re-icon></span>' +
+          '<div>' +
+            '<div class="modal-title" id="tbm-title">Smart boards and sign-in codes</div>' +
+            '<div class="modal-sub">Find your room, copy the device ID, or make a 6-digit code that works for 10 minutes.</div>' +
           '</div>' +
-          '<button type="button" class="tbm-close" id="tbm-close-btn" aria-label="Close Smart Boards popup"><re-icon icon="x" size="16"></re-icon></button>' +
+          '<button type="button" class="modal-close" id="tbm-close-btn" aria-label="Close"></button>' +
         '</div>' +
-        '<div class="tbm-toolbar">' +
+        '<div class="tbm-toolbar" data-pop-wide>' +
           '<div class="tbm-srch">' +
             '<re-icon icon="search" size="14"></re-icon>' +
             '<input type="search" id="tbm-search" placeholder="Search hall no, board name, building, or Device ID…" aria-label="Search Smart Boards">' +
@@ -1141,11 +1141,10 @@
           '</div>' +
           '<button type="button" class="tm-bt sm" id="tbm-refresh"><re-icon icon="refresh" size="13"></re-icon><span>Refresh</span></button>' +
         '</div>' +
-        '<div class="tbm-body" id="tbm-body"></div>' +
+        '<div class="modal-body tbm-body" id="tbm-body"></div>' +
       '</div>';
     document.body.appendChild(bg);
 
-    bg.addEventListener('click', function (e) { if (e.target === bg) closeBoardsModal(); });
     document.getElementById('tbm-close-btn').addEventListener('click', closeBoardsModal);
     document.getElementById('tbm-refresh').addEventListener('click', fetchBoards);
     document.getElementById('tbm-search').addEventListener('input', function (e) {
@@ -1167,9 +1166,6 @@
       document.getElementById('tbm-scope-all').classList.remove('act');
       document.getElementById('tbm-scope-all').setAttribute('aria-selected', 'false');
       renderBoardsList();
-    });
-    document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && bg.classList.contains('open')) closeBoardsModal();
     });
     return bg;
   }
@@ -1310,16 +1306,14 @@
 
   function openBoardsModal() {
     var bg = ensureBoardsModal();
-    bg.classList.add('open');
-    document.body.classList.add('modal-open');
+    openModal(bg);
     fetchBoards();
     startBoardCodeTicker();
   }
 
   function closeBoardsModal() {
     var bg = document.getElementById('m-teacher-boards');
-    if (bg) bg.classList.remove('open');
-    document.body.classList.remove('modal-open');
+    if (bg && bg.classList.contains('open')) closeModal(bg);
     stopBoardCodeTicker();
   }
 

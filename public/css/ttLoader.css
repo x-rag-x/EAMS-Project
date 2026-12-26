@@ -159,7 +159,7 @@ html.wm-landed .wm-slot::after {
 @media (min-width: 769px) {
   html.msb-collapsed .wm-slot-sb, html.msb-collapsed .wm-vd { display: none; }
   html.msb-collapsed .wm-head-row { padding: 0; }   /* rail: brand only, exactly as before */
-  html.msb-collapsed .wm-slot-top { display: inline-block; }
+  html:is(.msb-collapsed, .msb-closing) .wm-slot-top { display: inline-block; }
 }
 @media (max-width: 768px) {
   .wm-slot-sb, .wm-vd { display: none; }

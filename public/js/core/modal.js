@@ -175,7 +175,7 @@ function clearModalDraft(modalOrId) {
 function _showDraftRestoredBar(modalEl, key) {
   _removeDraftBar(modalEl);
   var card = modalEl.querySelector(_MUSTER_CARD_SELECTOR) || modalEl;
-  var host = card.querySelector('.modal-body, .mbody, form') || card;
+  var host = card.querySelector('.mp-bd, .modal-body, .mbody, form') || card;
   var bar = document.createElement('div');
   bar.className = 'muster-draft-bar';
   var info = document.createElement('span');
@@ -371,6 +371,99 @@ function isModalDirty(modalEl) {
   return false;
 }
 
+// ── One look: css/popup.css ──
+// A popup with data-pop="sm|md|lg|side" gets its parts marked when it opens, whatever its page calls them:
+// .mp-hd (.mp-ttl, .mp-sub, .mp-x) at the top, .mp-ft at the bottom, and .mp-bd between them, the only part that scrolls.
+var _POP_HEAD = '.mp-hd, .modal-hd, .modal-header, .modal-head, .mh, .yr-modal-hd, .sm-m-hd, .rsp-header, .ds-dialog-hd';
+var _POP_BODY = '.mp-bd, .modal-body, .mbody, .mb, .yr-modal-body, .sm-m-body, .subj-modal-body';
+var _POP_FOOT = '.mp-ft, .modal-ft, .modal-footer, .modal-actions, .form-actions, .mf, .yr-modal-ft, .sm-m-ft, .rsp-footer';
+
+var _requestClosePopup = null;   // set below: asks the page first (modal:before-close), then closes
+
+function _popChild(box, selector) {
+  var hits = Array.from(box.children).filter(function (c) { return c.matches(selector); });
+  return hits[hits.length - 1] || null;
+}
+
+function _dressPopup(el) {
+  if (!el || !el.dataset || !el.dataset.pop) return;
+  var card = el.querySelector(_MUSTER_CARD_SELECTOR) || el.firstElementChild;
+  if (!card) return;
+  card.classList.add('mp-card');
+
+  // The column is the card, or the form in it that holds the head or the foot
+  var column = card;
+  var form = Array.from(card.children).find(function (c) {
+    return c.tagName === 'FORM' && (_popChild(c, _POP_FOOT) || _popChild(c, _POP_HEAD));
+  });
+  if (form) {
+    form.classList.add('mp-form');
+    column = form;
+  }
+  var head = _popChild(card, _POP_HEAD) || _popChild(column, _POP_HEAD);
+  var foot = _popChild(column, _POP_FOOT) || _popChild(card, _POP_FOOT);
+  if (head) head.classList.add('mp-hd');
+  if (foot) foot.classList.add('mp-ft');
+
+  var body = _popChild(column, _POP_BODY);
+  if (!body) {
+    var loose = Array.from(column.childNodes).filter(function (n) {
+      return n !== head && n !== foot && n !== form && (n.nodeType === 3 ? n.textContent.trim() : n.nodeType === 1);
+    });
+    if (loose.length) {
+      body = document.createElement('div');
+      column.insertBefore(body, loose[0]);
+      loose.forEach(function (n) { body.appendChild(n); });
+    }
+  }
+  if (body) body.classList.add('mp-bd');
+  if (!head) return;
+
+  var title = head.querySelector('.mp-ttl, .modal-title, h1, h2, h3, h4');
+  if (title) title.classList.add('mp-ttl');
+  var sub = head.querySelector('.modal-sub, .modal-subtitle');
+  if (sub) sub.classList.add('mp-sub');
+
+  if (head.querySelector('.mp-x') || card.querySelector('.mp-x')) return;
+  var x = Array.from(head.querySelectorAll('button')).find(function (b) {
+    return b.matches(_MUSTER_CLOSE_BTN_SELECTOR) || /^(close|cancel|[×✕✖xX])$/i.test(b.textContent.trim()) || /^close\b/i.test(b.getAttribute('aria-label') || b.title || '');
+  });
+  if (!x && !el.classList.contains('no-escape-close')) {
+    x = document.createElement('button');
+    x.type = 'button';
+    x.addEventListener('click', function () { _requestClosePopup(el, 'button'); });
+    head.appendChild(x);
+  }
+  if (x) {
+    x.classList.add('mp-x');
+    x.setAttribute('aria-label', 'Close');
+  }
+}
+
+/** A popup starts at its top: a field further down, or a tick box in a list, does not take the first focus. */
+function _startsHere(el, field) {
+  var middle = el.hasAttribute('data-pop') && el.querySelector('.mp-bd');
+  if (!middle) return true;
+  return !/checkbox|radio/.test(field.type) && field.getBoundingClientRect().bottom <= middle.getBoundingClientRect().bottom;
+}
+
+/** Where the focus waits in a popup without a field: the main button, but never one that deletes something. */
+function _restingButton(el) {
+  var buttons = Array.from(el.querySelectorAll('.mp-ft button:not([disabled])')).filter(function (b) { return b.offsetParent; });
+  var safe = buttons.filter(function (b) { return !/danger/.test(b.className); });
+  if (safe.length < buttons.length) return safe[0] || el.querySelector('.mp-x');
+  return buttons[buttons.length - 1] || el.querySelector('.mp-x');
+}
+
+/** A page may write the content of an open popup again: its parts are marked again. */
+function _watchPopup(el) {
+  if (!el.dataset.pop || el._popWatch || typeof MutationObserver === 'undefined') return;
+  el._popWatch = new MutationObserver(function () { _dressPopup(el); });
+  el._popWatch.observe(el, { childList: true });
+  var card = el.querySelector('.mp-card');
+  if (card) el._popWatch.observe(card, { childList: true });
+}
+
 function _scheduleDraftInit(el) {
   if (!el) return;
   if (el._draftInitTimer) clearTimeout(el._draftInitTimer);
@@ -407,25 +500,34 @@ function openModal(id, openerEl) {
   if (el._hadInlineDisplay === undefined) {
     el._hadInlineDisplay = el.style.display || '';
   }
+  _dressPopup(el);
+  _watchPopup(el);
 
   // Save previous active element for focus restoration
-  el._prevActiveElement = openerEl || document.activeElement;
+  var opener = openerEl || document.activeElement;
+  if (!opener || opener === document.body || el.contains(opener)) opener = _lastFocusOutside(el);
+  el._prevActiveElement = opener;
 
   // Accessibility attributes
   var dialogBox = el.querySelector(_MUSTER_CARD_SELECTOR) || el;
   if (!dialogBox.getAttribute('role')) dialogBox.setAttribute('role', 'dialog');
   dialogBox.setAttribute('aria-modal', 'true');
 
-  var titleEl = el.querySelector('.modal-title') || el.querySelector('.modal-hd');
+  var titleEl = el.querySelector('.mp-ttl') || el.querySelector('.modal-title') || el.querySelector('.modal-hd');
   if (titleEl) {
     if (!titleEl.id) titleEl.id = 'modal-title-' + (el.id || Math.random().toString(36).slice(2, 7));
     if (!dialogBox.getAttribute('aria-labelledby')) dialogBox.setAttribute('aria-labelledby', titleEl.id);
   }
 
+  // Both at once, so a popup can never stand there with display: flex and without "open". Reading the size in between
+  // lets the fade start from the closed state.
   el.style.display = 'flex';
-  requestAnimationFrame(function () {
-    el.classList.add('open');
-  });
+  void el.offsetWidth;
+  if (!el.classList.contains('open')) {
+    var scroller = el.querySelector('.mp-bd');
+    if (scroller) scroller.scrollTop = 0;
+  }
+  el.classList.add('open');
 
   // Body scroll lock
   if (document.body) {
@@ -448,13 +550,14 @@ function openModal(id, openerEl) {
 
   // Focus trap: auto-focus first focusable element
   setTimeout(function () {
+    if (el.contains(document.activeElement)) return;               // the page has chosen a field already
     var focusable = el.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
     if (focusable.length > 0) {
-      var firstInput = el.querySelector('input:not([disabled]), textarea:not([disabled]), select:not([disabled])');
-      if (firstInput && !firstInput.readOnly) {
+      var firstInput = Array.from(el.querySelectorAll('input:not([disabled]), textarea:not([disabled]), select:not([disabled])')).filter(function (f) { return f.offsetParent; })[0];
+      if (firstInput && !firstInput.readOnly && _startsHere(el, firstInput)) {
         firstInput.focus();
       } else {
-        focusable[0].focus();
+        (_restingButton(el) || focusable[0]).focus({ preventScroll: true });
       }
     }
   }, 60);
@@ -475,7 +578,25 @@ function closeModal(id, _force) {
     el.style.display = 'none';
   }
 
+  _settleClosed(el);
+
+  // Restore focus to opener element
+  if (el._prevActiveElement && typeof el._prevActiveElement.focus === 'function') {
+    try {
+      el._prevActiveElement.focus();
+    } catch (_) {}
+  }
+
+  return true;
+}
+
+/** What follows when a popup is closed, by closeModal or by a page that hid or removed it itself. */
+function _settleClosed(el) {
   _handleModalClosedCleanup(el);
+  if (el._popWatch) {
+    el._popWatch.disconnect();
+    el._popWatch = null;
+  }
 
   // Remove from stack & reset stacked z-index
   if (el.id !== 'eams-popup-window-bg' && !el.classList.contains('eams-popup-bg')) {
@@ -495,15 +616,30 @@ function closeModal(id, _force) {
     document.body.classList.remove('modal-open');
     document.body.style.overflow = '';
   }
+}
 
-  // Restore focus to opener element
-  if (el._prevActiveElement && typeof el._prevActiveElement.focus === 'function') {
-    try {
-      el._prevActiveElement.focus();
-    } catch (_) {}
+// The last places that had the focus, so that it can go back to the button that opened a popup
+var _focusTrail = [];
+function _lastFocusOutside(el) {
+  for (var i = _focusTrail.length - 1; i >= 0; i--) {
+    if (_focusTrail[i].isConnected && !el.contains(_focusTrail[i])) return _focusTrail[i];
   }
+  return null;
+}
 
-  return true;
+// ── One opening path ──
+// Pages also open popups with style.display or the class "open", and scripts add new ones to the page. The observer below
+// sees both and sends those with data-pop through openModal, so every popup gets the same look, focus, Escape key and scroll lock.
+function _adoptPopup(el) {
+  if (el.dataset.pop && _modalStack.indexOf(el) === -1) openModal(el);
+}
+function _releasePopup(el) {
+  if (_modalStack.indexOf(el) === -1) return;
+  var inside = document.activeElement === document.body || el.contains(document.activeElement);
+  _settleClosed(el);
+  if (inside && el._prevActiveElement && el._prevActiveElement.isConnected) {
+    try { el._prevActiveElement.focus(); } catch (_) {}
+  }
 }
 
 function openModalBg(id) { openModal(id); }
@@ -524,12 +660,20 @@ function closeModalBg(id, force) { return closeModal(id, force); }
       detail: { modal: target, source: source }
     });
     if (!target.dispatchEvent(ev)) return;
+    // A popup that a script built, or one with data-own-close, does more than hide: its own close button knows what
+    var own = (target._builtByScript || target.hasAttribute('data-own-close')) && source !== 'button' && target.querySelector('.mp-x');
+    if (own) {
+      own.click();
+      return;
+    }
     if (typeof window.closeModalBg === 'function' && window.closeModalBg !== closeModalBg && target.id) {
       window.closeModalBg(target.id);
       return;
     }
     closeModal(target);
   }
+
+  _requestClosePopup = requestCloseModal;
 
   function handleBackdropCapture(e) {
     if (_isOverlayModal(e.target) && _shouldBlockBackdropClose(e.target)) {
@@ -541,10 +685,10 @@ function closeModalBg(id, force) { return closeModal(id, force); }
   }
 
   function handleModalBgClick(e) {
-    if (!_isOverlayModal(e.target)) return;
+    if (!_isOverlayModal(e.target) || !e.target.isConnected) return;   // not there any more: its page has closed it
     if (_shouldBlockBackdropClose(e.target)) return;
     if (e.target.getAttribute('onclick')) return;
-    if (e.target.classList.contains('modal-backdrop')) return;
+    if (e.target.classList.contains('modal-backdrop') && !e.target.dataset.pop) return;
     requestCloseModal(e.target, 'backdrop');
   }
 
@@ -642,18 +786,47 @@ function closeModalBg(id, force) { return closeModal(id, force); }
       for (var i = 0; i < mutations.length; i++) {
         var el = mutations[i].target;
         if (!_isOverlayModal(el)) continue;
+        // Closed by taking "open" away, with display: flex left behind
+        if (el._hadOpenClass && !el.classList.contains('open') && el.style.display === 'flex' && _modalStack.indexOf(el) !== -1) el.style.display = 'none';
+        el._hadOpenClass = el.classList.contains('open');
         var nowOpen = _isModalVisible(el);
         var wasOpen = Boolean(el._wasDraftObservedOpen);
         if (nowOpen && !wasOpen) {
           el._wasDraftObservedOpen = true;
+          _adoptPopup(el);
           _scheduleDraftInit(el);
         } else if (!nowOpen && wasOpen) {
           el._wasDraftObservedOpen = false;
+          _releasePopup(el);
           _handleModalClosedCleanup(el);
         }
       }
     });
     mo.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+
+    // Marked before the first opening, so that nothing changes size while a popup rises
+    var dressAll = function () { document.querySelectorAll('[data-pop]').forEach(_dressPopup); };
+    dressAll();
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', dressAll);
+
+    // Popups that a script adds to the page, and takes out again
+    new MutationObserver(function (mutations) {
+      mutations.forEach(function (m) {
+        m.addedNodes.forEach(function (n) {
+          if (!_isOverlayModal(n) || !n.isConnected) return;
+          n._builtByScript = true;
+          if (!_isModalVisible(n)) return;
+          n._wasDraftObservedOpen = true;
+          _adoptPopup(n);
+        });
+        m.removedNodes.forEach(function (n) { if (_isOverlayModal(n) && !n.isConnected) _releasePopup(n); });
+      });
+    }).observe(document.body, { childList: true });
+    document.addEventListener('focusin', function (e) {
+      if (_focusTrail[_focusTrail.length - 1] === e.target) return;
+      _focusTrail.push(e.target);
+      if (_focusTrail.length > 12) _focusTrail.shift();
+    });
   }
 
   function bindGlobalListeners() {
@@ -679,6 +852,7 @@ function closeModalBg(id, force) { return closeModal(id, force); }
     closeModal: closeModal,
     openModalBg: openModalBg,
     closeModalBg: closeModalBg,
+    dress: _dressPopup,
     highlightModalCloseButton: highlightModalCloseButton
   };
   global.openModal = openModal;

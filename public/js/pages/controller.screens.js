@@ -174,8 +174,7 @@
         pair('Left', lb.remainingLeaves) + pair('Casual left', lb.casualLeave || 0) +
         pair('Medical left', lb.medicalLeave || 0) + pair('Earned left', lb.earnedLeave || 0) + '</dl>' : ''));
     put('staff-panel-acts', t.leaveBalance && global.CtrlAccess.can('editStaffLimits') ? '<button type="button" class="btn btn-pri" data-staff-edit="' + esc(t.trackId) + '">Edit limits</button>' : '');
-    byId('staff-panel').classList.add('open');
-    byId('staff-panel-close').focus();
+        global.openModal('staff-panel');
     return Promise.resolve();
   }
 
@@ -184,7 +183,7 @@
     if (id) global.openStudentRecordModal(id);
   }
 
-  function closeTeacher() { byId('staff-panel').classList.remove('open'); }
+  function closeTeacher() { global.closeModal('staff-panel'); }
 
   // The last sidebar item is "My Department" for an HOD and "Departments" for the Principal.
   function applyRole() {
@@ -217,15 +216,13 @@
     else if ((el = hit('[data-student]')) && !hit('button, a, input, select, label')) openStudentRow(el);
     else if ((el = hit('[data-staff-open]'))) openTeacher(el.getAttribute('data-staff-open'));
     else if ((el = hit('[data-staff-edit]'))) { closeTeacher(); global.openTeacherMgmtModal(el.getAttribute('data-staff-edit')); }
-    else if (hit('#staff-panel-close') || e.target.id === 'staff-panel') closeTeacher();
+    else if (hit('#staff-panel-close')) closeTeacher();
   });
 
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') {
       document.querySelectorAll('details.cx-more[open]').forEach(function (d) { d.open = false; });
-      closeTeacher();
-      // The warning letter opens on top of the record, so leave the record open under it.
-      if (byId('student-record-modal').classList.contains('open') && !byId('warning-letter-modal').classList.contains('open')) global.closeStudentRecordModal();
+      
     }
     if (e.key === 'Enter' && e.target.matches && e.target.matches('[data-student]')) openStudentRow(e.target);
     // Left and right arrows move between the tabs of a screen.

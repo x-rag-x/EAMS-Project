@@ -2284,26 +2284,6 @@ select.form-input {
   border-color: var(--gD, #14532d);
   transform: translateY(-1px);
 }
-.ctrl-sub-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 4px;
-}
-.ctrl-sub-tag {
-  font-size: 10px;
-  font-weight: 700;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--gP, #eef7f0);
-  color: var(--gD, #14532d);
-  border: 1px solid var(--gLr, #bbf7d0);
-}
-.ctrl-sub-tag.warn {
-  background: #fef3c7;
-  color: #92400e;
-  border-color: #fde68a;
-}
 .ctrl-elig-pill {
   display: inline-block;
   font-size: 11px;

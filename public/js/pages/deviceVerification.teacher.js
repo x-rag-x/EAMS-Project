@@ -100,6 +100,8 @@
     } catch (e) {
       console.warn('[DeviceVerification] init error:', e);
       removeTabIfActive();
+    } finally {
+      if (window.ApprovalsInbox) window.ApprovalsInbox.onDeviceAccessKnown();
     }
   }
 
@@ -306,29 +308,24 @@
     }
   }
 
+  /** Fills one of the two popups of this page and opens it. title and sub are plain text, body and foot are markup. */
+  function showPop(id, title, sub, body, foot) {
+    var el = document.getElementById(id);
+    if (!el) return null;
+    document.getElementById(id + '-title').textContent = title;
+    document.getElementById(id + '-sub').textContent = sub || '';
+    document.getElementById(id + '-body').innerHTML = body;
+    document.getElementById(id + '-ft').innerHTML = foot;
+    document.getElementById(id + '-ft').hidden = !foot;
+    window.openModal(el);
+    return el;
+  }
+
   function showOutsideWindowPrompt(studentId, studentName, registerNo) {
-    var modal = document.getElementById('dv-modal');
-    if (!modal) return;
-    modal.style.display = 'flex';
-
-    var body = document.getElementById('dv-modal-body');
-    body.innerHTML = `
-      <div style="text-align:center;padding:10px 0;">
-        <div style="font-size:40px;margin-bottom:8px;">🔒</div>
-        <h3 style="font-size:17px;font-weight:700;margin:0 0 6px;color:var(--t);">Registration Window Closed</h3>
-        <p style="font-size:13px;color:var(--td);margin:0 0 20px;line-height:1.5;">
-          The active device registration window is closed for this class.<br>
-          Would you like to queue a registration request for <b>${escapeHtml(studentName)}</b> (${escapeHtml(registerNo)}) to the <b>Department Super Admin</b>?
-        </p>
-
-        <div style="display:flex;gap:10px;justify-content:center;">
-          <button type="button" class="btn-out" onclick="DeviceVerificationAdvisor.closeModal()" style="flex:1;">Cancel</button>
-          <button type="button" class="btn-pri" id="btn-queue-request" style="flex:2;">
-            <re-icon icon="send" size="14"></re-icon> Send to Super Admin
-          </button>
-        </div>
-      </div>
-    `;
+    if (!showPop('dv-modal', 'Registration is closed', studentName + ' · ' + registerNo,
+      '<p class="mp-text">Phones of this class cannot be registered right now. You can send the request to the department admin, who can still register this phone.</p>',
+      '<button type="button" class="btn-out" onclick="DeviceVerificationAdvisor.closeModal()">Cancel</button>'
+      + '<button type="button" class="btn-pri" id="btn-queue-request"><re-icon icon="send" size="14"></re-icon> Send to the admin</button>')) return;
 
     document.getElementById('btn-queue-request').onclick = async function () {
       var qBtn = document.getElementById('btn-queue-request');
@@ -357,53 +354,27 @@
   }
 
   function renderActiveTicketModal(data, kind) {
-    var modal = document.getElementById('dv-modal');
-    if (!modal) return;
-    modal.style.display = 'flex';
-
     if (currentTicketTimer) clearInterval(currentTicketTimer);
 
     var secondsLeft = data.expiresInSec || 600;
-    var body = document.getElementById('dv-modal-body');
-    body.innerHTML = `
-      <div>
-        <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--br);padding-bottom:12px;margin-bottom:16px;">
-          <div>
-            <h3 style="font-size:16px;font-weight:700;margin:0;color:var(--t);">${kind === 'replacement' ? '🔄 Device Replacement' : '📱 Device Registration'}</h3>
-            <div style="font-size:12px;color:var(--td);">${escapeHtml(data.studentName)} (${escapeHtml(data.registerNo)}) · Username: <b>${escapeHtml(data.username)}</b></div>
-          </div>
-          <button type="button" class="btn-out" style="padding:4px 8px;" onclick="DeviceVerificationAdvisor.closeModal()">&times;</button>
-        </div>
+    if (!showPop('dv-modal', kind === 'replacement' ? 'Register a new phone' : 'Register a phone', data.studentName + ' · ' + data.registerNo,
+      '<div class="dv-code"><span>Registration code</span><b>' + escapeHtml(data.credential) + '</b>'
+      + '<button type="button" class="btn-out btn-sm" id="dv-copy-code"><re-icon icon="clipboard-list" size="14"></re-icon> Copy code</button>'
+      + '<small>Ends in <strong id="dv-tkt-timer">10:00</strong>, 5 attempts at most</small></div>'
+      + '<ol class="dv-steps"><li>The student opens Muster on the phone, types the username <b>' + escapeHtml(data.username) + '</b> and this code as the password.</li>'
+      + '<li>A 6-digit code appears on the phone. Type it here.</li></ol>'
+      + '<form id="dv-verify-form"><div class="fg"><label class="fl" for="dv-verify-code-input">6-digit code from the phone</label>'
+      + '<input type="text" class="fc2" id="dv-verify-code-input" maxlength="6" pattern="[0-9]{6}" inputmode="numeric" placeholder="749201" required autocomplete="off"></div></form>',
+      '<button type="button" class="btn-out" id="dv-btn-cancel">Cancel Ticket</button>'
+      + '<button type="submit" form="dv-verify-form" class="btn-pri" id="dv-btn-verify-submit"><re-icon icon="check" size="14"></re-icon> Verify &amp; Trust Phone</button>')) return;
 
-        <div style="background:#f8fafc;border:1px solid var(--br);border-radius:12px;padding:16px;text-align:center;margin-bottom:16px;">
-          <div style="font-size:11px;font-weight:600;color:var(--tmu);letter-spacing:1px;text-transform:uppercase;margin-bottom:6px;">12-Character Registration Code</div>
-          <div style="display:flex;align-items:center;justify-content:center;gap:8px;">
-            <span style="font-family:monospace;font-size:24px;font-weight:800;color:var(--gD,#15803d);letter-spacing:3px;">${escapeHtml(data.credential)}</span>
-            <button type="button" class="btn-out" style="padding:4px 8px;font-size:11px;" title="Copy Code" onclick="var b=this;navigator.clipboard.writeText('${escapeHtml(data.rawCredential)}').then(function(){var old=b.textContent;b.textContent='Copied';setTimeout(function(){b.textContent=old;},1200);}).catch(function(_dbErr){if(typeof dbToast==='function')dbToast('Unable to copy the code right now', 'error', _dbErr);});">Copy</button>
-          </div>
-          <div style="font-size:11px;color:var(--tdi);margin-top:6px;">
-            Expires in: <b id="dv-tkt-timer" style="color:#b45309;">10:00</b> (5 attempts max)
-          </div>
-        </div>
-
-        <div style="font-size:12.5px;color:var(--td);line-height:1.5;margin-bottom:16px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:10px 12px;">
-          <b>Step 1:</b> Student opens Muster login on their phone, types username <b>${escapeHtml(data.username)}</b>, and enters the 12-char code above as password.<br>
-          <b>Step 2:</b> Once claimed, a 6-digit code will appear on their phone screen. Enter it below to trust the phone.
-        </div>
-
-        <form id="dv-verify-form" onsubmit="event.preventDefault(); DeviceVerificationAdvisor.submitVerify('${escapeHtml(data.ticketId)}');">
-          <div class="fg" style="margin-bottom:14px;">
-            <label class="fl" style="font-size:12px;font-weight:600;">Enter 6-Digit Code Shown on Student Phone</label>
-            <input type="text" class="fc" id="dv-verify-code-input" maxlength="6" pattern="[0-9]{6}" placeholder="e.g. 749201" style="font-size:20px;letter-spacing:5px;font-family:monospace;text-align:center;font-weight:700;" required autocomplete="off">
-          </div>
-
-          <div style="display:flex;gap:10px;">
-            <button type="button" class="btn-out" onclick="DeviceVerificationAdvisor.cancelTicket('${escapeHtml(data.ticketId)}')" style="flex:1;">Cancel Ticket</button>
-            <button type="submit" class="btn-pri" id="dv-btn-verify-submit" style="flex:2;"><re-icon icon="check" size="14"></re-icon> Verify &amp; Trust Phone</button>
-          </div>
-        </form>
-      </div>
-    `;
+    document.getElementById('dv-verify-form').addEventListener('submit', function (e) { e.preventDefault(); submitVerify(data.ticketId); });
+    document.getElementById('dv-btn-cancel').addEventListener('click', function () { cancelTicket(data.ticketId); });
+    var copyBtn = document.getElementById('dv-copy-code');
+    copyBtn.addEventListener('click', function () {
+      withBtn(copyBtn, { busy: 'Copying…', done: 'Copied' }, function () { return navigator.clipboard.writeText(data.rawCredential); })
+        .catch(function (err) { if (typeof dbToast === 'function') dbToast('Unable to copy the code right now', 'error', err); });
+    });
 
     var timerEl = document.getElementById('dv-tkt-timer');
     currentTicketTimer = setInterval(function () {
@@ -469,7 +440,7 @@
 
   async function cancelTicket(ticketId) {
     if (currentTicketTimer) clearInterval(currentTicketTimer);
-    var btn = _clickedBtn('[onclick*="cancelTicket"]');
+    var btn = document.getElementById('dv-btn-cancel');
     try {
       await withBtn(btn, {
         busy: 'Cancelling…',
@@ -498,7 +469,7 @@
   function closeModal() {
     if (currentTicketTimer) clearInterval(currentTicketTimer);
     var modal = document.getElementById('dv-modal');
-    if (modal) modal.style.display = 'none';
+    if (modal && modal.classList.contains('open')) window.closeModal(modal);
   }
 
   // ─
@@ -563,28 +534,24 @@
   }
 
   async function openRaiseModal() {
-    var modal = document.getElementById('dv-dispute-modal');
-    var body = document.getElementById('dv-dispute-modal-body');
-    if (!modal || !body) return;
+    if (!document.getElementById('dv-dispute-modal')) return;
     await loadDisputable();
 
-    var head = '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px;">'
-      + '<div style="font-size:16px;font-weight:800;color:var(--td);">Raise a dispute for a student</div>'
-      + '<button class="modal-close" onclick="DeviceVerificationAdvisor.closeDisputeModal()" style="border:none;background:none;cursor:pointer;font-size:18px;">✕</button></div>';
     var options = disputable.map(function (e) {
-      var label = [e.studentName, e.regNo, d_type(e.type).replace(/_/g, ' ').toLowerCase(), e.delta + ' pts', new Date(e.at).toLocaleDateString()].join(' · ');
+      var label = [e.studentName, e.regNo, plainType(e.type), e.delta + ' points', new Date(e.at).toLocaleDateString()].join(' · ');
       return '<option value="' + escapeHtml(e.eventId) + '">' + escapeHtml(label) + '</option>';
     }).join('');
 
-    body.innerHTML = head + (disputable.length
-      ? '<div class="fg" style="margin-bottom:12px;"><label class="fl">Penalty</label><select class="fc2" id="dv-raise-event" style="width:100%;">' + options + '</select></div>'
-        + '<div class="fg" style="margin-bottom:14px;"><label class="fl">Why it should be reviewed <span style="color:#ef4444;">*</span></label>'
-        + '<textarea class="fc2" id="dv-raise-reason" rows="4" maxlength="500" style="width:100%;" placeholder="At least 10 characters. It goes to the department admin with the frozen evidence."></textarea></div>'
-        + '<button class="btn-pri" id="dv-raise-submit" style="width:100%;" onclick="DeviceVerificationAdvisor.submitRaise()">Raise dispute</button>'
-      : '<div style="font-size:12.5px;color:var(--tmu);text-align:center;padding:18px;">No recent penalties in your class can be disputed.</div>');
-    modal.style.display = 'flex';
-    modal.classList.add('open');
-    bindDisputeModalClose();
+    if (!disputable.length) {
+      showPop('dv-dispute-modal', 'Raise a dispute for a student', '', '<div class="live-empty">No recent penalties in your class can be disputed.</div>', '');
+      return;
+    }
+    showPop('dv-dispute-modal', 'Raise a dispute for a student', 'It goes to the department admin together with the saved evidence.',
+      '<div class="fg"><label class="fl" for="dv-raise-event">Penalty</label><select class="fc2" id="dv-raise-event">' + options + '</select></div>'
+      + '<div class="fg"><label class="fl" for="dv-raise-reason">Why it should be reviewed <span class="dv-req">*</span></label>'
+      + '<textarea class="fc2" id="dv-raise-reason" rows="4" maxlength="500" placeholder="At least 10 characters"></textarea></div>',
+      '<button type="button" class="btn-out" onclick="DeviceVerificationAdvisor.closeDisputeModal()">Cancel</button>'
+      + '<button type="button" class="btn-pri" id="dv-raise-submit" onclick="DeviceVerificationAdvisor.submitRaise()">Raise dispute</button>');
   }
 
   async function submitRaise() {
@@ -675,73 +642,42 @@
     var dispute = currentDisputes.find(function(d) { return String(d._id) === String(disputeId); });
     if (!dispute) return;
 
-    var modal = document.getElementById('dv-dispute-modal');
-    var body = document.getElementById('dv-dispute-modal-body');
-    if (!modal || !body) return;
-
     var snap = dispute.evidenceSnapshot || {};
     var devSnap = snap.deviceSnapshot || {};
+    var fact = function (label, value) { return '<div><dt>' + label + '</dt><dd>' + escapeHtml(value) + '</dd></div>'; };
+    var byAdvisor = dispute.advisorReview && dispute.advisorReview.note === dispute.reason;
 
-    var html = '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px;">'
-      + '<div><div style="font-size:16px;font-weight:800;color:var(--td);">Dispute Review · ' + escapeHtml(dispute.disputeTrackId) + '</div>'
-      + '<div style="font-size:12px;color:var(--tmu);">' + escapeHtml(dispute.studentName) + ' (' + escapeHtml(dispute.regNo) + ') · ' + escapeHtml(dispute.className) + '</div></div>'
-      + '<button class="modal-close" onclick="DeviceVerificationAdvisor.closeDisputeModal()" style="border:none;background:none;cursor:pointer;font-size:18px;">✕</button>'
-      + '</div>';
+    var html = '<section class="dv-said"><h4>' + (byAdvisor ? 'What the class advisor says' : 'What the student says') + '</h4><p>' + escapeHtml(dispute.reason) + '</p></section>'
+      + '<dl class="rd-facts dv-facts">' + fact('Penalty', plainType(dispute.eventType) + ', ' + (dispute.pointsDeducted || 0) + ' points taken away')
+      + (snap.attendanceSession ? fact('Class session', snap.attendanceSession.sessionTrackId || snap.attendanceSession.date || 'Live session') : '')
+      + (snap.teacherVerification ? fact('Teacher check', plainType(snap.teacherVerification.result || 'none')) : '')
+      + (devSnap.deviceScoreAtMark !== undefined ? fact('Device score', devSnap.deviceScoreAtMark + ' of 50, risk ' + (devSnap.riskLevelAtMark || 'not known')) : '')
+      + (snap.trustBefore ? fact('Trust score', snap.trustBefore + ' before, ' + snap.trustAfter + ' after') : '') + '</dl>';
 
-    // Disputed Reason Card
-    html += '<div style="background:#f8fafc;border:1px solid var(--br);border-radius:10px;padding:12px;margin-bottom:14px;">'
-      + '<div style="font-size:11px;font-weight:700;color:var(--tmu);text-transform:uppercase;">' + (dispute.advisorReview && dispute.advisorReview.note === dispute.reason ? 'Class advisor’s statement' : 'Student statement') + '</div>'
-      + '<div style="font-size:13px;color:var(--td);margin-top:4px;line-height:1.45;">"' + escapeHtml(dispute.reason) + '"</div>'
-      + '<div style="font-size:11px;color:#dc2626;font-weight:700;margin-top:6px;">Deduction: -' + (dispute.pointsDeducted || 0) + ' pts (' + escapeHtml(d_type(dispute.eventType)) + ')</div>'
-      + '</div>';
-
-    // Frozen Evidence Snapshot
-    html += '<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:12px;margin-bottom:14px;font-size:12px;color:#1e40af;">'
-      + '<div style="font-weight:700;margin-bottom:4px;">📷 Frozen Evidence Snapshot:</div>'
-      + (snap.attendanceSession ? ('<div>• Session: ' + escapeHtml(snap.attendanceSession.sessionTrackId || snap.attendanceSession.date || 'Live Session') + '</div>') : '')
-      + (snap.teacherVerification ? ('<div>• Teacher Verification Result: <b>' + escapeHtml(snap.teacherVerification.result || 'None') + '</b></div>') : '')
-      + (devSnap.deviceScoreAtMark !== undefined ? ('<div>• Device Score: <b>' + devSnap.deviceScoreAtMark + '/50</b> · Risk: <b>' + escapeHtml(devSnap.riskLevelAtMark || 'N/A') + '</b></div>') : '')
-      + (snap.trustBefore ? ('<div>• Trust Before: ' + snap.trustBefore + ' → After: ' + snap.trustAfter + '</div>') : '')
-      + '</div>';
-
-    // Teacher Statement Section (if user is teacher or statement exists)
-    if (dispute.teacherInvolved?.statement) {
-      html += '<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:12px;margin-bottom:14px;">'
-        + '<div style="font-size:11px;font-weight:700;color:#166534;text-transform:uppercase;">Teacher Statement (' + escapeHtml(dispute.teacherInvolved.teacherName || 'Teacher') + ')</div>'
-        + '<div style="font-size:12.5px;color:#14532d;margin-top:4px;">"' + escapeHtml(dispute.teacherInvolved.statement) + '"</div>'
-        + '</div>';
-    } else if (dispute.teacherInvolved && ['PENDING_TEACHER', 'PENDING_ADVISOR', 'PENDING_ADMIN'].includes(dispute.status)) {
-      html += '<div style="background:#fefce8;border:1px solid #fef08a;border-radius:10px;padding:12px;margin-bottom:14px;">'
-        + '<div style="font-size:11px;font-weight:700;color:#854d0e;text-transform:uppercase;margin-bottom:6px;">Add Teacher Statement (Optional, ~50 words)</div>'
-        + '<textarea id="dv-teacher-statement-input" class="fc2" rows="2" placeholder="e.g. Student arrived late / technical issue noted..." style="font-size:12px;margin-bottom:6px;width:100%;"></textarea>'
-        + '<button class="btn-sm btn-out" onclick="DeviceVerificationAdvisor.submitTeacherStatement(\'' + dispute._id + '\')">Save Teacher Statement</button>'
-        + '</div>';
+    var asked = dispute.teacherInvolved;
+    if (asked && asked.statement) {
+      html += '<section class="dv-said is-teacher"><h4>What ' + escapeHtml(asked.teacherName || 'the teacher') + ' says</h4><p>' + escapeHtml(asked.statement) + '</p></section>';
+    } else if (asked && ['PENDING_TEACHER', 'PENDING_ADVISOR', 'PENDING_ADMIN'].includes(dispute.status)) {
+      html += '<div class="fg dv-gap"><label class="fl" for="dv-teacher-statement-input">Teacher statement (optional)</label>'
+        + '<textarea id="dv-teacher-statement-input" class="fc2" rows="2" placeholder="For example: the student came late"></textarea>'
+        + '<button type="button" class="btn-out btn-sm dv-save" onclick="DeviceVerificationAdvisor.submitTeacherStatement(\'' + escapeHtml(dispute._id) + '\')">Save Teacher Statement</button></div>';
     }
 
-    // Advisor Review Form
-    var canReview = ['PENDING_ADVISOR', 'PENDING_TEACHER'].includes(dispute.status);
-    if (canReview) {
-      html += '<div class="fg" style="margin-bottom:16px;">'
-        + '<label class="fl" style="font-weight:700;">Advisor Review Note <span style="color:#ef4444;">*</span></label>'
-        + '<textarea id="dv-advisor-note-input" class="fc2" rows="3" placeholder="State reason for supporting or rejecting dispute..." style="font-size:12.5px;width:100%;"></textarea>'
-        + '</div>'
-        + '<div style="display:flex;gap:10px;">'
-        + '<button class="btn-pri" style="flex:1;background:#16a34a;" onclick="DeviceVerificationAdvisor.submitAdvisorReview(\'' + dispute._id + '\', \'SUPPORT\')">✓ Support &amp; Forward to Admin</button>'
-        + '<button class="btn-out" style="flex:1;color:#dc2626;border-color:#fecaca;" onclick="DeviceVerificationAdvisor.submitAdvisorReview(\'' + dispute._id + '\', \'REJECT\')">✕ Reject Dispute</button>'
-        + '</div>';
+    var foot = '';
+    if (['PENDING_ADVISOR', 'PENDING_TEACHER'].includes(dispute.status)) {
+      html += '<div class="fg dv-gap"><label class="fl" for="dv-advisor-note-input">Your review <span class="dv-req">*</span></label>'
+        + '<textarea id="dv-advisor-note-input" class="fc2" rows="3" placeholder="Why you support or reject this dispute"></textarea></div>';
+      foot = '<button type="button" class="btn-danger" onclick="DeviceVerificationAdvisor.submitAdvisorReview(\'' + escapeHtml(dispute._id) + '\', \'REJECT\')">Reject Dispute</button>'
+        + '<button type="button" class="btn-pri" onclick="DeviceVerificationAdvisor.submitAdvisorReview(\'' + escapeHtml(dispute._id) + '\', \'SUPPORT\')">Support &amp; Forward to Admin</button>';
     } else {
-      html += '<div style="font-size:12px;color:var(--tmu);text-align:center;padding:10px;background:#f8fafc;border-radius:8px;">'
-        + 'This dispute is in <b>' + escapeHtml(dispute.status) + '</b> status and cannot be modified.'
-        + '</div>';
+      html += '<p class="mp-note dv-gap">This dispute is ' + escapeHtml(plainType(dispute.status)) + ' and can no longer be changed.</p>';
     }
 
-    body.innerHTML = html;
-    modal.style.display = 'flex';
-    modal.classList.add('open');
-    bindDisputeModalClose();
+    showPop('dv-dispute-modal', 'Review a dispute', [dispute.studentName, dispute.regNo, dispute.className, dispute.disputeTrackId].filter(Boolean).join(' · '), html, foot);
   }
 
-  function d_type(t) { return t || 'Penalty'; }
+  /** PROXY_ATTEMPT -> proxy attempt */
+  function plainType(t) { return String(t || 'Penalty').replace(/_/g, ' ').toLowerCase(); }
 
   async function submitTeacherStatement(disputeId) {
     var statement = document.getElementById('dv-teacher-statement-input')?.value?.trim();
@@ -751,7 +687,7 @@
     }
 
     var btn = _clickedBtn('[onclick*="submitTeacherStatement"]');
-    var btns = Array.prototype.slice.call(document.querySelectorAll('#dv-dispute-modal-body button'));
+    var btns = Array.prototype.slice.call(document.querySelectorAll('#dv-dispute-modal button'));
     btns.forEach(function (b) { if (b !== btn) b.disabled = true; });
     try {
       await withBtn(btn, {
@@ -785,7 +721,7 @@
 
     var isSupport = action === 'SUPPORT';
     var btn = _clickedBtn('[onclick*="submitAdvisorReview"]');
-    var btns = Array.prototype.slice.call(document.querySelectorAll('#dv-dispute-modal-body button'));
+    var btns = Array.prototype.slice.call(document.querySelectorAll('#dv-dispute-modal button'));
     btns.forEach(function (b) { if (b !== btn) b.disabled = true; });
     try {
       await withBtn(btn, {
@@ -814,26 +750,9 @@
     }
   }
 
-  function bindDisputeModalClose() {
-    var modal = document.getElementById('dv-dispute-modal');
-    if (!modal || modal._dvBound) return;
-    modal._dvBound = true;
-    modal.addEventListener('click', function (e) {
-      if (e.target === modal) closeDisputeModal();
-    });
-    document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && modal.style.display === 'flex') {
-        closeDisputeModal();
-      }
-    });
-  }
-
   function closeDisputeModal() {
     var modal = document.getElementById('dv-dispute-modal');
-    if (modal) {
-      modal.classList.remove('open');
-      modal.style.display = 'none';
-    }
+    if (modal && modal.classList.contains('open')) window.closeModal(modal);
   }
 
   // Export to window

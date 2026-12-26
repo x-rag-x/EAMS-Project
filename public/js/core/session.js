@@ -201,10 +201,28 @@ if (typeof window !== 'undefined') {
   }
 }
 
-function freezeUIOnLogout(reason) {
+// ─── SIGN-OUT SCREEN ───
+// Styles: css/base.css, "SIGN-OUT SCREEN". The session ends at once; only the way to the sign-in page waits for the screen.
+var SIGN_OUT_COVER_MS = 740;  // until the covers are shut
+var SIGN_OUT_HOLD_MS = 2100;  // how long they stand (two seconds at the least)
+var SIGN_OUT_LEAVE_MS = 420;  // the dark green that leads into the sign-in page
+
+var SIGN_OUT_WHY = {
+  timeout: 'Your session ended. Please sign in again.',
+  auto: 'Your session ended. Please sign in again.',
+  password_change: 'Your password was changed. Sign in with the new one.',
+  device_revoked: 'This device was removed from your account.',
+  deactivated: 'This account is deactivated. Please contact an administrator.',
+  inactive: 'This account is not active. Please contact an administrator.',
+  locked: 'This account is locked. Please contact an administrator.',
+  suspended: 'This account is suspended. Please contact an administrator.',
+  restricted: 'This account is restricted. Please contact an administrator.'
+};
+
+/** Covers the page and lets nothing through any more: no clicks, no keys, no new requests. Returns the screen, or null. */
+function freezeUIOnLogout(reasonType) {
   try {
     document.body.style.pointerEvents = 'none';
-    document.body.style.cursor = 'not-allowed';
     document.body.style.userSelect = 'none';
 
     // Intercept and swallow all mouse and keyboard interactions
@@ -218,19 +236,56 @@ function freezeUIOnLogout(reason) {
     ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'mousemove', 'keydown', 'keypress', 'keyup', 'touchstart', 'touchend', 'contextmenu', 'selectstart'].forEach(function (evt) {
       window.addEventListener(evt, blockInteraction, { capture: true, passive: false });
     });
+    window.fetch = function () { return new Promise(function () {}); };
 
-    var existingOverlay = document.getElementById('logout-freeze-overlay');
-    if (!existingOverlay) {
-      var overlay = document.createElement('div');
-      overlay.id = 'logout-freeze-overlay';
-      overlay.className = 'logout-freeze-overlay';
-      overlay.innerHTML = '<div style="width:58px;height:58px;border-radius:50%;background:#e8f5e9;border:2px solid #a5d6a7;display:flex;align-items:center;justify-content:center;font-size:26px;box-shadow:0 8px 30px rgba(0,0,0,0.35);"><re-icon icon="lock"></re-icon></div>' +
-        '<div style="font-size:18px;font-weight:700;letter-spacing:-0.3px;color:#ffffff;">' + escapeHtml(reason || 'Signing Out…') + '</div>' +
-        '<div style="font-size:12.5px;color:#a5d6a7;font-weight:500;">Securing session and clearing credentials…</div>' +
-        '<div style="width:22px;height:22px;border:2.5px solid rgba(255,255,255,0.25);border-top-color:#a5d6a7;border-radius:50%;animation:spinLoader 0.6s linear infinite;margin-top:4px;"></div>';
-      document.body.appendChild(overlay);
+    var side = '<i class="signout-sheet"></i><i class="signout-sheet"></i><i class="signout-sheet"></i>' +
+      '<i class="signout-turn"></i><i class="signout-turn signout-turn--back"></i></div>';
+    var svg = '<svg viewBox="416 584 1215 961" fill="none" stroke-linecap="round" stroke-linejoin="round" ';
+    var screen = document.createElement('div');
+    screen.id = 'signout-screen';
+    screen.className = 'signout';
+    screen.setAttribute('role', 'status');
+    screen.innerHTML = '<div class="signout-side">' + side + '<div class="signout-side signout-side--r">' + side +
+      '<div class="signout-label">' +
+        '<div class="signout-mark" aria-hidden="true"><i class="signout-ring"></i>' +
+          svg + 'class="signout-page"><path d="M444 612.1 963 936.4V1517H444Z" fill="#1b5e20" stroke="#1b5e20" stroke-width="56"/>' +
+            '<path class="signout-rule" pathLength="1" d="M576 1108.5H831" stroke="#a5d6a7" stroke-width="74"/><path class="signout-rule" pathLength="1" d="M576 1300.5H831" stroke="#a5d6a7" stroke-width="74"/></svg>' +
+          svg + 'class="signout-page signout-page--r"><path d="M1603 612.1 1084 936.4V1517H1603Z" fill="#66bb6a" stroke="#66bb6a" stroke-width="56"/>' +
+            '<path class="signout-check" pathLength="1" d="M1213 1212 1318 1346 1495 1085" stroke="#0c3311" stroke-width="90"/></svg>' +
+        '</div>' +
+        '<div class="signout-title"><span aria-hidden="true">Signing you out</span><span>You’re signed out</span></div>' +
+        '<p class="signout-why"></p>' +
+        '<div class="signout-line" aria-hidden="true"><i></i></div>' +
+      '</div>' +
+      '<i class="signout-ink"></i>';
+    screen.querySelector('.signout-why').textContent = SIGN_OUT_WHY[reasonType] || 'Your session on this device is closed.';
+    document.body.appendChild(screen);
+    if (typeof screen.showPopover === 'function') { // the browser's top layer: also above an open dialog and full screen
+      screen.setAttribute('popover', 'manual');
+      try { screen.showPopover(); } catch (e) { screen.removeAttribute('popover'); }
     }
-  } catch (err) {}
+    return screen;
+  } catch (err) {
+    return null;
+  }
+}
+
+/** Calls done() once the sign-out screen has stood for its time, or at once when nobody can see it. */
+function afterSignOutScreen(screen, done) {
+  var finished = false;
+  var finish = function () { if (!finished) { finished = true; done(); } };
+  if (!screen || document.hidden || typeof requestAnimationFrame !== 'function') { finish(); return; }
+  // counted from the first frame that shows it, so a busy page cannot shorten it
+  requestAnimationFrame(function () {
+    requestAnimationFrame(function () {
+      setTimeout(function () { document.documentElement.classList.add('signout-shut'); }, SIGN_OUT_COVER_MS);
+      setTimeout(function () {
+        screen.classList.add('is-leaving');
+        setTimeout(finish, SIGN_OUT_LEAVE_MS);
+      }, SIGN_OUT_COVER_MS + SIGN_OUT_HOLD_MS);
+    });
+  });
+  setTimeout(finish, SIGN_OUT_COVER_MS + SIGN_OUT_HOLD_MS + SIGN_OUT_LEAVE_MS + 1500); // a tab put in the background draws no frames
 }
 
 function resolveAuthLogoutReason(data) {
@@ -254,19 +309,9 @@ async function doLogout(reasonType) {
   }
   var isAutoTimeout = reasonType === 'timeout' || reasonType === 'auto';
   var isAccountBlock = ['restricted', 'deactivated', 'inactive', 'locked', 'suspended', 'device_revoked'].indexOf(reasonType) !== -1;
-  if (isAutoTimeout) {
-    if (typeof dbToast === 'function') {
-      dbToast('Your session timed out. Please sign in again.', 'error');
-    }
-  }
-  var msg = isAutoTimeout
-    ? 'Session Expired — Logging Out…'
-    : (reasonType === 'deactivated'
-      ? 'Account Deactivated — Signing Out…'
-      : (reasonType === 'device_revoked'
-        ? 'Device Revoked — Signing Out…'
-        : (isAccountBlock ? 'Account Restricted — Signing Out…' : 'Signing Out…')));
-  freezeUIOnLogout(msg);
+  // The page is on its way to the sign-in page: a second sign-out or a late "not signed in" reply changes nothing
+  // (guard.js, api.js and the pages look at this flag)
+  window.__musterPwChangeRedirecting = true;
 
   try {
     var token = getToken();
@@ -274,10 +319,12 @@ async function doLogout(reasonType) {
       fetch('/api/auth/logout', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ method: isAutoTimeout ? 'auto' : 'manual' })
+        body: JSON.stringify({ method: isAutoTimeout ? 'auto' : 'manual' }),
+        keepalive: true
       }).catch(function () {});
     }
   } catch (err) {}
+  var screen = freezeUIOnLogout(reasonType);
   sessionStorage.clear();
   try {
     if (typeof localStorage !== 'undefined') {
@@ -296,8 +343,11 @@ async function doLogout(reasonType) {
   var targetUrl = isAutoTimeout
     ? '/index.html?logout=timeout'
     : (isAccountBlock ? ('/index.html?logout=' + encodeURIComponent(reasonType)) : '/index.html?logout=manual');
-  try { if (typeof history !== 'undefined' && history.replaceState) history.replaceState(null, '', targetUrl); } catch (e) {}
-  try { if (typeof window !== 'undefined' && window.location && window.location.replace) window.location.replace(targetUrl); } catch (e) {}
+  afterSignOutScreen(screen, function () {
+    try { sessionStorage.clear(); } catch (e) {} // again: a reply that was still on its way may have saved something
+    try { if (typeof history !== 'undefined' && history.replaceState) history.replaceState(null, '', targetUrl); } catch (e) {}
+    try { if (typeof window !== 'undefined' && window.location && window.location.replace) window.location.replace(targetUrl); } catch (e) {}
+  });
 }
 
 // ─── SESSION INACTIVITY & TIMEOUT MANAGEMENT ───

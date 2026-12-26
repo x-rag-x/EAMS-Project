@@ -61,8 +61,6 @@
 .cx-menu { transform-origin: top right; }
 .cx-more[open] > .cx-menu { animation: cxMenu .16s cubic-bezier(.2, .8, .2, 1); }
 @keyframes cxMenu { from { opacity: 0; transform: translateY(-4px) scale(.97); } }
-#student-record-modal.open #stx-drawer { animation: cxPop .26s cubic-bezier(.2, .8, .2, 1); }
-@keyframes cxPop { from { opacity: 0; transform: translateY(14px) scale(.97); } }
 
 /* ── Meters ── */
 .cx-meter { display: block; width: 100%; max-width: 116px; height: 5px; margin-top: 6px; border-radius: 3px; background: #e3ece4; overflow: hidden; }
@@ -134,6 +132,6 @@
 #pg-inbox .ix-rail-item[data-share]:not(.act)::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--gLt); transform: scaleX(var(--share, 0)); transform-origin: left; transition: transform .6s cubic-bezier(.2, .8, .2, 1); }
 
 @media (prefers-reduced-motion: reduce) {
-  .cx-enter > *, .cx-enter *, .cx-changed, .lv-tile.is-changed, .cg-live::before, .cg-parts i, .cx-menu, #stx-drawer.stx-drawer, .ctrl-kpi-loading::after, #dept-policy-body.is-loading input { animation: none !important; }
+  .cx-enter > *, .cx-enter *, .cx-changed, .lv-tile.is-changed, .cg-live::before, .cg-parts i, .cx-menu, .ctrl-kpi-loading::after, #dept-policy-body.is-loading input { animation: none !important; }
   .ctrl-page *, .ctrl-page *::before, .ctrl-page *::after, .cx-gtip { transition: none !important; }
 }

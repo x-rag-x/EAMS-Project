@@ -26,7 +26,7 @@ const weekday = (ymd) => new Date(`${ymd}T00:00:00Z`).getUTCDay();
 const daysBetween = (from, to) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS) + 1;
 const percent = (sum) => (sum.total > 0 ? Math.round((sum.present / sum.total) * 100) : null);
 const callerIdsOf = (user) => [user.trackId, String(user._id), user.roleId, user.username].filter(Boolean).map(String);
-const subjectKeysOf = (s) => [String(s._id), s.subjectTrackId, s.subjectCode].filter(Boolean);
+const subjectKeysOf = (s) => [String(s._id), s.trackId, s.subjectCode].filter(Boolean);
 const idsOf = (doc) => [String(doc._id), doc.trackId, doc.classTrackId, doc.name].filter(Boolean).map(String);
 
 /** The sum kept under a key of the map, started at zero the first time. */
@@ -100,6 +100,16 @@ function missedInRow(marks) {
   return missed;
 }
 
+/** Subjects by the ids a register holds: a track id, a subject code or an _id. */
+async function findSubjects(ids) {
+  const wanted = [...new Set(ids.filter(Boolean).map(String))];
+  if (!wanted.length) return new Map();
+  const docs = await M.Subject.find({
+    $or: [{ trackId: { $in: wanted } }, { subjectCode: { $in: wanted } }, { _id: { $in: wanted.filter(id => mongoose.isValidObjectId(id)) } }],
+  }).select('_id trackId subjectCode code name').lean();
+  return new Map(docs.flatMap(s => subjectKeysOf(s).map(key => [key, s])));
+}
+
 async function findStudents(ids) {
   const byId = new Map();
   if (!ids.length) return byId;
@@ -127,7 +137,7 @@ async function getTeacherInsights({ user, from, to, classId, subjectId }) {
   const [settings, own, subjects] = await Promise.all([
     getSettings(['controller', 'academic']),
     classesOfTeacher(callerIds, String(user._id)),
-    M.Subject.find().select('_id subjectTrackId subjectCode name').lean(),
+    M.Subject.find().select('_id trackId subjectCode name').lean(),
   ]);
   const minimum = Number(settings?.controller?.defaulterPct ?? settings?.academic?.minAttendance ?? 75);
   const lowest = Number(settings?.controller?.condonationBandPct?.[0] ?? settings?.academic?.lowAttendanceThreshold ?? Math.max(0, minimum - 10));
@@ -233,7 +243,7 @@ async function getTeacherSummary({ user, from, to }) {
   const callerIds = callerIdsOf(user);
   const [classes, subjects] = await Promise.all([
     classesOfTeacher(callerIds, String(user._id)),
-    M.Subject.find().select('_id subjectTrackId subjectCode').lean(),
+    M.Subject.find().select('_id trackId subjectCode').lean(),
   ]);
   const classOf = new Map(classes.flatMap(c => idsOf(c).map(id => [id, String(c._id)])));
   const subjectOf = new Map(subjects.flatMap(s => subjectKeysOf(s).map(key => [key, String(s._id)])));
@@ -267,4 +277,4 @@ async function getTeacherSummary({ user, from, to }) {
   };
 }
 
-module.exports = { getTeacherInsights, getTeacherSummary, MAX_DAYS, daysBetween };
+module.exports = { getTeacherInsights, getTeacherSummary, findSubjects, MAX_DAYS, daysBetween };

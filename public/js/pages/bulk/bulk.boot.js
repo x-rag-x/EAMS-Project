@@ -208,7 +208,9 @@
     if (!app) return;
     var keep = captureFocus();
     var scrolls = captureScrolls();
-    app.classList.toggle('sb-off', Boolean(S.sbOff));
+    if (app.classList.contains('sb-off') !== Boolean(S.sbOff)) {
+      window.MusterSidebar.glide(function () { app.classList.toggle('sb-off', Boolean(S.sbOff)); });
+    }
     morph(document.getElementById('sb-dyn'), S.view === 'loading' ? '' : B.sidebar.render(S));
     morph(document.getElementById('bulk-main'), renderMain());
     morph(document.getElementById('share-dialog'), (S.shareOpen && S.chat && S.chat.batch) ? B.share.render(S) : '');

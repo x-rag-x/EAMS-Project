@@ -408,13 +408,12 @@
   function openModal(title, bodyHtml, footerHtml, onBind) {
     closeModal();
     var wrap = document.createElement('div');
-    wrap.className = 'ttss-modal-bg';
-    wrap.setAttribute('role', 'dialog');
-    wrap.setAttribute('aria-modal', 'true');
+    wrap.className = 'modal-bg open ttss-modal-bg';
+    wrap.dataset.pop = 'md';
     wrap.innerHTML = '<div class="ttss-modal">'
-      + '<div class="ttss-modal-hd"><h3>' + esc(title) + '</h3><button type="button" class="ttss-icon-btn" data-ttss-close="1" aria-label="Close modal">' + iconSvg('x', 16) + '</button></div>'
-      + '<div class="ttss-modal-body">' + bodyHtml + '</div>'
-      + '<div class="ttss-modal-ft">' + footerHtml + '</div>'
+      + '<div class="ttss-modal-hd mp-hd"><h3 class="mp-ttl">' + esc(title) + '</h3><button type="button" class="ttss-icon-btn mp-x" data-ttss-close="1" aria-label="Close modal">' + iconSvg('x', 16) + '</button></div>'
+      + '<div class="ttss-modal-body mp-bd">' + bodyHtml + '</div>'
+      + '<div class="ttss-modal-ft mp-ft">' + footerHtml + '</div>'
       + '</div>';
     wrap.addEventListener('click', function (e) {
       if (e.target === wrap || e.target.closest('[data-ttss-close]')) closeModal();
@@ -723,9 +722,6 @@
     });
   }
 
-  document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' && _state.modalEl) closeModal();
-  });
 
   async function mount(hostEl) {
     if (!hostEl) return;

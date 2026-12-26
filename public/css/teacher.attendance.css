@@ -22,7 +22,7 @@
 #pg-att .ta-enf-tip:focus-visible .chip{box-shadow:0 0 0 2px #14532d}
 #pg-att .ta-enf-tip::after{content:attr(data-tip);position:absolute;top:calc(100% + 9px);right:0;width:300px;max-width:calc(100vw - 32px);padding:11px 14px;border-radius:12px;background:#143618;color:#f0fdf4;font-size:12px;font-weight:500;line-height:1.45;text-align:left;white-space:normal;box-shadow:0 12px 28px rgba(12,34,16,.28);opacity:0;visibility:hidden;transform:translateY(-4px);transition:opacity 160ms ease,transform 160ms ease,visibility 160ms ease;pointer-events:none;z-index:40}
 #pg-att .ta-enf-tip::before{content:"";position:absolute;top:calc(100% + 3px);right:22px;border:6px solid transparent;border-top:0;border-bottom-color:#143618;opacity:0;visibility:hidden;transform:translateY(-4px);transition:opacity 160ms ease,transform 160ms ease,visibility 160ms ease;pointer-events:none;z-index:41}
-#pg-att .ta-enf-tip:hover::after,#pg-att .ta-enf-tip:hover::before,#pg-att .ta-enf-tip:focus-visible::after,#pg-att .ta-enf-tip:focus-visible::before{opacity:1;visibility:visible;transform:translateY(0)}
+#pg-att .ta-enf-tip:hover::after,#pg-att .ta-enf-tip:hover::before{opacity:1;visibility:visible;transform:translateY(0)}
 #pg-att .chip.g{background:var(--gLt);color:#1b5e20}
 #pg-att .chip.a{background:#fff3d6;color:#92400e}
 #pg-att .chip.r{background:#fdecec;color:#b42318}

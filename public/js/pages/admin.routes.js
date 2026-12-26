@@ -104,7 +104,6 @@
   wrapOpen('openTeacherAccount', 'm-account-tch');
   wrapOpen('openStudentAccount', 'm-account-stu');
   // admin.trust.js
-  wrapOpen('openTrustStudentDrawer', 'm-trust-drawer');
   wrapOpen('openRevokeDeviceModal', 'm-revoke-device');
   wrapOpen('openAdminDisputeDrawer', 'm-admin-dispute-drawer');
   wrapOpen('openDeviceShareCaseDrawer', 'm-admin-case-drawer');
@@ -179,7 +178,8 @@
     // Records loaded by their own popup (students, trust): the popup's loader reports errors itself.
     'm-stu-detail': plain(function (ref, pt) { window.openStuDetail(ref, pt || 'overview'); }),
     'm-stu-edit': plain(function (ref) { window.openStuEdit(ref); }),
-    'm-trust-drawer': plain(function (ref) { window.openTrustStudentDrawer(ref); }),
+    // The trust view is a tab of the student record now: its own old address goes over to the record's
+    'm-trust-drawer': plain(function (ref) { setTimeout(function () { Router.popupClosed('m-trust-drawer'); window.openTrustStudentDrawer(ref); }, 0); }),
     'm-admin-dispute-drawer': plain(function (ref) { window.openAdminDisputeDrawer(ref); }),
     'm-admin-case-drawer': plain(function (ref) { window.openDeviceShareCaseDrawer(ref); })
   };

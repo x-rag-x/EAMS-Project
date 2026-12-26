@@ -12,28 +12,33 @@
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js" defer></script>
-  <script src="/js/shared/disabledTip.shared.js" defer></script>
+  <script src="/js/shared/disabledTip.shared.js?v=3.11.3" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/icons/teacher.js" defer></script>
   <script src="/js/core/btnState.js" defer></script>
   <link rel="stylesheet" href="/css/base.css?v=20261223">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
-  <link rel="stylesheet" href="/css/teacher.css?v=3.0.0-sb3">
+  <link rel="stylesheet" href="/css/teacher.css?v=3.11.4">
   <link rel="stylesheet" href="/css/od-detail-view.css?v=20261217b">
-  <link rel="stylesheet" href="/css/mxm.css?v=3.0.0-sb1">
-  <link rel="stylesheet" href="/css/control.attendance.css">
-  <link rel="stylesheet" href="/css/teacher.attendance.css?v=3.11.1">
+  <link rel="stylesheet" href="/css/mxm.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/control.attendance.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/teacher.attendance.css?v=3.11.4">
 
   <link rel="stylesheet" href="/css/requestTracker.css">
   <link rel="stylesheet" href="/css/profile.shared.css?v=3.0.0-sb1">
-  <link rel="stylesheet" href="/css/sidebar.css?v=5.1.1-head">
+  <link rel="stylesheet" href="/css/sidebar.css?v=3.11.4">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
   <link rel="stylesheet" href="/css/role-colours.css">
   <link rel="stylesheet" href="/css/notifications.css?v=20261224c">
   <link rel="stylesheet" href="/css/accountSecurity.css?v=3.11.0">
-  <link rel="stylesheet" href="/css/teacher.materials.css?v=2.3.0">
+  <link rel="stylesheet" href="/css/teacher.materials.css?v=3.11.4">
   <link rel="stylesheet" href="/css/teacher.insights.css?v=1.0.0">
-  <link rel="stylesheet" href="/css/teacher.grievance.css?v=1.1.0">
+  <link rel="stylesheet" href="/css/teacher.grievance.css?v=3.11.4">
+  <!-- Phone layout (768px and narrower). Last, so it wins over the desktop rules -->
+  <link rel="stylesheet" href="/css/popup.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/mobile.shell.css?v=3.11.4" media="(max-width:768px)">
+  <link rel="stylesheet" href="/css/teacher.mobile.css?v=3.11.4" media="(max-width:768px)">
+  <script src="/js/shared/mobileShell.shared.js"></script>
 </head>
 <body>
   <!-- Page loader: drawn at once by the script below it, closed by MusterLoader.done() when the page is ready -->
@@ -161,7 +166,7 @@
     </nav>
 
 <div class="mc" id="maincontent" role="main">
-<div id="overdue-banner" style="display:none;background:#b91c1c;color:#fff;padding:10px 16px;text-align:center;font-size:13px;font-weight:600;position:sticky;top:0;z-index:9000;box-shadow:0 2px 8px rgba(0,0,0,0.2);">
+<div id="overdue-banner" style="display:none;background:#b91c1c;color:#fff;padding:10px 16px;text-align:center;font-size:13px;font-weight:600;position:sticky;top:0;z-index:900;box-shadow:0 2px 8px rgba(0,0,0,0.2);">
   <re-icon icon="alert-triangle"></re-icon> <span id="overdue-banner-text">ATTENDANCE OVERDUE: You have an unmarked period exceeding the deadline window.</span>
   <button type="button" onclick="HardOverduePrompt.takeAttendanceNow()" style="background:#fff;color:#b91c1c;border:none;border-radius:4px;padding:3px 12px;font-weight:700;margin-left:12px;cursor:pointer;">Take Attendance Now <re-icon icon="arrow-right"></re-icon></button>
 </div>
@@ -1710,8 +1715,17 @@
 </div>
 
 
-<div id="dv-dispute-modal" style="display:none;position:fixed;top:0;left:0;width:100vw;height:100vh;background:rgba(0,0,0,0.5);z-index:9999;align-items:center;justify-content:center;padding:16px;">
-  <div class="card" style="max-width:560px;width:100%;box-shadow:0 12px 36px rgba(0,0,0,0.25);border-radius:14px;padding:22px;max-height:90vh;overflow-y:auto;" id="dv-dispute-modal-body">
+<div class="modal-bg" id="dv-dispute-modal" data-pop="md" data-own-close role="dialog" aria-modal="true" aria-labelledby="dv-dispute-modal-title" style="display:none;">
+  <div class="modal">
+    <div class="modal-hd">
+      <div>
+        <div class="modal-title" id="dv-dispute-modal-title">Dispute</div>
+        <div class="modal-sub" id="dv-dispute-modal-sub"></div>
+      </div>
+      <button type="button" class="modal-close" onclick="DeviceVerificationAdvisor.closeDisputeModal()" aria-label="Close"></button>
+    </div>
+    <div class="modal-body" id="dv-dispute-modal-body"></div>
+    <div class="modal-ft" id="dv-dispute-modal-ft"></div>
   </div>
 </div>
 
@@ -1829,13 +1843,22 @@
 </div></div>
 
 
-<div id="dv-modal" style="display:none;position:fixed;top:0;left:0;width:100vw;height:100vh;background:rgba(0,0,0,0.5);z-index:9999;align-items:center;justify-content:center;padding:16px;">
-  <div class="card" style="max-width:480px;width:100%;box-shadow:0 12px 36px rgba(0,0,0,0.25);border-radius:14px;padding:20px;" id="dv-modal-body">
+<div class="modal-bg no-backdrop-close" id="dv-modal" data-pop="sm" data-own-close role="dialog" aria-modal="true" aria-labelledby="dv-modal-title" style="display:none;">
+  <div class="modal">
+    <div class="modal-hd">
+      <div>
+        <div class="modal-title" id="dv-modal-title">Register a phone</div>
+        <div class="modal-sub" id="dv-modal-sub"></div>
+      </div>
+      <button type="button" class="modal-close" onclick="DeviceVerificationAdvisor.closeModal()" aria-label="Close"></button>
+    </div>
+    <div class="modal-body" id="dv-modal-body"></div>
+    <div class="modal-ft" id="dv-modal-ft"></div>
   </div>
 </div>
 
 
-<div class="modal-bg" id="msched">
+<div class="modal-bg" id="msched" data-pop="md">
   <div class="modal msm">
     <div class="modal-hd"><div><div class="modal-title" id="mschedtit"><re-icon icon="plus" size="14"></re-icon> Add Schedule Slot</div><div class="modal-sub">Add or edit a slot in your weekly timetable.</div></div><button class="modal-close" onclick="closeModal('msched')"><re-icon icon="x" size="14"></re-icon> </button></div>
     <div class="mbody">
@@ -1863,7 +1886,7 @@
 </div>
 
 
-<div class="modal-bg" id="mgriev">
+<div class="modal-bg" id="mgriev" data-pop="lg">
   <div class="modal gf-modal">
     <div class="modal-hd">
       <div class="modal-title">Raise a grievance</div>
@@ -1950,7 +1973,7 @@
   </div>
 </div>
 
-<div class="modal-bg" id="m-class-sub" data-no-draft="true">
+<div class="modal-bg" id="m-class-sub" data-no-draft="true" data-pop="lg">
   <div class="modal gf-modal">
     <div class="modal-hd">
       <div>
@@ -1997,7 +2020,7 @@
   </div>
 </div>
 
-<div class="modal-bg" id="m-class-swap" data-no-draft="true">
+<div class="modal-bg" id="m-class-swap" data-no-draft="true" data-pop="lg">
   <div class="modal gf-modal">
     <div class="modal-hd">
       <div>
@@ -2045,8 +2068,8 @@
   </div>
 </div>
 
-<div class="modal-bg" id="mgriev-thread">
-  <div class="modal" style="max-width:640px;">
+<div class="modal-bg" id="mgriev-thread" data-pop="md">
+  <div class="modal">
     <div class="modal-hd">
       <div>
         <div class="modal-title" id="gv-title"></div>
@@ -2063,18 +2086,18 @@
 </div>
 
 
-<div class="modal-bg" id="m-leave-review">
-  <div class="modal modal-md" style="max-width:640px;border-radius:18px;">
+<div class="modal-bg" id="m-leave-review" data-pop="md">
+  <div class="modal modal-md">
     <div class="modal-hd">
       <div>
-        <div class="modal-title" style="display:flex;align-items:center;gap:8px;">
+        <div class="modal-title">
           <span><re-icon icon="file-text"></re-icon></span> Student Leave Query
         </div>
         <div class="modal-sub" id="lr-student-info">Loading student details…</div>
       </div>
-      <div class="modal-close" onclick="closeModalBg('m-leave-review')"><re-icon icon="x" size="18"></re-icon></div>
+      <button class="modal-close" onclick="closeModalBg('m-leave-review')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
     </div>
-    <div class="mbody" style="max-height:75vh;overflow-y:auto;">
+    <div class="mbody">
     <div class="lr-stats" style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px;">
       <div style="background:var(--gP);border-radius:12px;padding:12px 10px;text-align:center;border:1px solid var(--brl);">
         <div id="lr-stat-pct" style="font-size:22px;font-weight:800;color:var(--gD);">—%</div>
@@ -2116,26 +2139,26 @@
     </div>
     </div>
     <div class="modal-actions" id="lr-action-buttons">
-      <button class="btn-form-ghost" onclick="closeModalBg('m-leave-review')" style="font-size:12px;">Close</button>
-      <button class="btn-form-del" id="lr-reject-btn" onclick="submitLeaveAction('Rejected')" style="margin-right:0;font-size:12px;font-weight:700;"><span><re-icon icon="x-circle"></re-icon> Reject Request</span></button>
-      <button class="btn-form-pri" id="lr-approve-btn" onclick="submitLeaveAction('Approved')" style="font-size:12px;font-weight:700;background:#16a34a;"><span><re-icon icon="check-circle"></re-icon> Approve Leave</span></button>
+      <button class="btn-form-ghost" onclick="closeModalBg('m-leave-review')">Close</button>
+      <button class="btn-form-del" id="lr-reject-btn" onclick="submitLeaveAction('Rejected')"><span><re-icon icon="x-circle"></re-icon> Reject Request</span></button>
+      <button class="btn-form-pri" id="lr-approve-btn" onclick="submitLeaveAction('Approved')"><span><re-icon icon="check-circle"></re-icon> Approve Leave</span></button>
     </div>
   </div>
 </div>
 
 
-<div class="modal-bg no-dirty-confirm" id="m-teacher-apply-leave" data-no-dirty-confirm="true">
-  <div class="modal modal-md" style="max-width:680px;border-radius:18px;">
+<div class="modal-bg no-dirty-confirm" id="m-teacher-apply-leave" data-no-dirty-confirm="true" data-pop="md">
+  <div class="modal modal-md">
     <div class="modal-hd">
       <div>
-        <div class="modal-title" style="display:flex;align-items:center;gap:8px;">
+        <div class="modal-title">
           <span><re-icon icon="tree"></re-icon></span> Apply for Faculty Leave
         </div>
         <div class="modal-sub">Submit your leave request, check balances, appoint acting roles, and arrange substitutions.</div>
       </div>
-      <div class="modal-close" onclick="closeModalBg('m-teacher-apply-leave', true)"><re-icon icon="x" size="18"></re-icon></div>
+      <button class="modal-close" onclick="closeModalBg('m-teacher-apply-leave', true)" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
     </div>
-    <div class="mbody" style="max-height:72vh;overflow-y:auto;padding-right:8px;">
+    <div class="mbody">
       
       <div id="tl-balance-banner" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(130px, 1fr));gap:8px;margin-bottom:14px;background:var(--gP);padding:10px 14px;border-radius:12px;border:1px solid var(--brl);">
         <div style="text-align:center;">
@@ -2284,38 +2307,34 @@
         </div>
       </div>
     </div>
-    <div class="modal-actions" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+    <div class="modal-actions">
       <button class="btn-form-ghost" onclick="closeModalBg('m-teacher-apply-leave', true)">Cancel</button>
-      <div style="display:flex;gap:8px;">
-        <button class="btno" onclick="submitTeacherLeaveApplication(true)" style="padding:8px 14px;font-size:12px;"><re-icon icon="save" size="14"></re-icon> Save Draft</button>
-        <button class="btn-form-pri" onclick="submitTeacherLeaveApplication(false)"><re-icon icon="upload" size="14"></re-icon> Submit Leave Application</button>
-      </div>
+      <button class="btno" onclick="submitTeacherLeaveApplication(true)"><re-icon icon="save" size="14"></re-icon> Save Draft</button>
+      <button class="btn-form-pri" onclick="submitTeacherLeaveApplication(false)"><re-icon icon="upload" size="14"></re-icon> Submit Leave Application</button>
     </div>
   </div>
 </div>
 
 
-<div class="modal-bg" id="m-free-slot-finder">
+<div class="modal-bg" id="m-free-slot-finder" data-pop="lg">
   <div class="modal modal-md fsf-modal">
     <div class="modal-hd">
       <div>
-        <div class="modal-title" style="display:flex;align-items:center;gap:8px;">
-          <span><re-icon icon="search"></re-icon></span> Faculty Free-Slot Finder
-        </div>
-        <div class="modal-sub" id="fsf-header-sub">Check real-time staff availability across periods and pick substitutes.</div>
+        <div class="modal-title">Choose a substitute</div>
+        <div class="modal-sub" id="fsf-header-sub">Teachers who are free in the period, the best match first</div>
       </div>
-      <div class="modal-close" onclick="closeModalBg('m-free-slot-finder')"><re-icon icon="x" size="18"></re-icon></div>
+      <button class="modal-close" onclick="closeModalBg('m-free-slot-finder')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
     </div>
-    <div class="mbody" style="max-height:70vh;overflow-y:auto;padding-right:6px;">
+    <div class="mbody">
       <div class="fsf-filters">
         <div class="fsf-field">
           <label class="fl" for="fsf-date">Date</label>
           <input type="date" class="fc" id="fsf-date" onchange="runFreeSlotSearch()">
         </div>
         <div class="fsf-field">
-          <label class="fl" for="fsf-period">Target Period</label>
+          <label class="fl" for="fsf-period">Period</label>
           <select class="fc" id="fsf-period" onchange="runFreeSlotSearch()">
-            <option value="">All Periods</option>
+            <option value="">Choose a period</option>
             <option value="1">Period 1 (08:30–09:15)</option>
             <option value="2">Period 2 (09:15–10:00)</option>
             <option value="3">Period 3 (10:15–11:00)</option>
@@ -2334,8 +2353,8 @@
           </select>
         </div>
         <div class="fsf-field">
-          <label class="fl" for="fsf-search">Search Faculty</label>
-          <input type="text" class="fc" id="fsf-search" placeholder="Faculty name…" oninput="runFreeSlotSearch()">
+          <label class="fl" for="fsf-search">Search by name</label>
+          <input type="text" class="fc" id="fsf-search" placeholder="Name" oninput="runFreeSlotSearch()">
         </div>
       </div>
 
@@ -2364,232 +2383,188 @@
 
 <div id="db-toast"></div>
 
-<div id="modal-quick-pass" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.92);backdrop-filter:blur(10px);z-index:9990;align-items:center;justify-content:center;padding:16px;">
-  <div style="background:#ffffff;border-radius:24px;width:100%;max-width:580px;box-shadow:0 25px 50px -12px rgba(0,0,0,0.5);overflow:hidden;text-align:center;position:relative;display:flex;flex-direction:column;max-height:92vh;">
-    
-    <div style="background:#0f172a;color:#ffffff;padding:18px 24px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0;">
-      <div style="text-align:left;">
-        <div style="display:inline-flex;align-items:center;gap:6px;background:rgba(234,179,8,0.2);border:1px solid rgba(234,179,8,0.4);padding:2px 10px;border-radius:12px;font-size:11px;font-weight:700;color:#fde047;text-transform:uppercase;">
-          <span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#eab308;box-shadow:0 0 8px #eab308;animation:pulse 1.5s infinite;"></span>
-          LIVE QUICK PASS • <span id="qp-rotation-badge">ROTATION 1/2</span>
-        </div>
-        <div style="font-size:16px;font-weight:700;margin-top:4px;" id="qp-modal-title">Quick Pass Attendance Session</div>
-        <div style="font-size:11.5px;color:#94a3b8;margin-top:2px;" id="qp-modal-sub">Students enter the 12-character passcode on attendance page</div>
+<div class="modal-bg no-backdrop-close" id="modal-quick-pass" data-pop="md" data-own-close role="dialog" aria-modal="true" style="display:none;">
+  <div class="modal">
+    <div class="modal-hd">
+      <div class="mp-ic"><re-icon icon="hashtag"></re-icon></div>
+      <div>
+        <div class="modal-title" id="qp-modal-title">Quick Pass Attendance Session</div>
+        <div class="modal-sub" id="qp-modal-sub">Students type the 12-character code on the attendance page</div>
       </div>
-      <button onclick="closeQuickPassModal()" style="background:rgba(255,255,255,0.1);border:1px solid rgba(255,255,255,0.2);color:#fff;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+      <button type="button" class="modal-close" onclick="closeQuickPassModal()" aria-label="Close"></button>
     </div>
-
-    
-    <div style="padding:20px 24px;overflow-y:auto;flex:1;">
-      
-      <div style="background:linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);border:2.5px dashed #f59e0b;border-radius:18px;padding:16px 20px;margin-bottom:16px;box-shadow:0 4px 12px rgba(245,158,11,0.12);">
-        <div style="font-size:11px;font-weight:700;color:#92400e;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">Current Passcode</div>
-        <div id="qp-code-display" style="font-size:26px;font-weight:900;font-family:'Courier New',Courier,monospace;letter-spacing:5px;color:#78350f;user-select:all;word-break:break-all;">
-          ------------
-        </div>
-        <div style="font-size:11px;color:#b45309;margin-top:6px;display:flex;align-items:center;justify-content:center;gap:12px;">
-          <span>No spaces required</span>
-          <span>•</span>
-          <button onclick="copyQuickPassCode()" style="background:#fff;border:1px solid #fde68a;border-radius:6px;padding:2px 10px;font-size:11px;font-weight:600;color:#92400e;cursor:pointer;"><re-icon icon="clipboard-list" size="14"></re-icon> Copy Code</button>
-        </div>
+    <div class="modal-body">
+      <div class="live-row">
+        <span class="live-chip"><i></i>Live</span>
+        <span id="qp-rotation-badge" hidden></span>
+        <span class="live-count is-in"><b id="qp-count-completed">0</b> marked</span>
+        <span class="live-count is-out"><b id="qp-count-remaining">0</b> remaining</span>
       </div>
-
-      
-      <div style="width:100%;margin-bottom:16px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">
-          <span id="qp-rotation-label">Rotation 1 of 2</span>
-          <span id="qp-timer-text" style="color:#d97706;font-size:13px;font-weight:800;">60s</span>
-        </div>
-        <div style="background:#e2e8f0;height:8px;border-radius:6px;overflow:hidden;">
-          <div id="qp-progress-bar" style="background:linear-gradient(90deg, #f59e0b, #eab308);height:100%;width:100%;transition:width 0.3s linear;border-radius:6px;"></div>
-        </div>
+      <div class="qp-code">
+        <div class="qp-code-lbl">Current code</div>
+        <div id="qp-code-display">------------</div>
+        <button type="button" class="btn-out btn-sm" onclick="copyQuickPassCode()"><re-icon icon="clipboard-list" size="14"></re-icon> Copy code</button>
       </div>
-
-      
-      <div style="display:flex;justify-content:center;gap:12px;margin-bottom:18px;">
-        <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:24px;padding:6px 16px;font-size:12.5px;font-weight:700;color:#166534;display:inline-flex;align-items:center;gap:6px;">
-          <span><span class="status-dot green"></span></span><span id="qp-count-completed">0</span> Marked
-        </div>
-        <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:24px;padding:6px 16px;font-size:12.5px;font-weight:700;color:#991b1b;display:inline-flex;align-items:center;gap:6px;">
-          <span><span class="status-dot red"></span></span><span id="qp-count-remaining">0</span> Remaining
-        </div>
+      <div class="live-timer">
+        <div><span id="qp-rotation-label">Rotation 1 of 2</span><b id="qp-timer-text">60s</b></div>
+        <div class="live-bar"><i id="qp-progress-bar"></i></div>
       </div>
-
-      
-      <div style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;background:#fff;margin-bottom:10px;">
-        <div style="padding:8px 12px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:11.5px;font-weight:700;color:#475569;text-align:left;display:flex;justify-content:space-between;align-items:center;">
-          <span>Live Check-in Feed</span>
-          <span style="font-size:11px;font-weight:600;color:#94a3b8;">Refreshes every 3s</span>
-        </div>
-        <div style="max-height:160px;overflow-y:auto;">
-          <table class="tbl" style="width:100%;font-size:11.5px;margin:0;">
-            <thead>
-              <tr>
-                <th style="width:30px;padding:6px 8px;">#</th>
-                <th style="padding:6px 8px;">Reg No</th>
-                <th style="padding:6px 8px;">Name</th>
-                <th style="padding:6px 8px;">Rot</th>
-                <th style="padding:6px 8px;">Time</th>
-              </tr>
-            </thead>
+      <div class="qp-feed">
+        <div class="qp-feed-hd"><b>Students who entered the code</b><span>Updates every 3 seconds</span></div>
+        <div class="qp-feed-list">
+          <table class="tbl">
+            <thead><tr><th>#</th><th>Reg No</th><th>Name</th><th>Rotation</th><th>Time</th></tr></thead>
             <tbody id="qp-live-tbody">
-              <tr><td colspan="5" style="text-align:center;padding:16px;color:#94a3b8;">Waiting for students to enter code…</td></tr>
+              <tr><td colspan="5" class="live-empty">Waiting for students to enter the code…</td></tr>
             </tbody>
           </table>
         </div>
       </div>
     </div>
-
-    
-    <div style="padding:14px 20px;background:#f8fafc;border-top:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-shrink:0;">
-      <button class="btn-out" onclick="saveQuickPassDraft()" style="font-size:12.5px;padding:8px 16px;border-color:#ca8a04;color:#854d0e;">
-        <re-icon icon="save" size="14"></re-icon> Save Draft
-      </button>
-      <div style="display:flex;gap:8px;">
-        <button class="btn-pri" onclick="endQuickPassSession()" style="background:#dc2626;font-size:12.5px;padding:8px 18px;"><re-icon icon="pause" size="14"></re-icon> End Session &amp; Apply</button>
-      </div>
+    <div class="modal-ft">
+      <button type="button" class="btn-out" onclick="saveQuickPassDraft()"><re-icon icon="save" size="14"></re-icon> Save Draft</button>
+      <button type="button" class="btn-danger" onclick="endQuickPassSession()"><re-icon icon="pause" size="14"></re-icon> End Session &amp; Apply</button>
     </div>
   </div>
 </div>
 
 
-<div id="modal-rep-share" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.85);backdrop-filter:blur(8px);z-index:9990;align-items:center;justify-content:center;padding:16px;">
-  <div style="background:#ffffff;border-radius:22px;width:100%;max-width:500px;box-shadow:0 25px 50px -12px rgba(0,0,0,0.4);overflow:hidden;position:relative;display:flex;flex-direction:column;max-height:88vh;">
-    <div style="background:#0f172a;color:#ffffff;padding:16px 22px;display:flex;align-items:center;justify-content:space-between;">
+<div class="modal-bg" id="modal-rep-share" data-pop="md" data-own-close role="dialog" aria-modal="true" style="display:none;">
+  <div class="modal">
+    <div class="modal-hd">
+      <div class="mp-ic"><re-icon icon="users"></re-icon></div>
       <div>
-        <div style="font-size:16px;font-weight:700;"><re-icon icon="users"></re-icon> Forward to Class Representative</div>
-        <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Select a student rep to delegate attendance marking</div>
+        <div class="modal-title">Forward to Class Representative</div>
+        <div class="modal-sub">Choose the student who takes the attendance for you</div>
       </div>
-      <button onclick="closeRepShareModal()" style="background:rgba(255,255,255,0.1);border:1px solid rgba(255,255,255,0.2);color:#fff;border-radius:8px;padding:5px 10px;font-size:13px;cursor:pointer;" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+      <button type="button" class="modal-close" onclick="closeRepShareModal()" aria-label="Close"></button>
     </div>
-    <div style="padding:20px;overflow-y:auto;flex:1;" id="rep-modal-body">
-      <div id="rep-loading-spinner" style="text-align:center;padding:24px;color:#64748b;">
-        <div style="font-size:24px;margin-bottom:8px;"><re-icon icon="hourglass"></re-icon></div>
-        <div style="font-size:13px;font-weight:600;">Fetching class representatives…</div>
-      </div>
-      <div id="rep-list-container" style="display:none;flex-direction:column;gap:10px;"></div>
+    <div class="modal-body" id="rep-modal-body">
+      <div id="rep-loading-spinner" class="live-empty">Loading the class representatives…</div>
+      <div id="rep-list-container" class="rep-list" style="display:none;"></div>
     </div>
-    <div style="padding:12px 20px;background:#f8fafc;border-top:1px solid #e2e8f0;display:flex;justify-content:flex-end;">
-      <button class="btn-out" onclick="closeRepShareModal()" style="font-size:12px;padding:7px 16px;">Cancel</button>
+    <div class="modal-ft">
+      <button type="button" class="btn-out" onclick="closeRepShareModal()">Cancel</button>
     </div>
   </div>
 </div>
 
-<div id="modal-qr-session" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.92);backdrop-filter:blur(10px);z-index:9990;align-items:center;justify-content:center;padding:16px;">
-  <div style="background:#ffffff;border-radius:24px;width:100%;max-width:540px;box-shadow:0 25px 50px -12px rgba(0,0,0,0.5);overflow:hidden;text-align:center;position:relative;">
-    <div style="background:#0f172a;color:#ffffff;padding:18px 24px;display:flex;align-items:center;justify-content:space-between;">
-      <div style="text-align:left;">
-        <div style="display:inline-flex;align-items:center;gap:6px;background:rgba(99,102,241,0.25);border:1px solid rgba(99,102,241,0.5);padding:2px 8px;border-radius:12px;font-size:11px;font-weight:700;color:#a5b4fc;text-transform:uppercase;">
-          <span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#22c55e;animation:pulse 1.5s infinite;"></span>
-          LIVE ROTATING QR
-          <span id="qr-rotation-badge" style="background:#4f46e5;color:#fff;padding:1px 6px;border-radius:8px;font-size:11px;margin-left:4px;">Rotation 1 / 2</span>
+<div class="modal-bg no-backdrop-close" id="modal-qr-session" data-pop="md" data-own-close role="dialog" aria-modal="true" style="display:none;">
+  <div class="modal">
+    <div class="modal-hd">
+      <div class="mp-ic"><re-icon icon="camera"></re-icon></div>
+      <div>
+        <div class="modal-title" id="qr-modal-title">Live Attendance Session</div>
+        <div class="modal-sub">Closing this window does not end the session</div>
+      </div>
+      <button type="button" class="modal-close" onclick="hideQrModal()" aria-label="Close"></button>
+    </div>
+    <div class="modal-body">
+      <div class="live-row">
+        <span class="live-chip"><i></i>Live</span>
+        <span class="live-count" id="qr-rotation-badge">Rotation 1 / 2</span>
+        <span class="live-count is-in"><b id="qr-count-completed">0</b> verified</span>
+        <span class="live-count is-wait"><b id="qr-count-pending">0</b> pending</span>
+      </div>
+      <div class="qr-display-container"><div id="qr-canvas"></div></div>
+      <div id="qr-dev-url-box" class="qr-dev" style="display:none;">
+        <div><b>Development: address in the QR code</b><button type="button" class="btn-out btn-sm" onclick="copyQrDevUrl()">Copy</button></div>
+        <a id="qr-dev-url-link" href="#" target="_blank" rel="noopener noreferrer">—</a>
+      </div>
+      <div class="live-timer">
+        <div><span>QR code <b id="qr-token-text">—</b></span><b id="qr-timer-text">20s</b></div>
+        <div class="live-bar"><i id="qr-progress-bar"></i></div>
+      </div>
+      <div class="live-tools">
+        <button type="button" class="btn-out btn-sm" id="btn-qr-push-board" onclick="pushActiveQrToBoard()"><re-icon icon="tv" size="14"></re-icon> Push to Board</button>
+        <button type="button" class="btn-out btn-sm" onclick="toggleQrFullscreen()"><re-icon icon="fullscreen" size="14"></re-icon> Projector</button>
+      </div>
+    </div>
+    <div class="modal-ft">
+      <button type="button" class="btn-danger mp-left" onclick="endLiveSession()"><re-icon icon="pause" size="14"></re-icon> End Session</button>
+      <button type="button" class="btn-out" onclick="saveQrLiveDraft()"><re-icon icon="save" size="14"></re-icon> Save Draft &amp; Apply</button>
+      <button type="button" class="btn-pri" onclick="openQrReviewModal()"><re-icon icon="clipboard-list" size="14"></re-icon> Review &amp; Finalize</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-bg no-backdrop-close" id="modal-qr-review" data-pop="lg" data-own-close role="dialog" aria-modal="true" style="display:none;">
+  <div class="modal">
+    <div class="modal-hd">
+      <div class="mp-ic"><re-icon icon="clipboard-list"></re-icon></div>
+      <div>
+        <div class="modal-title">Live QR Attendance Review</div>
+        <div class="modal-sub">Check who was in class before you save the attendance</div>
+      </div>
+      <button type="button" class="modal-close" onclick="closeQrReviewModal()" aria-label="Close"></button>
+    </div>
+    <div class="modal-body" id="qr-review-body">
+      <div class="pop-wide"><table class="tbl"><thead><tr><th>#</th><th>Reg No</th><th>Student Name</th><th>Live Status</th><th>Security</th><th>QR Token &amp; Timing</th><th>Mark Final</th></tr></thead><tbody id="qr-review-tbody"><tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:75%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td></tr><tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:45%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:62%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td></tr></tbody></table></div>
+    </div>
+    <div class="modal-ft">
+      <button type="button" class="btn-out" onclick="closeQrReviewModal()">Back to Session</button>
+      <button type="button" class="btn-pri" onclick="applyAndSaveQrAttendance()"><re-icon icon="save" size="14"></re-icon> Apply &amp; Save Attendance</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-bg" id="changePwModal" data-pop="sm" data-own-close role="dialog" aria-modal="true" aria-labelledby="cpw-title" style="display:none;">
+  <div class="modal">
+    <div class="modal-hd">
+      <div class="mp-ic"><re-icon icon="key"></re-icon></div>
+      <div>
+        <div class="modal-title" id="cpw-title">Change Password</div>
+        <div class="modal-sub">Enter your current password and choose a new one</div>
+      </div>
+      <button type="button" class="modal-close" onclick="closeChangePwModal()" aria-label="Close"></button>
+    </div>
+    <div class="modal-body">
+      <div id="changePwErr" class="mp-note danger" role="alert" style="display:none;"></div>
+      <div id="changePwOk" class="mp-note" role="status" style="display:none;"></div>
+      <div class="fg">
+        <label class="fl" for="changePwCur">Current password</label>
+        <div class="pop-pw">
+          <input id="changePwCur" type="password" class="fc2" placeholder="Current password" autocomplete="current-password">
+          <button type="button" onclick="togglePwVisibility('changePwCur', this)" aria-label="Show password"><re-icon icon="eye" size="16"></re-icon></button>
         </div>
-        <div style="font-size:16px;font-weight:700;margin-top:4px;" id="qr-modal-title">Live Attendance Session</div>
       </div>
-      <div style="display:flex;align-items:center;gap:8px;">
-        <button id="btn-qr-push-board" onclick="pushActiveQrToBoard()" style="background:#059669;border:1px solid rgba(52,211,153,0.5);color:#fff;border-radius:8px;padding:6px 10px;font-size:12px;font-weight:700;cursor:pointer;"><re-icon icon="tv" size="14"></re-icon> Push to Board</button>
-        <button onclick="toggleQrFullscreen()" style="background:rgba(255,255,255,0.1);border:1px solid rgba(255,255,255,0.2);color:#fff;border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer;"><re-icon icon="fullscreen" size="14"></re-icon> Projector</button>
-        <button onclick="hideQrModal()" style="background:rgba(255,255,255,0.1);border:1px solid rgba(255,255,255,0.2);color:#fff;border-radius:8px;padding:6px 10px;font-size:14px;cursor:pointer;line-height:1;" title="Close QR View (keep running)" aria-label="Close QR View"><re-icon icon="x" size="14"></re-icon></button>
-      </div>
-    </div>
-    <div style="padding:24px 20px;">
-      <div class="qr-display-container" style="background:linear-gradient(135deg, var(--gLt) 0%, #ffffff 100%);border:3px solid var(--gB);border-radius:20px;padding:20px;display:inline-block;box-shadow:var(--sh), 0 0 0 1px var(--br);margin-bottom:14px;"><div id="qr-canvas" style="display:flex;align-items:center;justify-content:center;width:300px;height:300px;border-radius:12px;background:#ffffff;overflow:hidden;"></div></div>
-      
-      
-      <div id="qr-dev-url-box" style="display:none;width:100%;max-width:380px;margin:0 auto 12px auto;background:#f8fafc;border:1.5px dashed #94a3b8;border-radius:10px;padding:8px 12px;text-align:left;">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
-          <span style="font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.5px;"><re-icon icon="settings"></re-icon> Dev Mode • QR Attendance URL</span>
-          <button onclick="copyQrDevUrl()" style="background:#e2e8f0;border:none;border-radius:4px;padding:2px 8px;font-size:11px;font-weight:600;color:#1e293b;cursor:pointer;"><re-icon icon="clipboard-list" size="14"></re-icon> Copy</button>
+      <div class="fg">
+        <label class="fl" for="changePwNew">New password</label>
+        <div class="pop-pw">
+          <input id="changePwNew" type="password" class="fc2" placeholder="At least 6 characters" autocomplete="new-password">
+          <button type="button" onclick="togglePwVisibility('changePwNew', this)" aria-label="Show password"><re-icon icon="eye" size="16"></re-icon></button>
         </div>
-        <a id="qr-dev-url-link" href="#" target="_blank" rel="noopener noreferrer" style="font-size:11px;font-family:monospace;color:#2563eb;word-break:break-all;text-decoration:underline;display:block;">—</a>
       </div>
-
-      <div style="width:100%;max-width:320px;margin:0 auto 16px auto;">
-        <div style="display:flex;justify-content:space-between;font-size:11.5px;color:#64748b;font-weight:600;margin-bottom:4px;"><span>QR Window: <b id="qr-token-text" style="color:#0f172a;letter-spacing:1px;">—</b></span><span id="qr-timer-text">20s</span></div>
-        <div style="background:#e2e8f0;height:6px;border-radius:4px;overflow:hidden;"><div id="qr-progress-bar" style="background:var(--gM);height:100%;width:100%;transition:width 0.2s linear;"></div></div>
-      </div>
-      <div style="display:inline-flex;gap:12px;background:#f1f5f9;border:1px solid #cbd5e1;padding:8px 16px;border-radius:30px;font-size:13px;font-weight:600;margin-bottom:18px;"><span style="color:#16a34a;"><span class="status-dot green"></span> <span id="qr-count-completed">0</span> Verified</span><span style="color:#64748b;">|</span><span style="color:#d97706;"><span class="status-dot amber"></span> <span id="qr-count-pending">0</span> Pending</span></div>
-      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
-        <button class="btn-out" onclick="saveQrLiveDraft()" style="padding:10px 16px;font-size:13px;border-radius:8px;font-weight:600;"><re-icon icon="save" size="14"></re-icon> Save Draft &amp; Apply</button>
-        <button class="btn-pri" onclick="openQrReviewModal()" style="background:#4f46e5;padding:10px 18px;font-size:13px;"><re-icon icon="clipboard-list" size="14"></re-icon> Review &amp; Finalize</button>
-        <button class="btn-pri" onclick="endLiveSession()" style="background:#dc2626;padding:10px 18px;font-size:13px;"><re-icon icon="pause" size="14"></re-icon> End Session</button>
+      <div class="fg">
+        <label class="fl" for="changePwConf">Confirm new password</label>
+        <div class="pop-pw">
+          <input id="changePwConf" type="password" class="fc2" placeholder="Repeat the new password" autocomplete="new-password">
+          <button type="button" onclick="togglePwVisibility('changePwConf', this)" aria-label="Show password"><re-icon icon="eye" size="16"></re-icon></button>
+        </div>
       </div>
     </div>
-  </div>
-</div>
-
-<div id="modal-qr-review" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);backdrop-filter:blur(4px);z-index:9995;align-items:center;justify-content:center;padding:16px;">
-  <div style="background:#fff;border-radius:18px;width:100%;max-width:760px;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 20px 40px rgba(0,0,0,0.25);overflow:hidden;">
-    <div style="padding:16px 20px;border-bottom:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;background:#f8fafc;">
-      <div><div style="font-size:16px;font-weight:700;color:#0f172a;">Live QR Attendance Review</div><div style="font-size:12px;color:#64748b;">Verify student participation before saving to official attendance record</div></div>
-      <button onclick="closeQrReviewModal()" style="background:none;border:none;font-size:20px;cursor:pointer;color:#64748b;" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
-    </div>
-    <div style="padding:16px 20px;overflow-y:auto;flex:1;" id="qr-review-body"><table class="tbl" style="width:100%;font-size:12.5px;"><thead><tr><th style="width:40px;">#</th><th>Reg No</th><th>Student Name</th><th>Live Status</th><th>Security</th><th>QR Token &amp; Timing</th><th>Mark Final</th></tr></thead><tbody id="qr-review-tbody"><tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:75%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td></tr><tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:45%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:62%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td></tr></tbody></table></div>
-    <div style="padding:14px 20px;border-top:1px solid #e2e8f0;background:#f8fafc;display:flex;justify-content:space-between;align-items:center;"><button onclick="closeQrReviewModal()" style="background:#f1f5f9;border:1px solid #cbd5e1;border-radius:8px;padding:9px 16px;font-size:13px;font-weight:600;cursor:pointer;color:#334155;">Back to Session</button><button class="btn-pri" onclick="applyAndSaveQrAttendance()" style="background:#16a34a;padding:9px 20px;font-size:13px;"><re-icon icon="save" size="14"></re-icon> Apply &amp; Save Attendance</button></div>
-  </div>
-</div>
-
-<div id="changePwModal" class="modal-bg" role="dialog" aria-modal="true" aria-labelledby="cpw-title" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);backdrop-filter:blur(4px);z-index:9998;align-items:center;justify-content:center;">
-  <div class="modal" style="position:relative;background:#fff;border-radius:18px;padding:32px 28px;width:380px;max-width:95vw;box-shadow:0 25px 60px rgba(0,0,0,0.3);text-align:center;border:1px solid rgba(0,0,0,0.06);animation:slideUpFade 0.25s var(--ease-spring);">
-    <button type="button" class="modal-close" onclick="closeChangePwModal()" aria-label="Close" style="position:absolute;top:14px;right:14px;"><re-icon icon="x" size="18"></re-icon></button>
-    <div style="width:50px;height:50px;border-radius:14px;background:rgba(16,185,129,0.12);color:var(--gD,#065f46);display:inline-flex;align-items:center;justify-content:center;margin-bottom:12px;">
-      <re-icon icon="key" size="24"></re-icon>
-    </div>
-    <h2 id="cpw-title" style="margin:0 0 6px;font-size:18px;font-weight:700;color:var(--td,#0f172a);">Change Password</h2>
-    <p style="color:var(--tmu,#475569);font-size:13px;line-height:1.4;margin-bottom:18px;">Enter your current password and choose a new one.</p>
-    <div id="changePwErr" style="display:none;background:#fef2f2;color:#991b1b;border:1px solid #fecaca;border-radius:10px;padding:10px 14px;margin-bottom:12px;font-size:12px;font-weight:600;text-align:left;"></div>
-    <div id="changePwOk" style="display:none;background:#f0fdf4;color:#166534;border:1px solid #bbf7d0;border-radius:10px;padding:10px 14px;margin-bottom:12px;font-size:12px;font-weight:600;text-align:left;"></div>
-    <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:18px;text-align:left;">
-      <div style="position:relative;">
-        <input id="changePwCur" type="password" placeholder="Current password" class="fc" style="height:40px;font-size:13px;border-radius:8px;padding-right:38px;width:100%;box-sizing:border-box;" autocomplete="current-password" />
-        <button type="button" onclick="togglePwVisibility('changePwCur', this)" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:var(--tdi);padding:6px;display:flex;align-items:center;" aria-label="Toggle password visibility"><re-icon icon="eye" size="15"></re-icon></button>
-      </div>
-      <div style="position:relative;">
-        <input id="changePwNew" type="password" placeholder="New password (min 6 chars)" class="fc" style="height:40px;font-size:13px;border-radius:8px;padding-right:38px;width:100%;box-sizing:border-box;" autocomplete="new-password" />
-        <button type="button" onclick="togglePwVisibility('changePwNew', this)" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:var(--tdi);padding:6px;display:flex;align-items:center;" aria-label="Toggle password visibility"><re-icon icon="eye" size="15"></re-icon></button>
-      </div>
-      <div style="position:relative;">
-        <input id="changePwConf" type="password" placeholder="Confirm new password" class="fc" style="height:40px;font-size:13px;border-radius:8px;padding-right:38px;width:100%;box-sizing:border-box;" autocomplete="new-password" />
-        <button type="button" onclick="togglePwVisibility('changePwConf', this)" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:var(--tdi);padding:6px;display:flex;align-items:center;" aria-label="Toggle password visibility"><re-icon icon="eye" size="15"></re-icon></button>
-      </div>
-    </div>
-    <div style="display:flex;gap:10px;">
-      <button type="button" onclick="closeChangePwModal()" class="btn btn-out" style="flex:1;height:40px;font-size:13px;border-radius:8px;">Cancel</button>
-      <button type="button" onclick="submitChangePw()" class="btn btn-pri" style="flex:1;height:40px;font-size:13px;border-radius:8px;"><re-icon icon="save" size="14"></re-icon> Update</button>
+    <div class="modal-ft">
+      <button type="button" onclick="closeChangePwModal()" class="btn-out">Cancel</button>
+      <button type="button" onclick="submitChangePw()" class="btn-pri">Update Password</button>
     </div>
   </div>
 </div>
 
 
-<div class="modal-bg mls-bg" id="m-live-slot" role="dialog" aria-modal="true" aria-labelledby="mls-title" style="display:none;align-items:center;justify-content:center;">
+<div class="modal-bg mls-bg" id="m-live-slot" data-pop="sm" data-own-close role="dialog" aria-modal="true" aria-labelledby="mls-title" style="display:none;">
   <div class="modal mls-modal">
-    <div class="mls-hero">
-      <div class="mls-hero-left">
-        <span class="mls-kicker" id="mls-kicker"><span class="mls-live-dot" aria-hidden="true"></span> Starting Now</span>
-        <div class="mls-title" id="mls-title">Class starting now</div>
-        <div class="mls-meta-row" id="mls-sub">P3 · 10:15 AM – 11:00 AM · LH 204</div>
+    <div class="modal-hd">
+      <div class="mp-ic"><re-icon icon="clock"></re-icon></div>
+      <div>
+        <div class="modal-title" id="mls-title">Class starting now</div>
+        <div class="modal-sub" id="mls-sub">P3 · 10:15 AM – 11:00 AM · LH 204</div>
       </div>
-      <button type="button" class="mls-close" onclick="LiveSlotPrompt.close('dismiss')" aria-label="Close">
-        <re-icon icon="x" size="16"></re-icon>
-      </button>
+      <button type="button" class="modal-close mls-close" onclick="LiveSlotPrompt.close('dismiss')" aria-label="Close"></button>
     </div>
-
-    <div class="mbody mls-body" id="mls-body"></div>
-
-    <div class="mls-actions">
-      <div class="mls-pri-row">
-        <button type="button" class="mls-btn-pri" onclick="LiveSlotPrompt.startClass()" id="mls-start">
-          <re-icon icon="rocket" size="15"></re-icon>
-          <span>Start Class</span>
-          <span class="mls-gps-tag"><re-icon icon="pin" size="11"></re-icon> GPS</span>
-        </button>
-        <button type="button" class="mls-btn-sec" onclick="LiveSlotPrompt.method('manual')" id="mls-manual">
-          <re-icon icon="clipboard-list" size="15"></re-icon>
-          <span>Take Attendance</span>
-        </button>
-      </div>
-
-      <div class="mls-methods-lbl">Quick Attendance</div>
+    <div class="modal-body">
+      <span class="live-chip" id="mls-kicker"><i></i>Starting Now</span>
+      <div class="mls-body" id="mls-body"></div>
+      <div class="mls-methods-lbl">Quick attendance</div>
       <div class="mls-methods-grid">
         <button type="button" class="mls-method-tile" onclick="LiveSlotPrompt.method('rep')" id="mls-rep">
           <span class="mls-m-ico" aria-hidden="true"><re-icon icon="users" size="16"></re-icon></span>
@@ -2604,72 +2579,75 @@
           <span>Quick Pass</span>
         </button>
       </div>
-
-      <button type="button" class="mls-snooze-btn" onclick="LiveSlotPrompt.close('snooze')">
-        <re-icon icon="timer" size="14"></re-icon>
-        <span>Remind me in 5 minutes</span>
-      </button>
+      <button type="button" class="mls-snooze-btn" onclick="LiveSlotPrompt.close('snooze')"><re-icon icon="timer" size="14"></re-icon> Remind me in 5 minutes</button>
+    </div>
+    <div class="modal-ft">
+      <button type="button" class="btn-out" onclick="LiveSlotPrompt.method('manual')" id="mls-manual"><re-icon icon="clipboard-list" size="15"></re-icon> Take Attendance</button>
+      <button type="button" class="btn-pri" onclick="LiveSlotPrompt.startClass()" id="mls-start" title="Uses the location of this device"><re-icon icon="pin" size="15"></re-icon> Start Class</button>
     </div>
   </div>
 </div>
 
 
-<div class="modal-bg" id="m-hard-overdue" role="dialog" aria-modal="true" style="display:none;position:fixed;inset:0;background:rgba(220,38,38,0.75);z-index:99999;align-items:center;justify-content:center;">
-  <div class="modal" style="max-width:500px;border-top:5px solid #dc2626;box-shadow:0 12px 50px rgba(0,0,0,0.4);border-radius:12px;background:#fff;overflow:hidden;">
-    <div class="modal-hd" style="border-bottom:1px solid #fee2e2;padding:16px 20px;display:flex;align-items:center;gap:12px;">
-      <span style="font-size:28px;"><re-icon icon="siren"></re-icon></span>
+<div class="modal-bg" id="m-hard-overdue" data-pop="sm" role="dialog" aria-modal="true" style="display:none;">
+  <div class="modal">
+    <div class="modal-hd">
+      <div class="mp-ic danger"><re-icon icon="siren"></re-icon></div>
       <div>
-        <div class="modal-title" style="color:#b91c1c;font-weight:800;font-size:17px;">ATTENDANCE OVERDUE</div>
-        <div class="modal-sub" id="hard-overdue-sub" style="color:#ef4444;font-size:12px;">Slot start + 10 min deadline exceeded</div>
+        <div class="modal-title">Attendance overdue</div>
+        <div class="modal-sub" id="hard-overdue-sub">Slot start + 10 min deadline exceeded</div>
       </div>
     </div>
-    <div class="mbody" style="padding:18px 20px;">
-      <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:12px;margin-bottom:14px;color:#991b1b;font-size:13px;line-height:1.5;" id="hard-overdue-msg">
-        Attendance for this period was not saved within the required 10-minute institutional window. Institutional regulations require attendance to be recorded immediately.
-      </div>
-      <div id="hard-problem-form" style="display:none;margin-top:10px;">
-        <label for="hard-problem-reason" style="font-size:12px;font-weight:700;display:block;margin-bottom:6px;color:#334155;">Report Problem to Department HOD:</label>
-        <select id="hard-problem-reason" class="fc2" style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:8px;font-size:13px;">
-          <option value="Class not held">Class not held</option>
+    <div class="modal-body">
+      <div class="mp-note danger" id="hard-overdue-msg">Attendance for this period was not saved within the required 10-minute institutional window. Institutional regulations require attendance to be recorded immediately.</div>
+      <div id="hard-problem-form" style="display:none;">
+        <div class="fg">
+          <label class="fl" for="hard-problem-reason">What went wrong?</label>
+          <select id="hard-problem-reason" class="fc2">
+            <option value="Class not held">Class not held</option>
           <option value="Class moved / rescheduled">Class moved / rescheduled</option>
           <option value="Lab / Special Session">Lab / Special Session</option>
           <option value="Technical difficulty">Technical difficulty</option>
           <option value="Other">Other</option>
-        </select>
-        <textarea id="hard-problem-note" class="fc2" placeholder="Explain note to HOD..." rows="2" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;"></textarea>
+          </select>
+        </div>
+        <div class="fg">
+          <label class="fl" for="hard-problem-note">Note to the HOD</label>
+          <textarea id="hard-problem-note" class="fc2" rows="2"></textarea>
+        </div>
       </div>
     </div>
-    <div class="modal-actions" style="background:#f8fafc;padding:14px 20px;border-top:1px solid #f1f5f9;display:flex;gap:10px;justify-content:flex-end;">
-      <button type="button" class="btn btn-sec" id="btn-hard-report" onclick="HardOverduePrompt.toggleReport()"><re-icon icon="alert-triangle" size="14"></re-icon> Report a Problem</button>
-      <button type="button" class="btn btn-pri" style="background:#dc2626;color:#fff;border:none;padding:10px 16px;border-radius:6px;font-weight:700;cursor:pointer;" onclick="HardOverduePrompt.takeAttendanceNow()"><re-icon icon="clipboard-list" size="14"></re-icon> Take Attendance Now</button>
+    <div class="modal-ft">
+      <button type="button" class="btn-out" id="btn-hard-report" onclick="HardOverduePrompt.toggleReport()"><re-icon icon="alert-triangle" size="14"></re-icon> Report a Problem</button>
+      <button type="button" class="btn-danger" onclick="HardOverduePrompt.takeAttendanceNow()"><re-icon icon="clipboard-list" size="14"></re-icon> Take Attendance Now</button>
     </div>
   </div>
 </div>
 
 
-<div class="modal-bg" id="m-advisor-file-leave">
-  <div class="modal" style="max-width:520px;padding:24px;">
+<div class="modal-bg" id="m-advisor-file-leave" data-pop="md">
+  <div class="modal">
     <div class="modal-hd">
       <div>
-        <div class="modal-title" style="font-size:17px;display:flex;align-items:center;gap:8px;">
+        <div class="modal-title">
           <span><re-icon icon="file-text"></re-icon></span> File Leave on Behalf of Student
         </div>
       </div>
-      <div class="modal-close" onclick="closeModal('m-advisor-file-leave')"><re-icon icon="x" size="18"></re-icon></div>
-    </div>
-    <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:12px;margin-bottom:14px;font-size:12px;color:#1e40af;line-height:1.4;">
-      <re-icon icon="shield"></re-icon> <strong>Class Advisor Authority (LD4):</strong> Advisors can file leaves exceeding 3 days or for backdated emergency reasons. Attendance will be reconciled and locked as Absent.
+      <button class="modal-close" onclick="closeModal('m-advisor-file-leave')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
     </div>
 
     <form id="form-advisor-file-leave" onsubmit="submitAdvisorFileLeave(event)">
-      <div class="fg" style="margin-bottom:12px;">
+      <div class="mp-note info">
+        <re-icon icon="shield"></re-icon> <strong>As class advisor:</strong> You can file a leave of more than 3 days, or one that has already started. The attendance of those days is set to Absent and locked.
+      </div>
+      <div class="fg">
         <label for="afl-reg-no" class="fl">Student Register Number <span style="color:#ef4444;">*</span></label>
         <input type="text" class="fc2" id="afl-reg-no" list="afl-students-list" placeholder="e.g. 21CS001" autocomplete="off" required>
         <datalist id="afl-students-list"></datalist>
       </div>
 
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
-        <div>
+      <div class="mp-two">
+        <div class="fg">
           <label for="afl-category" class="fl">Category</label>
           <select class="fc2" id="afl-category">
             <option value="Personal">Personal</option>
@@ -2679,7 +2657,7 @@
             <option value="Other">Other</option>
           </select>
         </div>
-        <div>
+        <div class="fg">
           <label for="afl-coverage" class="fl">Coverage</label>
           <select class="fc2" id="afl-coverage">
             <option value="full_day">Full Day</option>
@@ -2689,44 +2667,44 @@
         </div>
       </div>
 
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
-        <div>
+      <div class="mp-two">
+        <div class="fg">
           <label for="afl-from-date" class="fl">From Date <span style="color:#ef4444;">*</span></label>
           <input type="date" class="fc2" id="afl-from-date" required>
         </div>
-        <div>
+        <div class="fg">
           <label for="afl-to-date" class="fl">To Date <span style="color:#ef4444;">*</span></label>
           <input type="date" class="fc2" id="afl-to-date" required>
         </div>
       </div>
 
-      <div class="fg" style="margin-bottom:16px;">
+      <div class="fg">
         <label for="afl-reason" class="fl">Reason / Authority Note <span style="color:#ef4444;">*</span></label>
         <textarea class="fc2" id="afl-reason" rows="2" placeholder="e.g. Student hospitalized; filed by Advisor per parental notification..." required></textarea>
       </div>
 
-      <div style="display:flex;gap:10px;">
-        <button type="button" class="btn-out" onclick="closeModal('m-advisor-file-leave')" style="flex:1;">Cancel</button>
-        <button type="submit" class="btn-pri" id="btn-submit-afl" style="flex:2;"><re-icon icon="check" size="14"></re-icon> File &amp; Approve Leave</button>
+      <div class="modal-ft">
+        <button type="button" class="btn-out" onclick="closeModal('m-advisor-file-leave')">Cancel</button>
+        <button type="submit" class="btn-pri" id="btn-submit-afl"><re-icon icon="check" size="14"></re-icon> File &amp; Approve Leave</button>
       </div>
     </form>
   </div>
 </div>
 
 
-<div class="modal-bg" id="m-od-stage-review">
-  <div class="modal modal-md" style="max-width:740px;border-radius:20px;">
+<div class="modal-bg" id="m-od-stage-review" data-pop="lg">
+  <div class="modal modal-md">
     <div class="modal-hd">
       <div>
-        <div class="modal-title" style="display:flex;align-items:center;gap:8px;">
+        <div class="modal-title">
           <span><re-icon icon="trophy"></re-icon></span> <span id="odr-modal-title">Review Student OD Request</span>
         </div>
         <div class="modal-sub" id="odr-student-sub">Multi-stage review queue: Mentor → Advisor → HOD</div>
       </div>
-      <div class="modal-close" onclick="closeModal('m-od-stage-review')"><re-icon icon="x" size="18"></re-icon></div>
+      <button class="modal-close" onclick="closeModal('m-od-stage-review')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
     </div>
 
-    <div class="mbody" style="padding:18px 22px;overflow-y:auto;flex:1;">
+    <div class="mbody">
       
       <div id="odr-verification-score" style="display:none;margin-bottom:12px;"></div>
 
@@ -2784,33 +2762,33 @@
     </div>
 
     <div class="modal-actions" id="odr-action-buttons">
-      <button type="button" class="btn-form-ghost" id="btn-odr-cancel" onclick="closeModal('m-od-stage-review')" style="font-size:12.5px;padding:8px 16px;">Cancel</button>
-      <button type="button" class="btn-form-del" id="btn-odr-reject" onclick="submitODStageAction('reject')" style="font-size:12.5px;padding:8px 16px;font-weight:700;display:inline-flex;align-items:center;gap:4px;"><re-icon icon="x" size="14"></re-icon> Reject</button>
-      <button type="button" class="btn-form-ghost" id="btn-odr-return" onclick="submitODStageAction('return')" style="font-size:12.5px;padding:8px 16px;color:#d97706;border-color:#fde68a;background:#fffbeb;font-weight:700;">↩ Return</button>
-      <button type="button" class="btn-out" id="btn-odr-principal" onclick="submitODStageAction('request-principal')" style="display:none;font-size:12.5px;padding:8px 16px;color:var(--gD);border-color:var(--g);font-weight:700;"><re-icon icon="building2" size="14"></re-icon> Request Principal</button>
-      <button type="button" class="btn-form-pri" id="btn-odr-approve" onclick="submitODStageAction('approve')" style="font-size:12.5px;padding:8px 20px;font-weight:700;background:#16a34a;display:inline-flex;align-items:center;gap:4px;"><re-icon icon="check" size="14"></re-icon> Approve Stage</button>
-      <button type="button" class="btn-pri" id="btn-odr-close" onclick="closeModal('m-od-stage-review')" style="display:none;font-size:12.5px;padding:8px 24px;font-weight:700;"><re-icon icon="check" size="14"></re-icon> Close</button>
+      <button type="button" class="btn-form-ghost" id="btn-odr-cancel" onclick="closeModal('m-od-stage-review')">Cancel</button>
+      <button type="button" class="btn-form-del" id="btn-odr-reject" onclick="submitODStageAction('reject')"><re-icon icon="x" size="14"></re-icon> Reject</button>
+      <button type="button" class="btn-form-ghost" id="btn-odr-return" onclick="submitODStageAction('return')">↩ Return</button>
+      <button type="button" class="btn-out" id="btn-odr-principal" onclick="submitODStageAction('request-principal')" style="display:none;"><re-icon icon="building2" size="14"></re-icon> Request Principal</button>
+      <button type="button" class="btn-form-pri" id="btn-odr-approve" onclick="submitODStageAction('approve')"><re-icon icon="check" size="14"></re-icon> Approve Stage</button>
+      <button type="button" class="btn-pri" id="btn-odr-close" onclick="closeModal('m-od-stage-review')" style="display:none;"><re-icon icon="check" size="14"></re-icon> Close</button>
     </div>
   </div>
 </div>
 
 
-<div class="modal-bg" id="m-od-outcome-verify">
-  <div class="modal" style="max-width:540px;padding:24px;">
+<div class="modal-bg" id="m-od-outcome-verify" data-pop="md">
+  <div class="modal">
     <div class="modal-hd">
-      <div class="modal-title" style="font-size:17px;display:flex;align-items:center;gap:8px;">
+      <div class="modal-title">
         <span><re-icon icon="trophy"></re-icon></span> Verify OD Completion Outcome
       </div>
-      <div class="modal-close" onclick="closeModal('m-od-outcome-verify')"><re-icon icon="x" size="18"></re-icon></div>
+      <button class="modal-close" onclick="closeModal('m-od-outcome-verify')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
     </div>
 
     
-    <div id="odv-dup-alert" style="display:none;background:#fef2f2;border:1.5px solid #f87171;border-radius:10px;padding:12px;margin-bottom:14px;color:#991b1b;font-size:12px;line-height:1.4;">
-      <re-icon icon="siren"></re-icon> <strong>Anti-Fraud Alert: Duplicate Certificate MD5 Detected!</strong><br>
-      This exact evidence file was previously submitted for another OD request. Inspect thoroughly before verifying.
+    <div id="odv-dup-alert" class="mp-note danger" style="display:none;">
+      <re-icon icon="siren"></re-icon> <strong>The same certificate file was sent before.</strong><br>
+      It belongs to another OD request. Check it carefully before you verify.
     </div>
 
-    <div style="background:#f8fafc;border:1px solid var(--br);border-radius:12px;padding:14px;margin-bottom:16px;display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:12.5px;">
+    <div class="odv-facts">
       <div><span style="color:var(--tmu);">Student:</span> <strong id="odv-student-name" style="color:var(--td);">—</strong></div>
       <div><span style="color:var(--tmu);">Event:</span> <strong id="odv-event-title" style="color:var(--td);">—</strong></div>
       <div style="grid-column:span 2;"><span style="color:var(--tmu);">Outcome Summary:</span> <strong id="odv-outcome-summary" style="color:var(--gD);">—</strong></div>
@@ -2818,33 +2796,33 @@
       <div><span style="color:var(--tmu);">Evidence:</span> <span id="odv-evidence-link">—</span></div>
     </div>
 
-    <div class="fg" style="margin-bottom:16px;">
+    <div class="fg">
       <label for="odv-notes" class="fl">Verification Notes (Optional)</label>
       <input type="text" class="fc2" id="odv-notes" placeholder="e.g. Verified physical certificate; winner noted.">
     </div>
 
-    <div style="display:flex;gap:10px;">
-      <button type="button" class="btn-out" onclick="closeModal('m-od-outcome-verify')" style="flex:1;">Cancel</button>
-      <button type="button" class="btn-danger" onclick="submitODOutcomeVerification('rejected')" style="flex:1;background:#ef4444;color:#fff;"><re-icon icon="x" size="14"></re-icon> Reject Outcome</button>
-      <button type="button" class="btn-pri" onclick="submitODOutcomeVerification('verified')" style="flex:2;background:#16a34a;"><re-icon icon="check" size="14"></re-icon> Verify &amp; Close OD</button>
+    <div class="modal-ft">
+      <button type="button" class="btn-out" onclick="closeModal('m-od-outcome-verify')">Cancel</button>
+      <button type="button" class="btn-danger" onclick="submitODOutcomeVerification('rejected')"><re-icon icon="x" size="14"></re-icon> Reject Outcome</button>
+      <button type="button" class="btn-pri" onclick="submitODOutcomeVerification('verified')"><re-icon icon="check" size="14"></re-icon> Verify &amp; Close OD</button>
     </div>
   </div>
 </div>
 
 
-<div class="modal-bg" id="m-faculty-group-od" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;align-items:center;justify-content:center;">
-  <div class="modal" style="max-width:620px;width:95vw;max-height:90vh;display:flex;flex-direction:column;background:#fff;border-radius:18px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,0.22);">
-    <div class="modal-hd" style="padding:16px 20px;border-bottom:1px solid var(--brl);display:flex;align-items:center;justify-content:space-between;background:#f8fafc;">
+<div class="modal-bg" id="m-faculty-group-od" style="display:none;" data-pop="md">
+  <div class="modal">
+    <div class="modal-hd">
       <div>
-        <div class="modal-title" style="font-size:16px;font-weight:700;display:flex;align-items:center;gap:8px;color:var(--td);">
+        <div class="modal-title">
           <span><re-icon icon="users" style="color:#0284c7;"></re-icon></span> Group On-Duty (OD) Request
         </div>
-        <div class="modal-sub" style="font-size:11px;color:var(--tmu);margin-top:2px;">Select Team Head, invite student lead to add team details, or submit directly.</div>
+        <div class="modal-sub">Select Team Head, invite student lead to add team details, or submit directly.</div>
       </div>
-      <div class="modal-close" onclick="closeModal('m-faculty-group-od')" style="cursor:pointer;padding:4px;"><re-icon icon="x" size="18"></re-icon></div>
+      <button class="modal-close" onclick="closeModal('m-faculty-group-od')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
     </div>
 
-    <div class="modal-body" style="padding:18px 20px;overflow-y:auto;flex:1;">
+    <div class="modal-body">
       
       <div id="god-pending-drafts-wrap" style="display:none;margin-bottom:16px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:12px;">
         <div style="font-size:12px;font-weight:700;color:#166534;display:flex;align-items:center;gap:6px;margin-bottom:8px;">
@@ -2854,14 +2832,14 @@
       </div>
 
       
-      <div class="fg" style="margin-bottom:14px;">
+      <div class="fg">
         <label for="god-head-search" class="fl" style="font-size:12px;font-weight:700;color:var(--td);display:flex;justify-content:space-between;">
           <span>Select Team Head (Student) <span style="color:#ef4444;">*</span></span>
           <span style="font-size:11px;color:var(--tmu);font-weight:normal;">Search by name, reg no, or class</span>
         </label>
         <div style="position:relative;">
           <input type="text" class="fc2" id="god-head-search" placeholder="Type to search all students..." autocomplete="off" oninput="filterGroupODHeadStudents(this.value)" style="margin-bottom:6px;">
-          <select class="fc2" id="god-head-select" size="4" onchange="onSelectGroupODHead(this)" style="max-height:130px;overflow-y:auto;display:none;width:100%;">
+          <select class="fc2" id="god-head-select" onchange="onSelectGroupODHead(this)" style="max-height:130px;overflow-y:auto;display:none;width:100%;">
             <option value="">Select Team Head Student...</option>
           </select>
         </div>
@@ -2880,7 +2858,7 @@
       
       <div style="margin-bottom:14px;">
         <label class="fl" style="font-size:12px;font-weight:700;color:var(--td);">Select Submission Method</label>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px;">
+        <div class="mp-two">
           <button type="button" id="tab-god-invite" class="btn-pri" onclick="switchGroupODTab('invite')" style="font-size:11.5px;padding:9px;background:#0284c7;border-radius:8px;display:flex;align-items:center;justify-content:center;gap:6px;">
             <re-icon icon="mail" size="14"></re-icon> 1. Send Invite to Student Head
           </button>
@@ -2896,11 +2874,11 @@
           <re-icon icon="info" size="13" style="color:#0284c7;"></re-icon>
           <strong>Workflow:</strong> An invite will be dispatched to the Team Head. The student head logs in, enters event details and team members, and returns the request to you for final authorization.
         </div>
-        <div class="fg" style="margin-bottom:10px;">
+        <div class="fg">
           <label for="god-invite-title" class="fl">Event Title / Topic (Optional)</label>
           <input type="text" class="fc2" id="god-invite-title" placeholder="e.g. Smart India Hackathon 2026">
         </div>
-        <div class="fg" style="margin-bottom:14px;">
+        <div class="fg">
           <label for="god-invite-notes" class="fl">Instructions / Notes to Team Head (Optional)</label>
           <textarea class="fc2" id="god-invite-notes" rows="2" placeholder="e.g. Please add all 4 project members from your class and submit before Friday..."></textarea>
         </div>
@@ -2916,12 +2894,12 @@
           <strong>Direct Submission:</strong> Request will be submitted immediately on behalf of all selected students into the approval workflow (<strong>Mentor <re-icon icon="arrow-right" size="10"></re-icon> Advisor <re-icon icon="arrow-right" size="10"></re-icon> HOD</strong>).
         </div>
 
-        <div class="fg" style="margin-bottom:10px;">
+        <div class="fg">
           <label for="god-direct-title" class="fl">Event Title <span style="color:#ef4444;">*</span></label>
           <input type="text" class="fc2" id="god-direct-title" placeholder="e.g. National Level Technical Symposium 2026">
         </div>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
+        <div class="mp-two">
           <div>
             <label for="god-direct-type" class="fl">Category</label>
             <select class="fc2" id="god-direct-type">
@@ -2945,7 +2923,7 @@
           </div>
         </div>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
+        <div class="mp-two">
           <div>
             <label for="god-direct-from" class="fl">From Date <span style="color:#ef4444;">*</span></label>
             <input type="date" class="fc2" id="god-direct-from">
@@ -2956,13 +2934,13 @@
           </div>
         </div>
 
-        <div class="fg" style="margin-bottom:10px;">
+        <div class="fg">
           <label for="god-direct-venue" class="fl">Host College / Venue</label>
           <input type="text" class="fc2" id="god-direct-venue" placeholder="e.g. Anna University, Chennai">
         </div>
 
         
-        <div class="fg" style="margin-bottom:10px;">
+        <div class="fg">
           <label for="god-member-search" class="fl" style="display:flex;justify-content:space-between;">
             <span>Additional Team Members</span>
             <span style="font-size:11px;color:var(--tmu);font-weight:normal;">Team head is auto-included</span>
@@ -2970,7 +2948,7 @@
           <div style="display:flex;gap:6px;margin-bottom:6px;">
             <input type="text" class="fc2" id="god-member-search" placeholder="Type student name / reg no to add..." oninput="filterGroupODMemberStudents(this.value)">
           </div>
-          <select class="fc2" id="god-member-select" size="3" onchange="addGroupODMember(this)" style="max-height:100px;display:none;width:100%;margin-bottom:6px;">
+          <select class="fc2" id="god-member-select" onchange="addGroupODMember(this)" style="max-height:100px;display:none;width:100%;margin-bottom:6px;">
             <option value="">Select student to add as member...</option>
           </select>
           <div id="god-members-chips" style="display:flex;flex-wrap:wrap;gap:6px;min-height:30px;padding:6px;background:#fff;border:1px solid var(--br);border-radius:8px;">
@@ -2978,7 +2956,7 @@
           </div>
         </div>
 
-        <div class="fg" style="margin-bottom:14px;">
+        <div class="fg">
           <label for="god-direct-desc" class="fl">Event Purpose / Description <span style="color:#ef4444;">*</span></label>
           <textarea class="fc2" id="god-direct-desc" rows="2" placeholder="Description of student participation..."></textarea>
         </div>
@@ -2989,8 +2967,8 @@
       </div>
     </div>
 
-    <div class="modal-ft" style="padding:12px 20px;border-top:1px solid var(--brl);display:flex;justify-content:flex-end;background:#f8fafc;">
-      <button type="button" class="btn-out" onclick="closeModal('m-faculty-group-od')" style="font-size:12px;">Close</button>
+    <div class="modal-ft">
+      <button type="button" class="btn-out" onclick="closeModal('m-faculty-group-od')">Close</button>
     </div>
   </div>
 </div>
@@ -3000,11 +2978,11 @@
 <script src="/js/core/api.js" defer></script>
 <script src="/js/shared/exportTrigger.shared.js?v=3.8.2" defer></script>
 <script src="/js/core/toast.js?v=20261217" defer></script>
-<script src="/js/core/modal.js" defer></script>
-<script src="/js/core/popup.js" defer></script>
+<script src="/js/core/modal.js?v=3.11.4" defer></script>
+<script src="/js/core/popup.js?v=3.11.4" defer></script>
 <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1" defer></script>
-<script src="/js/core/guard.js?v=3.0.0-sb1" defer></script>
-<script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1" defer></script>
+<script src="/js/core/guard.js?v=3.0.1-sb1" defer></script>
+<script src="/js/shared/sidebar.shared.js?v=3.11.4" defer></script>
 <script defer src="/js/core/forgotPw.js?v=3.11.0"></script>
 <script defer src="/js/shared/recentLogins.shared.js?v=3.11.1"></script>
 <script defer src="/js/shared/profile.shared.js?v=3.11.1"></script>
@@ -3012,7 +2990,7 @@
 
 <script src="/js/shared/requestTracker.js" defer></script>
 <script src="/js/core/searchableDropdown.js" defer></script>
-<script src="/js/pages/teacherTimetable.module.js?v=3.0.1-comb" defer></script>
+<script src="/js/pages/teacherTimetable.module.js?v=3.11.4" defer></script>
 <script src="/js/shared/ttNotice.shared.js" defer></script>
 <script src="/js/shared/mxmReadOnly.shared.js" defer></script>
 <script src="/js/shared/grievance.shared.js" defer></script>
@@ -3023,94 +3001,94 @@
 <script src="/js/pages/teacher/ta.core.js" defer></script>
 <script src="/js/pages/teacher/substitute.js?v=1.0.1" defer></script>
 <script src="/js/pages/teacher/swap.js?v=1.0.0" defer></script>
-<script src="/js/pages/teacher.materials.js?v=2.3.0" defer></script>
+<script src="/js/pages/teacher.materials.js?v=2.3.1" defer></script>
 <script src="/js/pages/teacher.boardDock.js?v=1.1.0" defer></script>
-<script src="/js/pages/teacher/insights.js?v=1.0.1" defer></script>
+<script src="/js/pages/teacher/insights.js?v=3.11.4" defer></script>
 <script src="/js/core/notifications.page.js?v=20261224b" defer></script>
-<script src="/js/pages/teacher.page.js?v=20261225b" defer></script>
+<script src="/js/shared/subPicker.shared.js?v=3.11.4" defer></script>
+<script src="/js/pages/teacher.page.js?v=20261226" defer></script>
 <script src="/js/pages/teacher/ta.start.js?v=20261225a" defer></script>
 <script src="/js/pages/teacher/ta.rollcall.js?v=20261222a" defer></script>
 <script src="/js/pages/teacher/ta.quickpass.js" defer></script>
 <script src="/js/shared/qrTiny.shared.js" defer></script>
 <script src="/js/pages/teacher/ta.scanlive.js" defer></script>
 <script src="/js/pages/teacher/ta.repshare.js" defer></script>
-<script src="/js/pages/deviceVerification.teacher.js?v=3.0.0-sb1" defer></script>
-<script src="/js/pages/control.roster.js" defer></script>
+<script src="/js/pages/deviceVerification.teacher.js?v=3.11.4" defer></script>
+<script src="/js/shared/studentDayView.shared.js?v=3.11.4" defer></script>
+<script src="/js/pages/control.roster.js?v=3.11.4" defer></script>
 <script src="/js/pages/control.registry.js" defer></script>
+<script src="/js/pages/teacher.mobile.js" defer></script>
 <script src="/js/pages/teacher.routes.js?v=1.2.0" defer></script>
 
 
-<div class="att-drawer-overlay" id="roster-drawer-overlay"></div>
-<div class="att-drawer" id="roster-drawer">
-  <div class="att-drawer-hd">
-    <div>
-      <div class="att-drawer-title" id="roster-drawer-title">Student Forensic Dossier</div>
-      <div class="att-drawer-sub" id="roster-drawer-sub">Live session forensics &amp; device trust breakdown</div>
+<div class="modal-bg" id="roster-drawer-overlay" data-pop="side" data-own-close role="dialog" aria-modal="true" aria-labelledby="roster-drawer-title" style="display:none;">
+  <div class="modal" id="roster-drawer">
+    <div class="modal-hd">
+      <div>
+        <div class="modal-title" id="roster-drawer-title">Student attendance</div>
+        <div class="modal-sub" id="roster-drawer-sub"></div>
+      </div>
+      <button type="button" class="modal-close" onclick="closeStudentDrawer()" aria-label="Close"></button>
     </div>
-    <button class="btn btn-sm btn-ghost" onclick="closeStudentDrawer()"><re-icon icon="x" size="16"></re-icon></button>
-  </div>
-  <div class="att-drawer-bd" id="roster-drawer-content">
-    
+    <div class="modal-body" id="roster-drawer-content"></div>
   </div>
 </div>
 
 <!-- ── QR START: PUSH TO SMART BOARD CHOICE MODAL ── -->
-<div id="modal-qr-board-choice" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.78);backdrop-filter:blur(6px);z-index:9995;align-items:center;justify-content:center;padding:16px;">
-  <div style="background:#ffffff;border-radius:22px;width:100%;max-width:440px;box-shadow:0 24px 48px rgba(0,0,0,0.35);overflow:hidden;text-align:center;">
-    <div style="background:linear-gradient(135deg,#064e3b,#047857);color:#ecfdf5;padding:22px 24px;">
-      <div style="display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;border-radius:14px;background:rgba(255,255,255,0.15);margin-bottom:10px;">
-        <re-icon icon="tv" size="22"></re-icon>
+<div class="modal-bg" id="modal-qr-board-choice" data-pop="sm" data-own-close role="dialog" aria-modal="true" style="display:none;">
+  <div class="modal">
+    <div class="modal-hd">
+      <div class="mp-ic"><re-icon icon="tv"></re-icon></div>
+      <div>
+        <div class="modal-title">Show the live QR on the board?</div>
+        <div class="modal-sub">The timer starts when you choose</div>
       </div>
-      <div style="font-size:18px;font-weight:800;">Push Live QR to Smart Board?</div>
-      <div style="font-size:13px;opacity:0.9;margin-top:6px;line-height:1.45;">Display the rotating QR code and live student check-in feed on the classroom Smart Board when the timer starts.</div>
+      <button type="button" class="modal-close" onclick="closeQrBoardChoiceModal()" aria-label="Close"></button>
     </div>
-    <div style="padding:20px 22px;display:flex;flex-direction:column;gap:10px;">
-      <button onclick="confirmQrBoardChoice(true)" style="width:100%;padding:13px 16px;border-radius:12px;border:none;background:linear-gradient(135deg,#059669,#047857);color:#fff;font-size:14px;font-weight:800;cursor:pointer;box-shadow:0 6px 16px rgba(5,150,105,0.28);">
-        <re-icon icon="tv" size="15"></re-icon> Push to Board &amp; Start Timer
-      </button>
-      <button onclick="confirmQrBoardChoice(false)" style="width:100%;padding:12px 16px;border-radius:12px;border:1.5px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:13.5px;font-weight:700;cursor:pointer;">
-        Phone Only (Start Timer)
-      </button>
-      <button onclick="closeQrBoardChoiceModal()" style="width:100%;padding:8px;border:none;background:transparent;color:#64748b;font-size:12.5px;font-weight:600;cursor:pointer;">
-        Cancel
-      </button>
+    <div class="modal-body">
+      <p class="mp-text">The smart board of this classroom can show the changing QR code and the list of students who check in. You can also show it later.</p>
+    </div>
+    <div class="modal-ft">
+      <button type="button" class="btn-out" onclick="confirmQrBoardChoice(false)">Phone Only</button>
+      <button type="button" class="btn-pri" onclick="confirmQrBoardChoice(true)"><re-icon icon="tv" size="15"></re-icon> Push to Board</button>
     </div>
   </div>
 </div>
 
 <!-- ── FACULTY ONE-TAP PUSH NOTICE TO SMART BOARD MODAL ── -->
-<div id="modal-faculty-board-prompt" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.72);backdrop-filter:blur(5px);z-index:9992;align-items:center;justify-content:center;padding:16px;">
-  <div style="background:#ffffff;border-radius:20px;width:100%;max-width:460px;box-shadow:0 24px 48px rgba(0,0,0,0.3);overflow:hidden;">
-    <div style="background:linear-gradient(135deg,#064e3b,#047857);color:#ecfdf5;padding:16px 20px;display:flex;align-items:center;justify-content:space-between;">
+<div class="modal-bg" id="modal-faculty-board-prompt" data-pop="md" data-own-close role="dialog" aria-modal="true" style="display:none;">
+  <div class="modal">
+    <div class="modal-hd">
+      <div class="mp-ic"><re-icon icon="tv"></re-icon></div>
       <div>
-        <div style="font-size:15px;font-weight:800;">Push Notice to Classroom Board</div>
-        <div style="font-size:12px;opacity:0.85;">Instantly show a timed prompt on your current room's Smart Board</div>
+        <div class="modal-title">Push Notice to Classroom Board</div>
+        <div class="modal-sub">It appears at once on the smart board of your room</div>
       </div>
-      <button onclick="closeFacultyBoardPromptModal()" style="background:rgba(255,255,255,0.15);border:none;color:#fff;border-radius:8px;padding:6px 10px;cursor:pointer;font-weight:700;">✕</button>
+      <button type="button" class="modal-close" onclick="closeFacultyBoardPromptModal()" aria-label="Close"></button>
     </div>
-    <div style="padding:18px 20px;display:flex;flex-direction:column;gap:12px;">
-      <div style="display:flex;flex-wrap:wrap;gap:6px;">
-        <button type="button" onclick="setFacultyBoardPreset('Quiz starts in 5 minutes — keep phones away.')" style="font-size:11.5px;padding:5px 10px;border-radius:999px;border:1px solid #a7f3d0;background:#ecfdf5;color:#065f46;font-weight:700;cursor:pointer;">Quiz in 5 mins</button>
-        <button type="button" onclick="setFacultyBoardPreset('Please submit your lab records on the desk now.')" style="font-size:11.5px;padding:5px 10px;border-radius:999px;border:1px solid #a7f3d0;background:#ecfdf5;color:#065f46;font-weight:700;cursor:pointer;">Submit Lab Records</button>
-        <button type="button" onclick="setFacultyBoardPreset('Silence please — Viva / Evaluation in progress.')" style="font-size:11.5px;padding:5px 10px;border-radius:999px;border:1px solid #a7f3d0;background:#ecfdf5;color:#065f46;font-weight:700;cursor:pointer;">Viva in Progress</button>
+    <div class="modal-body">
+      <div class="fg">
+        <label class="fl" for="fac-board-msg">Notice</label>
+        <textarea id="fac-board-msg" class="fc2" rows="3" placeholder="Type a short notice for the class" maxlength="240"></textarea>
+        <div class="bn-presets">
+          <button type="button" onclick="setFacultyBoardPreset('Quiz starts in 5 minutes — keep phones away.')">Quiz in 5 mins</button>
+          <button type="button" onclick="setFacultyBoardPreset('Please submit your lab records on the desk now.')">Submit Lab Records</button>
+          <button type="button" onclick="setFacultyBoardPreset('Silence please — Viva / Evaluation in progress.')">Viva in Progress</button>
+        </div>
       </div>
-      <div>
-        <label for="fac-board-msg" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Notice Message</label>
-        <textarea id="fac-board-msg" rows="3" style="width:100%;padding:10px 12px;border-radius:10px;border:1.5px solid #cbd5e1;font-size:13.5px;box-sizing:border-box;" placeholder="Type a short notice for the classroom Smart Board…" maxlength="240"></textarea>
-      </div>
-      <div>
-        <label for="fac-board-dur" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Display Duration</label>
-        <select id="fac-board-dur" style="width:100%;padding:9px 12px;border-radius:10px;border:1.5px solid #cbd5e1;font-size:13px;">
+      <div class="fg">
+        <label class="fl" for="fac-board-dur">Show it for</label>
+        <select id="fac-board-dur" class="fc2">
           <option value="5">5 minutes</option>
           <option value="10" selected>10 minutes</option>
           <option value="15">15 minutes</option>
           <option value="30">30 minutes</option>
         </select>
       </div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
-        <button onclick="closeFacultyBoardPromptModal()" style="padding:9px 14px;border-radius:10px;border:1px solid #cbd5e1;background:#fff;font-size:13px;font-weight:700;cursor:pointer;">Cancel</button>
-        <button onclick="submitFacultyBoardPrompt()" style="padding:9px 16px;border-radius:10px;border:none;background:#059669;color:#fff;font-size:13px;font-weight:800;cursor:pointer;">Push to Board</button>
-      </div>
+    </div>
+    <div class="modal-ft">
+      <button type="button" class="btn-out" onclick="closeFacultyBoardPromptModal()">Cancel</button>
+      <button type="button" class="btn-pri" onclick="submitFacultyBoardPrompt()">Push to Board</button>
     </div>
   </div>
 </div>

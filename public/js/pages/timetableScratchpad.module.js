@@ -676,7 +676,7 @@
         if (!canEditCurrentNotes()) return;
         var note = getActiveNote();
         if (note && note.content) {
-          var ok = await showConfirm('Clear all content from "' + (note.title || 'Untitled Note') + '"?', 'Clear Note', null, null, { danger: true, confirmText: 'Clear' });
+          var ok = await showConfirm('Clear all content from "' + (note.title || 'Untitled Note') + '"?', 'Clear Note', null, null, { danger: true, confirmText: 'Clear Note' });
           if (ok) {
             note.content = '';
             note.updatedAt = new Date().toISOString();
@@ -734,7 +734,7 @@
         if (!canEditCurrentTab('stash')) return;
         var view = currentViewData();
         if (!view.savedSlots.length) return;
-        var ok = await showConfirm('Clear all ' + view.savedSlots.length + ' saved slots from stash?', 'Clear Stash', null, null, { danger: true, confirmText: 'Clear All' });
+        var ok = await showConfirm('Clear all ' + view.savedSlots.length + ' saved slots from stash?', 'Clear Stash', null, null, { danger: true, confirmText: 'Clear Stash' });
         if (ok) {
           view.savedSlots.forEach(function (s) {
             if (isViewingShared()) {
@@ -759,7 +759,7 @@
         if (!canEditCurrentTab('clipboard')) return;
         var view = currentViewData();
         if (!view.clipboardHistory.length) return;
-        var ok = await showConfirm('Clear copy history?', 'Clear Clipboard History', null, null, { danger: true, confirmText: 'Clear' });
+        var ok = await showConfirm('Clear copy history?', 'Clear Clipboard History', null, null, { danger: true, confirmText: 'Clear History' });
         if (ok) {
           view.clipboardHistory.forEach(function (s) {
             if (isViewingShared()) {
@@ -1259,7 +1259,7 @@
     }
     var target = state.notes.find(function (n) { return n.id === noteId; });
     if (!target) return;
-    var ok = await showConfirm('Permanently delete "' + (target.title || 'Untitled Note') + '"?', 'Delete Note', null, null, { danger: true, confirmText: 'Delete' });
+    var ok = await showConfirm('Permanently delete "' + (target.title || 'Untitled Note') + '"?', 'Delete Note', null, null, { danger: true, confirmText: 'Delete Note' });
     if (!ok) return;
 
     addDeletionMarker('notes', target.id, target.updatedAt || target.createdAt);
@@ -2101,36 +2101,37 @@
     var bg = document.createElement('div');
     bg.id = 'tt-scratchpad-share-modal';
     bg.className = 'modal-bg open';
+    bg.dataset.pop = 'md';
     bg.innerHTML = [
-      '<div class="modal" style="max-width:560px;width:94vw;max-height:88vh;display:flex;flex-direction:column;">',
+      '<div class="modal">',
       '  <div class="modal-hd">',
       '    <div>',
       '      <span class="modal-eyebrow">WORKSPACE SCRATCHPAD · SCR-9</span>',
-      '      <h2 class="modal-title">Share Scratchpad</h2>',
-      '      <div class="modal-sub">Share whole tabs or a single note with staff who have timetable page access. Lasts until removed; sends no email.</div>',
+      '      <h2 class="modal-title">Share the scratchpad</h2>',
+      '      <div class="modal-sub">For staff who can open the timetable. They keep it until you remove it.</div>',
       '    </div>',
       '    <button type="button" class="modal-close" id="tt-sp-share-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>',
       '  </div>',
-      '  <div class="modal-body" style="overflow-y:auto;padding:16px 20px;">',
-      '    <div class="fg" style="position:relative;margin-bottom:12px;">',
-      '      <label class="fl" for="tt-sp-share-search">Find Staff (with timetable page access)</label>',
+      '  <div class="modal-body">',
+      '    <div class="fg tp-rel">',
+      '      <label class="fl" for="tt-sp-share-search">Person</label>',
       '      <input type="text" class="fc" id="tt-sp-share-search" placeholder="Search by name, employee ID, or email…" autocomplete="off">',
       '      <input type="hidden" id="tt-sp-share-recipient-id" value="">',
-      '      <div id="tt-sp-share-chip" style="display:none;margin-top:6px;padding:6px 10px;border-radius:8px;background:var(--gLt,#e8f5e9);border:1px solid #a5d6a7;font-size:12px;color:var(--gD,#1b5e20);justify-content:space-between;align-items:center;"></div>',
+      '      <div id="tt-sp-share-chip" style="display:none;margin-top:6px;padding:6px 10px;border-radius:8px;background:var(--gLt);border:1px solid var(--br);font-size:12.5px;color:var(--gD);justify-content:space-between;align-items:center;"></div>',
       '      <div id="tt-sp-share-results" class="tt-sp-share-results" style="display:none;"></div>',
       '    </div>',
       '    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">',
       '      <div class="fg" style="margin:0;">',
-      '        <label class="fl" for="tt-sp-share-scope">What to Share</label>',
+      '        <label class="fl" for="tt-sp-share-scope">What to share</label>',
       '        <select class="fc" id="tt-sp-share-scope">',
       '          <option value="tabs">Whole Tab(s)</option>',
       '          <option value="note">Single Note</option>',
       '        </select>',
       '      </div>',
       '      <div class="fg" style="margin:0;">',
-      '        <label class="fl" for="tt-sp-share-level">Access Level</label>',
+      '        <label class="fl" for="tt-sp-share-level">They can</label>',
       '        <select class="fc" id="tt-sp-share-level">',
-      '          <option value="view">View (Read-only + Paste)</option>',
+      '          <option value="view">Read and paste</option>',
       '          <option value="edit">Edit</option>',
       '        </select>',
       '      </div>',
@@ -2151,19 +2152,20 @@
       }).join('') +
       '</select>',
       '    </div>',
-      '    <div style="display:flex;justify-content:flex-end;margin-bottom:14px;">',
-      '      <button type="button" class="btn-pri" id="tt-sp-share-submit">Share Scratchpad</button>',
+      '    <div>',
+      '      <h3 class="tp-h">Shared now</h3>',
+      '      <div class="tp-options" id="tt-sp-share-outgoing-list"></div>',
       '    </div>',
-      '    <div style="border-top:1px solid var(--br);padding-top:12px;">',
-      '      <div style="font-size:12px;font-weight:700;color:var(--td);margin-bottom:8px;">Active Shares</div>',
-      '      <div id="tt-sp-share-outgoing-list" style="display:flex;flex-direction:column;gap:8px;"></div>',
-      '    </div>',
+      '  </div>',
+      '  <div class="modal-ft">',
+      '    <button type="button" class="btn-out" id="tt-sp-share-cancel">Close</button>',
+      '    <button type="button" class="btn-pri" id="tt-sp-share-submit">Share</button>',
       '  </div>',
       '</div>'
     ].join('');
     document.body.appendChild(bg);
 
-    document.getElementById('tt-sp-share-close')?.addEventListener('click', closeShareModal);
+    ['tt-sp-share-close', 'tt-sp-share-cancel'].forEach(function (id) { document.getElementById(id)?.addEventListener('click', closeShareModal); });
     bg.addEventListener('click', function (e) { if (e.target === bg) closeShareModal(); });
 
     var scopeSel = document.getElementById('tt-sp-share-scope');

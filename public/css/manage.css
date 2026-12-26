@@ -217,7 +217,6 @@
 .yr-tbl-actions{ display:inline-flex; align-items:center; justify-content:flex-end; gap:4px; width:100%; }
 
 /* ── Years & Regulation Modals ── */
-.yr-modal{ border-radius:20px !important; padding:0 !important; overflow:hidden; max-width:740px; }
 .yr-modal-hd{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:18px 22px; border-bottom:1px solid var(--brl); background:#fff; }
 .yr-modal-title{ font-size:16.5px; font-weight:700; color:var(--td); line-height:1.25; }
 .yr-modal-sub{ font-size:12px; color:var(--tmu); margin-top:2px; }
@@ -466,18 +465,6 @@ select.fc2 option,
   box-shadow: 0 0 0 3px rgba(46, 125, 50, 0.12);
 }
 
-#modal-sm-new-set .sm-modal,
-#modal-sm-clone .sm-modal {
-  overflow: visible;
-}
-#modal-sm-new-set .sm-m-hd,
-#modal-sm-clone .sm-m-hd {
-  border-radius: 22px 22px 0 0;
-}
-#modal-sm-new-set .sm-m-ft,
-#modal-sm-clone .sm-m-ft {
-  border-radius: 0 0 22px 22px;
-}
 #modal-sm-new-set .tt-custom-dropdown,
 #modal-sm-clone .tt-custom-dropdown {
   width: 100%;
@@ -841,20 +828,7 @@ select.fc2 option,
 .sm-audit-time { font-family: 'JetBrains Mono', 'DM Mono', monospace; font-size: 11.5px; color: var(--tmu, #5f7264); }
 .sm-audit-reason { color: #36503b; }
 
-/* Subjects Manager Modals (.sm-modal, .sm-confirm-modal) */
-.sm-modal,
-.sm-confirm-modal {
-  padding: 0 !important;
-  border-radius: 22px !important;
-  border: 1px solid #dce6da;
-  background: #ffffff;
-  overflow: hidden;
-  max-width: 540px;
-  box-shadow: 0 24px 60px rgba(20, 40, 28, 0.16), 0 4px 16px rgba(27, 94, 32, 0.08);
-}
-.sm-modal.sm-modal-wide { max-width: 680px; }
-.sm-confirm-modal { max-width: 440px; }
-
+/* Subjects Manager popups: css/popup.css gives the frame */
 .sm-m-hd {
   display: flex;
   align-items: center;
@@ -1025,23 +999,6 @@ select.sm-m-ctrl {
 }
 
 /* ── DAY EDITOR MODAL (#day-modal-bg) ──────────────────────────────────── */
-.dm-modal {
-  max-width: 780px;
-  width: 95%;
-  padding: 26px 28px 24px;
-  border-radius: 22px;
-}
-.dm-hd {
-  align-items: flex-start;
-  margin-bottom: 18px;
-}
-.dm-title {
-  font-family: 'Playfair Display', serif;
-  font-size: 23px;
-  font-weight: 700;
-  color: var(--td);
-  line-height: 1.2;
-}
 .dm-sub {
   font-family: 'JetBrains Mono', monospace;
   font-size: 12px;
@@ -1993,4 +1950,5 @@ select.sm-m-ctrl {
   background: #e8f5e9;
   color: var(--gD, #1b5e20);
   font-weight: 600;
-}
+}
+@media (max-width: 720px) { .dm-type-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } #day-modal-bg .dm-footer-actions { width: 100%; } #day-modal-bg .dm-footer-actions > button { flex: 1; } }

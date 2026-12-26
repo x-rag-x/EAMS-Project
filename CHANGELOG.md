@@ -1,3 +1,35 @@
+## 🔹 `v3.12` — 26 December 2026 *(Frontend Improvement)*
+
+This release delivers cross-portal UI repairs, phone-friendly layouts for staff pages, and one shared popup frame with consistent keyboard and focus behavior following `v3.11`.
+
+### **Modals, Popups & Keyboard Controls**
+- **Shared Popup Frame & Motion**: Standardized popups across four sizes (*question*, *form*, *record*, and *side panel*) with one title font, corner radius, and close button; headers and action buttons stay fixed while only the middle scrolls, popups rise and side panels slide in, and both stay still when the device asks for reduced motion.
+- **Keyboard & Safe Focus**: `Escape` now closes only the topmost popup, focus stays inside and returns to the button that opened it, delete confirmations start focused on *Cancel*, and destructive buttons name what they do (such as *Delete all logs*).
+- **All-Portal Migration**: Moved popups across *Rooms*, *Control*, *Export*, *Manage*, *Student*, *Teacher*, *Controller*, *Admin*, *Timetable*, *Logs*, and *Settings* onto the shared frame.
+- **Smart Board Notice & Maintenance Popups**: Fixed *Broadcast Notice* on *Rooms* failing to open (rebuilt with the standard layout, focus handling, and `Esc` to close), and restored the green main button and clock and tick icons in the *Maintenance window ended* popup.
+- **Timetable & Substitute Popups**: Made readiness checks, date buttons, and the calendar readable in one column inside the Save/Publish popup, unified the *Assign a Substitute* free-teacher list across *Controller*, *Teacher*, and *Timetable* (best match first with daily class counts), laid out *Faculty Conflict* clashes side by side without wrapping day names, rebuilt *Go Live on a Date* in timetable colors with standard date and time fields, styled *Choose a new start date*, and fixed declined substitute lookups to search the declined period's own date instead of period 1 of today.
+
+### **Phone Layout for Staff Pages**
+- **Top Bar & *More* Menu**: Kept only the menu button, page name, search, and bell on phones in *Admin*, *Controller*, *Control*, *Settings*, *Rooms*, *Manage*, *Export*, and *Logs* (and the menu button, page name, and bell in *Timetable*), moving status, clock, department picker, and other actions into a shared *More* menu.
+- **Buttons, Tabs & Counters**: Placed the main button first at full width on phones, wrapped tabs, filters, and card headings instead of overflowing off screen, and arranged counters two per row.
+- **Card Tables & Progressive Lists**: Displayed table rows as cards on phones with two or three key facts, status, and buttons (extra fields move behind *Details*, while the class attendance board and rights table scroll inside their own box), and loaded 20 rows at a time with *Show 20 more* in Admin *Teachers*, *Trust* students, Timetable *Subjects*, and the *Hostel* roll call.
+- **Controller & Teacher Phone Views**: Stacked Controller Inbox queue filters, list, and open request vertically (jumping to the open request when tapped), gave each workload bar its own line, and moved *Today* under the week arrows on Teacher Timetable so the page no longer scrolls sideways.
+
+### **Attendance, Leave & On-Duty**
+- **Roster, Registry & Subject Names**: Fixed the class roster and registry failing to load for class advisors when a class track id was mixed into an id-only student search field, and showed real subject names instead of codes in the roster student panel, attendance insights, and student overview.
+- **Group On-Duty Search & Invitations**: Fixed team head and member pickers for teachers and students to search from the third letter, and surfaced team head invitations at the top of the student's *On-Duty (OD)* tab inside *Leave & OD* with a tab count, teacher note, and *Add team and send* button.
+- **On-Duty Approval Cards**: Showed the event, host college, half-day coverage, and dates on each on-duty request card.
+
+### **Admin, Manage, Rooms & Portals**
+- **Manage Access Controls**: Stopped hiding edit buttons on *Manage* for Sudo Admins while access rights were still loading, and hid *Set as current* year for view-only users.
+- **Trust, Devices & Admin Dashboard**: Fixed *Forwarded to Admin* requests and device-sharing cases failing to load, described what two students have in common in plain words, listed forwarded requests on the Admin dashboard, and fixed *Device Verification* links to open that tab directly instead of falling back to *Leave Requests*.
+- **Smart Board Logs & Exam Hall Shifts**: Replaced placeholder latency, uptime, and log lines in Smart Board Logs with the board's stored status, connection, firmware, last-seen time, and address history, and matched the *Exam Hall Shift* filter to server statuses (*Open*, *Accepted*, *Released*, *Cancelled*, *Expired*) so open requests appear.
+- **Shared Timetables, Links & Tooltips**: Fixed the *Shared Timetables* page header sitting beside content instead of above it (including on phones), pointed the old *classes* link at class workspaces, kept the Student portal announcement bar below the top bar, and made tooltips appear on mouse hover only instead of sticking open after focus, clicks, taps, or scrolling.
+
+### `Total 140 Files changed and updated in v3.12`
+
+---
+
 ## 🔹 `v3.11` — 25 December 2026 *(Account Security, Weak-Network Mode, Controller Overhaul & More)*
 
 This release delivers **Smart Board Class Materials & Live Cast**, **Account Security & Forgot Password Recovery**, **Page Access & Account Management**, **Mobile Bottom Navigation & Weak-Network Attendance**,  the **Controller Hub & Management Overhaul**, the **Weft AutoGen 5-Step Studio & Rule Book**, **Combined-Class Attendance**, **Class Swaps**, **Early Warnings**, **Export Safety**, **Backup Recovery & Data Health**, and campus-scale deployment improvements following `v3.10`.

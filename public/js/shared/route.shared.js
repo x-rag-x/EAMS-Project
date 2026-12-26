@@ -93,7 +93,7 @@
         'm-edit-dept': 'overview classes subjects faculty edit',
         'm-cls-detail': 'overview subjects students edit',
         'm-subj-unified': 'overview assign edit',
-        'm-stu-detail': 'overview attendance academic leaves trust actions',
+        'm-stu-detail': 'overview attendance days academic leaves trust actions',
         'm-tch-detail': 'overview allocations edit',
         'm-trust-drawer': 'ledger devices'
       }
@@ -176,7 +176,7 @@
     timetable: {
       file: 'timetable.html',
       wired: true, // own address code (timetable.page.js ttSearch/ttUrlFor), no MusterRouter.start
-      tabs: 'workspaces:hub workspace:workspace classes:classes dashboard:dashboard grid:grid manage-matrix:mxm workload:workload rooms:rooms exports:exports ' +
+      tabs: 'workspaces:hub workspace:workspace dashboard:dashboard grid:grid classes:grid manage-matrix:mxm workload:workload rooms:rooms exports:exports ' +
         'autogen:autogen subjects:subjects approvals:approvals history:history notifications:notifications share:share rulebook:rulebook',
       pops: 'slot:slot-modal:slot comment:comment-modal:slot faculty-conflict:faculty-conflict-modal:teacher subject:tt-subject-modal:subject',
       legacyPops: 'mqq388:slot dkfm5s:comment qhjwfz:faculty-conflict wxxvxt:subject'

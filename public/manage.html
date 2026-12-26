@@ -9,7 +9,7 @@
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js"></script>
-  <script src="/js/shared/disabledTip.shared.js" defer></script>
+  <script src="/js/shared/disabledTip.shared.js?v=3.11.3" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js"></script>
   <script src="/js/core/btnState.js"></script>
@@ -17,8 +17,11 @@
   <link rel="stylesheet" href="/css/base.css?v=20261223">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
   <link rel="stylesheet" href="/css/bell.css?v=20261223n">
-  <link rel="stylesheet" href="/css/manage.css?v=3.3.0-sm4">
-  <link rel="stylesheet" href="/css/sidebar.css?v=5.1.1-head">
+  <link rel="stylesheet" href="/css/manage.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/sidebar.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/popup.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/phone.bar.css?v=3.11.0" media="(max-width:720px)">
+  <link rel="stylesheet" href="/css/phone.portal.css?v=3.11.4" media="(max-width:720px)">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
 </head>
 <body>
@@ -131,7 +134,7 @@
       <div class="ov-stat"><div class="ov-stat-dot" style="background:var(--tdi);"></div><div><div class="ov-stat-num" id="ov-total">—</div><div class="ov-stat-label">Total Days</div></div></div>
     </div>
 
-    <div style="display:grid;grid-template-columns:2fr 1fr;gap:16px;">
+    <div class="phn-one" style="display:grid;grid-template-columns:2fr 1fr;gap:16px;">
       
       <div class="card">
         <div class="card-hd">
@@ -279,7 +282,7 @@
     <div id="est-dates-panel">
       <div class="card" style="margin-bottom:12px;">
         <div class="card-body-p">
-          <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr auto;gap:9px;align-items:end;">
+          <div class="phn-two" style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr auto;gap:9px;align-items:end;">
             <div class="fg">
               <label for="ef-type" class="fl">Type</label>
               <select class="fc" id="ef-type" onchange="loadExams()">
@@ -332,7 +335,7 @@
 
     
     <div id="est-att-panel" style="display:none;">
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+      <div class="phn-one" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
         
         <div style="display:flex;flex-direction:column;gap:12px;">
           <div class="card">
@@ -569,7 +572,7 @@
 </div>
 </div>
 
-<div class="modal-bg" id="day-modal-bg">
+<div class="modal-bg" id="day-modal-bg" data-pop="md">
   <div class="modal dm-modal">
     <div class="modal-hd dm-hd">
       <div>
@@ -749,7 +752,7 @@
       <input type="text" class="dm-notes-input" id="dm-notes" placeholder="Add a note for staff (optional)">
     </div>
 
-    <div class="dm-footer">
+    <div class="dm-footer modal-ft">
       <div class="dm-footer-info">
         <div class="dm-footer-summary" id="dm-footer-summary">9 periods · all years</div>
         <div class="dm-footer-warn" id="dm-footer-warn" style="display:none;">
@@ -766,14 +769,14 @@
 </div>
 
 
-<div class="modal-bg" id="exam-modal-bg" onclick="if(event.target===this)closeModal('exam-modal-bg')">
+<div class="modal-bg" id="exam-modal-bg" onclick="if(event.target===this)closeModal('exam-modal-bg')" data-pop="md">
   <div class="modal modal-lg">
     <div class="modal-hd">
       <div>
         <div class="modal-title" id="exam-modal-title">Add Exam</div>
         <div class="modal-sub">Schedule a new exam and auto-mark calendar dates.</div>
       </div>
-      <div class="modal-close" onclick="closeModal('exam-modal-bg')"><re-icon icon="x" size="18"></re-icon></div>
+      <button class="modal-close" onclick="closeModal('exam-modal-bg')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
     </div>
     <input type="hidden" id="em-id">
     <div class="fgrid fg2" style="margin-bottom:12px;">
@@ -829,13 +832,13 @@
 </div>
 
 
-<div class="modal-bg" id="view-att-bg" onclick="if(event.target===this)closeModal('view-att-bg')">
+<div class="modal-bg" id="view-att-bg" onclick="if(event.target===this)closeModal('view-att-bg')" data-pop="lg">
   <div class="modal modal-lg">
     <div class="modal-hd">
       <div><div class="modal-title" id="vam-title">Hall Attendance</div><div class="modal-sub" id="vam-sub"></div></div>
-      <div style="display:flex;gap:7px;align-items:center;">
+      <div>
         <button class="btn-out btn-sm" onclick="window.print()"><re-icon icon="printer" size="14"></re-icon> Print</button>
-        <div class="modal-close" onclick="closeModal('view-att-bg')"><re-icon icon="x" size="18"></re-icon></div>
+        <button class="modal-close" onclick="closeModal('view-att-bg')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
       </div>
     </div>
     <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:12px;font-size:11.5px;color:var(--tmu);" id="vam-meta"></div>
@@ -853,17 +856,17 @@
 </div>
 
 
-<div class="modal-bg" id="year-modal-bg" onclick="if(event.target===this)closeModal('year-modal-bg')">
+<div class="modal-bg" id="year-modal-bg" onclick="if(event.target===this)closeModal('year-modal-bg')" data-pop="md">
   <div class="modal modal-lg yr-modal">
     <div class="yr-modal-hd">
       <div class="yr-card-hd-left">
-        <span class="yr-card-ic"><re-icon icon="book-open" size="18"></re-icon></span>
+        <span class="yr-card-ic mp-ic"><re-icon icon="book-open" size="18"></re-icon></span>
         <div>
-          <div class="yr-modal-title" id="ym-title">Add academic year</div>
-          <div class="yr-modal-sub" id="ym-sub">Create a new academic year with its batches</div>
+          <div class="yr-modal-title modal-title" id="ym-title">Add academic year</div>
+          <div class="yr-modal-sub modal-sub" id="ym-sub">Create a new academic year with its batches</div>
         </div>
       </div>
-      <button type="button" class="yr-modal-close" onclick="closeModal('year-modal-bg')" aria-label="Close dialog"><re-icon icon="x" size="18"></re-icon></button>
+      <button type="button" class="yr-modal-close modal-close" onclick="closeModal('year-modal-bg')" aria-label="Close dialog"><re-icon icon="x" size="18"></re-icon></button>
     </div>
     <input type="hidden" id="ym-id">
 
@@ -936,14 +939,14 @@
 </div>
 
 
-<div class="modal-bg" id="batch-modal-bg" onclick="if(event.target===this)closeModal('batch-modal-bg')">
+<div class="modal-bg" id="batch-modal-bg" onclick="if(event.target===this)closeModal('batch-modal-bg')" data-pop="sm">
   <div class="modal">
     <div class="modal-hd">
       <div>
         <div class="modal-title" id="bm-title">Edit Batch</div>
         <div class="modal-sub" id="bm-sub">Update current year and semester</div>
       </div>
-      <div class="modal-close" onclick="closeModal('batch-modal-bg')"><re-icon icon="x" size="18"></re-icon></div>
+      <button class="modal-close" onclick="closeModal('batch-modal-bg')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
     </div>
     <input type="hidden" id="bm-year-id">
     <input type="hidden" id="bm-batch-track-id">
@@ -978,14 +981,14 @@
 </div>
 
 
-<div class="modal-bg" id="delete-month-modal-bg" onclick="if(event.target===this)closeModal('delete-month-modal-bg')">
-  <div class="modal" style="max-width:480px;">
+<div class="modal-bg" id="delete-month-modal-bg" onclick="if(event.target===this)closeModal('delete-month-modal-bg')" data-pop="sm">
+  <div class="modal">
     <div class="modal-hd">
       <div>
         <div class="modal-title"><re-icon icon="trash2" size="14"></re-icon> Delete Month from Database</div>
         <div class="modal-sub">This action cannot be undone</div>
       </div>
-      <div class="modal-close" onclick="closeModal('delete-month-modal-bg')"><re-icon icon="x" size="18"></re-icon></div>
+      <button class="modal-close" onclick="closeModal('delete-month-modal-bg')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
     </div>
     <div style="margin-bottom:16px;">
       <div style="font-size:13px;color:var(--tmu);line-height:1.7;margin-bottom:14px;">
@@ -997,23 +1000,23 @@
     </div>
     <div class="form-actions">
       <button class="btn-form-ghost" onclick="closeModal('delete-month-modal-bg')">Cancel</button>
-      <button class="btn-form-del" onclick="confirmDeleteCalendarMonth()"><re-icon icon="trash2" size="14"></re-icon> Delete Month</button>
+      <button type="button" class="btn-danger" onclick="confirmDeleteCalendarMonth()"><re-icon icon="trash2" size="14"></re-icon> Delete Month</button>
     </div>
   </div>
 </div>
 
 
-<div class="modal-bg" id="reg-modal-bg" onclick="if(event.target===this)closeModal('reg-modal-bg')">
-  <div class="modal yr-modal" style="max-width:480px;">
+<div class="modal-bg" id="reg-modal-bg" onclick="if(event.target===this)closeModal('reg-modal-bg')" data-pop="sm">
+  <div class="modal yr-modal">
     <div class="yr-modal-hd">
       <div class="yr-card-hd-left">
-        <span class="yr-card-ic"><re-icon icon="file-text" size="18"></re-icon></span>
+        <span class="yr-card-ic mp-ic"><re-icon icon="file-text" size="18"></re-icon></span>
         <div>
-          <div class="yr-modal-title" id="reg-m-title">Add curriculum regulation</div>
-          <div class="yr-modal-sub" id="reg-m-sub">Define the regulation year for subjects and batches</div>
+          <div class="yr-modal-title modal-title" id="reg-m-title">Add curriculum regulation</div>
+          <div class="yr-modal-sub modal-sub" id="reg-m-sub">Define the regulation year for subjects and batches</div>
         </div>
       </div>
-      <button type="button" class="yr-modal-close" onclick="closeModal('reg-modal-bg')" aria-label="Close dialog"><re-icon icon="x" size="18"></re-icon></button>
+      <button type="button" class="yr-modal-close modal-close" onclick="closeModal('reg-modal-bg')" aria-label="Close dialog"><re-icon icon="x" size="18"></re-icon></button>
     </div>
     <div class="yr-modal-body">
       <div class="fg" style="margin-bottom:14px;">
@@ -1050,27 +1053,28 @@
 
 <script src="/js/core/session.js?v=3.0.1-rh1"></script>
 <script src="/js/core/notifications.page.js?v=20261224a"></script>
-<script src="/js/core/modal.js?v=20261028b"></script>
-<script src="/js/core/popup.js"></script>
+<script src="/js/core/modal.js?v=3.11.4"></script>
+<script src="/js/core/popup.js?v=3.11.4"></script>
 <script src="/js/core/toast.js?v=20261217"></script>
 <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1"></script>
-<script src="/js/core/guard.js?v=3.0.0-sb1"></script>
-<script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
+<script src="/js/core/guard.js?v=3.0.1-sb1"></script>
+<script src="/js/shared/sidebar.shared.js?v=3.11.4"></script>
+  <script src="/js/shared/phonePortal.shared.js?v=3.11.4"></script>
 <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js?v=3.0.1-rh1"></script>
 <script src="/js/pages/pages.routes.js"></script>
-<script src="/js/pages/manage.page.js?v=3.3.3-rh1"></script>
+<script src="/js/pages/manage.page.js?v=3.11.4"></script>
 
   
-  <div class="modal-bg" id="modal-sm-new-set">
+  <div class="modal-bg" id="modal-sm-new-set" data-pop="md">
     <div class="modal sm-modal" role="dialog" aria-modal="true" aria-labelledby="sm-new-title">
       <div class="sm-m-hd">
-        <div class="sm-m-ic"><re-icon icon="layers" size="20"></re-icon></div>
+        <div class="sm-m-ic mp-ic"><re-icon icon="layers" size="20"></re-icon></div>
         <div class="sm-m-titlewrap">
-          <h2 class="sm-m-title" id="sm-new-title">New semester subject set</h2>
-          <p class="sm-m-sub">Create an empty draft for a batch and semester</p>
+          <h2 class="sm-m-title modal-title" id="sm-new-title">New semester subject set</h2>
+          <p class="sm-m-sub modal-sub">Create an empty draft for a batch and semester</p>
         </div>
-        <button type="button" class="sm-m-close" onclick="closeModal('modal-sm-new-set')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
+        <button type="button" class="sm-m-close modal-close" onclick="closeModal('modal-sm-new-set')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
       </div>
       <div class="sm-m-body">
         <div class="sm-m-fg">
@@ -1122,15 +1126,15 @@
   </div>
 
   
-  <div class="modal-bg" id="modal-sm-add-subj">
+  <div class="modal-bg" id="modal-sm-add-subj" data-pop="md">
     <div class="modal sm-modal sm-modal-wide" role="dialog" aria-modal="true" aria-labelledby="sm-add-subj-title">
       <div class="sm-m-hd">
-        <div class="sm-m-ic" id="sm-add-subj-ic"><re-icon icon="plus" size="20"></re-icon></div>
+        <div class="sm-m-ic mp-ic" id="sm-add-subj-ic"><re-icon icon="plus" size="20"></re-icon></div>
         <div class="sm-m-titlewrap">
-          <h2 class="sm-m-title" id="sm-add-subj-title">Add subject to semester set</h2>
-          <p class="sm-m-sub" id="sm-add-subj-sub">Configure weekly slots, category, block length, and blend split</p>
+          <h2 class="sm-m-title modal-title" id="sm-add-subj-title">Add subject to semester set</h2>
+          <p class="sm-m-sub modal-sub" id="sm-add-subj-sub">Configure weekly slots, category, block length, and blend split</p>
         </div>
-        <button type="button" class="sm-m-close" onclick="closeModal('modal-sm-add-subj')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
+        <button type="button" class="sm-m-close modal-close" onclick="closeModal('modal-sm-add-subj')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
       </div>
       <div class="sm-m-body">
         <div class="sm-add-tabs" id="sm-add-tabs" role="tablist" aria-label="Add subject mode">
@@ -1226,15 +1230,15 @@
   </div>
 
   
-  <div class="modal-bg" id="modal-sm-amend">
+  <div class="modal-bg" id="modal-sm-amend" data-pop="sm">
     <div class="modal sm-modal" role="dialog" aria-modal="true" aria-labelledby="sm-amend-title">
       <div class="sm-m-hd">
-        <div class="sm-m-ic"><re-icon icon="lock" size="19"></re-icon></div>
+        <div class="sm-m-ic mp-ic"><re-icon icon="lock" size="19"></re-icon></div>
         <div class="sm-m-titlewrap">
-          <h2 class="sm-m-title" id="sm-amend-title">Amend locked set</h2>
-          <p class="sm-m-sub" id="sm-amend-sub">This set is locked for timetable generation</p>
+          <h2 class="sm-m-title modal-title" id="sm-amend-title">Amend locked set</h2>
+          <p class="sm-m-sub modal-sub" id="sm-amend-sub">This set is locked for timetable generation</p>
         </div>
-        <button type="button" class="sm-m-close" onclick="closeModal('modal-sm-amend')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
+        <button type="button" class="sm-m-close modal-close" onclick="closeModal('modal-sm-amend')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
       </div>
       <div class="sm-m-body">
         <p class="sm-m-lead">Unlocking returns the set to <b>Draft</b> state so you can add, adjust, or remove subjects before re-approval.</p>
@@ -1255,15 +1259,15 @@
   </div>
 
   
-  <div class="modal-bg" id="modal-sm-clone">
+  <div class="modal-bg" id="modal-sm-clone" data-pop="md">
     <div class="modal sm-modal" role="dialog" aria-modal="true" aria-labelledby="sm-clone-title">
       <div class="sm-m-hd">
-        <div class="sm-m-ic"><re-icon icon="copy" size="19"></re-icon></div>
+        <div class="sm-m-ic mp-ic"><re-icon icon="copy" size="19"></re-icon></div>
         <div class="sm-m-titlewrap">
-          <h2 class="sm-m-title" id="sm-clone-title">Clone semester subject set</h2>
-          <p class="sm-m-sub">Copy a set into another batch or semester</p>
+          <h2 class="sm-m-title modal-title" id="sm-clone-title">Clone semester subject set</h2>
+          <p class="sm-m-sub modal-sub">Copy a set into another batch or semester</p>
         </div>
-        <button type="button" class="sm-m-close" onclick="closeModal('modal-sm-clone')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
+        <button type="button" class="sm-m-close modal-close" onclick="closeModal('modal-sm-clone')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
       </div>
       <div class="sm-m-body">
         <div class="sm-m-fg" id="sm-clone-source-wrap">
@@ -1311,15 +1315,15 @@
   </div>
 
   
-  <div class="modal-bg" id="modal-sm-edit-set">
+  <div class="modal-bg" id="modal-sm-edit-set" data-pop="md">
     <div class="modal sm-modal" role="dialog" aria-modal="true" aria-labelledby="sm-edit-set-title">
       <div class="sm-m-hd">
-        <div class="sm-m-ic"><re-icon icon="edit" size="19"></re-icon></div>
+        <div class="sm-m-ic mp-ic"><re-icon icon="edit" size="19"></re-icon></div>
         <div class="sm-m-titlewrap">
-          <h2 class="sm-m-title" id="sm-edit-set-title">Edit semester subject set</h2>
-          <p class="sm-m-sub" id="sm-edit-set-sub">Update set details before HOD approval</p>
+          <h2 class="sm-m-title modal-title" id="sm-edit-set-title">Edit semester subject set</h2>
+          <p class="sm-m-sub modal-sub" id="sm-edit-set-sub">Update set details before HOD approval</p>
         </div>
-        <button type="button" class="sm-m-close" onclick="closeModal('modal-sm-edit-set')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
+        <button type="button" class="sm-m-close modal-close" onclick="closeModal('modal-sm-edit-set')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
       </div>
       <div class="sm-m-body">
         <div class="sm-m-fg">
@@ -1339,16 +1343,18 @@
   </div>
 
   
-  <div class="modal-bg allow-backdrop-close" id="modal-sm-confirm">
+  <div class="modal-bg allow-backdrop-close" id="modal-sm-confirm" data-pop="sm">
     <div class="modal sm-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="sm-confirm-title">
-      <div class="sm-c-body">
-        <span class="sm-m-ic" id="sm-confirm-ic"><re-icon icon="alert-triangle" size="18"></re-icon></span>
-        <h2 class="sm-c-title" id="sm-confirm-title">Confirm action</h2>
-        <p class="sm-c-msg" id="sm-confirm-msg"></p>
+      <div class="modal-hd">
+        <span class="sm-m-ic mp-ic" id="sm-confirm-ic"><re-icon icon="alert-triangle" size="18"></re-icon></span>
+        <h2 class="sm-c-title modal-title" id="sm-confirm-title">Confirm action</h2>
       </div>
-      <div class="sm-c-ft">
+      <div class="mbody">
+        <p class="mp-text" id="sm-confirm-msg"></p>
+      </div>
+      <div class="sm-c-ft modal-ft">
         <button type="button" class="sm-pill-btn sm-pill-out" id="sm-confirm-cancel">Cancel</button>
-        <button type="button" class="sm-pill-btn sm-pill-dark" id="sm-confirm-ok">Confirm</button>
+        <button type="button" class="sm-pill-btn btn-danger" id="sm-confirm-ok">Confirm</button>
       </div>
     </div>
   </div>

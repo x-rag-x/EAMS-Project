@@ -176,7 +176,7 @@
     input.id = id;
     input.placeholder = placeholderText;
     input.autocomplete = autocompleteAttr;
-    input.style.cssText = 'width:100%;box-sizing:border-box;padding:10px 40px 10px 12px;border:1.5px solid var(--br,#cbd5e1);border-radius:10px;background:var(--bg,#f8fafc);color:var(--td,#0f172a);font-size:13.5px;font-family:inherit;outline:none;transition:border-color 0.15s ease;';
+    input.style.cssText = 'width:100%;box-sizing:border-box;padding:10px 40px 10px 12px;border:1.5px solid var(--br,#cbd5e1);border-radius:12px;background:var(--bg,#f8fafc);color:var(--td,#0f172a);font-size:13.5px;font-family:inherit;outline:none;transition:border-color 0.15s ease;';
 
     input.addEventListener('focus', function () {
       input.style.borderColor = 'var(--gD,#1B5E20)';
@@ -224,7 +224,7 @@
 
     var card = document.createElement('div');
     card.className = 'modal';
-    card.style.cssText = 'width:100%;max-width:480px;background:var(--card,#ffffff);color:var(--td,#0f172a);border:1px solid rgba(255,255,255,0.16);border-radius:16px;padding:24px;box-shadow:0 25px 50px -12px rgba(0,0,0,0.5);box-sizing:border-box;display:block;position:relative;';
+    card.style.cssText = 'width:100%;max-width:440px;max-height:calc(100dvh - 48px);overflow-y:auto;background:var(--card,#ffffff);color:var(--td,#0f172a);border:0;border-radius:20px;padding:24px;box-shadow:0 25px 50px -12px rgba(0,0,0,0.5);box-sizing:border-box;display:block;position:relative;';
 
     // Header (Bootstrap Wizard style)
     var hd = document.createElement('div');
@@ -234,14 +234,14 @@
     var titleRow = document.createElement('div');
     titleRow.id = 'fpw-modal-title';
     titleRow.className = 'modal-title';
-    titleRow.style.cssText = 'font-size:18px;font-weight:700;display:flex;align-items:center;gap:8px;color:var(--td,#0f172a);';
+    titleRow.style.cssText = 'font-family:Poppins,system-ui,sans-serif;font-size:18px;font-weight:600;display:flex;align-items:center;gap:8px;color:var(--td,#0f172a);';
 
     var iconSpan = document.createElement('span');
     iconSpan.innerHTML = SHIELD_SVG;
     iconSpan.style.cssText = 'display:inline-flex;align-items:center;color:var(--gD,#1B5E20);flex-shrink:0;';
 
     var titleText = document.createElement('span');
-    titleText.textContent = 'Password Change Required';
+    titleText.textContent = 'Choose a new password';
 
     titleRow.appendChild(iconSpan);
     titleRow.appendChild(titleText);
@@ -290,7 +290,7 @@
     logoutBtn.type = 'button';
     logoutBtn.id = 'fpw-btn-logout';
     logoutBtn.textContent = isLoginContext() ? 'Back to Sign In' : 'Sign out';
-    logoutBtn.style.cssText = 'background:transparent;border:1px solid var(--br,#cbd5e1);color:var(--tmu,#475569);border-radius:10px;padding:10px 14px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;';
+    logoutBtn.style.cssText = 'background:transparent;border:1px solid var(--br,#cbd5e1);color:var(--tmu,#475569);border-radius:999px;padding:10px 14px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;';
     logoutBtn.addEventListener('click', handleSignOut);
 
     var submitBtn = document.createElement('button');
@@ -298,7 +298,7 @@
     submitBtn.id = 'fpw-btn-submit';
     submitBtn.className = 'btn-form-pri';
     submitBtn.textContent = 'Update Password';
-    submitBtn.style.cssText = 'flex:1;background:var(--gD,#1B5E20);color:#ffffff;border:none;border-radius:10px;padding:11px 18px;font-size:13.5px;font-weight:700;cursor:pointer;font-family:inherit;transition:opacity 0.15s ease;';
+    submitBtn.style.cssText = 'flex:1;background:var(--gD,#1B5E20);color:#ffffff;border:none;border-radius:999px;padding:11px 18px;font-size:13.5px;font-weight:700;cursor:pointer;font-family:inherit;transition:opacity 0.15s ease;';
     submitBtn.addEventListener('click', submitForcePw);
 
     actions.appendChild(logoutBtn);
@@ -338,7 +338,7 @@
     resignInBtn.id = 'fpw-btn-resignin';
     resignInBtn.className = 'btn-form-pri';
     resignInBtn.textContent = 'Continue to Sign In';
-    resignInBtn.style.cssText = 'width:100%;background:var(--gD,#1B5E20);color:#ffffff;border:none;border-radius:10px;padding:11px 18px;font-size:13.5px;font-weight:700;cursor:pointer;font-family:inherit;';
+    resignInBtn.style.cssText = 'width:100%;background:var(--gD,#1B5E20);color:#ffffff;border:none;border-radius:999px;padding:11px 18px;font-size:13.5px;font-weight:700;cursor:pointer;font-family:inherit;';
     resignInBtn.addEventListener('click', goToFreshSignIn);
 
     successWrap.appendChild(okBadge);

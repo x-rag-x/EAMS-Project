@@ -12,15 +12,18 @@
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js"></script>
-  <script src="/js/shared/disabledTip.shared.js" defer></script>
+  <script src="/js/shared/disabledTip.shared.js?v=3.11.3" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js"></script>
   <link rel="stylesheet" href="/css/base.css?v=20261223">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
   <link rel="stylesheet" href="/css/bell.css?v=20261223n">
-  <link rel="stylesheet" href="/css/logs.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/logs.css?v=3.11.4">
   <link rel="stylesheet" href="/css/logs.security.css?v=3.11.0">
-  <link rel="stylesheet" href="/css/sidebar.css?v=5.1.1-head">
+  <link rel="stylesheet" href="/css/sidebar.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/popup.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/phone.bar.css?v=3.11.0" media="(max-width:720px)">
+  <link rel="stylesheet" href="/css/phone.portal.css?v=3.11.4" media="(max-width:720px)">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
 </head>
 
@@ -243,50 +246,34 @@
 
   </div>
 
-  <div class="modal-overlay no-backdrop-close" id="m-clear-logs" onclick="if(event.target===this)closeClearLogsModal()">
-    <div class="modal-card" style="max-width:440px;">
-      <div class="modal-header" style="background:#fef2f2;border-bottom-color:#fecaca;">
-        <div class="modal-title-group">
-          <span style="font-size:22px;"><re-icon icon="trash2"></re-icon></span>
-          <div>
-            <div class="modal-title" style="color:var(--danger);">Clear All Audit Logs</div>
-            <div style="font-size:11.5px;color:var(--tmu);margin-top:2px;">Irreversible Database Action</div>
-          </div>
-        </div>
-        <button class="modal-close-btn" onclick="closeClearLogsModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+  <div class="modal-bg" id="m-clear-logs" data-pop="sm">
+    <div class="modal">
+      <div class="modal-hd">
+        <h2 class="modal-title">Delete all logs?</h2>
+        <button type="button" class="modal-close" onclick="closeModal('m-clear-logs')" aria-label="Close">×</button>
       </div>
-
-      <div class="modal-body" style="padding:22px 24px;">
-        <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:12px;padding:14px;color:#991b1b;font-size:13px;line-height:1.5;">
-          <b><re-icon icon="alert-triangle"></re-icon> WARNING:</b> Are you sure you want to permanently purge all activity logs from the database? This action cannot be undone.
-        </div>
+      <div class="modal-body">
+        <p class="mp-text">Every entry of every portal is removed from the database. This cannot be undone.</p>
       </div>
-
-      <div class="modal-actions" style="padding:14px 24px 20px 24px;display:flex;justify-content:flex-end;gap:10px;border-top:1px solid var(--brl);">
-        <button type="button" class="btn-out" onclick="closeClearLogsModal()">Cancel</button>
-        <button type="button" class="btn-pri" id="btn-confirm-clear-logs" onclick="confirmClearLogs()" style="background:var(--danger);border-color:var(--danger);box-shadow:0 4px 14px rgba(220,38,38,.25);"><re-icon icon="trash2" size="14"></re-icon> ️ Yes, Clear All Logs</button>
+      <div class="modal-ft">
+        <button type="button" class="btn-out" onclick="closeModal('m-clear-logs')">Cancel</button>
+        <button type="button" class="btn-danger" id="btn-confirm-clear-logs" onclick="confirmClearLogs()">Delete all logs</button>
       </div>
     </div>
   </div>
 
-  <div class="modal-overlay" id="m-log-detail" onclick="if(event.target===this)closeDetailModal()">
-    <div class="modal-card">
-      <div class="modal-header">
-        <div class="modal-title-group">
-          <span style="font-size:20px;" id="modal-type-icon"><re-icon icon="clipboard-list"></re-icon></span>
-          <div>
-            <div class="modal-title" id="modal-action-title">Log Activity Detail</div>
-            <div style="font-size:11.5px;color:var(--tmu);display:flex;align-items:center;gap:8px;margin-top:2px;">
-              <span class="log-track-id" id="modal-track-id">TR-LOG-000000</span>
-              <span id="modal-timestamp">—</span>
-            </div>
-          </div>
+  <div class="modal-bg" id="m-log-detail" data-pop="lg">
+    <div class="modal">
+      <div class="modal-hd">
+        <div>
+          <h2 class="modal-title" id="modal-action-title">Log entry</h2>
+          <p class="modal-sub"><span id="modal-track-id">TR-LOG-000000</span>, <span id="modal-timestamp"></span></p>
         </div>
-        <button class="modal-close-btn" onclick="closeDetailModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" class="modal-close" onclick="closeModal('m-log-detail')" aria-label="Close">×</button>
       </div>
-
-      <div class="modal-body" id="modal-body-content">
-        
+      <div class="modal-body" id="modal-body-content"></div>
+      <div class="modal-ft">
+        <button type="button" class="btn-out" onclick="closeModal('m-log-detail')">Close</button>
       </div>
     </div>
   </div>
@@ -299,15 +286,16 @@
   <script src="/js/core/notifications.page.js?v=20261224a"></script>
   <script src="/js/core/toast.js?v=20261217"></script>
   <script src="/js/core/btnState.js"></script>
-  <script src="/js/core/modal.js"></script>
-  <script src="/js/core/popup.js"></script>
-  <script src="/js/core/guard.js?v=3.0.0-sb1"></script>
-  <script src="/js/shared/sidebar.shared.js?v=3.0.0-sb1"></script>
+  <script src="/js/core/modal.js?v=3.11.4"></script>
+  <script src="/js/core/popup.js?v=3.11.4"></script>
+  <script src="/js/core/guard.js?v=3.0.1-sb1"></script>
+  <script src="/js/shared/sidebar.shared.js?v=3.11.4"></script>
+  <script src="/js/shared/phonePortal.shared.js?v=3.11.4"></script>
   <script src="/js/pages/pages.routes.js"></script>
   <script src="/js/shared/featureLock.shared.js"></script>
   <script src="/js/shared/exportTrigger.shared.js?v=3.8.2"></script>
   <script src="/js/pages/logs.security.js?v=3.11.0"></script>
-  <script src="/js/pages/logs.page.js?v=3.11.0"></script>
+  <script src="/js/pages/logs.page.js?v=3.11.4"></script>
 </body>
 
 </html>

@@ -21,6 +21,7 @@ const { registryExportLimiter } = require('../utils/rateLimiters');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { buildRegistry, parseYearNum } = require('../services/registryBuilder');
 const { generateExcel, generatePdf } = require('../services/registryExportService');
+const { findSubjects } = require('../services/attendanceInsights');
 const { computeDeviceTrust } = require('../utils/deviceTrust');
 const { logAction } = require('../utils/logAction');
 const { getCachedSettings } = require('../utils/settingsCache');
@@ -310,11 +311,8 @@ router.get('/roster', validate(S['GET /roster']), asyncHandler(async (req, res, 
     const configuredPeriods = Number(settings.academic?.periodsPerDay) || 7;
     const periodsPerDay = Math.max(configuredPeriods, maxSlotPeriod, maxAttPeriod, 7);
 
-    // Students
-    const studentQueries = [
-      { classId: { $in: validClassIds } },
-      { classId: cls._id }
-    ];
+    // Students (their classId is an ObjectId, so the class track id must not be searched here)
+    const studentQueries = [{ classId: cls._id }];
     if (cls.name) studentQueries.push({ class: cls.name });
 
     const students = await M.Student.find({ $or: studentQueries })
@@ -889,6 +887,7 @@ router.get('/roster/student', validate(S['GET /roster/student']), asyncHandler(a
     const periodBreakdowns = [];
 
     if (attDoc && Array.isArray(attDoc.periods)) {
+      const subjectOf = await findSubjects(attDoc.periods.map(p => p.subjectTrackId));
       for (const p of attDoc.periods) {
         const pNum = (p.periodNumbers && p.periodNumbers[0]) || p.periodNumber || 1;
         const rec = p.records?.find(r => r.studentTrackId === qStudentTrackId);
@@ -941,6 +940,7 @@ router.get('/roster/student', validate(S['GET /roster/student']), asyncHandler(a
         periodBreakdowns.push({
           periodNumber: pNum,
           subject: p.subjectTrackId,
+          subjectName: subjectOf.get(p.subjectTrackId)?.name || '',
           method,
           status,
           markedAt: liveMark?.markedAt || p.markedAt,

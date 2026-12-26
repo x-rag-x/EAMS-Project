@@ -42,7 +42,10 @@ mongoose.connect(cfg.MONGO_URI, {
   autoIndex: process.env.AUTO_INDEX === 'true' ? true : !isDevFastBoot
 })
   .then(async() => {
-    console.log(`  [3/4] Database      →  MongoDB connected (${cfg.DB_NAME})`);
+    const dbLabel = cfg.DB_NAME || 'default';
+    const poolLabel = `${isDevFastBoot ? 0 : 1}–20`;
+    const autoIndexLabel = (process.env.AUTO_INDEX === 'true' ? true : !isDevFastBoot) ? 'ON' : 'OFF';
+    console.log(`  [3/4] Database      →  MongoDB connected (${dbLabel} · pool ${poolLabel} · autoIndex ${autoIndexLabel})`);
     const [, settingsByKey] = await Promise.all([
       seedAdmin(),
       seedSettings()
@@ -52,8 +55,10 @@ mongoose.connect(cfg.MONGO_URI, {
       initAggregatedCounts()
     ]);
     startSessionMonitor();
+    let migrationStatus = 'synced';
     if (isDevFastBoot) {
       if (process.env.SKIP_STARTUP_MIGRATIONS !== 'true') {
+        migrationStatus = 'deferred 12s';
         const bgTimer = setTimeout(() => {
           Promise.all([
             syncActiveLoginSessions(),
@@ -61,6 +66,8 @@ mongoose.connect(cfg.MONGO_URI, {
           ]).catch(() => {});
         }, 12000);
         if (bgTimer.unref) bgTimer.unref();
+      } else {
+        migrationStatus = 'skipped';
       }
     } else {
       await Promise.all([
@@ -69,8 +76,10 @@ mongoose.connect(cfg.MONGO_URI, {
         backfillLeaveRequestIds()
       ]);
     }
-    console.log(`  [4/4] System State  →  Admin user verified · Default settings loaded · Telemetry synced`);
-    console.log(`\n  ✔ Muster Server is ready for access → http://localhost:${process.env.PORT || cfg.PORT || 3000}\n`);
+    const readyHost = process.env.HOST || 'localhost';
+    const readyPort = process.env.PORT || cfg.PORT || 3000;
+    console.log(`  [4/4] System State  →  Admin · Settings · Academic year · Counts · Session monitor (10s) · Migrations ${migrationStatus}`);
+    console.log(`\n  ✔ Muster Server is ready for access → http://${readyHost}:${readyPort}\n`);
   })
   .catch(err => { console.error('  [!] MongoDB error:', err.message); process.exit(1); });
 

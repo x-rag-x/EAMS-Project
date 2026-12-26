@@ -5,8 +5,13 @@
  * Behaviour: js/shared/sidebar.shared.js. First-paint state: js/shared/sidebar.boot.js.
  */
 
-:root { --sb-w: 226px; }
-@media (min-width: 769px) { html.msb-collapsed { --sb-w: 94px; } } /* 12 + 70 + 12 */
+/* The room the sidebar takes, set on the content beside it. Not inherited and not on :root: there, every open and
+   close made the browser restyle every element of the page. .msb-closing: on its way to the rail. */
+@property --sb-w { syntax: '<length>'; inherits: false; initial-value: 0px; }
+.mc, .app > .main, .bulk-app .main, .floating-save-bar { --sb-w: 226px; }
+@media (min-width: 769px) {
+  html:is(.msb-collapsed, .msb-closing) :is(.mc, .app > .main, .bulk-app .main, .floating-save-bar) { --sb-w: 94px; } /* 12 + 70 + 12 */
+}
 
 .msb,
 .msb-toggle {
@@ -30,9 +35,11 @@
   --msb-spring: cubic-bezier(.34, 1.45, .5, 1);
   --ease: cubic-bezier(.22, 1, .36, 1);
   --glide: cubic-bezier(.45, 0, .15, 1);
+  --msb-move: 380ms; /* opening and closing; sidebar.shared.js reads it too */
   --msb-pill-inset: 0px;
   --msb-pill-r: 21px;
   --msb-piece-shadow: inset 0 0 0 1px var(--msb-line), 0 8px 24px rgba(24, 29, 24, .09), 0 1px 3px rgba(24, 29, 24, .06);
+  --msb-pod-shadow: inset 0 0 0 1px var(--msb-line), 0 10px 30px rgba(24, 29, 24, .10), 0 2px 6px rgba(24, 29, 24, .06);
 }
 
 .msb, .msb *, .msb *::before, .msb *::after, .msb-toggle, .msb-toggle * { box-sizing: border-box; }
@@ -61,8 +68,7 @@
   color: var(--msb-on);
   font-family: 'Poppins', system-ui, -apple-system, 'Segoe UI', sans-serif;
   -webkit-font-smoothing: antialiased;
-  transition: width 520ms var(--ease), padding 520ms var(--ease), top 520ms var(--ease), bottom 520ms var(--ease),
-    left 520ms var(--ease), background-color 320ms ease, box-shadow 320ms ease, transform 220ms cubic-bezier(.16, 1, .3, 1);
+  transition: transform var(--msb-move) var(--ease); /* sliding all of it away, in step with the content (MusterSidebar.glide) */
 }
 /* timetable split view slides the whole sidebar out of the way (js/core/tabWorkspace.js) */
 @media (min-width: 769px) { .msb.sb.sb-split-collapsed { transform: translateX(calc(-100% - 12px)); } }
@@ -76,9 +82,6 @@
   margin: 0 -4px;
   padding: 0 4px;
   border-radius: 32px;
-  background-color: transparent;
-  box-shadow: inset 0 0 0 1px transparent, 0 8px 24px transparent, 0 1px 3px transparent;
-  transition: padding 520ms var(--ease), background-color 320ms ease, box-shadow 320ms ease;
 }
 .msb .msb-brand {
   display: flex;
@@ -86,11 +89,10 @@
   align-items: flex-start; /* one left edge for the logo, the headings and the icons */
   height: 46px;
   padding-left: 12px;
-  transition: height 520ms var(--ease), padding 520ms var(--ease), margin 520ms var(--ease);
   animation: msb-rise 560ms var(--ease) backwards;
 }
 .msb .msb-brand-row { display: flex; align-items: center; height: 28px; color: var(--msb-primary); }
-.msb .msb-logo { display: block; flex: none; width: 34px; height: 27px; transform: translateY(9px); transition: transform 520ms var(--ease); } /* centred on the two lines beside it */
+.msb .msb-logo { display: block; flex: none; width: 34px; height: 27px; transform: translateY(9px); } /* centred on the two lines beside it */
 .msb .wm-head-row .msb-brand { padding-left: 0; }
 .msb .msb-logo--maint { display: none; width: 29px; height: 29px; border-radius: 7px; object-fit: cover; flex: none; }
 html.muster-maint-on .msb svg.msb-logo { display: none; }
@@ -105,7 +107,6 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   line-height: 28px;
   letter-spacing: -.015em;
   color: var(--msb-primary);
-  transition: width 520ms var(--ease), opacity 260ms ease 120ms;
 }
 .msb .msb-sub {
   display: block;
@@ -120,7 +121,6 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   letter-spacing: 0;
   text-transform: none;
   color: var(--msb-on-var);
-  transition: opacity 240ms ease 150ms;
 }
 
 /* mode chip (only where the page has a role / mode badge) */
@@ -130,7 +130,6 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   max-width: 100%;
   height: 26px;
   margin: 12px 0 0;
-  transition: margin 520ms var(--ease), height 520ms var(--ease);
   animation: msb-rise 560ms var(--ease) 60ms backwards;
 }
 .msb .msb-chip {
@@ -144,7 +143,6 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   background: var(--msb-tint);
   box-shadow: inset 0 0 0 1px var(--msb-tint-line);
   color: var(--msb-primary);
-  transition: opacity 200ms ease 120ms, transform 320ms var(--ease);
 }
 .msb .msb-chip-dot {
   flex: none;
@@ -154,7 +152,7 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   background: var(--msb-solid);
   animation: msb-ping 2.6s ease-out infinite;
 }
-.msb .msb-chip-clip { max-width: 200px; overflow: hidden; transition: max-width 520ms var(--ease); }
+.msb .msb-chip-clip { max-width: 200px; overflow: hidden; }
 .msb .msb-chip-text {
   display: block;
   margin: 0;
@@ -168,7 +166,6 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   font-weight: 600;
   line-height: 26px;
   color: inherit;
-  transition: opacity 240ms ease 120ms;
 }
 .msb .msb-railname {
   position: absolute;
@@ -183,7 +180,6 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   pointer-events: none;
   opacity: 0;
   transform: translate(-50%, -50%) scale(.85);
-  transition: opacity 90ms ease, transform 200ms ease;
 }
 .msb .msb-railname--solo {
   position: static;
@@ -192,7 +188,6 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   overflow: hidden;
   text-align: center;
   transform: scale(.85);
-  transition: height 520ms var(--ease), margin 520ms var(--ease), opacity 90ms ease, transform 200ms ease;
 }
 
 /* ── nav ────────────────────────────────────────────────────────────────── */
@@ -206,7 +201,6 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--msb-line) transparent;
-  transition: margin 520ms var(--ease);
 }
 .msb .msb-track {
   position: relative;
@@ -214,7 +208,6 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   flex-direction: column;
   width: 100%;
   margin: 0;
-  transition: width 520ms var(--ease), margin-left 520ms var(--ease);
 }
 /* capsule behind the rail icons */
 .msb .msb-track::before {
@@ -230,7 +223,6 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   box-shadow: var(--msb-piece-shadow);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 160ms ease;
 }
 
 .msb .msb-sec {
@@ -242,7 +234,6 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   height: 24px;
   margin: 10px 0 2px;
   padding: 0 12px;
-  transition: height 520ms var(--ease), margin 520ms var(--ease);
 }
 .msb .msb-sec.msb-sec--first { margin-top: 2px; }
 .msb .msb-sec.msb-sec--empty { display: none !important; }
@@ -254,7 +245,6 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   font-weight: 600;
   line-height: 18px;
   color: var(--msb-primary);
-  transition: opacity 240ms ease 140ms;
 }
 .msb .msb-sec-line { display: none; } /* headings are text only, no line */
 /* the section you are in */
@@ -264,12 +254,12 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
 .msb .msb-sec--toggle { cursor: pointer; border-radius: 12px; }
 .msb .msb-sec--toggle:hover { background: var(--msb-hover); }
 .msb .msb-sec--toggle:focus-visible { outline: 2px solid var(--msb-primary); outline-offset: 2px; }
-.msb .msb-sec-chev { display: inline-flex; box-sizing: content-box; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; margin-left: auto; color: var(--msb-on-var); transition: transform .2s ease, opacity 200ms ease; }
+.msb .msb-sec-chev { display: inline-flex; box-sizing: content-box; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; margin-left: auto; color: var(--msb-on-var); transition: transform .2s ease; }
 
 .msb .msb-sec--toggle[aria-expanded="false"] .msb-sec-chev { transform: rotate(-90deg); }
 
 /* small "opens elsewhere" mark on a drawer item */
-.msb .msb-ext { position: absolute; right: 12px; top: 50%; z-index: 1; display: inline-flex; color: var(--msb-on-var); opacity: .75; transform: translateY(-50%); transition: opacity 220ms ease 160ms; }
+.msb .msb-ext { position: absolute; right: 12px; top: 50%; z-index: 1; display: inline-flex; color: var(--msb-on-var); opacity: .75; transform: translateY(-50%); }
 
 .sb-overlay { display: none; }
 
@@ -283,7 +273,8 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   animation: msb-rise 600ms var(--ease) 120ms backwards;
 }
 
-/* ── the gliding pill: the leading edge moves first, so it stretches while travelling ── */
+/* ── the gliding pill: from tab to tab the leading edge moves first, so it stretches while travelling.
+      While the sidebar opens or closes it stays on its own tab instead (see "opening and closing") ── */
 .msb .msb-pill {
   position: absolute;
   left: 0;
@@ -293,16 +284,11 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   border-radius: var(--msb-pill-r);
   background: var(--msb-pill);
   pointer-events: none;
-  will-change: top, bottom, opacity;
   transform: translateZ(0);
   backface-visibility: hidden;
-  transition: top 468ms var(--glide) 36ms, bottom 360ms var(--glide), margin 520ms var(--md-dec),
-    border-radius 520ms var(--md-dec), opacity 160ms ease;
+  transition: top 468ms var(--glide) 36ms, bottom 360ms var(--glide), opacity 160ms ease;
 }
-.msb .msb-pill.go-up {
-  transition: top 360ms var(--glide), bottom 468ms var(--glide) 36ms, margin 520ms var(--md-dec),
-    border-radius 520ms var(--md-dec), opacity 160ms ease;
-}
+.msb .msb-pill.go-up { transition: top 360ms var(--glide), bottom 468ms var(--glide) 36ms, opacity 160ms ease; }
 .msb .msb-pill.msb-pill--jump { transition: none; }
 .msb .msb-pill.msb-pill--off { opacity: 0; }
 
@@ -354,18 +340,15 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   height: auto;
   border-radius: var(--msb-pill-r);
   pointer-events: none;
-  transition: top 520ms var(--md-dec), bottom 520ms var(--md-dec), border-radius 520ms var(--md-dec);
 }
 .msb.sb .msb-item::before {
   opacity: 0;
-  will-change: opacity, background-size;
   background: radial-gradient(circle, rgba(27, 107, 51, .26) 0 45%, transparent 46%) center / 0% 0% no-repeat;
 }
 .msb.sb .msb-item::after {
   background-color: var(--msb-hover);
   opacity: 0;
-  will-change: opacity;
-  transition: top 520ms var(--md-dec), bottom 520ms var(--md-dec), border-radius 520ms var(--md-dec), opacity 160ms ease;
+  transition: opacity 160ms ease;
 }
 .msb.sb .msb-item:hover::after,
 .msb.sb .msb-item:focus-visible::after { opacity: 1; }
@@ -384,9 +367,7 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   height: 100%;
   margin: 0;
   color: inherit;
-  will-change: transform;
-  backface-visibility: hidden;
-  transition: transform 300ms var(--ease), width 520ms var(--ease);
+  transition: transform 300ms var(--ease);
 }
 .msb .msb-ico re-icon { --ri-size: 20px; width: 20px; height: 20px; margin: 0; }
 .msb .msb-ico svg { display: block; width: 20px; height: 20px; }
@@ -402,25 +383,12 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
 .msb.sb .msb-item:active .msb-ico { transform: scale(.9); }
 
 .msb .msb-lbl-clip { position: relative; z-index: 1; flex: 1 1 0; min-width: 0; overflow: hidden; }
-.msb .msb-lbl {
-  display: block;
-  width: 165px;
-  transition: opacity 280ms ease 120ms, transform 460ms var(--ease) 120ms;
-}
+.msb .msb-lbl { display: block; width: 165px; }
 /* a tagged item wraps to two lines instead of being cut off under its tag */
 .msb .msb-has-tag .msb-lbl { width: calc(100% - 52px); }
 .msb .msb-has-lock .msb-lbl { width: calc(100% - 68px); }
 .msb .msb-has-count .msb-lbl { width: 141px; }
 .msb.sb .msb-item.msb-on .msb-lbl { font-weight: 600; }
-.msb .msb-group .msb-item:nth-of-type(1) .msb-lbl { transition-delay: 100ms; }
-.msb .msb-group .msb-item:nth-of-type(2) .msb-lbl { transition-delay: 125ms; }
-.msb .msb-group .msb-item:nth-of-type(3) .msb-lbl { transition-delay: 150ms; }
-.msb .msb-group .msb-item:nth-of-type(4) .msb-lbl { transition-delay: 175ms; }
-.msb .msb-group .msb-item:nth-of-type(5) .msb-lbl { transition-delay: 200ms; }
-.msb .msb-group .msb-item:nth-of-type(6) .msb-lbl { transition-delay: 225ms; }
-.msb .msb-group .msb-item:nth-of-type(7) .msb-lbl { transition-delay: 250ms; }
-.msb .msb-group .msb-item:nth-of-type(8) .msb-lbl { transition-delay: 275ms; }
-.msb .msb-group .msb-item:nth-of-type(n+9) .msb-lbl { transition-delay: 300ms; }
 
 /* drawer badges: counts are a solid pill, tags a tint pill */
 .msb.sb .msb-item .msb-badge {
@@ -442,7 +410,6 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   text-align: center;
   animation: none;
   transform: translateY(-50%);
-  transition: opacity 220ms ease 160ms;
 }
 .msb.sb .msb-item .msb-badge:empty { display: none; }
 .msb.sb .msb-item .msb-badge.alert,
@@ -459,7 +426,6 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   z-index: 1;
   margin: 0;
   transform: translateY(-50%);
-  transition: opacity 220ms ease 160ms;
 }
 
 /* red dot on the icon, rail only */
@@ -564,19 +530,18 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   opacity: .22;
   transform-box: fill-box;
   transform-origin: left center;
-  transition: transform 520ms var(--ease), opacity 300ms ease;
+  transition: transform var(--msb-move) var(--ease), opacity 220ms ease;
 }
 .msb-toggle .msb-tip { position: absolute; left: 0; top: calc(100% + 10px); z-index: 400; transform: translate(0, -4px) scale(.96); transform-origin: left top; }
 .msb-toggle .msb-tip::before { left: 17px; top: -4px; transform: rotate(45deg); }
-.msb-toggle:hover .msb-tip,
-.msb-toggle:focus-visible .msb-tip {
+.msb-toggle:hover .msb-tip {
   opacity: 1;
   visibility: visible;
   transform: none;
   transition: opacity 160ms ease 120ms, transform 260ms var(--md-dec) 120ms, visibility 0s linear 120ms;
 }
 @media (min-width: 769px) {
-  html.msb-collapsed .msb-toggle .pn-fill { transform: scaleX(0); opacity: 0; }
+  html:is(.msb-collapsed, .msb-closing) .msb-toggle .pn-fill { transform: scaleX(0); opacity: 0; }
 }
 
 /* ── account row ────────────────────────────────────────────────────────── */
@@ -590,10 +555,6 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   border: 0;
   border-top: 1px solid var(--msb-line);
   border-radius: 0;
-  background-color: transparent;
-  box-shadow: inset 0 0 0 1px transparent, 0 10px 30px transparent, 0 2px 6px transparent;
-  transition: margin 520ms var(--ease), padding 520ms var(--ease), gap 520ms var(--ease), border-radius 520ms var(--ease),
-    border-color 200ms ease, background-color 320ms ease, box-shadow 320ms ease;
   animation: msb-rise 600ms var(--ease) 280ms backwards;
 }
 .msb .msb-prof { position: relative; }
@@ -613,7 +574,7 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   color: var(--msb-on);
   text-align: left;
   cursor: pointer;
-  transition: background-color 160ms ease, height 520ms var(--ease), padding 520ms var(--ease), gap 520ms var(--ease), border-radius 520ms var(--ease);
+  transition: background-color 160ms ease;
 }
 .msb .msb-pbtn:hover { background: var(--msb-hover); }
 .msb .msb-prof.is-open .msb-pbtn { background: var(--msb-press); }
@@ -651,7 +612,6 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   width: 143px; /* the room the account row leaves in a 226px drawer */
   overflow: hidden;
   white-space: nowrap;
-  transition: opacity 260ms ease 140ms, transform 460ms var(--ease) 140ms;
 }
 .msb .msb-name { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 600; color: var(--msb-on); }
 .msb .msb-role,
@@ -685,7 +645,7 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   stroke-width: 1.7;
   stroke-linecap: round;
   stroke-linejoin: round;
-  transition: transform 260ms var(--ease), opacity 200ms ease 120ms, width 520ms var(--ease);
+  transition: transform 260ms var(--ease);
 }
 .msb .msb-prof.is-open .msb-chev { transform: rotate(180deg); }
 
@@ -731,8 +691,7 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   transform: rotate(45deg);
 }
 .msb .msb-name-tip:empty { display: none; }
-.msb .msb-prof:not(.is-open) .msb-pbtn:hover .msb-name-tip,
-.msb .msb-prof:not(.is-open) .msb-pbtn:focus-visible .msb-name-tip {
+.msb .msb-prof:not(.is-open) .msb-pbtn:hover .msb-name-tip {
   opacity: 1;
   visibility: visible;
   transform: none;
@@ -852,31 +811,31 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   html.msb-collapsed .msb.sb .msb-head { padding: 8px 12px 0; }
   html.msb-collapsed .msb.sb .msb-brand { height: 28px; padding-left: 0; margin-left: -2px; } /* the 34px logo centred in the 30px left for it */
   html.msb-collapsed .msb.sb .msb-logo { transform: none; }
-  html.msb-collapsed .msb.sb .msb-wordmark { width: 0; opacity: 0; transition: width 520ms var(--ease), opacity 100ms ease; }
-  html.msb-collapsed .msb.sb .msb-sub { height: 0; opacity: 0; transition: opacity 100ms ease; }
+  html.msb-collapsed .msb.sb .msb-wordmark { width: 0; opacity: 0; }
+  html.msb-collapsed .msb.sb .msb-sub { height: 0; opacity: 0; }
   html.msb-collapsed .msb.sb .msb-mode { height: 0; margin-top: 0; margin-left: calc(50% - 13px); overflow: hidden; }
-  html.msb-collapsed .msb.sb .msb-chip { opacity: 0; transform: scale(.5); transition: opacity 90ms ease, transform 200ms ease; }
+  html.msb-collapsed .msb.sb .msb-chip { opacity: 0; transform: scale(.5); }
   html.msb-collapsed .msb.sb .msb-chip-dot { animation: none; }
   html.msb-collapsed .msb.sb .msb-chip-clip { max-width: 0; }
-  html.msb-collapsed .msb.sb .msb-chip-text { opacity: 0; transition: opacity 100ms ease; }
+  html.msb-collapsed .msb.sb .msb-chip-text { opacity: 0; }
 
   html.msb-collapsed .msb.sb .msb-nav { margin-top: 10px; overflow: visible; scrollbar-width: none; }
   html.msb-collapsed .msb.sb .msb-nav.msb-scroll { overflow-x: hidden; overflow-y: auto; }
   html.msb-collapsed .msb.sb .msb-nav::-webkit-scrollbar { display: none; }
   html.msb-collapsed .msb.sb .msb-track { width: 37px; margin-left: calc(50% - 18.5px); padding-top: 10px; }
-  html.msb-collapsed .msb.sb .msb-track::before { top: 0; opacity: 1; transition: opacity 320ms ease 140ms; }
+  html.msb-collapsed .msb.sb .msb-track::before { top: 0; opacity: 1; }
   /* the rail is icons only: no divider lines, a section break is just the normal gap between icons */
   html.msb-collapsed .msb.sb .msb-sec,
   html.msb-collapsed .msb.sb .msb-sec.msb-sec--first { height: var(--msb-gap, 2px); margin: 0; padding: 0; overflow: hidden; }
   html.msb-collapsed .msb.sb .msb-sec-line { display: none; }
-  html.msb-collapsed .msb.sb .msb-sec-text { opacity: 0; transition: opacity 100ms ease; }
+  html.msb-collapsed .msb.sb .msb-sec-text { opacity: 0; }
   html.msb-collapsed .msb.sb .msb-group { gap: var(--msb-gap, 2px); }
   html.msb-collapsed .msb.sb .msb-item,
   html.msb-collapsed .msb.sb .msb-item.msb-on { height: var(--msb-item-h, 42px); min-height: var(--msb-item-h, 42px); }
   html.msb-collapsed .msb.sb .msb-ico { width: 37px; }
-  html.msb-collapsed .msb.sb .msb-lbl { opacity: 0; transform: translateX(-10px); transition: opacity 110ms ease, transform 200ms ease; transition-delay: 0s; }
+  html.msb-collapsed .msb.sb .msb-lbl { opacity: 0; transform: translateX(-10px); }
   html.msb-collapsed .msb.sb .msb-item .msb-badge,
-  html.msb-collapsed .msb.sb .msb-item .muster-lock-pill { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 90ms ease, visibility 0s linear 90ms; }
+  html.msb-collapsed .msb.sb .msb-item .muster-lock-pill { opacity: 0; visibility: hidden; pointer-events: none; }
   html.msb-collapsed .msb.sb .msb-dot { right: 3px; top: max(2px, calc(var(--msb-item-h, 42px) / 2 - 12px)); }
   html.msb-collapsed .msb.sb .msb-ext,
   html.msb-collapsed .msb.sb .msb-sec-chev { opacity: 0; pointer-events: none; }
@@ -884,8 +843,7 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   html.msb-collapsed .msb.sb .msb-sec--toggle { pointer-events: none; }
   html.msb-collapsed .msb.sb .msb-sec--toggle + .msb-group { display: flex !important; }
   html.msb-collapsed .msb.sb .msb-has-dot .msb-dot { transform: scale(1); transition: transform 360ms var(--msb-spring) 220ms; }
-  html.msb-collapsed .msb.sb .msb-item:hover .msb-tip,
-  html.msb-collapsed .msb.sb .msb-item:focus-visible .msb-tip {
+  html.msb-collapsed .msb.sb .msb-item:hover .msb-tip {
     opacity: 1;
     visibility: visible;
     transform: translate(0, -50%) scale(1);
@@ -901,15 +859,15 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
     border-top-color: transparent;
     border-radius: 28px;
     background-color: #fff;
-    box-shadow: inset 0 0 0 1px var(--msb-line), 0 10px 30px rgba(24, 29, 24, .10), 0 2px 6px rgba(24, 29, 24, .06);
+    box-shadow: var(--msb-pod-shadow);
   }
   html.msb-collapsed .msb.sb .msb-pbtn { gap: 0; height: 44px; padding: 0 0 0 calc(50% - 16px); border-radius: 22px; }
   html.msb-collapsed .msb.sb .msb-pbtn:hover,
   html.msb-collapsed .msb.sb .msb-prof.is-open .msb-pbtn { background: transparent; }
   html.msb-collapsed .msb.sb .msb-prof:hover .msb-av,
   html.msb-collapsed .msb.sb .msb-prof.is-open .msb-av { box-shadow: 0 0 0 3px #E6DEFF, 0 1px 3px rgba(70, 35, 160, .28); }
-  html.msb-collapsed .msb.sb .msb-pbtn-text { opacity: 0; transform: translateX(-10px); transition: opacity 100ms ease, transform 200ms ease; }
-  html.msb-collapsed .msb.sb .msb-chev { width: 0; opacity: 0; transition: opacity 80ms ease, width 520ms var(--ease); }
+  html.msb-collapsed .msb.sb .msb-pbtn-text { opacity: 0; transform: translateX(-10px); }
+  html.msb-collapsed .msb.sb .msb-chev { width: 0; opacity: 0; }
   html.msb-collapsed .msb.sb .msb-name-tip { display: none; }
   html.msb-collapsed .msb.sb .msb-menu { left: calc(100% + 14px); right: auto; bottom: -6px; width: 232px; transform: translateX(-6px) scale(.98); }
   html.msb-collapsed .msb.sb .msb-prof.is-open .msb-menu,
@@ -925,9 +883,64 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
   html.msb-collapsed .msb.sb .msb-menu::before { content: ""; position: absolute; left: -22px; top: 0; bottom: 0; width: 22px; }
 }
 
+/* ── opening and closing (wide windows) ─────────────────────────────────────
+   sidebar.shared.js switches the layout once and then only moves finished pieces: transform, opacity and the pill's
+   clip-path. Nothing is laid out while it runs, so a heavy page cannot make it stutter.
+   .msb-stage  the open drawer's layout, drawn by pieces that can move
+   .msb-fold   every piece where the rail has it (the script measures that and sets the transforms)
+   .msb-glide  transitions on. Taking .msb-fold off opens the drawer, putting it on closes it; it can turn round half-way */
+.msb.sb.msb-stage { background: none; box-shadow: none; }
+.msb.sb.msb-stage .msb-foot { border-color: transparent; }
+
+/* stand-ins that exist only on the way: the drawer's panel, the capsule behind the rail icons, the account pod */
+.msb .msb-ghost { position: absolute; z-index: -1; pointer-events: none; }
+.msb .msb-ghost--panel { inset: 0; background: linear-gradient(var(--msb-line), var(--msb-line)) 0 var(--msb-foot-y) / 100% 1px no-repeat var(--msb-low); box-shadow: inset -1px 0 0 var(--msb-line); } /* with the line above the account row */
+.msb .msb-ghost--capsule { border-radius: 22.5px; background: var(--msb-low); box-shadow: var(--msb-piece-shadow); opacity: 0; }
+.msb .msb-ghost--pod { border-radius: 28px; background: #fff; box-shadow: var(--msb-pod-shadow); opacity: 0; }
+.msb-fold .msb-ghost--panel { opacity: 0; transform: translateX(-132px); } /* its right edge is the left edge of the content: 226px - 94px */
+.msb-fold .msb-ghost--capsule, .msb-fold .msb-ghost--pod { opacity: 1; }
+
+/* the list is cut off at the panel's edge; the track moves the other way, so the list itself stays put */
+.msb.msb-stage .msb-nav { margin-top: -16px; padding-top: 24px; } /* the rail's first icon is a little higher */
+.msb.msb-stage .msb-nav.msb-scrolled { margin-top: 8px; padding-top: 0; }
+.msb.msb-fold .msb-nav { transform: translateX(-132px); }
+.msb.msb-fold .msb-track { transform: translateX(132px); }
+
+/* the selected-tab pill has exactly its tab's offset, so it cannot reach a neighbour, and unrolls from the icon */
+.msb.msb-stage .msb-pill { transform: translate(0, 0); clip-path: inset(0 0 0 0 round 21px); }
+
+/* words and badges */
+.msb.sb.msb-fold :is(.msb-wordmark, .msb-sub, .msb-mode, .wm-slot-sb, .wm-vd, .msb-sec-text, .msb-sec-chev, .msb-lbl, .msb-badge, .muster-lock-pill, .msb-ext, .msb-pbtn-text, .msb-chev) { opacity: 0; }
+.msb.msb-fold:not(.msb-glide) :is(.msb-lbl, .msb-pbtn-text) { transform: translateX(-10px); } /* they slide in, but leave without moving */
+
+/* red dots: beside the icon, which has a wider box in the drawer, and on the avatar */
+.msb.msb-stage .msb-dot { top: 9px; right: 7.5px; }
+.msb.msb-fold .msb-has-dot .msb-dot { transform: scale(1); }
+.msb.msb-fold .msb-prof--unread .msb-pbtn::after { transform: translate(var(--msb-dot-x), var(--msb-dot-y)); }
+
+/* nothing reacts to the pointer on the way, and the closed menu does not move to its other place */
+.msb.sb.msb-stage .msb-item::after { opacity: 0; transition: none; }
+.msb.msb-stage .msb-tip, .msb.msb-stage .msb-name-tip { opacity: 0 !important; visibility: hidden !important; }
+.msb.msb-stage .msb-menu { transition: none; }
+
+/* timing: everything that travels shares one curve; words leave at once and arrive a moment later */
+.msb.msb-glide :is(.msb-nav, .msb-track, .msb-sec, .msb-logo, .msb-av),
+.msb.sb.msb-glide .msb-item, .msb.sb.msb-glide .msb-item.msb-on,
+.msb.msb-glide .msb-pbtn::after { transition: transform var(--msb-move) var(--ease); }
+.msb.msb-glide .msb-pill { transition: transform var(--msb-move) var(--ease), clip-path var(--msb-move) var(--ease); }
+.msb.msb-glide .msb-ghost--panel { transition: transform var(--msb-move) var(--ease), opacity 120ms ease; }
+.msb.msb-glide.msb-fold .msb-ghost--panel { transition: transform var(--msb-move) var(--ease), opacity 180ms ease 100ms; }
+.msb.msb-glide :is(.msb-ghost--capsule, .msb-ghost--pod) { transition: opacity 110ms ease; }
+.msb.msb-glide.msb-fold :is(.msb-ghost--capsule, .msb-ghost--pod) { transition: opacity 240ms ease 120ms; }
+.msb.msb-glide .msb-dot { transition: transform 110ms ease; }
+.msb.msb-glide.msb-fold .msb-dot { transition: transform 240ms var(--msb-spring) 140ms; }
+.msb.sb.msb-glide :is(.msb-wordmark, .msb-sub, .msb-mode, .wm-slot-sb, .wm-vd, .msb-sec-text, .msb-sec-chev, .msb-badge, .muster-lock-pill, .msb-ext, .msb-chev) { transition: opacity 200ms ease 90ms; }
+.msb.sb.msb-glide :is(.msb-lbl, .msb-pbtn-text) { transition: opacity 200ms ease 70ms, transform 320ms var(--ease) 70ms; }
+.msb.sb.msb-glide.msb-fold :is(.msb-wordmark, .msb-sub, .msb-mode, .wm-slot-sb, .wm-vd, .msb-sec-text, .msb-sec-chev, .msb-lbl, .msb-badge, .muster-lock-pill, .msb-ext, .msb-pbtn-text, .msb-chev) { transition: opacity 80ms ease; }
+
 /* ── phones: off-canvas drawer over the content, with a scrim ───────────── */
 @media (max-width: 768px) {
-  :root { --sb-w: 0px; }
+  .mc, .app > .main, .bulk-app .main, .floating-save-bar { --sb-w: 0px; }
   .msb.sb { width: 256px; max-width: 86vw; transform: translateX(-100%); visibility: hidden; transition: transform .28s ease, visibility 0s linear .28s; }
   .msb.sb.sb-mobile-open { transform: translateX(0); visibility: visible; transition: transform .28s ease; }
   .sb-overlay.visible, #sb-backdrop.visible { display: block !important; position: fixed; inset: 0; z-index: 199; background: rgba(24, 29, 24, .32); opacity: 1; pointer-events: auto; visibility: visible; }

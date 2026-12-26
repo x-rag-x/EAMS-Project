@@ -246,9 +246,11 @@
 
   function isPhone() { return window.matchMedia('(max-width: 768px)').matches; }
 
-  function isCollapsed() { return document.documentElement.classList.contains('msb-collapsed'); }
+  /** Closed, or on its way there. */
+  function isCollapsed() { return isRail() || document.documentElement.classList.contains('msb-closing'); }
 
-  function isRail() { return isCollapsed() && !isPhone(); }
+  /** The rail's layout is in place. */
+  function isRail() { return document.documentElement.classList.contains('msb-collapsed') && !isPhone(); }
 
   function setClass(el, name, on) {
     if (el.classList.contains(name) !== !!on) el.classList.toggle(name, !!on);
@@ -372,19 +374,24 @@
     return y;
   }
 
-  function fitRail(state) {
+  /** The rail's icon size. 42px and 2px are what the stylesheet uses by itself, so those are not written. */
+  function setRailSize(state, size) {
     var style = state.aside.style;
+    function put(name, value, usual) {
+      if (!size || value === usual) { if (style.getPropertyValue(name)) style.removeProperty(name); }
+      else if (style.getPropertyValue(name) !== value + 'px') style.setProperty(name, value + 'px');
+    }
+    put('--msb-item-h', size && size.height, 42);
+    put('--msb-gap', size && size.gap, 2);
+  }
+
+  function fitRail(state) {
     var available = state.nav ? state.nav.clientHeight - 20 : 0; // 10px above the first icon, 10px below the last
     var count = all('.msb-item', state.track).filter(function (item) { return shownInTrack(item, state.track); }).length;
-    if (!isRail() || available <= 0 || !count) {
-      style.removeProperty('--msb-item-h');
-      style.removeProperty('--msb-gap');
-      return;
-    }
+    if (!isRail() || available <= 0 || !count) { setRailSize(state, null); return; }
     var breaks = all('.msb-sec', state.track).filter(function (sec) { return shownInTrack(sec, state.track); }).length;
-    var size = fitItems(available, count, breaks);
-    if (style.getPropertyValue('--msb-item-h') !== size.height + 'px') style.setProperty('--msb-item-h', size.height + 'px');
-    if (style.getPropertyValue('--msb-gap') !== size.gap + 'px') style.setProperty('--msb-gap', size.gap + 'px');
+    state.railSize = fitItems(available, count, breaks);
+    setRailSize(state, state.railSize);
   }
 
   function movePill(state, item) {
@@ -417,35 +424,51 @@
     else if (y + height > nav.scrollTop + nav.clientHeight) nav.scrollTop = y + height - nav.clientHeight + 12;
   }
 
+  function activeItem(state) {
+    return all('.msb-item', state.track).filter(function (item) { return isActive(item) && shownInTrack(item, state.track); })[0] || null;
+  }
+
   function refresh(state) {
+    if (motion && activeItem(state) !== state.current) settle(); // another tab was picked while the sidebar was moving
     if (state.observer) state.observer.disconnect();
 
     all('.sb-item', state.track).forEach(function (item) { setClass(item, 'msb-item', true); });
-    var items = all('.msb-item', state.track);
-    var current = null;
-    items.forEach(function (item) {
+    all('.msb-item', state.track).forEach(function (item) {
       var on = isActive(item);
       setClass(item, 'msb-on', on);
-      if (on) { setAttr(item, 'aria-current', 'page'); if (!current && shownInTrack(item, state.track)) current = item; }
+      if (on) setAttr(item, 'aria-current', 'page');
       else if (item.getAttribute('aria-current') === 'page') item.removeAttribute('aria-current');
       decorate(state, item);
     });
+    place(state);
+    watch(state);
+  }
+
+  /** What depends on the layout: the gaps between sections, the size of the rail icons, the pill. */
+  function place(state) {
     refreshSections(state);
     fitRail(state);
-    movePill(state, current);
+    state.current = activeItem(state);
+    movePill(state, state.current);
 
     if (state.nav) {
       var overflows = isRail() && state.track.offsetHeight + 10 > state.nav.clientHeight + 1 && state.nav.clientHeight > 0;
       setClass(state.nav, 'msb-scroll', overflows);
     }
+    state.size = sizeOf(state);
+  }
 
-    if (state.observer) {
-      state.observer.takeRecords();
-      state.observer.observe(state.track, {
-        subtree: true, childList: true, characterData: true,
-        attributes: true, attributeFilter: ['class', 'style', 'hidden']
-      });
-    }
+  function sizeOf(state) {
+    return [state.track, state.nav].map(function (el) { return el ? el.clientWidth + 'x' + el.clientHeight : ''; }).join(' ');
+  }
+
+  function watch(state) {
+    if (!state.observer) return;
+    state.observer.takeRecords();
+    state.observer.observe(state.track, {
+      subtree: true, childList: true, characterData: true,
+      attributes: true, attributeFilter: ['class', 'style', 'hidden']
+    });
   }
 
   function refreshAll() { navs.forEach(refresh); }
@@ -474,6 +497,12 @@
       pill: track.querySelector('.msb-pill'),
       countDots: aside.getAttribute('data-msb-count-dots') !== 'off',
       lastTop: null,
+      current: null, // the selected item the pill is on
+      size: '',
+      railSize: null, // icon height and gap that fit this window
+      folded: [], // while opening or closing: the pieces that move, and what puts them where the rail has them
+      ghosts: [],
+      panel: null,
       observer: null
     };
     navs.push(state);
@@ -483,7 +512,7 @@
     }
     if (typeof ResizeObserver === 'function') {
       // also covers the first paint of shells that start hidden behind a loader
-      var sizes = new ResizeObserver(function () { refresh(state); });
+      var sizes = new ResizeObserver(function () { if (!motion && sizeOf(state) !== state.size) refresh(state); });
       sizes.observe(track);
       if (state.nav) sizes.observe(state.nav); // the room left for icons changes with the window height
     }
@@ -492,20 +521,260 @@
       var item = event.target.closest && event.target.closest('.msb-item');
       return item && aside.contains(item) ? item : null;
     }
-    track.addEventListener('mouseover', function (e) { var item = itemFrom(e); if (item) placeTip(item); });
-    track.addEventListener('focusin', function (e) { var item = itemFrom(e); if (item) placeTip(item); });
+    track.addEventListener('pointerover', function (e) { if (e.pointerType !== 'mouse') return; var item = itemFrom(e); if (item) placeTip(item); });
     track.addEventListener('pointerdown', function (e) { var item = itemFrom(e); if (item) ripple(item); });
     // capture phase: pages may stop propagation in their own handlers
     track.addEventListener('click', function (e) {
       if (itemFrom(e) && isPhone()) setDrawer(false);
     }, true);
     aside.addEventListener('transitionend', function (e) {
-      if (e.target === aside && e.propertyName === 'width') {
-        window.dispatchEvent(new Event('resize')); // page grids re-measure the wider / narrower content
-      }
+      if (e.target === state.panel && e.propertyName === 'transform') settle(); // the panel has arrived
     });
 
     refresh(state);
+  }
+
+  // ── opening and closing (wide windows) ─────────────────────────────────────
+  // The layout is switched once. After that the pieces only glide to it (css/sidebar.css, "opening and closing"),
+  // which needs no page layout, so a heavy page cannot make the sidebar stutter.
+  // On <html>: msb-collapsed = the rail is in place, msb-closing = on its way there, neither = the drawer.
+
+  var CONTENT = '.mc, .app > .main, .bulk-app .main'; // what sits beside the sidebar, and takes --sb-w
+  var motion = null; // { timer } while the sidebar is opening or closing
+  var ownResize = false;
+
+  function rectOf(el) { return el && el.getClientRects().length ? el.getBoundingClientRect() : null; }
+
+  /** How far the middle of a is from the middle of b. */
+  function between(a, b) {
+    if (!a || !b) return { x: 0, y: 0 };
+    return { x: a.left + a.width / 2 - b.left - b.width / 2, y: a.top + a.height / 2 - b.top - b.height / 2 };
+  }
+
+  function rowsOf(state) { return all('.msb-sec, .msb-item', state.track); }
+
+  /** Where every piece is in the layout that is showing now. */
+  function measure(state) {
+    return {
+      aside: rectOf(state.aside),
+      track: rectOf(state.track),
+      pill: rectOf(state.pill),
+      foot: rectOf(state.aside.querySelector('.msb-foot')),
+      avatar: rectOf(state.aside.querySelector('.msb-foot .msb-av')),
+      logo: all('.msb-logo', state.aside).map(rectOf).filter(Boolean)[0],
+      rows: rowsOf(state).map(function (row) { return rectOf(row.querySelector('.msb-ico') || row); })
+    };
+  }
+
+  function translate(x, y) { return 'translate(' + x + 'px, ' + y + 'px)'; }
+
+  /** What each piece needs to look, from the drawer's layout, as it does in the rail. */
+  function foldedStyles(state, rail, drawer) {
+    var list = [];
+    function add(el, styles) { if (el) list.push({ el: el, styles: styles }); }
+
+    var move = { x: 0, y: 0 };
+    var rows = rowsOf(state);
+    for (var i = rows.length - 1; i >= 0; i--) { // from below, so a heading travels with the tab under it
+      if (rail.rows[i] && drawer.rows[i] && rows[i].classList.contains('msb-item')) move = between(rail.rows[i], drawer.rows[i]);
+      add(rows[i], { transform: translate(move.x, move.y) });
+    }
+    if (rail.pill && drawer.pill) {
+      var cutX = Math.max(0, drawer.pill.width - rail.pill.width);
+      var cutY = Math.max(0, (drawer.pill.height - rail.pill.height) / 2);
+      add(state.pill, {
+        transform: translate(rail.pill.left - drawer.pill.left, between(rail.pill, drawer.pill).y),
+        'clip-path': 'inset(' + cutY + 'px ' + cutX + 'px ' + cutY + 'px 0 round 16px)'
+      });
+    }
+    var logo = between(rail.logo, drawer.logo);
+    all('.msb-logo', state.aside).forEach(function (el) { add(el, { transform: translate(logo.x, 9 + logo.y) }); }); // 9px: its place beside the two lines
+    var avatar = between(rail.avatar, drawer.avatar);
+    add(state.aside.querySelector('.msb-foot .msb-av'), { transform: translate(avatar.x, avatar.y) });
+    add(state.aside.querySelector('.msb-prof--unread .msb-pbtn'), { '--msb-dot-x': avatar.x - 2 + 'px', '--msb-dot-y': avatar.y - 4 + 'px' });
+    return list;
+  }
+
+  /** Stand-ins for the drawer's panel and for the two boxes only the rail has, at their places in the window. */
+  function addGhosts(state, rail, drawer) {
+    function ghost(name, box) {
+      var el = create('span', 'msb-ghost msb-ghost--' + name);
+      if (box) {
+        el.style.left = box.left - drawer.aside.left + 'px';
+        el.style.top = box.top - drawer.aside.top + 'px';
+        el.style.width = box.width + 'px';
+        el.style.height = box.height + 'px';
+      }
+      state.aside.insertBefore(el, state.aside.firstChild);
+      return el;
+    }
+    state.ghosts = [];
+    if (rail.foot) state.ghosts.push(ghost('pod', rail.foot));
+    // the capsule reaches 4px past the icons at the sides and 10px below them
+    state.ghosts.push(ghost('capsule', { left: rail.track.left - 4, top: rail.track.top, width: rail.track.width + 8, height: rail.track.height + 10 }));
+    state.panel = ghost('panel');
+    if (drawer.foot) state.panel.style.setProperty('--msb-foot-y', drawer.foot.top - drawer.aside.top + 'px');
+    state.ghosts.push(state.panel);
+  }
+
+  function setFold(state, on) {
+    setClass(state.aside, 'msb-fold', on);
+    state.folded.forEach(function (piece) {
+      Object.keys(piece.styles).forEach(function (name) {
+        if (on) piece.el.style.setProperty(name, piece.styles[name]);
+        else piece.el.style.removeProperty(name);
+      });
+    });
+  }
+
+  /** Runs fn (our own class and style changes) without the nav watcher answering to it. */
+  function quietly(fn) {
+    navs.forEach(function (state) {
+      if (state.observer) state.observer.disconnect();
+      fn(state);
+      watch(state);
+    });
+  }
+
+  /** Switches between the rail's and the drawer's layout. The icon size goes with it, so that one restyle does both. */
+  function showRail(on) {
+    document.documentElement.classList.toggle('msb-collapsed', on);
+    navs.forEach(function (state) { setRailSize(state, on ? state.railSize : null); });
+  }
+
+  /** place(), with the pill put on its tab instead of gliding to it. */
+  function placeAtOnce(state) {
+    state.lastTop = null;
+    place(state);
+  }
+
+  /** Lays the drawer out and puts its pieces where they are now: in the rail (opening) or in the drawer (closing). */
+  function setStage(closing) {
+    var now = navs.map(measure);
+    var scrolled = navs.map(function (state) { return state.nav ? state.nav.scrollTop : 0; });
+    showRail(closing);
+    quietly(placeAtOnce);
+    var other = navs.map(measure);
+    if (closing) { // the drawer's layout is the one whose pieces move, so back to that
+      showRail(false);
+      document.documentElement.classList.add('msb-closing');
+    }
+    quietly(function (state) {
+      var i = navs.indexOf(state);
+      var rail = closing ? other[i] : now[i];
+      var drawer = closing ? now[i] : other[i];
+      if (closing) {
+        placeAtOnce(state);
+        if (state.nav) state.nav.scrollTop = scrolled[i];
+      }
+      if (state.nav) setClass(state.nav, 'msb-scrolled', state.nav.scrollTop > 0);
+      state.folded = foldedStyles(state, rail, drawer);
+      addGhosts(state, rail, drawer);
+      setClass(state.aside, 'msb-stage', true);
+      setFold(state, !closing);
+      void state.aside.offsetWidth; // the look the glide starts from
+    });
+  }
+
+  /** The end of a move, or a cut to it: the drawer or the rail takes over from the moving pieces. */
+  function settle() {
+    if (!motion) return;
+    clearTimeout(motion.timer);
+    motion = null;
+    var closed = document.documentElement.classList.contains('msb-closing');
+    showRail(closed);
+    document.documentElement.classList.remove('msb-closing');
+    quietly(function (state) {
+      ['msb-stage', 'msb-glide'].forEach(function (name) { setClass(state.aside, name, false); });
+      setFold(state, false);
+      if (state.nav) setClass(state.nav, 'msb-scrolled', false);
+      state.ghosts.forEach(function (el) { el.remove(); });
+      if (closed) placeAtOnce(state);
+    });
+  }
+
+  function motionWanted() {
+    return !isPhone() && !document.hidden && typeof Element.prototype.animate === 'function' &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  function canGlide() {
+    return motionWanted() && navs.length > 0 && navs.every(function (state) { return state.aside.offsetWidth > 0 && state.track.offsetHeight > 0; });
+  }
+
+  /** A bar pinned to the window (such as "3 selected") would leave its place while the content around it is scaled. */
+  function hasPinnedBar(el) {
+    return all('*', el).some(function (node) {
+      if (node.offsetParent !== null || !node.getClientRects().length) return false; // null: fixed, or not shown at all
+      var style = getComputedStyle(node);
+      return style.visibility !== 'hidden' && Number(style.opacity) > 0;
+    });
+  }
+
+  /**
+   * Runs `change`, which gives the content beside the sidebar another width. The content takes the new width at once,
+   * is drawn as wide as it was, and glides to its real size with its right edge standing still.
+   */
+  function glide(change) {
+    var boxes = all(CONTENT).filter(function (el) { return el.offsetWidth && !el.parentElement.closest(CONTENT); })
+      .map(function (el) { return { el: el, width: el.getBoundingClientRect().width }; });
+    change();
+    var aside = document.querySelector('.msb');
+    if (!aside || !motionWanted()) return;
+    var timing = getComputedStyle(aside);
+    var options = { duration: parseFloat(timing.getPropertyValue('--msb-move')) || 380, easing: timing.getPropertyValue('--ease').trim() || 'ease-out' };
+    boxes.forEach(function (box) {
+      if (box.el._msbGlide) box.el._msbGlide.cancel();
+      var width = box.el.offsetWidth;
+      var from = box.width / width;
+      if (!width || Math.abs(from - 1) < .002 || hasPinnedBar(box.el)) return;
+      box.el._msbGlide = box.el.animate([
+        { transform: 'translateX(' + (1 - from) * width / 2 + 'px) scaleX(' + from + ')' },
+        { transform: 'translateX(0) scaleX(1)' }
+      ], options);
+    });
+  }
+
+  /**
+   * Page grids and sliding tab markers measure themselves again (our own resize handler does not have to). On some
+   * pages that takes longer than all of the above, so it waits until the move is on screen.
+   */
+  function tellPage() {
+    requestAnimationFrame(function () {
+      setTimeout(function () {
+        ownResize = true;
+        window.dispatchEvent(new Event('resize'));
+        ownResize = false;
+      });
+    });
+  }
+
+  function setCollapsed(value) {
+    try { localStorage.setItem(STORE_KEY, value ? '1' : '0'); } catch (e) { /* storage blocked */ }
+    closeMenus();
+    if (value === isCollapsed()) { syncToggles(); refreshAll(); return; }
+
+    glide(function () {
+      if (!canGlide()) {
+        settle();
+        showRail(value);
+        quietly(placeAtOnce);
+      } else if (motion) {
+        document.documentElement.classList.toggle('msb-closing', value); // turned round half-way
+      } else {
+        setStage(value);
+        motion = {};
+      }
+      syncToggles();
+      tellPage();
+    });
+    if (!motion) return;
+    quietly(function (state) {
+      setClass(state.aside, 'msb-glide', true);
+      setFold(state, value);
+    });
+    clearTimeout(motion.timer);
+    motion.timer = setTimeout(settle, 1000); // normally the panel's transitionend settles it
   }
 
   // ── collapse / expand / phone drawer ───────────────────────────────────────
@@ -538,15 +807,6 @@
       var tip = button.querySelector('.msb-tip');
       if (tip) tip.textContent = label;
     });
-  }
-
-  function setCollapsed(value) {
-    document.documentElement.classList.toggle('msb-collapsed', value);
-    try { localStorage.setItem(STORE_KEY, value ? '1' : '0'); } catch (e) { /* storage blocked */ }
-    closeMenus();
-    syncToggles();
-    refreshAll();
-    setTimeout(refreshAll, 560); // after the 520ms width transition (also when transitionend is skipped)
   }
 
   function collapse() { if (isPhone()) setDrawer(false); else setCollapsed(true); }
@@ -866,12 +1126,17 @@
 
     var phoneQuery = window.matchMedia('(max-width: 768px)');
     var onBreakpoint = function () {
+      settle();
       document.documentElement.classList.toggle('msb-collapsed', !phoneQuery.matches && readSaved());
       setDrawer(false);
       refreshAll();
     };
     if (phoneQuery.addEventListener) phoneQuery.addEventListener('change', onBreakpoint);
-    window.addEventListener('resize', refreshAll);
+    window.addEventListener('resize', function () {
+      if (ownResize) return;
+      settle();
+      refreshAll();
+    });
     window.addEventListener('eams:guard:ready', function (e) {
       try {
         var accUser = e && e.detail && e.detail.user;
@@ -900,6 +1165,7 @@
     collapse: collapse,
     expand: expand,
     closeDrawer: function () { setDrawer(false); },
+    glide: glide,
     refresh: refreshAll,
     sync: refreshAll,
     openProfile: openProfile,

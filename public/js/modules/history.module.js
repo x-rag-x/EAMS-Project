@@ -224,7 +224,7 @@
     }
 
     async _deleteVersion(version) {
-      const ok = await showConfirm('Delete this version from version history? Only your own edited versions can be deleted.', 'Delete Version', null, null, { confirmText: 'Delete' });
+      const ok = await showConfirm('Delete this version from version history? Only your own edited versions can be deleted.', 'Delete Version', null, null, { danger: true, confirmText: 'Delete Version' });
       if (!ok) return;
       try {
         const token = (typeof getToken === 'function' ? getToken() : null) || (window.sessionStorage ? (sessionStorage.getItem('eams_token') || sessionStorage.getItem('token')) : null);

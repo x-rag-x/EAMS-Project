@@ -46,7 +46,6 @@
 /* ── MAIN ── */
 .mc {
   margin-left: var(--sb-w, 247px);
-  transition: margin-left 520ms cubic-bezier(.22,1,.36,1), max-width 520ms cubic-bezier(.22,1,.36,1);
   min-width: 0;
   flex: 1;
   display: flex;
@@ -2255,7 +2254,8 @@ select.form-input {
 }
 
 /* ── MAINTENANCE MODE REDESIGN (#pg-maintenance & #maint-expiry-modal) ─────── */
-#pg-maintenance {
+#pg-maintenance,
+#maint-expiry-modal {
   --mt-ink: #14241a;
   --mt-gK: #1b5e20;
   --mt-g2: #2e7d32;
@@ -2271,6 +2271,9 @@ select.form-input {
   --mt-rd: #c62828;
   --mt-rdBg: #fdecec;
   --mt-rdBr: #f1c0c0;
+}
+
+#pg-maintenance {
   background: var(--mt-bg);
   color: var(--mt-ink);
   font-size: 14px;
@@ -2306,7 +2309,8 @@ select.form-input {
   outline-offset: 2px;
 }
 
-#pg-maintenance svg {
+#pg-maintenance svg,
+#maint-expiry-modal svg {
   flex: none;
   fill: none;
   stroke: currentColor;
@@ -2905,8 +2909,7 @@ select.form-input {
   border-top-color: var(--mt-ink);
 }
 
-#pg-maintenance .mt-tw:hover .mt-tip,
-#pg-maintenance .mt-tw:focus-within .mt-tip {
+#pg-maintenance .mt-tw:hover .mt-tip {
   display: block;
 }
 
@@ -3396,38 +3399,12 @@ select.form-input {
   background: rgba(20, 36, 26, 0.55);
 }
 
-#maint-expiry-modal .mt-exp-box {
-  max-width: 500px;
-  width: 94%;
-  background: #fff;
-  border-radius: 24px;
-  padding: 30px 28px 26px;
-  text-align: center;
-  box-shadow: 0 24px 70px rgba(10, 24, 10, 0.28);
+#maint-expiry-modal button {
+  font-family: 'Poppins', sans-serif;
 }
 
-#maint-expiry-modal .mt-exp-ic {
-  width: 54px;
-  height: 54px;
-  border-radius: 16px;
-  background: #fff6e5;
-  color: #9a5b06;
-  display: grid;
-  place-items: center;
-  margin: 0 auto 14px;
-}
-
-#maint-expiry-modal .mt-exp-title {
-  font-size: 20px;
-  font-weight: 700;
-  color: #14241a;
-  margin: 0;
-}
-
-#maint-expiry-modal .mt-exp-sub {
-  font-size: 13px;
-  color: #55705a;
-  margin: 6px 0 18px;
+#maint-expiry-modal .mt-exp-actions .mt-btn {
+  white-space: normal; /* two lines on a phone */
 }
 
 #maint-expiry-modal .mt-exp-summary {
@@ -3465,8 +3442,9 @@ select.form-input {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 10px;
-  margin: 10px 0 18px;
+  margin: 10px 0 0;
 }
+@media (max-width: 720px) { #maint-expiry-modal .mt-exp-ext-grid { grid-template-columns: repeat(2, 1fr); } }
 
 #maint-expiry-modal .mt-exp-ext-card {
   background: #fff6e5;
@@ -3497,11 +3475,8 @@ select.form-input {
   font-weight: 500;
 }
 
-#maint-expiry-modal .mt-exp-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
+#maint-expiry-modal .mt-exp-actions .mt-btn { min-height: 44px; padding: 0 18px; }
+#maint-expiry-modal .mt-exp-actions .mt-btn.pri { order: 2; }
 
 /* Schedule Phases Timeline, Special Access & Affected Matrix */
 #pg-maintenance .mt-grid-row {
@@ -4939,40 +4914,6 @@ select.form-input {
 }
 
 /* DS-6 Confirmation Dialog */
-#ds-confirm-modal .ds-dialog,
-#ds-restore-key-modal .ds-dialog {
-  width: 620px;
-  max-width: 95vw;
-  max-height: 92vh;
-  overflow-y: auto;
-  background: #fff;
-  border-radius: 28px;
-  padding: 30px 32px;
-  box-shadow: 0 30px 80px rgba(10, 24, 10, 0.4);
-  color: var(--ds-ink);
-  text-align: left;
-}
-
-#ds-confirm-modal .ds-dialog-hd,
-#ds-restore-key-modal .ds-dialog-hd {
-  display: flex;
-  gap: 14px;
-  align-items: center;
-}
-
-#ds-confirm-modal .ds-dialog-hd h2,
-#ds-restore-key-modal .ds-dialog-hd h2 {
-  margin: 0;
-  font-size: 21px;
-  font-weight: 700;
-}
-
-#ds-confirm-modal .ds-dialog-hd > div > div,
-#ds-restore-key-modal .ds-dialog-hd > div > div {
-  font-size: 13px;
-  color: var(--ds-mut);
-}
-
 #ds-confirm-modal .ds-impact-box {
   padding: 14px 16px;
   border-radius: 14px;
@@ -6726,3 +6667,9 @@ select.form-input {
 .dh-foot a { text-decoration: none; }
 .dh-none { font-size: 13px; color: var(--tmu); padding: 10px 0; }
 .dh-failed { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+/* Popups: fields and boxes one under the other */
+#m-input-wrap { margin-top: 14px; }
+#m-input { width: 100%; text-align: center; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
+.drv-modal-input { width: 100%; margin-top: 14px; }
+#ds-cm-scope-wrap:not(:empty) + .ds-impact-box { margin-top: 14px; }

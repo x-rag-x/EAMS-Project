@@ -299,37 +299,30 @@
       const modal = document.createElement('div');
       modal.id = 'tt-compare-modal';
       modal.className = 'modal-bg open';
-      modal.style.zIndex = '9999';
-      modal.style.padding = '20px';
+      modal.dataset.pop = 'lg';
 
       modal.innerHTML = `
-        <div class="tt-modal-container" style="background:#ffffff;border-radius:14px;max-width:1100px;width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 25px 50px -12px rgba(0,0,0,0.25);overflow:hidden;">
-          <div class="tt-modal-header" style="background:linear-gradient(135deg, var(--gD, #1b5e20) 0%, #2e7d32 100%);color:#ffffff;padding:18px 24px;display:flex;justify-content:space-between;align-items:center;">
+        <div class="tt-modal-container">
+          <div class="tt-modal-header mp-hd">
             <div>
-              <span style="font-size:11px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.8;font-weight:700;">VISUAL COMPARE &amp; DELTA MATRIX</span>
-              <h2 style="margin:2px 0 0 0;font-size:18px;font-weight:600;">Draft vs Live Production Differences</h2>
+              <h2 class="mp-ttl">Draft and Production, side by side</h2>
             </div>
-            <button id="tt-compare-close-btn" style="background:transparent;border:none;color:#ffffff;font-size:24px;line-height:1;cursor:pointer;opacity:0.8;">&times;</button>
+            <button type="button" class="mp-x" id="tt-compare-close-btn" aria-label="Close">&times;</button>
           </div>
 
-          <div id="tt-compare-body" style="padding:20px;overflow-y:auto;flex:1;">
+          <div class="mp-bd" id="tt-compare-body">
             ${window.MusterSkeleton ? window.MusterSkeleton.page(3, 5) : '<div style="padding:40px;text-align:center;color:#64748b;">Calculating schedule diffs…</div>'}
           </div>
 
-          <div class="tt-modal-footer" style="padding:14px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;display:flex;justify-content:flex-end;gap:10px;">
-            <button id="tt-compare-done-btn" class="btn-pri" style="padding:8px 20px;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;background:#1b5e20;color:#ffffff;border:none;">Done</button>
+          <div class="tt-modal-footer mp-ft">
+            <button type="button" class="btn-pri" id="tt-compare-done-btn">Done</button>
           </div>
         </div>
       `;
 
       document.body.appendChild(modal);
 
-      const onKey = (e) => { if (e.key === 'Escape') close(); };
-      const close = () => {
-        document.removeEventListener('keydown', onKey);
-        modal.remove();
-      };
-      document.addEventListener('keydown', onKey);
+      const close = () => modal.remove();
       modal.querySelector('#tt-compare-close-btn').addEventListener('click', close);
       modal.querySelector('#tt-compare-done-btn').addEventListener('click', close);
       modal.addEventListener('click', (e) => {

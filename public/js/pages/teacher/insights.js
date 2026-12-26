@@ -374,6 +374,7 @@
       }
     });
     root.addEventListener('pointerover', function (e) {
+      if (e.pointerType !== 'mouse') return;
       if (e.target.closest('#ai-chart')) return;
       var el = e.target.closest('[data-tip]');
       if (!el) { tip(); return; }
@@ -381,7 +382,10 @@
       tip(el.dataset.tip, el.dataset.tipMore, r.left + r.width / 2, r.top - 8);
     });
     root.addEventListener('pointerleave', function () { tip(); });
+    root.addEventListener('pointerdown', function () { tip(); }, true);
     global.addEventListener('scroll', function () { tip(); }, { passive: true, capture: true });
+    global.addEventListener('blur', function () { tip(); });
+    document.addEventListener('visibilitychange', function () { if (document.hidden) tip(); });
     global.addEventListener('resize', function () {
       var box = byId('ai-chart');
       if (data && box && box.clientWidth && box.clientWidth !== chartWidth) drawTrend();

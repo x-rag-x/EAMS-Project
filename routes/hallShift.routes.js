@@ -49,7 +49,8 @@ router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, r
   if (!isTtcOrAdmin(req)) return res.status(403).json({ error: 'Access denied' });
 
   const filter = {};
-  if (req.query.status) filter.status = sanitizeToString(req.query.status);
+  const status = sanitizeToString(req.query.status || '');
+  if (status && status !== 'all') filter.status = status === 'open' ? 'pending' : status; // an open request is stored as "pending"
   if (req.query.date) filter.date = sanitizeToString(req.query.date);
   if (req.query.examId) filter.examId = sanitizeToString(req.query.examId);
   if (req.query.classId) filter.classId = sanitizeToString(req.query.classId);

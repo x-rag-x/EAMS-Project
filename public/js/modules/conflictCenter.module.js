@@ -178,8 +178,7 @@
     if (ov) ov.remove();
     ov = document.createElement('div');
     ov.id = 'tt-cvc-modal-root';
-    ov.className = 'tt-cvc-overlay';
-    document.body.appendChild(ov);
+    ov.className = 'modal-bg open tt-cvc-overlay';
     return ov;
   }
 
@@ -190,20 +189,21 @@
 
   function mountCvcDialog({ eyebrow, title, sub, bodyHtml, hint = '', cancelLabel = 'Cancel', primaryLabel = '', primaryVariant = 'main', primaryDisabled = false, maxWidth = 560 }) {
     const ov = getOverlay();
+    ov.dataset.pop = maxWidth <= 480 ? 'sm' : maxWidth <= 700 ? 'md' : 'lg';
     ov.innerHTML = `
-      <dialog open class="tt-cvc-modal" aria-label="${esc(title)}" style="max-width:${Number(maxWidth)}px;">
-        <div class="tt-cvc-m-hd">
+      <dialog open class="tt-cvc-modal" aria-label="${esc(title)}">
+        <div class="tt-cvc-m-hd mp-hd">
           <div>
             <div class="tt-cvc-m-eyebrow">${esc(eyebrow)}</div>
-            <h2 class="tt-cvc-m-title">${esc(title)}</h2>
-            ${sub ? `<div class="tt-cvc-m-sub">${esc(sub)}</div>` : ''}
+            <h2 class="tt-cvc-m-title mp-ttl">${esc(title)}</h2>
+            ${sub ? `<div class="tt-cvc-m-sub mp-sub">${esc(sub)}</div>` : ''}
           </div>
-          <button type="button" class="tt-cvc-m-close" id="tt-cvc-m-close" aria-label="Close">
+          <button type="button" class="tt-cvc-m-close mp-x" id="tt-cvc-m-close" aria-label="Close">
             <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" stroke="#1d1b3a" stroke-width="2"><path d="M3 3l10 10M13 3L3 13"></path></svg>
           </button>
         </div>
-        <div class="tt-cvc-m-bd" id="tt-cvc-m-bd">${bodyHtml}</div>
-        <div class="tt-cvc-m-ft">
+        <div class="tt-cvc-m-bd mp-bd" id="tt-cvc-m-bd">${bodyHtml}</div>
+        <div class="tt-cvc-m-ft mp-ft">
           <span class="tt-cvc-m-hint" id="tt-cvc-m-hint">${esc(hint)}</span>
           <div class="tt-cvc-m-acts">
             <button type="button" class="tt-cvc-btn-plain" id="tt-cvc-m-cancel">${esc(cancelLabel)}</button>
@@ -212,17 +212,8 @@
         </div>
       </dialog>
     `;
-    const onKey = (e) => {
-      if (e.key === 'Escape') {
-        document.removeEventListener('keydown', onKey);
-        closeCvcModal();
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    const closeAll = () => {
-      document.removeEventListener('keydown', onKey);
-      closeCvcModal();
-    };
+    document.body.appendChild(ov);
+    const closeAll = () => closeCvcModal();
     ov.querySelector('#tt-cvc-m-close').addEventListener('click', closeAll);
     ov.querySelector('#tt-cvc-m-cancel').addEventListener('click', closeAll);
     ov.addEventListener('click', (e) => {

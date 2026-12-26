@@ -6,7 +6,7 @@
  * the server's own messages.
  *
  * Endpoints: GET /api/leave/advisor-info, GET|POST /api/student-leave(/me), POST /api/student-leave/:id/cancel,
- * GET /api/od/me, GET /api/od/mentors, GET /api/od/events, POST /api/od, PUT /api/od/:id, POST /api/od/:id/cancel,
+ * GET /api/od/me, GET /api/od/group-invites/my-invites, GET /api/od/mentors, GET /api/od/events, POST /api/od, PUT /api/od/:id, POST /api/od/:id/cancel,
  * POST /api/od/:id/outcome (multipart), POST /api/files (leave supporting document).
  */
 (function () {
@@ -33,6 +33,7 @@
     file: I('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"></path><path d="M14 3v5h5"></path>', 15),
     edit: I('<path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"></path>', 15),
     undo: I('<path d="M9 14L4 9l5-5"></path><path d="M4 9h11a5 5 0 0 1 0 10h-3"></path>', 15),
+    team: I('<circle cx="9" cy="8" r="3.5"></circle><path d="M2.5 20c0-3.6 3-5.5 6.5-5.5s6.5 1.9 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.9c2.1.7 3.5 2.4 3.5 5.1"></path>', 22),
     user: I('<circle cx="12" cy="8" r="4"></circle><path d="M4 21c0-4 4-6 8-6s8 2 8 6"></path>', 15),
     clock: I('<circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path>', 15),
     grid: I('<rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect>', 15)
@@ -80,7 +81,7 @@
     var ppd = L.periodsPerDay;
     root.innerHTML =
       '<input type="radio" name="mode" id="m1" checked><input type="radio" name="mode" id="m2">' +
-      '<div class="sw" role="group" aria-label="Leave or on-duty"><i class="ind"></i><label for="m1">' + ICON.doc + ' Leave</label><label for="m2">' + ICON.trophy + ' On-Duty (OD)</label></div>' +
+      '<div class="sw" role="group" aria-label="Leave or on-duty"><i class="ind"></i><label for="m1">' + ICON.doc + ' Leave</label><label for="m2">' + ICON.trophy + ' On-Duty (OD)<b class="sx-inv-n" id="sx-o-inv-n" hidden></b></label></div>' +
 
       // ── Leave
       '<div class="pn p1"><div class="stg g3" id="sx-l-tiles"></div><div class="cols">' +
@@ -100,7 +101,7 @@
       '<div class="card hist"><div class="hh"><i class="ti2" style="display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:var(--gLt);color:#2e7d32">' + ICON.doc + '</i><h2>Leave history &amp; records</h2>' + refreshBtn('l-refresh-hist', 'Refresh leave history') + '</div><div id="sx-l-hist"></div></div></div>' +
 
       // ── On-duty
-      '<div class="pn p2"><div class="stg g4" id="sx-o-tiles"></div><div class="cols">' +
+      '<div class="pn p2"><div id="sx-o-invites"></div><div class="stg g4" id="sx-o-tiles"></div><div class="cols">' +
       '<div class="card">' + head(ICON.trophy, 'Apply for on-duty (OD)', '<span class="eng">L3/L4 Workflow</span>').replace('<h2>', '<h2 id="od-apply">') +
       '<p class="sx-editing" id="sx-o-editing" hidden></p>' +
       '<div class="dur" style="margin-bottom:20px"><span>OD engine · Academic &amp; Co-curricular</span><b style="font-size:13px">Locks attendance as Present</b></div>' +
@@ -291,7 +292,13 @@
           '<div style="color:var(--tmu)">' + (r.status === 'Pending' ? '<button type="button" class="bt" style="height:32px;padding:0 10px;font-size:12px" data-sx="l-cancel" data-id="' + esc(r._id) + '">Cancel</button>' : '—') + '</div></div>';
       }).join('');
   }
-  function renderLeave() { renderLeaveTiles(); renderRoute(); renderLeaveHist(); }
+  /** On a phone student.mobile.js draws the same requests as cards, with the same data-sx actions. */
+  function phone() {
+    if (!SX.phone) return false;
+    SX.phone.requests({ leave: L, od: O, focus: focusReq, stepTitle: stepTitle, stepSub: stepSub, stopEdit: resetOdForm });
+    return true;
+  }
+  function renderLeave() { if (phone()) return; renderLeaveTiles(); renderRoute(); renderLeaveHist(); }
 
   function busyBtn(key, on) { var b = root && root.querySelector('[data-sx="' + key + '"]'); if (b) { b.classList.toggle('is-busy', !!on); b.disabled = !!on; } }
   function loadLeave(btnKey) {
@@ -354,6 +361,7 @@
         return SX.request('POST', '/api/student-leave', body);
       }).then(function (res) {
         $('sx-l-reason').value = ''; $('sx-l-cnt').textContent = '0 / 300'; $('sx-l-file').value = ''; fileChosen(null); $('sx-l-tofollow').checked = false;
+        if (SX.phone) SX.phone.sent('leave');
         return loadLeave().then(function () { return res; });
       });
     }).catch(function (e) {
@@ -435,6 +443,7 @@
   }
 
   function renderFlows() {
+    if (phone()) return;
     var el = $('sx-o-flows'); if (!el) return;
     if (O.err && !O.data) { el.innerHTML = SX.errorState(O.err, 'o-retry'); return; }
     if (!O.data) { el.innerHTML = SX.loading('Loading…'); return; }
@@ -469,11 +478,31 @@
           '<div>' + odPill(r) + mini(r.timeline.doneCount, r.timeline.totalSteps, 'm5') + '</div><div style="color:var(--tmu)">—</div></div>';
       }).join('');
   }
-  function renderOd() { renderOdTiles(); renderFlows(); renderOdHist(); }
+  function renderOd() { if (phone()) return; renderOdTiles(); renderFlows(); renderOdHist(); }
+
+  // Group OD: a teacher chose this student as team head. The popup to fill in is in student.page.js.
+  var invites = [];
+  function inviteHtml(v) {
+    var open = v.status === 'invited', by = '<b>' + esc(v.facultyName || 'Your teacher') + '</b>', n = (v.members || []).length;
+    return '<section class="sx-inv' + (open ? ' is-open' : '') + '" data-id="' + esc(v.inviteId) + '"><i class="ti2">' + (open ? ICON.team : ICON.hour) + '</i><div><h2>Group on-duty: ' + esc((v.eventDetails && v.eventDetails.name) || 'Event') + '</h2>' +
+      (open ? '<p>' + by + ' chose you as team head. Add your team and the event dates, then send it back.</p>' + (v.notes ? '<p class="sx-inv-q">' + esc(v.notes) + '</p>' : '')
+        : '<p>Sent to ' + by + (n ? ' with ' + n + ' team member' + (n === 1 ? '' : 's') : '') + '. Your teacher files the request for the team.</p>') + '</div>' +
+      (open ? '<button type="button" class="bt" data-sx="o-invite" data-id="' + esc(v.inviteId) + '">Add team and send</button>' : '') + '</section>';
+  }
+  function loadInvites() {
+    return SX.get('/api/od/group-invites/my-invites').then(function (d) {
+      var waiting = (d.invites || []).filter(function (v) { return v.status === 'invited'; });
+      invites = waiting.concat((d.invites || []).filter(function (v) { return v.status !== 'invited'; }));
+      var n = waiting.length, count = $('sx-o-inv-n');
+      count.hidden = !n; count.innerHTML = n + '<span class="sx-sr"> invitation' + (n === 1 ? '' : 's') + '</span>';
+      $('sx-o-invites').innerHTML = invites.map(inviteHtml).join('');
+    }).catch(function (e) { console.warn('[Student] Group invite fetch error:', e.message); });
+  }
 
   function loadOd(btnKey) {
     if (O.busy) return Promise.resolve();
     O.busy = true; if (btnKey) busyBtn(btnKey, true);
+    loadInvites();
     return SX.get('/api/od/me').then(function (d) { O.data = d; O.err = ''; }).catch(function (e) { O.err = e.message || 'Could not load your OD requests.'; })
       .then(function () { O.busy = false; if (btnKey) busyBtn(btnKey, false); renderOd(); afterRender(); });
   }
@@ -524,6 +553,7 @@
     }, function () {
       return SX.request(editing ? 'PUT' : 'POST', editing ? '/api/od/' + encodeURIComponent(editing) : '/api/od', body).then(function (res) {
         resetOdForm();
+        if (SX.phone) SX.phone.sent('od');
         return loadOd().then(function () { return res; });
       });
     }).catch(function (e) {
@@ -560,6 +590,7 @@
     var note = $('sx-o-editing'); note.hidden = false; note.textContent = 'Editing ' + r.requestId + '. Your mentor has not responded yet, so you can still change it.';
     $('sx-o-cancel-edit').hidden = false; $('sx-o-submit').querySelector('span').textContent = 'Save changes';
     showErr('sx-o-err', '');
+    if (SX.phone) { SX.phone.form('od'); return; }
     var card = $('od-apply'); if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
     $('sx-o-title').focus();
   }
@@ -610,6 +641,7 @@
     'l-refresh-hist': function () { loadLeave('l-refresh-hist'); },
     'o-refresh': function () { loadOd('o-refresh'); },
     'o-cancel-edit': function () { resetOdForm(); },
+    'o-invite': function (t) { window.openStudentGroupODModal(invites.filter(function (v) { return v.inviteId === t.getAttribute('data-id'); })[0]); },
     'o-edit': function (t) { startEdit(t.getAttribute('data-id')); },
     'o-ask': function (t) { O.confirm = t.getAttribute('data-id'); O.wdErr = ''; renderFlows(); var b = root.querySelector('[data-sx="o-keep"]'); if (b) b.focus(); },
     'o-keep': function () { O.confirm = ''; O.wdErr = ''; renderFlows(); },
@@ -658,6 +690,7 @@
   }
 
   SX.requests = {
+    loadInvites: loadInvites,
     show: function (which, focusId) {
       loadSubOptions();
       root = $('sx-requests-root');

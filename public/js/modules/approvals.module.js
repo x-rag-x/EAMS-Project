@@ -111,11 +111,11 @@
       const bg = document.createElement('div');
       bg.id = 'tt-appr-action-modal';
       bg.className = 'modal-bg open';
-      bg.style.zIndex = '12000';
+      bg.dataset.pop = 'sm';
       const hasInput = Boolean(opts.inputLabel);
       const isDanger = Boolean(opts.danger);
       bg.innerHTML = `
-        <div class="modal" style="max-width:460px;">
+        <div class="modal">
           <div class="modal-hd">
             <div>
               <span class="modal-eyebrow">${esc(opts.eyebrow || 'APPROVAL WORKFLOW')}</span>
@@ -123,7 +123,7 @@
             </div>
             <button type="button" class="modal-close" id="tt-am-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
           </div>
-          <div class="modal-body" style="padding:16px 20px;display:flex;flex-direction:column;gap:10px;">
+          <div class="modal-body">
             ${opts.message ? `<div style="font-size:13px;color:var(--td,#1a2e1a);line-height:1.5;">${esc(opts.message)}</div>` : ''}
             ${opts.hint ? `<div style="font-size:11.5px;color:var(--tmu,#5a7a5a);">${esc(opts.hint)}</div>` : ''}
             ${hasInput ? `
@@ -134,7 +134,7 @@
               </div>
             ` : ''}
           </div>
-          <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:8px;">
+          <div class="modal-ft">
             <button type="button" class="btn-out" id="tt-am-cancel">Cancel</button>
             <button type="button" class="${isDanger ? 'btn-danger' : 'btn-pri'}" id="tt-am-confirm" style="${isDanger ? 'background:#dc2626;color:#fff;border:none;padding:8px 16px;border-radius:8px;font-weight:600;cursor:pointer;' : ''}">${esc(opts.confirmText || 'Confirm')}</button>
           </div>
@@ -506,78 +506,35 @@
 
       const modal = document.createElement('div');
       modal.id = 'tt-merge-modal';
-      modal.style.position = 'fixed';
-      modal.style.inset = '0';
-      modal.style.background = 'rgba(15,23,42,0.6)';
-      modal.style.backdropFilter = 'blur(4px)';
-      modal.style.zIndex = '10000';
-      modal.style.display = 'flex';
-      modal.style.alignItems = 'center';
-      modal.style.justifyContent = 'center';
-      modal.style.padding = '20px';
-
+      modal.className = 'modal-bg open';
+      modal.dataset.pop = 'md';
       modal.innerHTML = `
-        <div style="background:#ffffff;border-radius:14px;max-width:760px;width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 25px 50px -12px rgba(0,0,0,0.25);overflow:hidden;">
-          <div style="background:linear-gradient(135deg, #b45309 0%, #d97706 100%);color:#ffffff;padding:18px 24px;display:flex;justify-content:space-between;align-items:center;">
+        <div class="modal">
+          <div class="modal-hd">
             <div>
-              <span style="font-size:11px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;font-weight:700;">THREE-WAY MERGE ENGINE</span>
-              <h3 style="margin:2px 0 0 0;font-size:18px;font-weight:600;">Resolve Changes for ${esc(className || 'Class')}</h3>
+              <h2 class="modal-title">Production has changed</h2>
+              <p class="modal-sub">${esc(className || 'This class')} was updated in Production while your draft was open</p>
             </div>
-            <button id="tt-merge-close" style="background:transparent;border:none;color:#ffffff;font-size:24px;line-height:1;cursor:pointer;">&times;</button>
+            <button type="button" class="modal-close" id="tt-merge-close" aria-label="Close">&times;</button>
           </div>
-
-          <div style="padding:24px;overflow-y:auto;flex:1;">
-            <p style="margin:0 0 16px 0;font-size:13.5px;color:#334155;line-height:1.5;">
-              Production timetable received updates while your draft was open. Select how you would like to reconcile differences. A <b>pre-merge checkpoint</b> will be created automatically for 1-click undo.
-            </p>
-
-            <div style="display:flex;flex-direction:column;gap:12px;">
-              <!-- Option 1: Auto-Merge -->
-              <div class="tt-merge-opt" style="border:1px solid #cbd5e1;border-radius:10px;padding:14px;background:#f8fafc;cursor:pointer;transition:all 0.2s;" data-mode="auto">
-                <div style="display:flex;justify-content:space-between;align-items:center;">
-                  <b style="font-size:14px;color:#0f172a;">1. Smart Auto-Merge (Recommended)</b>
-                  <span style="background:#dcfce7;color:#166534;font-size:11px;font-weight:700;padding:2px 8px;border-radius:12px;">Disjoint Safe</span>
-                </div>
-                <div style="font-size:12px;color:#64748b;margin-top:4px;">
-                  Automatically incorporates non-overlapping production edits while preserving your draft modifications.
-                </div>
+          <div class="modal-body">
+            <fieldset class="tp-picks is-one">
+              <legend class="tp-lb">What should happen to the draft?</legend>
+              <label class="tp-pick tt-merge-opt" data-mode="auto"><input type="radio" name="tt-merge-mode"><span><b>Bring both together</b><small>Changes in different periods are joined. Best for most drafts.</small></span></label>
+              <label class="tp-pick tt-merge-opt" data-mode="keep_mine"><input type="radio" name="tt-merge-mode"><span><b>Keep my draft</b><small>The changes of Production are left out. A reason is needed.</small></span></label>
+              <div id="tt-keep-mine-input-wrap" style="display:none;">
+                <label class="tp-lb" for="tt-keep-mine-reason">Reason</label>
+                <input type="text" class="tp-in" id="tt-keep-mine-reason" placeholder="For example: new syllabus, approved by the HoD">
               </div>
-
-              <!-- Option 2: Keep Mine -->
-              <div class="tt-merge-opt" style="border:1px solid #cbd5e1;border-radius:10px;padding:14px;background:#f8fafc;cursor:pointer;transition:all 0.2s;" data-mode="keep_mine">
-                <div style="display:flex;justify-content:space-between;align-items:center;">
-                  <b style="font-size:14px;color:#0f172a;">2. Keep Mine (Override Production)</b>
-                  <span style="background:#fef3c7;color:#92400e;font-size:11px;font-weight:700;padding:2px 8px;border-radius:12px;">Requires Reason</span>
-                </div>
-                <div style="font-size:12px;color:#64748b;margin-top:4px;">
-                  Retains all current draft slots, advancing your base to production head. Requires an audit reason.
-                </div>
-                <div id="tt-keep-mine-input-wrap" style="display:none;margin-top:10px;">
-                  <input type="text" id="tt-keep-mine-reason" placeholder="Mandatory reason (e.g. Syllabus revision approved by HOD)" style="width:100%;padding:8px 12px;border:1px solid #cbd5e1;border-radius:6px;font-size:12.5px;box-sizing:border-box;" />
-                </div>
-              </div>
-
-              <!-- Option 3: Take Production -->
-              <div class="tt-merge-opt" style="border:1px solid #cbd5e1;border-radius:10px;padding:14px;background:#f8fafc;cursor:pointer;transition:all 0.2s;" data-mode="take_production">
-                <div style="display:flex;justify-content:space-between;align-items:center;">
-                  <b style="font-size:14px;color:#0f172a;">3. Take Production (Fast-Forward)</b>
-                  <span style="background:#fee2e2;color:#991b1b;font-size:11px;font-weight:700;padding:2px 8px;border-radius:12px;">Discards Draft</span>
-                </div>
-                <div style="font-size:12px;color:#64748b;margin-top:4px;">
-                  Discards local changes in this class and synchronizes with current live production schedule.
-                </div>
-              </div>
-            </div>
-
-            <div id="tt-merge-status" style="margin-top:16px;display:none;"></div>
+              <label class="tp-pick tt-merge-opt" data-mode="take_production"><input type="radio" name="tt-merge-mode"><span><b>Take Production</b><small>Your changes in this class are thrown away.</small></span></label>
+            </fieldset>
+            <p class="tp-small tp-gap">The draft is saved before anything changes, so you can go back with Undo.</p>
+            <div id="tt-merge-status" class="tp-gap" role="status" style="display:none;"></div>
           </div>
-
-          <div style="padding:14px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-            <button id="tt-merge-reload-base" type="button" style="padding:8px 14px;border:1px solid #0284c7;background:#f0f9ff;color:#0369a1;border-radius:6px;font-size:12.5px;font-weight:600;cursor:pointer;">Reload Base (3-Way Keep Mine)</button>
-            <div style="display:flex;gap:10px;">
-              <button id="tt-merge-cancel" style="padding:8px 16px;border:1px solid #cbd5e1;background:#ffffff;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;">Cancel</button>
-              <button id="tt-merge-apply" style="padding:8px 20px;background:#1b5e20;color:#ffffff;border:none;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer;" disabled>Apply Resolution</button>
-            </div>
+          <div class="modal-ft">
+            <button type="button" class="btn-out mp-left" id="tt-merge-reload-base">Reload and keep my edits</button>
+            <button type="button" class="btn-out" id="tt-merge-cancel">Cancel</button>
+            <button type="button" class="btn-pri" id="tt-merge-apply" disabled>Apply</button>
           </div>
         </div>
       `;
@@ -592,22 +549,11 @@
       const statusEl = modal.querySelector('#tt-merge-status');
 
       opts.forEach(opt => {
-        opt.addEventListener('click', () => {
-          opts.forEach(o => {
-            o.style.borderColor = '#cbd5e1';
-            o.style.background = '#f8fafc';
-          });
-          opt.style.borderColor = '#1b5e20';
-          opt.style.background = '#f0fdf4';
+        opt.addEventListener('change', () => {
           selectedMode = opt.getAttribute('data-mode');
           applyBtn.disabled = false;
-
-          if (selectedMode === 'keep_mine') {
-            keepMineWrap.style.display = 'block';
-            reasonInput.focus();
-          } else {
-            keepMineWrap.style.display = 'none';
-          }
+          keepMineWrap.style.display = selectedMode === 'keep_mine' ? 'block' : 'none';
+          if (selectedMode === 'keep_mine') reasonInput.focus();
         });
       });
 
@@ -622,7 +568,7 @@
             mergeRes = await TimetableApprovals.reloadBase(workspaceId, classId, {});
             statusEl.style.display = 'block';
             if (mergeRes.clean) {
-              statusEl.innerHTML = `<div style="padding:10px 14px;background:#dcfce7;color:#166534;border-radius:6px;font-size:12.5px;font-weight:600;">✓ Reloaded cleanly from Production while keeping your draft edits.</div>`;
+              statusEl.innerHTML = '<div class="mp-note info">Done. Your edits are still in the draft.</div>';
               setTimeout(() => {
                 close();
                 if (typeof onMerged === 'function') onMerged(mergeRes);
@@ -630,9 +576,9 @@
               }, 800);
             } else {
               const list = (mergeRes.conflicts || []).map(c =>
-                `<li><b>${esc(c.day)} P${esc(c.period)}:</b> Mine: ${esc(c.mine?.subject || 'Cleared')} vs Prod: ${esc(c.theirs?.subject || 'Cleared')}</li>`
+                `<li><b>${esc(c.day)} P${esc(c.period)}:</b> yours ${esc(c.mine?.subject || 'empty')}, Production ${esc(c.theirs?.subject || 'empty')}</li>`
               ).join('');
-              statusEl.innerHTML = `<div style="padding:10px 14px;background:#fef3c7;color:#92400e;border-radius:6px;font-size:12px;"><b>Your edits were kept. ${mergeRes.conflicts?.length || 0} slot(s) changed on both sides:</b><ul style="margin:6px 0 0 18px;padding:0;">${list}</ul></div>`;
+              statusEl.innerHTML = `<div class="mp-note warn"><b>Your edits were kept. These periods changed on both sides:</b><ul class="publish-conflict-list">${list}</ul></div>`;
             }
           };
           if (typeof withBtn === 'function') {
@@ -643,13 +589,13 @@
             await runReload();
             if (!mergeRes?.clean) {
               reloadBtn.disabled = false;
-              reloadBtn.textContent = 'Reload Base (3-Way Keep Mine)';
+              reloadBtn.textContent = 'Reload and keep my edits';
             }
           }
         } catch (err) {
           if (typeof dbToast === 'function') dbToast('Something went wrong while merging the latest changes', 'error', err);
           statusEl.style.display = 'block';
-          statusEl.innerHTML = `<div style="padding:10px 14px;background:#fee2e2;color:#991b1b;border-radius:6px;font-size:12.5px;font-weight:600;">Error: ${esc(err.message)}</div>`;
+          statusEl.innerHTML = `<div class="mp-note danger">${esc(err.message)}</div>`;
         }
       });
 
@@ -663,7 +609,7 @@
         if (selectedMode === 'keep_mine') {
           const reason = reasonInput.value.trim();
           if (!reason) {
-            notifyMsg('Mandatory reason string is required for Keep Mine.', 'warn');
+            notifyMsg('Write a reason to keep your draft.', 'warn');
             return;
           }
           payload.reason = reason;
@@ -673,7 +619,7 @@
         const runApply = async () => {
           const res = await TimetableApprovals.mergeDraft(workspaceId, classId, payload);
           statusEl.style.display = 'block';
-          statusEl.innerHTML = `<div style="padding:10px 14px;background:#dcfce7;color:#166534;border-radius:6px;font-size:12.5px;font-weight:600;">✓ Merge completed cleanly! Revision updated.</div>`;
+          statusEl.innerHTML = '<div class="mp-note info">Done. The draft is up to date.</div>';
           return res;
         };
 
@@ -702,7 +648,7 @@
         } catch (err) {
           if (typeof dbToast === 'function') dbToast('Something went wrong while merging the latest changes', 'error', err);
           statusEl.style.display = 'block';
-          statusEl.innerHTML = `<div style="padding:10px 14px;background:#fee2e2;color:#991b1b;border-radius:6px;font-size:12.5px;font-weight:600;">Error: ${esc(err.message)}</div>`;
+          statusEl.innerHTML = `<div class="mp-note danger">${esc(err.message)}</div>`;
         }
       });
     },
@@ -715,26 +661,24 @@
       const bg = document.createElement('div');
       bg.id = 'tt-pick-date-modal';
       bg.className = 'modal-bg open';
-      bg.style.zIndex = '11000';
+      bg.dataset.pop = 'md';
       bg.innerHTML = `
-        <div class="modal" style="max-width:560px;max-height:90vh;display:flex;flex-direction:column;">
+        <div class="modal">
           <div class="modal-hd">
             <div>
               <span class="modal-eyebrow">RULE PUB-12 · LATE APPROVAL RECOVERY</span>
-              <h2 class="modal-title">Pick New Effective Date (${esc(commit.trackId)})</h2>
+              <h2 class="modal-title">Choose a new start date</h2>
             </div>
             <button type="button" class="modal-close" id="tt-pd-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
           </div>
-          <div class="modal-body" style="padding:16px 20px;overflow-y:auto;">
-            <div style="font-size:12.5px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px 12px;margin-bottom:12px;">
-              Previous effective date <b>${esc(commit.effectiveDateKey || 'passed')}</b> can no longer go live. Pick a valid date from the calendar and re-run all 9 checks.
-            </div>
+          <div class="modal-body">
+            <div class="mp-note warn tp-gap-b">${esc(commit.trackId)} can no longer start on ${esc(commit.effectiveDateKey || 'the old date')}. Choose a later date; the checks run again.</div>
             <div id="tt-pd-controls-mount"></div>
             <div id="tt-pd-error" style="display:none;margin-top:10px;padding:9px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12px;"></div>
           </div>
-          <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:8px;">
+          <div class="modal-ft">
             <button type="button" class="btn-out" id="tt-pd-cancel">Cancel</button>
-            <button type="button" class="btn-pri" id="tt-pd-save" disabled>Save New Effective Date &amp; Re-check</button>
+            <button type="button" class="btn-pri" id="tt-pd-save" disabled>Save and check again</button>
           </div>
         </div>
       `;
@@ -815,34 +759,34 @@
       const bg = document.createElement('div');
       bg.id = 'tt-pin-comment-modal';
       bg.className = 'modal-bg open';
-      bg.style.zIndex = '11000';
+      bg.dataset.pop = 'md';
       bg.innerHTML = `
-        <div class="modal" style="max-width:520px;max-height:88vh;display:flex;flex-direction:column;">
+        <div class="modal">
           <div class="modal-hd">
             <div>
               <span class="modal-eyebrow">FEAT-9 · SLOT-PINNED REVIEW COMMENT</span>
-              <h2 class="modal-title">Pin Comment to Slot (${esc(commit.trackId)})</h2>
+              <h2 class="modal-title">Comment on a period</h2>
             </div>
             <button type="button" class="modal-close" id="tt-pc-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
           </div>
-          <div class="modal-body" style="padding:16px 20px;display:flex;flex-direction:column;gap:12px;">
+          <div class="modal-body tp-stack">
             <div>
-              <label for="tt-pc-slot" style="font-size:12px;font-weight:700;display:block;margin-bottom:4px;">Select Slot</label>
-              <select id="tt-pc-slot" class="fc" style="width:100%;">
+              <label class="tp-lb" for="tt-pc-slot">Period</label>
+              <select id="tt-pc-slot" class="tp-in">
                 ${slots.length
                   ? slots.map((s, idx) => `<option value="${esc(String(idx))}">${esc(s.className || 'Class')} · ${esc(s.day)} P${esc(String(s.period))} — ${esc(s.subject || 'Slot')} (${esc(s.teacher || 'TBA')})</option>`).join('')
                   : `<option value="">Workspace-level comment</option>`}
               </select>
             </div>
             <div>
-              <label for="tt-pc-body" style="font-size:12px;font-weight:700;display:block;margin-bottom:4px;">Comment / Requested Change</label>
-              <textarea id="tt-pc-body" rows="3" class="fc" placeholder="e.g. Swap Maths out of morning P1 or confirm lab hall allocation…" style="width:100%;box-sizing:border-box;"></textarea>
+              <label class="tp-lb" for="tt-pc-body">Comment</label>
+              <textarea id="tt-pc-body" rows="3" class="tp-in" placeholder="e.g. Swap Maths out of morning P1 or confirm lab hall allocation…" style="width:100%;box-sizing:border-box;"></textarea>
             </div>
             <div id="tt-pc-error" style="display:none;color:#dc2626;font-size:12px;"></div>
           </div>
-          <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:8px;">
+          <div class="modal-ft">
             <button type="button" class="btn-out" id="tt-pc-cancel">Cancel</button>
-            <button type="button" class="btn-pri" id="tt-pc-post">Pin Comment</button>
+            <button type="button" class="btn-pri" id="tt-pc-post">Add the comment</button>
           </div>
         </div>
       `;
@@ -921,54 +865,37 @@
       const bg = document.createElement('div');
       bg.id = 'tt-book-window-modal';
       bg.className = 'modal-bg open';
-      bg.style.zIndex = '11000';
+      bg.dataset.pop = 'md';
       bg.innerHTML = `
-        <div class="modal" style="max-width:560px;max-height:90vh;display:flex;flex-direction:column;">
+        <div class="modal">
           <div class="modal-hd">
             <div>
-              <span class="modal-eyebrow">PHASE 11 · MAINTENANCE WINDOW BOOKING (RULE PUB-23)</span>
-              <h2 class="modal-title">Book Maintenance Window (${esc(trackId)})</h2>
+              <h2 class="modal-title">Book the go-live window</h2>
+              <p class="modal-sub">${esc(trackId)} starts on ${esc(effKey)}</p>
             </div>
             <button type="button" class="modal-close" id="tt-bw-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
           </div>
-          <div class="modal-body" style="padding:16px 20px;overflow-y:auto;">
-            <div style="font-size:12.5px;color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:10px 12px;margin-bottom:14px;">
-              <b>Target Effective Date:</b> ${esc(effKey)}<br>
-              <b>Allowed Booking Range:</b> ${esc(allowedFromLabel)} &ndash; ${esc(allowedUntilLabel)} (${esc(env.timeZone || 'Asia/Kolkata')})<br>
-              <b>Max Duration:</b> 60 minutes &middot; Windows never overlap across the institution (PUB-23).
-            </div>
-
-            <div style="margin-bottom:14px;">
-              <label style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:6px;">Quick Presets</label>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                ${dev
-                  ? `<button type="button" class="btn-out tt-bw-preset" data-iso="${esc(startIso)}" style="padding:4px 10px;font-size:11.5px;">Start now (test)</button>`
-                  : `<button type="button" class="btn-out tt-bw-preset" data-iso="${esc(allowedFromIso)}" style="padding:4px 10px;font-size:11.5px;">18:00 (Day Before)</button>
-                <button type="button" class="btn-out tt-bw-preset" data-iso="${esc(allowedUntilIso)}" style="padding:4px 10px;font-size:11.5px;">07:15 (Morning Of)</button>`}
+          <div class="modal-body tp-stack">
+            <div class="mp-note info">Muster is closed for everyone else while the timetable goes live. Allowed from ${esc(allowedFromLabel)} to ${esc(allowedUntilLabel)}, 60 minutes at most.</div>
+            <div>
+              <label class="tp-lb" for="tt-bw-start">Start</label>
+              <input type="datetime-local" class="tp-in" id="tt-bw-start" value="${esc(startIso)}">
+              <div class="tp-tools tp-under">
+                ${(dev ? [[startIso, 'Start now (test)']] : [[allowedFromIso, '18:00 the day before'], [allowedUntilIso, '07:15 that morning']])
+                  .map(([iso, text]) => `<button type="button" class="fcm-chip tt-bw-preset" data-iso="${esc(iso)}">${text}</button>`).join('')}
               </div>
+              <p class="tp-small tp-under">${esc(rangeNote)}</p>
             </div>
-
-            <div style="margin-bottom:14px;">
-              <label for="tt-bw-start" style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:4px;">Start Time (your local time)</label>
-              <input type="datetime-local" id="tt-bw-start" class="inp" style="width:100%;" value="${esc(startIso)}">
-              <div style="font-size:11px;color:var(--tmu);margin-top:3px;">${esc(rangeNote)}</div>
+            <div>
+              <label class="tp-lb" for="tt-bw-duration">Minutes</label>
+              <input type="number" class="tp-in" id="tt-bw-duration" min="1" max="60" value="${dev ? 5 : 30}">
             </div>
-
-            <div style="margin-bottom:14px;">
-              <label for="tt-bw-duration" style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:4px;">Duration (Minutes, 1 to 60)</label>
-              <input type="number" id="tt-bw-duration" class="inp" min="1" max="60" value="${dev ? 5 : 30}" style="width:100%;">
-            </div>
-
-            <div style="font-size:11.5px;color:var(--tmu);background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px 10px;">
-              &bull; <b>Automatic Rights:</b> As coordinator, you get maintenance rights during this window automatically (PUB-23).<br>
-              &bull; <b>Sudo Admin:</b> Sudo Admin is notified and can adjust or reschedule the window if required.
-            </div>
-
-            <div id="tt-bw-error" style="display:none;margin-top:10px;padding:9px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12px;"></div>
+            <p class="tp-small">You can work during the window. The Sudo Admin is told and can move it.</p>
+            <div class="mp-note danger" id="tt-bw-error" role="alert" style="display:none;"></div>
           </div>
-          <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--br);">
+          <div class="modal-ft">
             <button type="button" class="btn-out" id="tt-bw-cancel">Cancel</button>
-            <button type="button" class="btn-pri" id="tt-bw-submit" style="background:#15803d;border-color:#15803d;">Book Maintenance Window</button>
+            <button type="button" class="btn-pri" id="tt-bw-submit">Book the window</button>
           </div>
         </div>
       `;
@@ -1044,42 +971,35 @@
       const bg = document.createElement('div');
       bg.id = 'tt-resched-window-modal';
       bg.className = 'modal-bg open';
-      bg.style.zIndex = '11000';
+      bg.dataset.pop = 'md';
       bg.innerHTML = `
-        <div class="modal" style="max-width:540px;max-height:90vh;display:flex;flex-direction:column;">
+        <div class="modal">
           <div class="modal-hd">
             <div>
-              <span class="modal-eyebrow">PHASE 11 · RESCHEDULE WINDOW (PUB-23)</span>
-              <h2 class="modal-title">Reschedule Maintenance Window</h2>
+              <h2 class="modal-title">Move the go-live window</h2>
+              <p class="modal-sub">${esc(winDoc.trackId || trackId)}, the timetable starts on ${esc(effKey)}</p>
             </div>
             <button type="button" class="modal-close" id="tt-rw-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
           </div>
-          <div class="modal-body" style="padding:16px 20px;overflow-y:auto;">
-            <div style="font-size:12.5px;color:var(--gD,#1b5e20);background:var(--gLt,#e8f5e9);border:1px solid var(--gB,#a5d6a7);border-radius:8px;padding:10px 12px;margin-bottom:14px;">
-              <b>Window:</b> ${esc(winDoc.trackId || trackId)} &middot; <b>Effective:</b> ${esc(effKey)}<br>
-              <b>Allowed Envelope:</b> ${esc(env.allowedFromLabel || '18:00')} &ndash; ${esc(env.allowedUntilLabel || '07:15')} (${esc(env.timeZone || 'Asia/Kolkata')})
+          <div class="modal-body tp-stack">
+            <div>
+              <label class="tp-lb" for="tt-rw-start">New start</label>
+              <input type="datetime-local" class="tp-in" id="tt-rw-start" value="${esc(curStartIso)}">
+              <p class="tp-small tp-under">Allowed from ${esc(env.allowedFromLabel || '18:00')} to ${esc(env.allowedUntilLabel || '07:15')} (${esc(env.timeZone || 'Asia/Kolkata')})</p>
             </div>
-
-            <div style="margin-bottom:14px;">
-              <label for="tt-rw-start" style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:4px;">New Start Time</label>
-              <input type="datetime-local" id="tt-rw-start" class="inp" style="width:100%;" value="${esc(curStartIso)}">
+            <div>
+              <label class="tp-lb" for="tt-rw-duration">Minutes</label>
+              <input type="number" class="tp-in" id="tt-rw-duration" min="1" max="60" value="${esc(String(curDuration))}">
             </div>
-
-            <div style="margin-bottom:14px;">
-              <label for="tt-rw-duration" style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:4px;">Duration (Minutes, 1 to 60)</label>
-              <input type="number" id="tt-rw-duration" class="inp" min="1" max="60" value="${esc(String(curDuration))}" style="width:100%;">
+            <div>
+              <label class="tp-lb" for="tt-rw-reason">Reason</label>
+              <input type="text" class="tp-in" id="tt-rw-reason" placeholder="For example: a college event that evening">
             </div>
-
-            <div style="margin-bottom:14px;">
-              <label for="tt-rw-reason" style="display:block;font-size:12px;font-weight:700;color:var(--td);margin-bottom:4px;">Reason for Rescheduling</label>
-              <input type="text" id="tt-rw-reason" class="inp" placeholder="e.g. Adjusted to avoid evening college event" style="width:100%;">
-            </div>
-
-            <div id="tt-rw-error" style="display:none;margin-top:10px;padding:9px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12px;"></div>
+            <div class="mp-note danger" id="tt-rw-error" role="alert" style="display:none;"></div>
           </div>
-          <div class="modal-ft" style="display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid var(--br);">
+          <div class="modal-ft">
             <button type="button" class="btn-out" id="tt-rw-cancel">Cancel</button>
-            <button type="button" class="btn-pri" id="tt-rw-submit">Save Rescheduled Time</button>
+            <button type="button" class="btn-pri" id="tt-rw-submit">Move the window</button>
           </div>
         </div>
       `;
@@ -1104,8 +1024,8 @@
         const submitBtn = bg.querySelector('#tt-rw-submit');
         try {
           await withBtn(submitBtn, {
-            busy: 'Saving Rescheduled Time…',
-            done: 'Saved Rescheduled Time',
+            busy: 'Moving…',
+            done: 'Moved',
             doneMs: 700,
             onDone: () => close()
           }, async () => {
@@ -1496,9 +1416,9 @@
           const modalBg = document.createElement('div');
           modalBg.id = 'tt-commit-review-modal';
           modalBg.className = 'modal-bg open';
-          modalBg.style.zIndex = '10500';
+          modalBg.dataset.pop = 'lg';
           modalBg.innerHTML = `
-            <div class="modal modal-lg" style="max-width:920px;width:95%;max-height:90vh;display:flex;flex-direction:column;">
+            <div class="modal modal-lg">
               <div class="modal-hd">
                 <div>
                   <span class="modal-eyebrow">COMMIT REVIEW CONSOLE</span>
@@ -1506,7 +1426,7 @@
                 </div>
                 <button type="button" class="modal-close" id="tt-crm-close" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
               </div>
-              <div class="modal-body" id="tt-crm-body" style="padding:18px 22px;overflow-y:auto;flex:1;"></div>
+              <div class="modal-body" id="tt-crm-body"></div>
             </div>
           `;
           document.body.appendChild(modalBg);

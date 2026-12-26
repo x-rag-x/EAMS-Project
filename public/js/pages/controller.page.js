@@ -1269,8 +1269,7 @@ function openSubstituteModal(sessionId, teacherName, periodInfo) {
 
   var modal = document.getElementById('substitute-picker-modal');
   if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
+    openModal(modal);
   }
 
   var token = getToken();
@@ -1300,7 +1299,7 @@ function openSubstituteModal(sessionId, teacherName, periodInfo) {
   };
   (btn && typeof withBtn === 'function' ? withBtn(btn, { busy: 'Loading…', done: 'Loaded' }, loadSubs) : loadSubs())
     .catch(function () {
-      if (list) list.innerHTML = '<div style="padding:20px;text-align:center;color:#ef4444;font-size:12px;">Unable to load available faculty.</div>';
+      if (list) list.innerHTML = window.MusterSubPicker.note('The free teachers could not be loaded. Close this and try again.', 'bad');
       if (typeof dbToast === 'function') dbToast('Something went wrong while loading the available faculty. Try again, or reload the page if it keeps happening.', 'error');
     });
 }
@@ -1308,34 +1307,31 @@ function openSubstituteModal(sessionId, teacherName, periodInfo) {
 function renderSubstituteCandidates(candidates) {
   var list = document.getElementById('sub-candidates-list');
   if (!list) return;
-  if (!candidates.length) {
-    list.innerHTML = '<div style="padding:20px;text-align:center;color:#94a3b8;font-size:12px;">No free faculty found at this period.</div>';
-    return;
-  }
-  list.innerHTML = candidates.map(function (c, idx) {
-    var trackId = String(c.trackId || c._id || '');
-    var tags = Array.isArray(c.tags) ? c.tags : [];
-    var tagsHtml = tags.length
-      ? '<div class="ctrl-sub-tags">' + tags.map(function (t) {
-          var cls = (t === 'RESERVED' || t === 'Adjacent Class') ? 'ctrl-sub-tag warn' : 'ctrl-sub-tag';
-          return '<span class="' + cls + '">' + escapeHtml(t) + '</span>';
-        }).join('') + '</div>'
-      : '';
-    var loadMeta = c.dailyLoad != null ? ' · Today: ' + Number(c.dailyLoad) + 'p' : '';
-    var rankBadge = idx === 0 ? '<span class="ctrl-sub-tag" style="margin-left:6px;">Best Match</span>' : '';
-    return '<label style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;cursor:pointer;">' +
-      '<div style="display:flex;align-items:flex-start;gap:10px;">' +
-        '<input type="radio" name="sub-candidate-radio" value="' + escapeHtml(trackId) + '" style="margin-top:3px;">' +
-        '<div>' +
-          '<div style="font-size:13px;font-weight:700;color:var(--td);">' + escapeHtml(c.fullName || c.name || 'Faculty') + rankBadge + '</div>' +
-          '<div style="font-size:11.5px;color:var(--tmu);">' + escapeHtml(c.department || c.deptCode || '') + ' · ' + escapeHtml(c.designation || 'Faculty') + escapeHtml(loadMeta) + '</div>' +
-          tagsHtml +
-        '</div>' +
-      '</div>' +
-      '<button type="button" class="btn btn-sm btn-pri" style="font-size:11px;padding:4px 10px;flex-shrink:0;" onclick="confirmAssignSubstituteFromRadio(\'' + escapeJsAttr(trackId) + '\')">Assign</button>' +
-    '</label>';
-  }).join('');
+  list.innerHTML = candidates.length
+    ? window.MusterSubPicker.rows(candidates.map(subPickerRow), { best: candidates[0] === _subCandidatesCache[0] })
+    : window.MusterSubPicker.note(_subCandidatesCache.length ? 'No free teacher matches this search.' : 'No teacher is free in this period.');
 }
+
+// One free teacher from the server -> one row of the shared list
+function subPickerRow(c) {
+  var tags = Array.isArray(c.tags) ? c.tags : [];
+  var isWarn = function (t) { return t === 'RESERVED' || t === 'Adjacent Class'; };
+  return {
+    id: String(c.trackId || c._id || ''),
+    name: c.fullName || c.name || 'Teacher',
+    detail: [c.designation, c.department || c.deptCode].filter(Boolean).join(', '),
+    today: c.dailyLoad != null ? c.dailyLoad : c.todayPeriods,
+    tags: tags.filter(function (t) { return !isWarn(t); }),
+    warn: tags.filter(isWarn).map(function (t) { return t === 'RESERVED' ? 'Already asked for another class' : 'Teaches right before or after'; })
+  };
+}
+
+document.addEventListener('click', function (e) {
+  var go = e.target.closest && e.target.closest('.sub-go[data-sub]');
+  if (!go) return;
+  if (go.closest('#sub-candidates-list')) confirmAssignSubstitute(go.dataset.sub);
+  else if (go.closest('#fl-sub-candidates-list')) confirmDirectAssignSub(go.dataset.sub);
+});
 
 function filterSubstituteCandidates(query) {
   var q = (query || '').toLowerCase().trim();
@@ -1351,11 +1347,11 @@ function filterSubstituteCandidates(query) {
   renderSubstituteCandidates(filtered);
 }
 
-function confirmAssignSubstituteFromRadio(trackId) {
+function confirmAssignSubstitute(trackId) {
   if (!_currentSessionActionId) return;
   var reason = document.getElementById('sub-assign-reason')?.value || '';
   var token = getToken();
-  var btn = document.querySelector('[onclick*="confirmAssignSubstituteFromRadio(\'' + trackId + '\')"]');
+    var btn = document.querySelector('#sub-candidates-list [data-sub="' + CSS.escape(trackId) + '"]');
 
   withBtn(btn, {
     busy: 'Assigning…',
@@ -1382,8 +1378,7 @@ function confirmAssignSubstituteFromRadio(trackId) {
 function closeSubstituteModal() {
   var modal = document.getElementById('substitute-picker-modal');
   if (modal) {
-    modal.classList.remove('open');
-    modal.style.display = 'none';
+    closeModal(modal);
   }
   _currentSessionActionId = null;
 }
@@ -1398,16 +1393,14 @@ function openCancelSessionModal(sessionId, period, className) {
   if (reason) reason.value = '';
   var modal = document.getElementById('cancel-session-modal');
   if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
+    openModal(modal);
   }
 }
 
 function closeCancelSessionModal() {
   var modal = document.getElementById('cancel-session-modal');
   if (modal) {
-    modal.classList.remove('open');
-    modal.style.display = 'none';
+    closeModal(modal);
   }
   _currentSessionActionId = null;
 }
@@ -1449,8 +1442,7 @@ function openMoveRoomModal(sessionId, currentRoom) {
   if (input) input.value = currentRoom || '';
   var modal = document.getElementById('move-room-modal');
   if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
+    openModal(modal);
   }
   if (typeof window.loadFreeRoomsForModal === 'function') {
     var nowSess = _currentDrawerData && (_currentDrawerData.nowSession || (_currentDrawerData.todaySessions && _currentDrawerData.todaySessions.find(function (s) { return String(s._id) === String(sessionId); })));
@@ -1466,8 +1458,7 @@ function openMoveRoomModal(sessionId, currentRoom) {
 function closeMoveRoomModal() {
   var modal = document.getElementById('move-room-modal');
   if (modal) {
-    modal.classList.remove('open');
-    modal.style.display = 'none';
+    closeModal(modal);
   }
   _currentSessionActionId = null;
 }
@@ -1510,16 +1501,14 @@ function openSessionNoteModal(sessionId) {
   if (text) text.value = '';
   var modal = document.getElementById('session-note-modal');
   if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
+    openModal(modal);
   }
 }
 
 function closeSessionNoteModal() {
   var modal = document.getElementById('session-note-modal');
   if (modal) {
-    modal.classList.remove('open');
-    modal.style.display = 'none';
+    closeModal(modal);
   }
   _currentSessionActionId = null;
 }
@@ -1555,206 +1544,27 @@ function confirmSaveSessionNote() {
   });
 }
 
-// Student record (Admin stx-drawer layout) & warning letter
-var _ctrlStuDrawerState = { tab: 'overview', overview: null };
-
-function _ctrlStuInitials(name) {
-  var words = String(name || '').trim().split(/\s+/).filter(Boolean);
-  if (!words.length) return '?';
-  return (words[0][0] + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase();
-}
-
-function _ctrlStuDate(value) {
-  if (!value) return '—';
-  var d = new Date(value);
-  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  return isNaN(d.getTime()) ? escapeHtml(String(value)) : d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear();
-}
-
-function _ctrlStuBand(pct) {
-  if (pct === null || pct === undefined) return null;
-  if (pct < 75) return { cls: 'low', text: 'Below 75%', standing: 'Below 75%' };
-  if (pct < 85) return { cls: 'mid', text: '75 to 84%', standing: 'Watch' };
-  return { cls: 'ok', text: '85% and over', standing: 'On track' };
-}
-
-function _ctrlStuRing(pct) {
-  if (pct === null || pct === undefined) return '<span class="stx-ring" style="--p:0"><span>—</span></span>';
-  var b = _ctrlStuBand(pct);
-  return '<span class="stx-ring ' + (b.cls === 'ok' ? '' : b.cls) + '" style="--p:' + Math.max(0, Math.min(100, Number(pct))) + '"><span>' + Math.round(pct) + '%</span></span>';
-}
-
-function _ctrlStuAttCell(pct) {
-  var b = _ctrlStuBand(pct);
-  if (!b) return '<span class="stx-att none">—</span>';
-  return '<span class="stx-att ' + b.cls + '"><span class="bar"><i style="width:' + Math.max(0, Math.min(100, Number(pct))) + '%"></i></span><b>' + Math.round(pct) + '%</b></span>';
-}
-
-function _renderCtrlStudentDrawer() {
-  var box = document.getElementById('stx-drawer');
-  if (!box) return;
-  var d = _ctrlStuDrawerState.overview;
-  if (!d || !d.profile) {
-    window.CtrlSkeleton.record(box);
-    return;
-  }
-
-  var p = d.profile;
-  var a = d.attendance || { percentage: null, held: 0, present: 0, absent: 0, bySubject: [], byMonth: [] };
-  var acts = Array.isArray(d.activities) ? d.activities : [];
-  var leaves = Array.isArray(d.leaves) ? d.leaves : [];
-  var t = d.trust || { score: 100, locked: false, devices: [], history: [] };
-  var tab = _ctrlStuDrawerState.tab || 'overview';
-
-  var val = function (v, fb) { return escapeHtml(v === null || v === undefined || v === '' ? (fb || '—') : String(v)); };
-  var tile = function (label, value, note) { return '<div class="stx-tile"><small>' + label + '</small><b>' + value + '</b><span>' + note + '</span></div>'; };
-  var section = function (title, body) { return '<section class="stx-box"><h4>' + title + '</h4>' + body + '</section>'; };
-  var listRow = function (title, sub, right) { return '<div class="stx-item"><span><b>' + title + '</b><small>' + sub + '</small></span><span>' + right + '</span></div>'; };
-  var none = function (text) { return '<p class="stx-none">' + text + '</p>'; };
-  var when = function (x) { return x.from ? (x.from === x.to || !x.to ? _ctrlStuDate(x.from) : _ctrlStuDate(x.from) + ' to ' + _ctrlStuDate(x.to)) : '—'; };
-
-  var b = _ctrlStuBand(a.percentage);
-  var standing = !b ? 'No classes yet' : b.standing;
-  var restricted = Boolean(p.status) && p.status !== 'active';
-  var statusBadge = '<span class="stx-status ' + (restricted ? 'off' : 'on') + '">' + (restricted ? 'Restricted' : 'Active') + '</span>';
-
-  var bodyHtml = '';
-  if (tab === 'overview') {
-    var months = (a.byMonth && a.byMonth.length)
-      ? '<div class="stx-months">' + a.byMonth.map(function (m) {
-          return '<div title="' + escapeHtml(m.month + ' ' + m.year + ': ' + m.present + ' of ' + m.held) + '"><b>' + Number(m.percentage) + '%</b><span><i style="height:' + Number(m.percentage) + '%"></i></span><small>' + escapeHtml(m.month) + '</small></div>';
-        }).join('') + '</div>'
-      : none('No attendance recorded yet.');
-    var kv = [
-      ['Department', p.deptCode || p.deptName],
-      ['Class', p.className],
-      ['Class advisor', p.advisorName],
-      ['Hall', p.hallNo],
-      ['Batch', p.batch],
-      ['Course', [p.courseType, p.branch].filter(function (x) { return x && x !== 'None'; }).join(' · ')],
-      ['Roll no.', p.rollNo],
-      ['Track ID', p.trackId],
-      ['Email', p.email],
-      ['Username', p.username]
-    ];
-    bodyHtml = '<div class="stx-tiles"><div class="stx-tile withring">' + _ctrlStuRing(a.percentage) + '<span><small>Attendance</small><b>' + standing + '</b></span></div>' +
-      tile('Residency', p.residency === 'hostel' ? 'Hosteller' : 'Day scholar', val(p.hostelName, ' ')) +
-      tile('Admission', val(p.admissionType), val(p.courseType, ' ')) +
-      tile('Account', p.status === 'active' ? 'Active' : 'Restricted', p.lastSignIn ? 'Last sign-in ' + _ctrlStuDate(p.lastSignIn) : 'Never signed in') + '</div>' +
-      section('Attendance by month', months) +
-      section('Profile', '<div class="stx-kv">' + kv.map(function (x) { return '<div><span>' + x[0] + '</span><b>' + val(x[1]) + '</b></div>'; }).join('') + '</div>');
-  } else if (tab === 'attendance') {
-    bodyHtml = !a.held
-      ? none('No classes have been recorded for this student yet.')
-      : '<div class="stx-summary">' + _ctrlStuRing(a.percentage) + tile('Held', a.held, 'periods') + tile('Present', a.present, 'periods') + tile('Absent', a.absent, 'periods') + '</div>' +
-        section('By subject', (a.bySubject || []).map(function (s) {
-          return listRow(val(s.name), val(s.code, ' ') + ' · ' + Number(s.present) + ' of ' + Number(s.held), _ctrlStuAttCell(s.percentage));
-        }).join(''));
-  } else if (tab === 'academic') {
-    bodyHtml = section('Activities', acts.length ? acts.map(function (ac) {
-      return listRow(val(ac.name), val(ac.organizer, ' ') + ' · ' + when(ac), '<span class="stx-pill">' + val(ac.status) + '</span>');
-    }).join('') : none('No activities yet.'));
-  } else if (tab === 'leaves') {
-    var allLeaves = leaves.map(function (l) {
-      return listRow(val(l.type), when(l) + (l.reason ? ' · ' + escapeHtml(l.reason) : ''), '<span class="stx-pill">' + val(l.status) + '</span>');
-    }).concat(acts.map(function (ac) {
-      return listRow('On duty · ' + val(ac.name), when(ac), '<span class="stx-pill blue">' + val(ac.status) + '</span>');
-    }));
-    bodyHtml = section('Leaves and on duty', allLeaves.length ? allLeaves.join('') : none('No leaves yet.'));
-  } else if (tab === 'trust') {
-    bodyHtml = '<div class="stx-tiles two">' + tile('Trust score', Number(t.score), t.locked ? 'Self-attendance locked' : 'out of 100') +
-      tile('Devices', (t.devices || []).length, 'registered') + '</div>' +
-      section('Bound devices', (t.devices || []).length ? t.devices.map(function (x) {
-        return listRow(val(x.name), 'Bound ' + _ctrlStuDate(x.boundAt) + ' · last seen ' + _ctrlStuDate(x.lastSeenAt), '<span class="stx-pill">' + val(x.status) + '</span>');
-      }).join('') : none('No device is bound.')) +
-      section('Score history', (t.history || []).length ? t.history.map(function (h) {
-        return listRow(val(String(h.type || '').replace(/_/g, ' ').toLowerCase()), _ctrlStuDate(h.at), '<b class="' + (h.delta < 0 ? 'neg' : 'pos') + '">' + (h.delta > 0 ? '+' : '') + Number(h.delta) + '</b> <small>now ' + Number(h.after) + '</small>');
-      }).join('') : none('No changes yet.'));
-  }
-
-  var TABS = [['overview', 'Overview'], ['attendance', 'Attendance'], ['academic', 'Activities'], ['leaves', 'Leaves'], ['trust', 'Trust & devices']];
-  box.innerHTML = '<header class="stx-dhead">' +
-    '<span class="stx-av xl">' + escapeHtml(_ctrlStuInitials(p.name)) + '</span>' +
-    '<div><h3>' + val(p.name) + '</h3><p><span class="mono">' + val(p.regNo) + '</span> · <span class="stx-cls">' + val(p.className) + '</span> ' +
-    escapeHtml([p.deptCode || p.deptName, p.batch].filter(Boolean).join(' · ')) + ' ' + statusBadge + '</p></div>' +
-    '<span class="push">' + (canCtrl('warnStudents') ? '<button type="button" class="stx-btn" onclick="generateWarningLetterFromCurrent()"><re-icon icon="file-text" size="14"></re-icon> Warning Letter</button>' : '') +
-    '<button type="button" class="stx-ib" onclick="closeStudentRecordModal()" aria-label="Close"><re-icon icon="x" size="16"></re-icon></button></span></header>' +
-    '<nav class="stx-tabs">' + TABS.map(function (tb) {
-      return '<button type="button" data-ctrl-stutab="' + tb[0] + '" aria-pressed="' + (tb[0] === tab) + '">' + tb[1] + '</button>';
-    }).join('') + '</nav>' +
-    '<div class="stx-dbody">' + bodyHtml + '</div>';
-
-  box.querySelectorAll('[data-ctrl-stutab]').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      _ctrlStuDrawerState.tab = btn.getAttribute('data-ctrl-stutab') || 'overview';
-      _renderCtrlStudentDrawer();
-    });
-  });
-}
-
-function openStudentRecordModal(trackId) {
-  var modal = document.getElementById('student-record-modal');
-  var box = document.getElementById('stx-drawer');
-  _ctrlStuDrawerState = { tab: 'overview', overview: null };
-  if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
-  }
-  if (box) {
-    window.CtrlSkeleton.record(box);
-  }
-
-  var token = getToken();
-  fetch('/api/controller/students/' + encodeURIComponent(trackId) + '/record', {
-    headers: { 'Authorization': 'Bearer ' + token }
-  })
-  .then(function (r) { return r.json(); })
-  .then(function (data) {
-    if (!data || data.error) throw new Error((data && data.error) || 'Failed to load student');
-    _currentStudentRecord = data;
-    _ctrlStuDrawerState.overview = data.overview || {
-      profile: {
-        name: (data.student && data.student.name) || (data.profile && data.profile.fullName) || 'Student',
-        regNo: (data.student && data.student.registerNo) || (data.profile && data.profile.registerNo) || '—',
-        rollNo: (data.student && data.student.rollNo) || '—',
-        trackId: (data.profile && data.profile.trackId) || trackId,
-        className: (data.profile && data.profile.className) || '—',
-        deptCode: (data.profile && data.profile.deptCode) || '',
-        deptName: (data.profile && data.profile.deptName) || '',
-        advisorName: (data.profile && data.profile.advisorName) || '',
-        email: (data.profile && data.profile.email) || '',
-        status: 'active'
-      },
-      attendance: {
-        percentage: data.stats ? data.stats.overallPct : null,
-        held: data.stats ? data.stats.totalHeld : 0,
-        present: data.stats ? data.stats.totalAtt : 0,
-        absent: data.stats ? Math.max(0, (data.stats.totalHeld || 0) - (data.stats.totalAtt || 0)) : 0,
-        bySubject: [],
-        byMonth: []
-      },
-      activities: data.ods || [],
-      leaves: data.leaves || [],
-      trust: { score: 100, locked: false, devices: [], history: [] }
-    };
-    _renderCtrlStudentDrawer();
-  })
-  .catch(function () {
-    if (box) {
-      box.innerHTML = '<div class="stx-empty" style="padding:40px 24px;text-align:center;"><b>Could not open this student</b><p style="color:var(--st-mut);margin:6px 0 14px;">Loading the student didn’t work. Try again.</p><button type="button" class="stx-btn" onclick="closeStudentRecordModal()">Close</button></div>';
+// Student record: drawn by admin.students.js, with the record of this portal and the warning letter
+function openStudentRecordModal(trackId, tab) {
+  _currentStudentRecord = null;
+  window.openStuDetail(trackId, tab, {
+    trust: true,
+    buttons: canCtrl('warnStudents') ? '<button type="button" class="stx-btn" onclick="generateWarningLetterFromCurrent()"><re-icon icon="file-text" size="14"></re-icon>Warning letter</button>' : '',
+    wait: function (el) { window.CtrlSkeleton.record(el); },
+    close: function () { closeStudentRecordModal(); },
+    load: function () {
+      return apiCall('GET', '/controller/students/' + encodeURIComponent(trackId) + '/record').then(function (data) {
+        if (!data || !data.overview) throw new Error('Failed to load student');
+        _currentStudentRecord = data;
+        return { data: data.overview };
+      });
     }
-    if (typeof dbToast === 'function') dbToast('Loading the student record didn’t work. Please try again.', 'error');
   });
 }
 
 function closeStudentRecordModal() {
-  var modal = document.getElementById('student-record-modal');
-  if (modal) {
-    modal.classList.remove('open');
-    modal.style.display = '';
-  }
+  window.closeStuDetail();
   _currentStudentRecord = null;
-  _ctrlStuDrawerState = { tab: 'overview', overview: null };
 }
 
 function _applyWarningLetterInstitution(inst) {
@@ -1831,8 +1641,7 @@ function generateWarningLetterFromCurrent() {
 
   var modal = document.getElementById('warning-letter-modal');
   if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
+    openModal(modal);
   }
 
   fetch('/api/settings/public?_t=' + Date.now())
@@ -1849,8 +1658,7 @@ function generateWarningLetterFromCurrent() {
 function closeWarningLetterModal() {
   var modal = document.getElementById('warning-letter-modal');
   if (modal) {
-    modal.classList.remove('open');
-    modal.style.display = 'none';
+    closeModal(modal);
   }
 }
 
@@ -2039,8 +1847,7 @@ function handleBulkLeaveAction(action) {
     submitBtn.className = action === 'approve' ? 'btn btn-pri' : 'btn btn-danger';
   }
   if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
+    openModal(modal);
   }
 }
 
@@ -2069,16 +1876,14 @@ function openSingleLeaveAction(action, id) {
     submitBtn.className = action === 'approve' ? 'btn btn-pri' : 'btn btn-danger';
   }
   if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
+    openModal(modal);
   }
 }
 
 function closeLeaveActionModal() {
   var modal = document.getElementById('leave-action-modal');
   if (modal) {
-    modal.classList.remove('open');
-    modal.style.display = 'none';
+    closeModal(modal);
   }
   pendingLeaveAction = null;
   var remarks = document.getElementById('leave-action-remarks');
@@ -2625,8 +2430,7 @@ function openDefAdjustModal(preset) {
   var modal = document.getElementById('def-adjust-modal');
   if (modal) {
     bindDialog(modal, closeDefAdjustModal);
-    modal.style.display = 'flex';
-    modal.classList.add('open');
+    openModal(modal);
     if (reasonEl) setTimeout(function () { reasonEl.focus(); }, 0);
   }
 }
@@ -2634,8 +2438,7 @@ function openDefAdjustModal(preset) {
 function closeDefAdjustModal() {
   var modal = document.getElementById('def-adjust-modal');
   if (modal) {
-    modal.classList.remove('open');
-    modal.style.display = 'none';
+    closeModal(modal);
   }
 }
 
@@ -2771,16 +2574,14 @@ function openMeetDefaultersModal() {
 
   var modal = document.getElementById('meet-modal');
   if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
+    openModal(modal);
   }
 }
 
 function closeMeetDefaultersModal() {
   var modal = document.getElementById('meet-modal');
   if (modal) {
-    modal.classList.remove('open');
-    modal.style.display = 'none';
+    closeModal(modal);
   }
   var note = document.getElementById('meet-custom-note');
   if (note) note.value = '';
@@ -4104,6 +3905,13 @@ function clearInboxDetail() {
   }
 }
 
+// On a phone the open request stands under the list: a tap on a card brings it into view.
+document.addEventListener('click', function (e) {
+  if (!window.MusterPhone || !window.MusterPhone.isOn() || !e.target.closest('.ctrl-inbox-item-card') || e.target.closest('input, button, a')) return;
+  var calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  document.getElementById('ctrl-inbox-detail-pane').scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
+});
+
 function selectInboxItem(id) {
   setInboxEmptyState(false);
   _selectedInboxId = String(id);
@@ -4489,7 +4297,7 @@ document.addEventListener('keydown', function (e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
 
   // Never intercept Inbox keys when a modal or live drawer is open
-  if (document.querySelector('.modal-backdrop.open, .drawer-backdrop.open')) return;
+  if (document.querySelector('.modal-backdrop.open, .modal-bg.open')) return;
 
   var tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
   if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable)) return;
@@ -4610,7 +4418,7 @@ function loadRetroImpact(claimId) {
 
 async function hodApproveInboxSubAdmin(requestId, btnArg) {
   var btn = btnArg || ((typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest) ? event.target.closest('button') : null);
-  var ok = await showConfirm('Endorse sub-admin access request ' + requestId + ' and forward for Sudo Administrator confirmation?', 'HOD Endorsement');
+  var ok = await showConfirm('Endorse sub-admin access request ' + requestId + ' and forward for Sudo Administrator confirmation?', 'HOD Endorsement', null, null, { confirmText: 'Endorse' });
   if (!ok) return;
   controllerAction('/api/access-requests/' + encodeURIComponent(requestId) + '/hod-approve', null,
     { busy: 'Forwarding…', done: 'Forwarded' },
@@ -4619,7 +4427,7 @@ async function hodApproveInboxSubAdmin(requestId, btnArg) {
 
 async function hodDenyInboxSubAdmin(requestId, btnArg) {
   var btn = btnArg || ((typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest) ? event.target.closest('button') : null);
-  var reason = await showPrompt('Enter reason for denying access request ' + requestId + ':', '', 'HOD Denial');
+  var reason = await showPrompt('Enter reason for denying access request ' + requestId + ':', '', 'HOD Denial', { confirmText: 'Deny Request' });
   if (!reason || !reason.trim()) return;
   controllerAction('/api/access-requests/' + encodeURIComponent(requestId) + '/hod-deny', { reason: reason.trim() },
     { busy: 'Denying…', done: 'Denied' },
@@ -4793,7 +4601,7 @@ function renderFacultyLeaveUnresolvedTable(requests) {
       '<td>' + escapeHtml(item.facultyName || 'Faculty') + '</td>' +
       '<td><span class="status-tag rejected"><re-icon icon="alert-triangle"></re-icon> ' + escapeHtml(s.declineReason || 'Substitute Declined') + '</span></td>' +
       '<td>' +
-        '<button class="btn btn-sm btn-pri" onclick="openDirectAssignSubModal(\'' + item.leaveId + '\', \'' + (s._id || s.slotId || '') + '\', \'Period ' + (s.periodNumber || '') + ' · ' + escapeHtml(s.className || '') + '\')">' +
+        '<button class="btn btn-sm btn-pri" onclick="openDirectAssignSubModal(\'' + item.leaveId + '\', \'' + (s._id || s.slotId || '') + '\', { period: ' + (Number(s.periodNumber || s.period) || 1) + ', date: \'' + escapeJsAttr(s.date || '') + '\', label: \'' + escapeJsAttr('Period ' + (s.periodNumber || s.period || '') + ', ' + (s.className || 'Class') + ', ' + formatDDMMYYYY(s.date)) + '\' })">' +
           '<re-icon icon="refresh" size="12"></re-icon> Assign Sub' +
         '</button>' +
       '</td>' +
@@ -4879,8 +4687,7 @@ function openFacultyLeaveReviewModal(id) {
 
   var modal = document.getElementById('m-fl-review');
   if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
+    openModal(modal);
   }
 
   var token = getToken();
@@ -5010,8 +4817,8 @@ function openAutoSubDrawer(leaveId) {
   var sub = document.getElementById('auto-sub-subtitle');
   if (!modal || !body) return;
 
-  _autoSubState = { leaveId: leaveId, leave: null, slots: [] };
-  modal.style.display = 'flex';
+    _autoSubState = { leaveId: leaveId, leave: null, slots: [] };
+  openModal(modal);
   if (summary) summary.innerHTML = '';
   if (sub) sub.textContent = 'Scanning production timetable periods and ranking free faculty…';
   window.CtrlSkeleton.modal(body, 4);
@@ -5032,8 +4839,7 @@ function openAutoSubDrawer(leaveId) {
 }
 
 function closeAutoSubDrawer() {
-  var modal = document.getElementById('m-auto-sub-drawer');
-  if (modal) modal.style.display = 'none';
+    closeModal('m-auto-sub-drawer');
 }
 
 function renderAutoSubDrawer() {
@@ -5185,8 +4991,7 @@ function openDirectAssignSubModal(leaveId, slotId, details) {
 
   var modal = document.getElementById('m-fl-assign-sub');
   if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
+    openModal(modal);
   }
 
   var token = getToken();
@@ -5201,42 +5006,26 @@ function openDirectAssignSubModal(leaveId, slotId, details) {
   .then(function (r) { return r.json(); })
   .then(function (data) {
     var candidates = data.candidates || [];
-    if (!candidates.length) {
-      if (list) list.innerHTML = '<div style="text-align:center;color:#64748b;font-size:12px;padding:12px;">No free faculty members available for this slot.</div>';
-      return;
-    }
     if (list) {
-      list.innerHTML = candidates.map(function (c) {
-        var trackId = c.trackId || c._id;
-        return '<label style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:#fff;border:1px solid #e2e8f0;border-radius:6px;cursor:pointer;">' +
-          '<input type="radio" name="fl-assign-sub-radio" value="' + escapeHtml(trackId) + '">' +
-          '<div>' +
-            '<div style="font-size:13px;font-weight:700;color:#0f172a;">' + escapeHtml(c.name || c.fullName) + '</div>' +
-            '<div style="font-size:11.5px;color:#64748b;">' + escapeHtml(c.deptCode || c.department || '') + ' · ' + escapeHtml(c.designation || 'Faculty') + '</div>' +
-          '</div>' +
-        '</label>';
-      }).join('');
+      list.innerHTML = candidates.length
+        ? window.MusterSubPicker.rows(candidates.map(subPickerRow))
+        : window.MusterSubPicker.note('No teacher is free in this period.');
     }
   })
   .catch(function (err) {
-    if (list) list.innerHTML = '<div style="text-align:center;color:#ef4444;font-size:12px;padding:12px;">Failed to find faculty: ' + escapeHtml(err.message) + '</div>';
+        if (list) list.innerHTML = window.MusterSubPicker.note('The free teachers could not be loaded: ' + err.message, 'bad');
   });
 }
 
-function confirmDirectAssignSub() {
-  if (!_pendingDirectAssign) return;
-  var radio = document.querySelector('input[name="fl-assign-sub-radio"]:checked');
-  if (!radio) {
-    dbToast('Please select a substitute faculty member.');
-    return;
-  }
+function confirmDirectAssignSub(trackId) {
+  if (!_pendingDirectAssign || !trackId) return;
   var reason = document.getElementById('fl-assign-reason')?.value || '';
   var token = getToken();
-  var btn = document.getElementById('btn-confirm-assign-sub');
+    var btn = document.querySelector('#fl-sub-candidates-list [data-sub="' + CSS.escape(trackId) + '"]');
 
   withBtn(btn, {
-    busy: 'Confirming Assignment…',
-    done: 'Confirmed Assignment',
+        busy: 'Assigning…',
+    done: 'Assigned',
     doneMs: 700,
     onDone: function () { closeModal('m-fl-assign-sub'); }
   }, function () {
@@ -5246,7 +5035,7 @@ function confirmDirectAssignSub() {
       body: JSON.stringify({
         leaveId: _pendingDirectAssign.leaveId,
         slotId: _pendingDirectAssign.slotId,
-        substituteTrackId: radio.value,
+        substituteTrackId: trackId,
         reason: reason.trim()
       })
     })
@@ -5264,8 +5053,7 @@ function confirmDirectAssignSub() {
 function openFacultyLeavePolicyModal() {
   var modal = document.getElementById('m-fl-policy-edit');
   if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
+    openModal(modal);
   }
   var sub = document.getElementById('fl-policy-sub');
   if (sub) sub.textContent = 'Department: ' + (controllerContext?.deptCode || 'Department');
@@ -5877,8 +5665,7 @@ function openODDetailModal(id) {
 
   var modal = document.getElementById('m-part-detail');
   if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
+    openModal(modal);
   }
 
   var token = getToken();
@@ -6012,8 +5799,7 @@ function openRejectODModal(id) {
 
   var modal = document.getElementById('m-part-reject-od');
   if (modal) {
-    modal.style.display = 'flex';
-    modal.classList.add('open');
+    openModal(modal);
   }
 
   var token = getToken();
@@ -6241,8 +6027,8 @@ function openClassDrawer(classIdOrSessionId) {
   var reqId = ++_drawerReqSeq;
   _currentDrawerData = null;
   drawer.classList.remove('is-error');
-  drawer.classList.add('is-loading');
-  drawer.classList.add('open');
+    drawer.classList.add('is-loading');
+  openModal(drawer);
   if (panel) panel.setAttribute('aria-busy', 'true');
   if (drawerBody) drawerBody.scrollTop = 0;
 
@@ -6299,18 +6085,17 @@ function openClassDrawer(classIdOrSessionId) {
 function closeClassDrawer() {
   _drawerReqSeq++;
   var drawer = document.getElementById('class-live-drawer');
-  if (drawer) drawer.classList.remove('open', 'is-loading', 'is-error');
+    if (drawer) {
+    closeModal(drawer);
+    drawer.classList.remove('is-loading', 'is-error');
+  }
   var panel = document.getElementById('drawer-panel');
   if (panel) panel.removeAttribute('aria-busy');
   _currentDrawerClassId = null;
   _currentDrawerData = null;
 }
 
-function onDrawerBackdropClick(e) {
-  if (e.target && e.target.id === 'class-live-drawer') {
-    closeClassDrawer();
-  }
-}
+
 
 function renderClassDrawer(data) {
   var cls = data.classInfo || {};
@@ -6644,7 +6429,7 @@ window.nudgeTeacherSession = nudgeTeacherSession;
 window.openSubstituteModal = openSubstituteModal;
 window.closeSubstituteModal = closeSubstituteModal;
 window.filterSubstituteCandidates = filterSubstituteCandidates;
-window.confirmAssignSubstituteFromRadio = confirmAssignSubstituteFromRadio;
+window.confirmAssignSubstitute = confirmAssignSubstitute;
 window.openCancelSessionModal = openCancelSessionModal;
 window.closeCancelSessionModal = closeCancelSessionModal;
 window.confirmCancelSession = confirmCancelSession;
@@ -6661,7 +6446,6 @@ window.closeWarningLetterModal = closeWarningLetterModal;
 window.printWarningLetter = printWarningLetter;
 window.openClassDrawer = openClassDrawer;
 window.closeClassDrawer = closeClassDrawer;
-window.onDrawerBackdropClick = onDrawerBackdropClick;
 window.drawerNudgeFaculty = drawerNudgeFaculty;
 window.drawerOpenSubstituteModal = drawerOpenSubstituteModal;
 window.drawerOpenMoveRoomModal = drawerOpenMoveRoomModal;
@@ -6801,8 +6585,7 @@ function openGlobalSearch() {
 
   if (modal) {
     bindDialog(modal, closeGlobalSearch);
-    modal.style.display = 'flex';
-    modal.classList.add('open');
+    openModal(modal);
   }
   if (input) {
     input.value = '';
@@ -6822,8 +6605,7 @@ function openGlobalSearch() {
 function closeGlobalSearch() {
   var modal = document.getElementById('m-global-search');
   if (modal) {
-    modal.style.display = 'none';
-    modal.classList.remove('open');
+    closeModal(modal);
   }
   _globalSearchResults = [];
   _globalSearchActiveIndex = -1;
@@ -6990,29 +6772,6 @@ function selectGlobalSearchResult(index) {
 }
 
 
-function closeControllerModalBackdrop(modalEl) {
-  if (!modalEl || modalEl.classList.contains('no-backdrop-close')) return;
-  switch (modalEl.id) {
-    case 'substitute-picker-modal': closeSubstituteModal(); break;
-    case 'cancel-session-modal': closeCancelSessionModal(); break;
-    case 'move-room-modal': closeMoveRoomModal(); break;
-    case 'session-note-modal': closeSessionNoteModal(); break;
-    case 'student-record-modal': closeStudentRecordModal(); break;
-    case 'warning-letter-modal': closeWarningLetterModal(); break;
-    case 'leave-action-modal': closeLeaveActionModal(); break;
-    case 'meet-modal': closeMeetDefaultersModal(); break;
-    case 'def-adjust-modal': closeDefAdjustModal(); break;
-    case 'm-global-search': closeGlobalSearch(); break;
-    default: closeModal(modalEl); break;
-  }
-}
-
-document.addEventListener('click', function (e) {
-  if (e.target && e.target.classList && e.target.classList.contains('modal-backdrop')) {
-    closeControllerModalBackdrop(e.target);
-  }
-});
-
 // Global Keyboard Listeners for Ctrl+K & Search Navigation
 document.addEventListener('keydown', function (e) {
   // Ctrl+K or Cmd+K — Command Palette & Global Search
@@ -7032,27 +6791,6 @@ document.addEventListener('keydown', function (e) {
         toggleSidebar();
       }
       return;
-    }
-  }
-
-  var popupBg = document.getElementById('eams-popup-window-bg');
-  if (e.key === 'Escape' && !e.defaultPrevented && !(popupBg && popupBg.classList.contains('open'))) {
-    var searchModalEl = document.getElementById('m-global-search');
-    if (searchModalEl && searchModalEl.style.display !== 'none' && searchModalEl.classList.contains('open')) {
-      e.preventDefault();
-      closeGlobalSearch();
-      return;
-    }
-    var openBackdrops = Array.from(document.querySelectorAll('.modal-backdrop')).filter(function (m) {
-      return m.id !== 'm-global-search' && (m.classList.contains('open') || (m.style.display && m.style.display !== 'none'));
-    });
-    if (openBackdrops.length) {
-      var topBackdrop = openBackdrops[openBackdrops.length - 1];
-      if (!topBackdrop.classList.contains('no-escape-close')) {
-        e.preventDefault();
-        closeControllerModalBackdrop(topBackdrop);
-        return;
-      }
     }
   }
 
@@ -7223,17 +6961,17 @@ function switchRetroTab(tab) {
   var qBtn = document.getElementById('retro-tab-queue');
   var sBtn = document.getElementById('retro-tab-submit');
   if (!qPane || !sPane) return;
-  if (tab === 'submit') {
-    qPane.style.display = 'none';
-    sPane.style.display = 'block';
-    if (qBtn) { qBtn.classList.remove('btn-pri'); qBtn.classList.add('btn-sec'); }
-    if (sBtn) { sBtn.classList.remove('btn-sec'); sBtn.classList.add('btn-pri'); }
-  } else {
-    qPane.style.display = 'block';
-    sPane.style.display = 'none';
-    if (sBtn) { sBtn.classList.remove('btn-pri'); sBtn.classList.add('btn-sec'); }
-    if (qBtn) { qBtn.classList.remove('btn-sec'); qBtn.classList.add('btn-pri'); }
-  }
+  var isNew = tab === 'submit';
+  qPane.style.display = isNew ? 'none' : 'block';
+  sPane.style.display = isNew ? 'block' : 'none';
+  [[qBtn, !isNew], [sBtn, isNew]].forEach(function (b) {
+    if (!b[0]) return;
+    b[0].classList.toggle('act', b[1]);
+    b[0].setAttribute('aria-pressed', String(b[1]));
+  });
+  document.querySelectorAll('#m-retro-claim .retro-new').forEach(function (b) { b.hidden = !isNew; });
+  var refresh = document.getElementById('retro-refresh');
+  if (refresh) refresh.hidden = isNew;
 }
 
 function _populateRetroClassDropdown() {
@@ -7263,7 +7001,7 @@ function loadRetroClaims() {
     .then(function (res) {
       var claims = res.claims || [];
       if (!claims.length) {
-        el.innerHTML = '<div style="padding:20px;text-align:center;color:var(--tmu);border:1px dashed var(--br,#d4e5d9);border-radius:10px;">No retroactive OD / Medical claims yet. Use <strong>+ Submit Bulk Claim</strong> to file one.</div>';
+        el.innerHTML = '<div style="padding:20px;text-align:center;color:var(--tmu);border:1px dashed var(--br,#d4e5d9);border-radius:10px;">No on-duty or medical claims yet. Use <strong>New claim</strong> to send one.</div>';
         return;
       }
       el.innerHTML = claims.map(function (c) {

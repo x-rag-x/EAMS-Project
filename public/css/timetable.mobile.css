@@ -139,3 +139,46 @@ html[data-tt-lite="true"] .shimmer {
     touch-action: manipulation;
   }
 }
+
+/* ── "Show 20 more" under a long list (js/shared/phonePortal.shared.js draws it at 720px and narrower) ── */
+.phn-load {
+  display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 48px; margin: 14px 0 0; padding: 0 18px; border: 1.5px solid #c9c6e4; border-radius: 12px;
+  background: #fff; color: #1d1b3a; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.phn-load:active { background: #ecebf7; }
+.phn-load:focus-visible { outline: 2px solid #3b3770; outline-offset: 2px; }
+.phn-load span { font-size: 12.5px; font-weight: 500; color: #5d5a80; }
+
+/* ── Top bar on a phone (css/phone.bar.css): the open environment stands under the page name ── */
+@media (max-width: 720px) {
+  .phn-bar .topbar-left { overflow: visible; }
+  .phn-bar .wm-slot-top { display: inline-block; margin-right: 0; }
+  .phn-bar .tt-dash-topbar-tools { margin: 0; }
+  .phn-bar .wf-top-searchbtn { justify-content: center; width: 40px; height: 40px; padding: 0; border-radius: 12px; }
+  .phn-bar .wf-top-searchbtn :is(span:not(.reicon-wrap), kbd) { display: none; }
+  .tt-workspace .phn-name { line-height: 1.25; }
+  .tt-workspace .phn-name::after { content: 'Production'; display: block; font-size: 12px; font-weight: 500; color: #b3361b; }
+  .tt-workspace[data-tt-mode="development"] .phn-name::after { content: 'Development'; color: #5c5a80; }
+  .tt-workspace .phn-more { width: 318px; }
+  .phn-more .env-toggle-wrapper { display: block; width: 100%; }
+  .phn-more .env-toggle { width: 100%; height: 44px; border-radius: 22px; }
+  .phn-more .wf-top-sel { max-width: none; font-size: 16px; }
+  /* a finger cannot hover: the button shows whenever saving did not work */
+  .phn-more .tt-sync-badge:is(.status-offline, .status-reconnecting, .status-unsaved, .status-error) .tt-force-save-btn { display: inline-flex !important; min-height: 36px; align-items: center; }
+
+  /* controls that ran off the edge of a page */
+  .tt-prod-filter-left { width: 100%; }
+  .tt-prod-dept-sel { flex: 1 1 0; min-width: 0; width: 100%; }
+  .wl-head-actions, .rb-tabs-list, .rb-section-head { flex-wrap: wrap; }
+  :is(.mt-class-cards, .mt-dept-list) { grid-template-columns: minmax(0, 1fr) !important; }
+  .mt-dept-list .mt-dept-card { width: 100%; min-width: 0; box-sizing: border-box; }
+  .mt-dept-list .mt-dept-card > * { flex-wrap: wrap; min-width: 0; }
+  .awf .awf-s1-cls-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .awf .awf-s1-cls-grid .s1-tile { width: 100%; }
+  .wl-tabs-list.tt-hub-pills { flex-wrap: nowrap; }
+  .wl-tabs-list .wl-tab-btn { flex: 1 1 0; min-width: 0; padding-inline: 6px; justify-content: center; }
+  .wl-tabs-list .wl-tab-btn svg { display: none; }
+  .awf-top-left { min-width: 0; max-width: 100%; }
+  .awf-steps-ep { min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .panel:has(> table.table) { overflow-x: auto; }
+}

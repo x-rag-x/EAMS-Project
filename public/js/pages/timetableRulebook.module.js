@@ -1942,23 +1942,23 @@
   function bindGlobalListenersOnce() {
     if (!_hoverBound && typeof document !== 'undefined') {
       _hoverBound = true;
-      document.addEventListener('mouseover', (e) => {
+      document.addEventListener('pointerover', (e) => {
+        if (e.pointerType !== 'mouse') return;
         const trg = e.target && e.target.closest ? e.target.closest('#tt-rulebook-root [data-rb-pop-id]') : null;
         if (trg) showHoverPopover(trg);
       });
-      document.addEventListener('mouseout', (e) => {
+      document.addEventListener('pointerout', (e) => {
         const trg = e.target && e.target.closest ? e.target.closest('#tt-rulebook-root [data-rb-pop-id]') : null;
         const related = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest('#tt-rulebook-root [data-rb-pop-id]') : null;
         if (trg && related !== trg) hideHoverPopover();
       });
-      document.addEventListener('focusin', (e) => {
-        const trg = e.target && e.target.closest ? e.target.closest('#tt-rulebook-root [data-rb-pop-id]') : null;
-        if (trg) showHoverPopover(trg);
-      });
-      document.addEventListener('focusout', (e) => {
-        const trg = e.target && e.target.closest ? e.target.closest('#tt-rulebook-root [data-rb-pop-id]') : null;
-        if (trg) hideHoverPopover();
-      });
+      document.addEventListener('pointerdown', hideHoverPopover, true);
+      document.addEventListener('click', hideHoverPopover, true);
+      document.addEventListener('scroll', hideHoverPopover, true);
+      window.addEventListener('resize', hideHoverPopover);
+      window.addEventListener('blur', hideHoverPopover);
+      document.addEventListener('visibilitychange', () => { if (document.hidden) hideHoverPopover(); });
+      document.documentElement.addEventListener('pointerleave', hideHoverPopover);
       document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
           hideHoverPopover();

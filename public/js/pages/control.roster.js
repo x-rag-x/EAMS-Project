@@ -101,16 +101,7 @@
           e.preventDefault();
           searchEl.focus();
         }
-        if (e.key === 'Escape') {
-          closeStudentDrawer();
-        }
       });
-    }
-
-    var drawerOverlay = document.getElementById('roster-drawer-overlay');
-    if (drawerOverlay && !drawerOverlay._bound) {
-      drawerOverlay._bound = true;
-      drawerOverlay.addEventListener('click', closeStudentDrawer);
     }
   }
 
@@ -520,12 +511,12 @@
     if (!studentTrackId || !rosterState.selectedClassId || !rosterState.selectedDate) return;
 
     var overlay = document.getElementById('roster-drawer-overlay');
-    var drawer = document.getElementById('roster-drawer');
     var bodyEl = document.getElementById('roster-drawer-content');
-    if (!overlay || !drawer || !bodyEl) return;
+    if (!overlay || !bodyEl) return;
 
-    overlay.classList.add('act');
-    drawer.classList.add('act');
+    document.getElementById('roster-drawer-title').textContent = 'Student attendance';
+    document.getElementById('roster-drawer-sub').textContent = '';
+    openModal(overlay);
     bodyEl.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.modal(5) : '<div class="ui-skeleton-list"></div>';
 
     var url = '/attendance-records/roster/student?classId=' + encodeURIComponent(rosterState.selectedClassId) +
@@ -539,7 +530,7 @@
       })
       .catch(function (err) {
         console.error('Drawer error:', err);
-        bodyEl.innerHTML = '<div style="padding:20px;color:#dc2626;">Couldn’t load the student details. Please try again.</div>';
+        bodyEl.innerHTML = '<div class="mp-note danger">Couldn’t load the student details. Please try again.</div>';
         if (typeof dbToast === 'function') dbToast('Couldn’t load the student details', 'error', err);
       });
   }
@@ -551,78 +542,15 @@
     if (!bodyEl) return;
 
     if (titleEl) titleEl.textContent = data.student.name;
-    if (subEl) subEl.textContent = 'Reg No: ' + data.student.regNo + ' · ' + data.class.name + ' · ' + data.date;
+    if (subEl) subEl.textContent = data.student.regNo + ' · ' + data.class.name + ' · ' + data.date;
 
-    var html = '';
-
-    (data.periods || []).forEach(function (p) {
-      html += '<div style="border:1px solid var(--br);border-radius:10px;padding:12px;margin-bottom:14px;background:#fff;">';
-      html += '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">';
-      html += '<div><strong>Period ' + p.periodNumber + '</strong> · ' + escapeHtml(p.subject || 'Subject') + '</div>';
-      var stColor = p.status === 'P' ? '#16a34a' : '#dc2626';
-      html += '<span style="font-weight:800;color:' + stColor + ';">' + escapeHtml(p.status) + '</span>';
-      html += '</div>';
-
-      html += '<div style="font-size:12px;color:var(--tmu);margin-bottom:8px;">';
-      html += 'Method: <strong>' + escapeHtml(p.method) + '</strong>';
-      if (p.markedAt) {
-        html += ' · Marked At: ' + new Date(p.markedAt).toLocaleTimeString('en-IN');
-      }
-      html += '</div>';
-
-      // Device info
-      if (p.device && p.device.id) {
-        html += '<div style="background:#f8fafc;padding:8px 10px;border-radius:6px;font-size:11.5px;margin-bottom:8px;">';
-        html += '<div>📱 <strong>Device:</strong> ' + escapeHtml(p.device.type) + ' · ' + escapeHtml(p.device.browser) + ' (' + escapeHtml(p.device.os) + ')</div>';
-        html += '<div>🌐 <strong>IP Address:</strong> ' + escapeHtml(p.device.ip) + '</div>';
-        if (p.device.address) {
-          html += '<div>📍 <strong>Address:</strong> ' + escapeHtml(p.device.address) + '</div>';
-        }
-        html += '</div>';
-      }
-
-      // Trust breakdown signals
-      if (p.trust && p.trust.score !== null) {
-        html += '<div style="margin-top:10px;">';
-        html += '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">';
-        html += '<span style="font-size:11px;font-weight:700;color:var(--tmu);">DEVICE TRUST SCORE</span>';
-        html += '<span class="trust-badge trust-' + p.trust.band + '">▮ ' + p.trust.score + ' / 100 (' + p.trust.band.toUpperCase() + ')</span>';
-        html += '</div>';
-
-        if (p.trust.flags && p.trust.flags.length > 0) {
-          html += '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px;">';
-          p.trust.flags.forEach(function (f) {
-            html += '<span style="background:#fee2e2;color:#991b1b;font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;">⚠ ' + escapeHtml(f) + '</span>';
-          });
-          html += '</div>';
-        }
-
-        html += '<table style="width:100%;font-size:11px;border-collapse:collapse;margin-top:4px;">';
-        (p.trust.signals || []).forEach(function (sig) {
-          var icon = sig.ok ? '✓' : '✗';
-          var color = sig.ok ? '#16a34a' : '#dc2626';
-          html += '<tr style="border-bottom:1px solid #f1f5f9;">';
-          html += '<td style="padding:4px 0;color:var(--td);">' + escapeHtml(sig.key) + '</td>';
-          html += '<td style="padding:4px 0;text-align:right;font-weight:700;color:' + color + ';">' + icon + ' ' + sig.earned + '/' + sig.max + '</td>';
-          html += '</tr>';
-        });
-        html += '</table>';
-        html += '</div>';
-      } else {
-        html += '<div style="font-size:11.5px;color:var(--tmu);font-style:italic;">No session device linked for ' + escapeHtml(p.method) + ' (Trust: N/A)</div>';
-      }
-
-      html += '</div>';
-    });
-
-    bodyEl.innerHTML = html;
+    var periods = data.periods || [];
+    bodyEl.innerHTML = MusterStudentDay.html(periods);
   }
 
   function closeStudentDrawer() {
     var overlay = document.getElementById('roster-drawer-overlay');
-    var drawer = document.getElementById('roster-drawer');
-    if (overlay) overlay.classList.remove('act');
-    if (drawer) drawer.classList.remove('act');
+    if (overlay && overlay.classList.contains('open')) closeModal(overlay);
   }
 
   // ── Global Handlers Attached to Window ──

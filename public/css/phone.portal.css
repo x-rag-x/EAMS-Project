@@ -1,0 +1,192 @@
+/* public/css/phone.portal.css
+   The staff portals on a phone. Linked last, with media="(max-width:720px)": nothing here reaches a wider screen.
+   The cards and the "Show more" button are built by js/shared/phonePortal.shared.js; the top bar is css/phone.bar.css.
+   The student and the teacher page have their own phone layout (mobile.shell.css). */
+
+:is(.phn-details, .phn-load):focus-visible { outline: 2px solid var(--gK); outline-offset: 2px; }
+
+/* ── The page: less empty edge, headings above their buttons ── */
+.pg, .ctrl-page { padding: 18px 14px 28px !important; }
+.pg .page-wrap { padding: 0 !important; }
+.main-content { padding: 16px 14px 48px; }
+.page-hd { flex-direction: column; align-items: stretch; gap: 14px; }
+.page-hd > div { min-width: 0; }
+.page-title { font-size: 23px; line-height: 1.25; }
+
+/* the main button first and as wide as the page, the others share the rows under it */
+.page-actions { flex-wrap: wrap; gap: 8px; width: 100%; }
+.page-actions > * { flex: 1 1 auto; justify-content: center; margin: 0; }
+.page-actions > .btn-pri:not(.btn-sm, .btn-pri:not(.btn-sm) ~ .btn-pri) { order: -1; flex: 1 1 100%; }
+.page-actions > :is(button, a) { min-height: 44px; }
+
+/* headings of cards: what does not fit beside the text goes under it */
+.card-hd, .exp-header-card { flex-wrap: wrap; }
+.card-hd > div:has(> .card-title), .exp-header-card > .ehc-left { flex: 1 1 190px !important; min-width: 0; }
+.exp-header-card { gap: 14px; }
+.ehc-actions { flex: 1 1 100%; flex-wrap: wrap; }
+
+/* ── Counters: two in a row ── */
+.prof-hero-stats { display: grid !important; }
+.stats-grid { display: grid; }
+:is(.stats-row, .stats-grid, .ec-stats-row, .ug-stats-strip, .trust-kpis, #ov-stats-bar, #cal-stats-bar, .stx-kpis, .grv .kpis, .wf-dash .kpis, .prof-hero-stats) { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px !important; }
+:is(.stats-row, .stats-grid, .ec-stats-row, .ug-stats-strip, .trust-kpis, #ov-stats-bar, #cal-stats-bar, .stx-kpis, .grv .kpis, .wf-dash .kpis, .prof-hero-stats) > * { min-width: 0; }
+
+/* ── Table rows as cards ── */
+.phn-cards { display: block; width: 100% !important; min-width: 0 !important; background: none; }
+.phn-cards > :is(tbody, thead) { display: block; width: 100%; }
+/* of the heading only what can be pressed stays: "select all" and the columns to sort by */
+.phn-cards > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.phn-cards.phn-picks > thead { position: static; width: 100%; height: auto; clip-path: none; }
+.phn-cards.phn-picks > thead tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 14px; background: none; }
+.phn-cards > thead th { display: none; }
+.phn-cards.phn-picks > thead .phn-pick {
+  position: static !important; display: inline-flex; align-items: center; width: auto !important; min-height: 34px; padding: 0 12px !important; border: 1px solid var(--br) !important; border-radius: 17px;
+  background: #fff; font-size: 12px !important; letter-spacing: 0; text-transform: none; color: var(--tmu);
+}
+.phn-cards.phn-sorts > thead tr::before { content: "Sort by"; order: 1; font: 500 12px 'Poppins', system-ui, sans-serif; color: var(--tmu); }
+.phn-cards.phn-sorts > thead .phn-pick:not(:has(input)) { order: 2; }
+.phn-cards > thead .phn-pick button { min-height: 32px; padding: 0; font-size: 12px; letter-spacing: 0; text-transform: none; }
+.phn-cards > thead .phn-pick:has(input)::after { content: "Select all"; margin-left: 8px; }
+
+.phn-cards > tbody > tr {
+  position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px 10px; padding: 14px; border: 0 !important;
+  border-top: 1px solid var(--br) !important; background: none; box-shadow: none; transform: none !important;
+}
+.phn-cards > tbody > tr:first-child { border-top: 0 !important; }
+.phn-cards > tbody > tr > td {
+  position: static !important; grid-column: span 3; display: block; width: auto !important; min-width: 0 !important; max-width: none !important; height: auto; padding: 0 !important; border: 0 !important; background: none !important;
+  box-shadow: none !important; text-align: left !important; white-space: normal; overflow-wrap: anywhere; font-size: 13.5px;
+}
+.phn-cards > tbody > tr > td[data-phn]::before { content: attr(data-phn); display: block; margin-bottom: 1px; font: 500 12px/1.4 'Poppins', system-ui, sans-serif; letter-spacing: 0; text-transform: none; color: var(--tmu); }
+.phn-cards > tbody > tr > :is(.phn-t, .phn-s, .phn-a, .phn-c, .phn-d)::before { content: none !important; }
+.phn-cards > tbody > tr > .phn-t { order: -2; grid-column: 1 / -1; font-size: 15px; font-weight: 600; color: var(--td); }
+.phn-cards > tbody > tr:has(> .phn-s) > .phn-t { grid-column: span 4; }
+.phn-cards > tbody > tr > .phn-s { order: -1; grid-column: span 2; justify-self: end; text-align: right !important; }
+.phn-cards > tbody > tr > .phn-c { order: -3; grid-column: 1 / -1; position: absolute !important; top: 14px; left: 14px; }
+.phn-cards > tbody > tr:has(> .phn-c) > .phn-t { padding-left: 34px !important; }
+.phn-cards > tbody > tr > :is(.phn-x, .phn-n) { display: none; }
+.phn-cards > tbody > tr.phn-open > .phn-x { display: block; }
+.phn-cards > tbody > tr.phn-open > .phn-x, .phn-cards > tbody > tr.phn-open > .phn-x :is(div, span) { max-width: none !important; overflow: visible !important; white-space: normal !important; }
+.phn-cards > tbody > tr > .phn-a { order: 3; grid-column: 1 / -1; }
+.phn-cards > tbody > tr > .phn-a:empty { display: none; }
+.phn-cards > tbody > tr > .phn-a > :is(div, span):has(button, a) { display: flex; flex-wrap: wrap; justify-content: flex-start !important; gap: 8px !important; }
+.phn-cards > tbody > tr > .phn-a :is(button, a):not(.wrap *) { min-height: 40px; }
+.phn-cards > tbody > tr > .phn-d { order: 2; grid-column: 1 / -1; }
+/* one button only, or two small icons: beside "Details" */
+.phn-cards.stx-table > tbody > tr:has(> .phn-d) > .phn-a { grid-column: span 4; justify-self: end; align-self: center; }
+.phn-cards.stx-table > tbody > tr:has(> .phn-a) > .phn-d { grid-column: 1 / span 2; align-self: center; }
+.phn-cards > tbody > tr:has(> .phn-d) > .phn-a:not(:has(:is(button, a) ~ :is(button, a))) { grid-column: span 4; justify-self: end; align-self: center; }
+.phn-cards > tbody > tr:has(> .phn-a):not(:has(> .phn-a :is(button, a) ~ :is(button, a))) > .phn-d { grid-column: 1 / span 2; align-self: center; }
+.phn-details { min-height: 36px; padding: 0; border: 0; background: none; font: 600 13px 'Poppins', system-ui, sans-serif; color: var(--gD); cursor: pointer; }
+.phn-details::after { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 2px 2px 8px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .18s; }
+.phn-details[aria-expanded="true"]::after { transform: rotate(-135deg) translate(-2px, -2px); }
+.phn-cards > tbody > tr.phn-note { display: block; }
+.phn-cards > tbody > tr.phn-note > td { text-align: center !important; padding: 18px 4px !important; }
+.phn-cards > tbody > tr.ui-skeleton-tr > td:nth-child(n + 4) { display: none; }
+:is(.tw, .tbl-wrap, .table-responsive, .table-wrap, .ss-wrap, .bc-hist-table-wrap, .sm-table-wrap, .arc-scroll, .stx-panel):has(> .phn-cards) { padding: 0; overflow: visible; }
+
+/* ── Single pages ── */
+/* blocks that stand side by side on a computer */
+.phn-one { grid-template-columns: minmax(0, 1fr) !important; }
+.phn-two { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+.phn-two > * { min-width: 0; }
+.phn-two > .btn-pri { grid-column: 1 / -1; min-height: 44px; }
+
+/* Controller: tabs, switches and filters go to the next line instead of off the screen */
+.ctrl-page :is(.cx-tabs, .cx-seg, .ctrl-tabs) { flex-wrap: wrap; overflow: visible; }
+.ctrl-page .cx-tabs { display: flex; border-radius: 22px; }
+.ctrl-page .cx-tabs .cx-tab { flex: 1 1 auto; height: 40px; padding: 0 9px; }
+.ctrl-page .cx-seg .ctrl-tab { flex: 1 1 auto; height: 40px; }
+.ctrl-page :is(.cx-bar, .cx-head-row, .ab-tools, .ab-tools > div) { flex-wrap: wrap; }
+.ctrl-page .cx-filters { flex: 1 1 100%; }
+.ctrl-page .cx-filters > :is(input, select, .cx-field, .cx-seg, .cx-find) { flex: 1 1 130px; max-width: none; }
+.ctrl-page .cx-filters :is(input[type="text"], input[type="search"]), .ctrl-page .cx-filters #part-filter-search { flex: 1 1 100%; width: 100%; max-width: none; }
+.ctrl-page .cx-field :is(input, select) { width: 100% !important; max-width: none !important; }
+.ctrl-page :is(.cx-filters, .cx-field) :is(input:not([type="checkbox"]), select) { height: 42px; }
+.ctrl-page .cx-acts { flex: 1 1 auto; }
+.ctrl-page .cx-acts > * { flex: 0 1 auto; }
+.ab { padding: 14px; }
+.ab-tools > div:first-child, .ab-tools .cx-seg { width: 100%; }
+.ab-when { width: 100%; justify-content: space-between; }
+.ab-when button { height: 40px; }
+/* a real grid: it scrolls in its own box, the class names stay in view */
+#ab-board { overflow-x: auto; margin: 0 -14px; padding: 0 14px; scroll-padding-left: 130px; }
+.ab-table { width: max-content; min-width: 100%; }
+.ab-c-name { width: 128px; }
+.ab-c-pct { width: 72px; }
+.ab-c-end { width: 40px; }
+.ab-table col:not([class]) { width: 46px; }
+.ab-cols > :is(th, td) { top: 0; }
+.ab-table tr > th:first-child { position: sticky; left: -14px; z-index: 7; background: #fff; }
+.cx-nums { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--cx-line) !important; overflow: hidden; }
+.cx-nums > .cx-num { border: 0 !important; background: #fff; }
+.cx-nums > .cx-num:last-child:nth-child(odd) { grid-column: 1 / -1; }
+[class*="ab-skel-"], .ctrl-skel-line { max-width: 100%; }
+.cx-form-grid { grid-template-columns: minmax(0, 1fr) !important; }
+.cx-form-grid .cx-row { min-width: 0; }
+#ctrl-workload-container .wl-fchips { flex: 1 1 100%; flex-wrap: wrap; }
+#ctrl-workload-container .wl-ledger-head { grid-template-columns: minmax(0, 1fr); height: 30px; padding: 0 28px; }
+#ctrl-workload-container .wl-ledger-head > span { display: none; }
+#ctrl-workload-container .wl-row-trigger { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 12px 16px; }
+#ctrl-workload-container .wl-row-trigger > .wl-bar-track { grid-row: 2; grid-column: 1 / -1; margin: 0 12px; }
+#pg-inbox .ctrl-inbox-shell, #pg-inbox .ctrl-inbox-shell.is-empty { grid-template-columns: minmax(0, 1fr); height: auto; max-height: none; min-height: 0; }
+#pg-inbox .ix-rail { padding: 12px; border: 0; border-bottom: 1px solid var(--ix-line); overflow: visible; }
+#pg-inbox .ix-rail-nav { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+#pg-inbox .ix-rail-item { width: auto; min-height: 38px; border-color: var(--ix-line); background: #fff; }
+#pg-inbox .ix-rail-item.act { background: var(--gD); }
+#pg-inbox .ix-rail-hd, #pg-inbox .ix-rail-sep, #pg-inbox .ix-rail-kbd { display: none; }
+#pg-inbox .ctrl-inbox-list-pane { max-height: 62vh; border: 0; }
+#pg-inbox .ctrl-inbox-detail-pane { scroll-margin-top: 66px; border-top: 1px solid var(--ix-line); }
+
+/* Control */
+#pg-pages .toggle-row { flex-direction: column; align-items: stretch; gap: 10px; }
+#pg-pages .tristate-wrap { display: flex; }
+#pg-pages .tristate-btn { flex: 1 1 0; justify-content: center; min-height: 40px; padding: 6px; }
+.stats-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.stat-chip { min-width: 0; padding: 14px; gap: 10px; }
+.ds-exp-filters { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+.ds-exp-filters > * { min-width: 0; }
+#pg-data-safety .ds-exp-steps { flex-direction: column; gap: 14px; padding: 18px; }
+/* lists drawn as columns: two facts in a row, the size and time with their name */
+#pg-data-safety .ds-thh { display: none; }
+#pg-data-safety .ds-trw { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 6px 12px; padding: 14px 18px; }
+#pg-data-safety .ds-trw:not(:first-child) { border-top: 1px solid var(--ds-line); }
+#pg-data-safety .ds-trw > :last-child { grid-column: 1 / -1; justify-content: flex-start !important; }
+#ds-bk-history-body .ds-trw > :nth-child(3)::before { content: "Size "; color: var(--ds-mut); }
+#ds-bk-history-body .ds-trw > :nth-child(4)::before { content: "Documents "; color: var(--ds-mut); }
+#ds-bk-history-body .ds-trw > :nth-child(5)::before { content: "Took "; }
+#ds-bk-history-body .ds-trw > :nth-child(7)::before { content: "By "; }
+#pg-broadcasts .bc-kind-tile { position: relative; gap: 8px; padding: 10px; }
+#pg-broadcasts .bc-kind-check { position: absolute; top: -7px; right: -5px; }
+.dh-tools, .dh-find { flex-wrap: wrap; width: 100%; }
+.dh-grid { grid-template-columns: minmax(0, 1fr); }
+.dh-foot { flex-wrap: wrap; }
+#pg-broadcasts .bc-main-grid { grid-template-columns: minmax(0, 1fr); }
+
+/* Admin */
+.phn-two > .fg:has(input[type="date"] + input[type="date"]) { grid-column: 1 / -1; }
+.ntf .nt-tabs { flex-wrap: wrap; gap: 4px 16px; overflow: visible; }
+.hostel-tab-pane > div:first-child { flex-wrap: wrap; gap: 6px 14px; }
+.ac-row { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+.ac-row > .ac-chips { grid-column: 1 / -1; }
+.ac-row > .ac-act { grid-column: 1 / -1; justify-content: stretch; }
+.ac-row > .ac-act > * { flex: 1; min-height: 40px; }
+input[type="date"].fc { min-width: 0; padding-inline: 10px; }
+.phn-wrap { flex-wrap: wrap; gap: 12px; }
+
+/* Settings: one field in a row, so that no value is cut */
+.settings-grid { grid-template-columns: minmax(0, 1fr) !important; }
+
+/* Manage and Export */
+.tt-export-grid { grid-template-columns: minmax(0, 1fr); }
+.tt-export-card { min-width: 0; padding: 18px 16px; }
+
+/* ── "Show 20 more" ── */
+.phn-load {
+  display: flex; align-items: center; justify-content: center; gap: 10px; grid-column: 1 / -1; width: 100%; min-height: 48px; margin: 14px 0 0; padding: 0 18px; border: 1.5px solid var(--gLr); border-radius: 14px;
+  background: #fff; color: var(--gD); font: 600 14px 'Poppins', system-ui, sans-serif; cursor: pointer;
+}
+.phn-load:active { background: var(--gLt); }
+.phn-load span { font-size: 12.5px; font-weight: 500; color: var(--tmu); }
+
+@media (prefers-reduced-motion: reduce) { .phn-details::after { transition: none; } }

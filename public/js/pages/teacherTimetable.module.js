@@ -536,17 +536,11 @@
           dot.style.setProperty('--lane', col.border);
           s.appendChild(dot);
           s.appendChild(document.createTextNode(clsName));
-          s.addEventListener('mouseenter', function () {
+          s.addEventListener('pointerenter', function (e) {
+            if (e.pointerType !== 'mouse') return;
             applyChipHighlight(wrap, clsName);
           });
-          s.addEventListener('mouseleave', function () {
-            var activeChip = lg.querySelector('.ttx-legend-cls-chip.is-active');
-            applyChipHighlight(wrap, activeChip ? activeChip.getAttribute('data-ttx-hl-class') : '');
-          });
-          s.addEventListener('focus', function () {
-            applyChipHighlight(wrap, clsName);
-          });
-          s.addEventListener('blur', function () {
+          s.addEventListener('pointerleave', function () {
             var activeChip = lg.querySelector('.ttx-legend-cls-chip.is-active');
             applyChipHighlight(wrap, activeChip ? activeChip.getAttribute('data-ttx-hl-class') : '');
           });

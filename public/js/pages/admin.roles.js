@@ -1244,7 +1244,7 @@
     return apiCall('/api/teachers')
       .then(function (data) {
         _teachersForPortalAdmin = Array.isArray(data) ? data : (data && Array.isArray(data.data) ? data.data : []);
-        var opts = ['<option value="">— Choose Faculty Member —</option>'];
+        var opts = ['<option value="">Choose a teacher</option>'];
         _teachersForPortalAdmin.forEach(function (t) {
           var name = t.name || t.fullName || 'Teacher';
           var dept = t.dept || t.department || 'Faculty';
@@ -1291,11 +1291,11 @@
     var revokeBtn = document.getElementById('pam-revoke-btn');
 
     if (grantInp) grantInp.value = isEdit ? String(existing._id || existing.grantId || existing.teacherId || '') : '';
-    if (titleEl) titleEl.textContent = isEdit ? 'Edit Manage Portal Modules' : 'Grant Manage Portal Access';
+    if (titleEl) titleEl.textContent = isEdit ? 'Change access to Manage' : 'Give access to Manage';
     if (subEl) subEl.textContent = isEdit
-      ? 'Update which Manage portal tabs this faculty member can access.'
-      : 'Select a faculty member and choose which Manage portal modules they can access.';
-    if (saveLbl) saveLbl.textContent = isEdit ? 'Save Modules' : 'Grant Access';
+      ? 'Choose the parts of Manage this teacher may use.'
+      : 'Choose a teacher and the parts of Manage they may use.';
+    if (saveLbl) saveLbl.textContent = isEdit ? 'Save access' : 'Give access';
     if (selWrap) selWrap.style.display = isEdit ? 'none' : '';
     if (revokeBtn) revokeBtn.style.display = (isEdit && !existing.isFullAdmin) ? '' : 'none';
 
@@ -1321,7 +1321,7 @@
     if (typeof openModal === 'function') openModal('modal-portal-admin');
     else {
       var m = document.getElementById('modal-portal-admin');
-      if (m) { m.style.display = 'flex'; m.classList.add('open'); }
+      if (m) { openModal(m); }
     }
   }
 
@@ -1329,7 +1329,7 @@
     if (typeof closeModal === 'function') closeModal('modal-portal-admin');
     else {
       var m = document.getElementById('modal-portal-admin');
-      if (m) { m.classList.remove('open'); m.style.display = 'none'; }
+      if (m) { closeModal(m); }
     }
   }
 
@@ -1596,16 +1596,11 @@
 
   function openManagePrivilegesDrawer(deptId, autoOpenRole) {
     _rolesState.activeDeptId = deptId;
-    var drawer = document.getElementById('drawer-manage-privileges');
-    var backdrop = document.getElementById('drawer-backdrop-privileges');
-    if (!drawer || !backdrop) return;
-
-    backdrop.classList.add('open');
-    drawer.classList.add('open');
+    openModal('drawer-backdrop-privileges');
 
     var titleEl = document.getElementById('dpriv-title');
     var metaEl = document.getElementById('dpriv-sub');
-    if (titleEl) titleEl.textContent = 'Manage Privileges';
+    if (titleEl) titleEl.textContent = 'Roles and access';
     if (metaEl) metaEl.textContent = 'Loading department roles and grants…';
 
     apiCall('/api/roles/departments/' + deptId)
@@ -1629,10 +1624,7 @@
   }
 
   function closeManagePrivilegesDrawer() {
-    var drawer = document.getElementById('drawer-manage-privileges');
-    var backdrop = document.getElementById('drawer-backdrop-privileges');
-    if (drawer) drawer.classList.remove('open');
-    if (backdrop) backdrop.classList.remove('open');
+    closeModal('drawer-backdrop-privileges');
   }
 
   function renderPrivilegesDrawerContent(data) {
@@ -1644,8 +1636,8 @@
     // ── Header: title + subtitle
     var titleEl = document.getElementById('dpriv-title');
     var metaEl  = document.getElementById('dpriv-sub');
-    if (titleEl) titleEl.textContent = dept.name + ' \u00b7 Privileges';
-    if (metaEl)  metaEl.textContent  = dept.code + (dept.number ? ' \u00b7 ' + dept.number : '') + ' \u00b7 Department access & delegated authorities';
+    if (titleEl) titleEl.textContent = 'Roles and access';
+    if (metaEl)  metaEl.textContent  = dept.name + (dept.code ? ' (' + dept.code + ')' : '');
 
     // ── Sidebar: dept badge chip
     var badgeEl = document.getElementById('dpriv-dept-badge');
@@ -1767,7 +1759,7 @@
         staffListEl.className = 'dpriv-empty-row';
         staffListEl.innerHTML =
           '<i class="dpriv-empty-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></i>' +
-          'No delegated sub-admin staff in this department.';
+          'Nobody has extra access in this department.';
       } else {
         staffListEl.className = '';
         staffListEl.innerHTML = privStaff.map(function(ps) {
@@ -1794,7 +1786,7 @@
     var bulkTag  = document.getElementById('dpriv-bulk-dept-tag');
     var bulkHidden = isPublicPageHidden('pageBulk');
     if (bulkTag && dept && dept.code) {
-      bulkTag.textContent = dept.code + ' ONLY';
+      bulkTag.textContent = dept.code + ' only';
     }
     if (bulkWrap) {
       var showBulkWrap = Boolean(isSudo && !bulkHidden);
@@ -1926,20 +1918,15 @@
   function openManageAdvisorsDrawer(deptId) {
     _rolesState.activeDeptId = deptId;
     var seq = ++_advisorsLoadSeq;
-    var drawer = document.getElementById('drawer-manage-advisors');
-    var backdrop = document.getElementById('drawer-backdrop-advisors');
-    if (!drawer || !backdrop) return;
-
-    backdrop.classList.add('open');
-    drawer.classList.add('open');
+    openModal('drawer-backdrop-advisors');
 
     var deptInfo = (_rolesState.overview || []).find(function (d) { return String(d._id) === String(deptId); }) ||
       ((typeof DB !== 'undefined' && Array.isArray(DB.get('depts'))) ? DB.get('depts').find(function (d) { return String(d._id) === String(deptId); }) : null);
     var titleEl = document.getElementById('dadv-title');
     var metaEl = document.getElementById('dadv-sub');
     var badgeEl = document.getElementById('dadv-dept-badge');
-    if (titleEl) titleEl.textContent = deptInfo && deptInfo.name ? (deptInfo.name + ' \u00b7 Advisors') : 'Class Advisors';
-    if (metaEl) metaEl.textContent = (deptInfo && deptInfo.code ? deptInfo.code + ' \u00b7 ' : '') + 'Loading classes and advisor assignments…';
+    if (titleEl) titleEl.textContent = 'Class advisors';
+    if (metaEl) metaEl.textContent = (deptInfo && deptInfo.name) || 'Loading the classes…';
     if (badgeEl) badgeEl.style.display = 'none';
     renderAdvisorsLoadingState();
 
@@ -1965,10 +1952,7 @@
   }
 
   function closeManageAdvisorsDrawer() {
-    var drawer = document.getElementById('drawer-manage-advisors');
-    var backdrop = document.getElementById('drawer-backdrop-advisors');
-    if (drawer) drawer.classList.remove('open');
-    if (backdrop) backdrop.classList.remove('open');
+    closeModal('drawer-backdrop-advisors');
   }
 
   function _escJsArg(v) {
@@ -1993,12 +1977,11 @@
     var assignedCount = list.filter(function (c) { return Boolean(c.advisor); }).length;
 
     if (metaEl) {
-      metaEl.textContent = (deptInfo && deptInfo.code ? deptInfo.code + ' \u00b7 ' : '') +
-        (totalCount ? (totalCount + ' class' + (totalCount === 1 ? '' : 'es') + ' grouped by batch') : 'Assign and manage faculty advisors per class');
+      metaEl.textContent = [deptInfo && deptInfo.name, totalCount ? totalCount + (totalCount === 1 ? ' class' : ' classes') : 'no classes yet'].filter(Boolean).join(', ');
     }
     if (badgeEl) {
       if (totalCount > 0) {
-        badgeEl.textContent = assignedCount + ' / ' + totalCount + ' Primary Assigned';
+        badgeEl.textContent = assignedCount === totalCount ? 'Every class has an advisor' : assignedCount + ' of ' + totalCount + ' with an advisor';
         badgeEl.style.display = '';
       } else {
         badgeEl.style.display = 'none';
@@ -2453,8 +2436,7 @@
 
     updateStaffPickerPreview();
 
-    pickerModal.style.display = 'flex';
-    pickerModal.classList.add('open');
+    openModal(pickerModal);
 
     setTimeout(function () {
       if (searchInput && pickerModal.classList.contains('open')) {
@@ -2790,8 +2772,7 @@
     _rolesState.selectedTeacherId = null;
     var pickerModal = document.getElementById('modal-role-staff-picker');
     if (pickerModal) {
-      pickerModal.classList.remove('open');
-      pickerModal.style.display = 'none';
+      closeModal(pickerModal);
     }
   }
 
@@ -2910,7 +2891,7 @@
     const ok = await showConfirm('Are you sure you want to remove the ' + cfg.toastRole + ' assignment?', 'Remove Role Assignment', null, null, { danger: true });
     if (!ok) return;
 
-    var reason = await showPrompt('Please enter reason for removing this role:', 'Ended by administrator', 'Reason for Removal');
+    var reason = await showPrompt('Please enter reason for removing this role:', 'Ended by administrator', 'Reason for Removal', { confirmText: 'Remove', danger: true });
     if (reason === null) return;
 
     return withBtn(btn, { busy: 'Removing…', done: 'Removed' }, function () {
@@ -2960,7 +2941,7 @@
     const ok = await showConfirm('Are you sure you want to remove this class advisor assignment?', 'Remove Class Advisor', null, null, { danger: true });
     if (!ok) return;
 
-    var reason = await showPrompt('Please enter reason for removal:', 'Advisor reassignment', 'Reason for Removal');
+    var reason = await showPrompt('Please enter reason for removal:', 'Advisor reassignment', 'Reason for Removal', { confirmText: 'Remove', danger: true });
     if (reason === null) return;
 
     return withBtn(btn, { busy: 'Removing…', done: 'Removed' }, function () {
@@ -2985,7 +2966,7 @@
     const ok = await showConfirm('Are you sure you want to remove this secondary class advisor?', 'Remove Secondary Advisor', null, null, { danger: true });
     if (!ok) return;
 
-    var reason = await showPrompt('Please enter reason for removal:', 'Ended by administrator', 'Reason for Removal');
+    var reason = await showPrompt('Please enter reason for removal:', 'Ended by administrator', 'Reason for Removal', { confirmText: 'Remove', danger: true });
     if (reason === null) return;
 
     return withBtn(btn, { busy: 'Removing…', done: 'Removed' }, function () {
@@ -3219,7 +3200,7 @@
     const ok = await showConfirm('Are you sure you want to remove this block warden?', 'Remove Warden', null, null, { danger: true });
     if (!ok) return;
 
-    var reason = await showPrompt('Reason for removal:', 'Ended warden assignment', 'Reason for Removal');
+    var reason = await showPrompt('Reason for removal:', 'Ended warden assignment', 'Reason for Removal', { confirmText: 'Remove', danger: true });
     if (reason === null) return;
 
     return withBtn(btn, { busy: 'Removing…', done: 'Removed' }, function () {
@@ -3532,7 +3513,7 @@
     var btn = (typeof event !== 'undefined' && event && event.target && event.target.closest)
       ? event.target.closest('button')
       : document.querySelector('[onclick*="hodApproveAccessRequest(\'' + requestId + '\')"]');
-    const ok = await showConfirm('Endorse sub-admin access request ' + requestId + ' as Department HOD and forward for Sudo Admin confirmation?', 'HOD Approval');
+    const ok = await showConfirm('Endorse sub-admin access request ' + requestId + ' as Department HOD and forward for Sudo Admin confirmation?', 'HOD Approval', null, null, { confirmText: 'Endorse' });
     if (!ok) return;
     return withBtn(btn, { busy: 'Approving…', done: 'Approved' }, function () {
       return apiCall('/api/access-requests/' + requestId + '/hod-approve', { method: 'POST' })
@@ -3549,7 +3530,7 @@
     var btn = (typeof event !== 'undefined' && event && event.target && event.target.closest)
       ? event.target.closest('button')
       : document.querySelector('[onclick*="hodDenyAccessRequest(\'' + requestId + '\')"]');
-    var reason = await showPrompt('Enter reason for denying access request ' + requestId + ':', '', 'HOD Denial Reason');
+    var reason = await showPrompt('Enter reason for denying access request ' + requestId + ':', '', 'HOD Denial Reason', { confirmText: 'Deny Request' });
     if (!reason || !reason.trim()) return;
     return withBtn(btn, { busy: 'Rejecting…', done: 'Rejected' }, function () {
       return apiCall('/api/access-requests/' + requestId + '/hod-deny', {
@@ -3569,7 +3550,7 @@
     var btn = (typeof event !== 'undefined' && event && event.target && event.target.closest)
       ? event.target.closest('button')
       : document.querySelector('[onclick*="approveAccessRequest(\'' + requestId + '\')"]');
-    const ok = await showConfirm('Confirm and provision sub-admin access privileges for ' + requestId + '?', 'Sudo Admin Confirmation');
+    const ok = await showConfirm('Confirm and provision sub-admin access privileges for ' + requestId + '?', 'Sudo Admin Confirmation', null, null, { confirmText: 'Give Access' });
     if (!ok) return;
     return withBtn(btn, { busy: 'Confirming…', done: 'Confirmed' }, function () {
       return apiCall('/api/access-requests/' + requestId + '/approve', { method: 'POST' })
@@ -3608,8 +3589,7 @@
 
     var modal = document.getElementById('modal-approve-with-changes');
     if (modal) {
-      modal.style.display = 'flex';
-      modal.classList.add('open');
+      openModal(modal);
     }
   }
 
@@ -3617,8 +3597,7 @@
     _activeApproveRequestId = null;
     var modal = document.getElementById('modal-approve-with-changes');
     if (modal) {
-      modal.classList.remove('open');
-      modal.style.display = 'none';
+      closeModal(modal);
     }
   }
 
@@ -3742,17 +3721,11 @@
     var modal = document.getElementById('modal-delegate-grant');
     if (!modal) return;
 
-    var titleEl = document.getElementById('mdg-title');
-    var submitTxt = document.getElementById('mdg-submit-txt');
+        var submitTxt = document.getElementById('mdg-submit-txt');
     var instOpt = document.getElementById('mdg-opt-inst');
     var teacherSel = document.getElementById('mdg-teacher-select');
 
-    if (titleEl) {
-      titleEl.innerHTML = '<re-icon icon="shield" size="16" style="color:var(--pri);"></re-icon> Delegate Sub-Admin Privileges (Temporary Role)';
-    }
-    if (submitTxt) {
-      submitTxt.textContent = 'Submit Temporary Role Delegation';
-    }
+        if (submitTxt) submitTxt.textContent = 'Send for approval';
     if (instOpt) {
       instOpt.disabled = !isSudo;
       if (!isSudo) {
@@ -3840,15 +3813,13 @@
     setGrantDurationPreset(7);
     syncGrantModalPageOptions();
 
-    modal.style.display = 'flex';
-    modal.classList.add('open');
+    openModal(modal);
   }
 
   function closeGrantModal() {
     var modal = document.getElementById('modal-delegate-grant');
     if (modal) {
-      modal.classList.remove('open');
-      modal.style.display = 'none';
+      closeModal(modal);
       if (typeof SearchableDropdown !== 'undefined') {
         SearchableDropdown.closeAll();
       }
@@ -3989,55 +3960,6 @@
   } else {
     updateExecutiveRolesTabVisibility();
   }
-
-  // Keyboard Escape navigation: dismiss topmost open layer in reverse stacking order
-  document.addEventListener('keydown', function (e) {
-    if (e.key !== 'Escape') return;
-
-    // If global alert/confirm popup is open, popup.js handles it
-    var popupBg = document.getElementById('eams-popup-window-bg');
-    if (popupBg && popupBg.classList.contains('open')) return;
-
-    // If Faculty Staff Picker modal is open, dismiss it first
-    var pickerModal = document.getElementById('modal-role-staff-picker');
-    if (pickerModal && pickerModal.classList.contains('open')) {
-      e.preventDefault();
-      closeStaffPicker();
-      return;
-    }
-
-    // If Sub-Admin Delegate Grant modal is open, dismiss it
-    var grantModal = document.getElementById('modal-delegate-grant');
-    if (grantModal && grantModal.classList.contains('open')) {
-      e.preventDefault();
-      closeGrantModal();
-      return;
-    }
-
-    // If Approve with Changes modal is open, dismiss it
-    var appModal = document.getElementById('modal-approve-with-changes');
-    if (appModal && appModal.classList.contains('open')) {
-      e.preventDefault();
-      closeApproveChangesModal();
-      return;
-    }
-
-    // If Privileges window popup is open, dismiss it
-    var privWindow = document.getElementById('drawer-manage-privileges');
-    if (privWindow && privWindow.classList.contains('open')) {
-      e.preventDefault();
-      closeManagePrivilegesDrawer();
-      return;
-    }
-
-    // If Advisors drawer is open, dismiss it
-    var advDrawer = document.getElementById('drawer-manage-advisors');
-    if (advDrawer && advDrawer.classList.contains('open')) {
-      e.preventDefault();
-      closeManageAdvisorsDrawer();
-      return;
-    }
-  });
 
   // Modal naming aliases for forward compatibility
   window.openManagePrivilegesModal = openManagePrivilegesDrawer;

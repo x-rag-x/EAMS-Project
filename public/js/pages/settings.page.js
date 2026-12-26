@@ -1679,7 +1679,7 @@ function executeResetSettings() {
     return;
   }
 
-  var btn = event && event.target ? event.target : document.querySelector('[onclick*="executeResetSettings"]');
+  var btn = document.getElementById('reset-confirm');
   withBtn(btn, {
     busy: 'Restoring Defaults…',
     done: 'Factory Reset Complete'

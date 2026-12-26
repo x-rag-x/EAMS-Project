@@ -404,41 +404,30 @@
 
       const drawer = document.createElement('div');
       drawer.id = 'tt-sync-drawer';
-      drawer.style.cssText = 'position:fixed;bottom:0;right:0;max-width:520px;width:100%;max-height:80vh;background:#ffffff;border-left:1px solid #cbd5e1;border-top:1px solid #cbd5e1;box-shadow:0 -8px 24px rgba(0,0,0,0.15);border-radius:12px 0 0 0;z-index:10001;display:flex;flex-direction:column;overflow:hidden;';
+      drawer.className = 'modal-bg open';
+      drawer.dataset.pop = 'side';
 
       drawer.innerHTML = `
-        <div style="background:#b45309;color:#ffffff;padding:16px 20px;display:flex;justify-content:space-between;align-items:center;">
-          <div>
-            <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;font-weight:700;">OFFLINE SYNC REVIEW</div>
-            <h3 style="margin:2px 0 0 0;font-size:16px;font-weight:600;">${conflicts.length} Sync Conflict(s) Detected</h3>
-          </div>
-          <button id="tt-drawer-close" style="background:transparent;border:none;color:#ffffff;font-size:22px;line-height:1;cursor:pointer;">&times;</button>
-        </div>
-
-        <div style="padding:18px;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:14px;">
-          <p style="margin:0;font-size:12.5px;color:#475569;">
-            Some offline changes collided with updates made by other coordinators while you were disconnected. Choose how to resolve each:
-          </p>
-
-          ${conflicts.map((c, idx) => `
-            <div class="tt-conflict-item" style="border:1px solid #e2e8f0;border-radius:8px;padding:12px;background:#f8fafc;" data-idx="${idx}">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                <b style="font-size:13px;color:#1e293b;">Slot Change</b>
-                <span style="background:#fee2e2;color:#991b1b;font-size:11px;font-weight:700;padding:2px 6px;border-radius:4px;">${esc(c.reason)}</span>
-              </div>
-              <div style="font-size:12px;color:#64748b;margin-bottom:10px;">
-                Class ID: <code>${esc(c.item.workspaceId)}</code>
-              </div>
-              <div style="display:flex;gap:8px;">
-                <button class="btn-out tt-revert-btn" style="padding:5px 12px;font-size:12px;background:#ffffff;border:1px solid #cbd5e1;border-radius:6px;cursor:pointer;">
-                  Revert to Server
-                </button>
-                <button class="btn-pri tt-keep-btn" style="padding:5px 12px;font-size:12px;background:#1b5e20;color:#ffffff;border:none;border-radius:6px;cursor:pointer;">
-                  Keep Mine (Re-submit)
-                </button>
-              </div>
+        <div class="modal">
+          <div class="modal-hd">
+            <div>
+              <h2 class="modal-title">Changes that did not fit</h2>
+              <p class="modal-sub">Someone else changed these periods while you were offline</p>
             </div>
-          `).join('')}
+            <button type="button" class="modal-close" id="tt-drawer-close" aria-label="Close">&times;</button>
+          </div>
+          <div class="modal-body tp-stack">
+            ${conflicts.map((c, idx) => `
+              <div class="tt-conflict-item tp-card" data-idx="${idx}">
+                <b>${esc(c.reason)}</b>
+                <small>Workspace ${esc(c.item.workspaceId)}</small>
+                <div class="tp-tools">
+                  <button type="button" class="btn-out tt-revert-btn">Take theirs</button>
+                  <button type="button" class="btn-pri tt-keep-btn">Keep mine</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
         </div>
       `;
 

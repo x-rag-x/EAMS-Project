@@ -306,17 +306,7 @@
       if (floatToggle) {
         floatToggle.addEventListener('click', () => {
           const sb = document.querySelector('aside.sb');
-          const mc = document.querySelector('main.mc');
-          if (sb) {
-            const isCollapsed = sb.classList.contains('sb-split-collapsed');
-            if (isCollapsed) {
-              sb.classList.remove('sb-split-collapsed');
-              if (mc) mc.classList.remove('mc-split-expanded');
-            } else {
-              sb.classList.add('sb-split-collapsed');
-              if (mc) mc.classList.add('mc-split-expanded');
-            }
-          }
+          if (sb) this._hideSidebar(!sb.classList.contains('sb-split-collapsed'));
         });
       }
 
@@ -527,11 +517,15 @@
         this._showTabContextMenu(e, tab);
       });
 
-      // Hover full tab name tooltip
-      chip.addEventListener('mouseenter', () => {
+      // Hover full tab name tooltip (mouse pointer only)
+      chip.addEventListener('pointerenter', (e) => {
+        if (e.pointerType !== 'mouse') return;
         this._showTabHoverTip(chip, tab.title);
       });
-      chip.addEventListener('mouseleave', () => {
+      chip.addEventListener('pointerleave', () => {
+        this._hideTabHoverTip();
+      });
+      chip.addEventListener('pointerdown', () => {
         this._hideTabHoverTip();
       });
 
@@ -1083,36 +1077,35 @@
       }
     }
 
+    /** Slides the sidebar away or back, and the page into or out of its place in the same move. */
+    _hideSidebar(hidden) {
+      const sb = document.querySelector('aside.sb');
+      const mc = document.querySelector('main.mc');
+      const change = () => {
+        sb.classList.toggle('sb-split-collapsed', hidden);
+        if (mc) mc.classList.toggle('mc-split-expanded', hidden);
+      };
+      if (window.MusterSidebar) window.MusterSidebar.glide(change);
+      else change();
+    }
+
     _applySidebarAutoCollapse() {
       if (window.innerWidth < 1600) {
         const sb = document.querySelector('aside.sb');
-        const mc = document.querySelector('main.mc');
         const floatToggle = document.getElementById('sb-float-toggle');
 
         if (sb && !sb.classList.contains('sb-split-collapsed')) {
-          sb.classList.add('sb-split-collapsed');
+          this._hideSidebar(true);
           if (floatToggle) floatToggle.style.display = 'inline-flex';
-
-          // Snap margin on transitionend
-          const onTransitionEnd = (e) => {
-            if (e.propertyName === 'transform') {
-              if (mc) mc.classList.add('mc-split-expanded');
-              sb.removeEventListener('transitionend', onTransitionEnd);
-            }
-          };
-          sb.addEventListener('transitionend', onTransitionEnd);
         }
       }
     }
 
     _restoreSidebar() {
-      const sb = document.querySelector('aside.sb');
-      const mc = document.querySelector('main.mc');
       const floatToggle = document.getElementById('sb-float-toggle');
 
-      if (sb) {
-        sb.classList.remove('sb-split-collapsed');
-        if (mc) mc.classList.remove('mc-split-expanded');
+      if (document.querySelector('aside.sb')) {
+        this._hideSidebar(false);
         if (floatToggle) floatToggle.style.display = 'none';
       }
     }

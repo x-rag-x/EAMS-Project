@@ -11,30 +11,33 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700;800&family=Poppins:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Gabarito:wght@600;700&display=swap"
     rel="stylesheet">
-  <script src="/js/shared/route.shared.js?v=5.1.2-ctrl"></script>
+  <script src="/js/shared/route.shared.js?v=3.11.4"></script>
   <script src="/js/shared/router.shared.js?v=5.1.2-ctrl"></script>
   <script src="/js/core/escape.js?v=5.0.0-ctrl"></script>
-  <script src="/js/shared/disabledTip.shared.js" defer></script>
+  <script src="/js/shared/disabledTip.shared.js?v=3.11.3" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js?v=5.0.0-ctrl"></script>
   <link rel="stylesheet" href="/css/base.css?v=20261223">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
-  <link rel="stylesheet" href="/css/admin.students.css?v=5.1.3-ctrl">
-  <link rel="stylesheet" href="/css/controller.css?v=5.0.7-ctrl">
+  <link rel="stylesheet" href="/css/admin.students.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/controller.css?v=3.11.4">
   <link rel="stylesheet" href="/css/od-detail-view.css?v=5.0.0-ctrl">
-  <link rel="stylesheet" href="/css/controller.theme.css?v=5.0.1-ctrl">
+  <link rel="stylesheet" href="/css/controller.theme.css?v=3.11.4">
   <link rel="stylesheet" href="/css/workload.shared.css?v=5.0.0-ctrl">
-  <link rel="stylesheet" href="/css/timetableWorkload.css?v=1.0.2">
+  <link rel="stylesheet" href="/css/timetableWorkload.css?v=3.11.4">
   <link rel="stylesheet" href="/css/profile.shared.css?v=5.0.0-ctrl">
   <link rel="stylesheet" href="/css/notifications.css?v=20261224c">
   <link rel="stylesheet" href="/css/accountSecurity.css?v=3.11.0">
-  <link rel="stylesheet" href="/css/controller.screens.css?v=5.1.6-ctrl">
-  <link rel="stylesheet" href="/css/controller.manage.css?v=3.11.0">
-  <link rel="stylesheet" href="/css/controller.motion.css?v=5.0.4-ctrl">
+  <link rel="stylesheet" href="/css/controller.screens.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/controller.manage.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/controller.motion.css?v=3.11.4">
   <link rel="stylesheet" href="/css/controller.attendance.css?v=1.0.1">
   <link rel="stylesheet" href="/css/timetable.dashboard.css?v=3.5.4">
   <link rel="stylesheet" href="/css/controller.day.css?v=5.0.12-ctrl">
-  <link rel="stylesheet" href="/css/sidebar.css?v=5.1.1-head">
+  <link rel="stylesheet" href="/css/sidebar.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/popup.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/phone.bar.css?v=3.11.0" media="(max-width:720px)">
+  <link rel="stylesheet" href="/css/phone.portal.css?v=3.11.4" media="(max-width:720px)">
   <script src="/js/shared/sidebar.boot.js?v=5.0.0-ctrl"></script>
 </head>
 
@@ -1199,46 +1202,42 @@
   </div>
 
   
-  <div id="meet-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="meet-modal-title">
+  <div id="meet-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="meet-modal-title" data-pop="md" data-own-close>
     <div class="modal-box">
       <div class="modal-hd">
-        <h3 id="meet-modal-title" class="modal-title"><re-icon icon="bell"></re-icon> Issue Attendance Meet Notice</h3>
+        <h3 id="meet-modal-title" class="modal-title"><re-icon icon="bell"></re-icon> Call students to a meeting</h3>
         <button type="button" class="modal-close-btn" onclick="closeMeetDefaultersModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
       <div class="modal-body">
-        <p style="font-size:13px;color:var(--tmu);margin-bottom:12px;">
-          This will dispatch an urgent priority notice to <strong id="modal-selected-count">0</strong> selected defaulter students and deliver a copy to their respective Class Advisors.
-        </p>
+        <p class="mp-text">An urgent notice goes to <strong id="modal-selected-count">0</strong> students with low attendance, and a copy to their class advisors.</p>
         <div class="form-group">
-          <label for="meet-custom-note">Custom Instructions / Venue (Optional):</label>
+          <label for="meet-custom-note">Custom Instructions / Venue (Optional)</label>
           <textarea id="meet-custom-note" class="form-input" rows="3" placeholder="e.g. Meet in HOD Cabin on Friday at 3:30 PM with parent contact number."></textarea>
         </div>
       </div>
       <div class="modal-ft">
         <button type="button" class="btn btn-sec" onclick="closeMeetDefaultersModal()">Cancel</button>
-        <button type="button" class="btn btn-danger" onclick="confirmSendMeetNotice()"><re-icon icon="bell" size="14"></re-icon> Dispatch Notice Now</button>
+        <button type="button" class="btn btn-danger" onclick="confirmSendMeetNotice()"><re-icon icon="bell" size="14"></re-icon> Send notice</button>
       </div>
     </div>
   </div>
 
-  <div id="def-adjust-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="def-adjust-title">
+  <div id="def-adjust-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="def-adjust-title" data-pop="sm" data-own-close>
     <div class="modal-box">
       <div class="modal-hd">
         <h3 id="def-adjust-title" class="modal-title">Adjust Attendance %</h3>
         <button type="button" class="modal-close-btn" onclick="closeDefAdjustModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
       <div class="modal-body">
-        <p class="cx-note" style="margin-bottom:12px;">
-          Applies a non-destructive <strong>AttendanceAdjustment</strong> record for <strong id="def-adjust-count">0</strong> selected student(s). Raw period logs stay untouched and every change is audit-logged.
-        </p>
-        <div class="cx-seg" role="group" aria-label="Adjustment mode" style="margin-bottom:14px;">
+        <p class="mp-text">For <strong id="def-adjust-count">0</strong> selected students. The marked periods stay as they are, and every change is written down.</p>
+        <div class="pop-tabs" role="group" aria-label="Adjustment mode">
           <button type="button" class="ctrl-tab act" id="def-adj-mode-target" onclick="setDefAdjustMode('target')">Set target %</button>
           <button type="button" class="ctrl-tab" id="def-adj-mode-delta" onclick="setDefAdjustMode('delta')">Add / subtract %</button>
         </div>
         <div class="form-group">
           <label for="def-adjust-value" id="def-adjust-value-lbl">Target attendance percentage (%)</label>
           <input type="number" id="def-adjust-value" class="form-input" step="0.5" min="0" max="100" value="75">
-          <span class="cx-note" id="def-adjust-hint" style="display:block;margin-top:4px;">Each selected student below this value receives the exact delta needed to reach it.</span>
+          <span class="cx-note" id="def-adjust-hint">Each selected student below this value receives the exact delta needed to reach it.</span>
         </div>
         <div class="form-group">
           <label for="def-adjust-reason">Reason (required for audit log)</label>
@@ -1253,7 +1252,7 @@
   </div>
 
   
-  <div id="leave-action-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="leave-modal-action-title">
+  <div id="leave-action-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="leave-modal-action-title" data-pop="sm" data-own-close>
     <div class="modal-box">
       <div class="modal-hd">
         <h3 class="modal-title" id="leave-modal-action-title">Leave Review</h3>
@@ -1261,8 +1260,8 @@
       </div>
       <div class="modal-body">
         <div class="form-group">
-          <label for="leave-action-remarks">Review Remarks / Justification (Optional):</label>
-          <textarea id="leave-action-remarks" class="form-input" rows="3" placeholder="Enter remarks (e.g. Approved as per medical proof submitted)…"></textarea>
+          <label for="leave-action-remarks">Remarks (optional)</label>
+          <textarea id="leave-action-remarks" class="form-input" rows="3" placeholder="Medical proof seen"></textarea>
         </div>
       </div>
       <div class="modal-ft">
@@ -1273,7 +1272,7 @@
   </div>
 
   
-  <div id="m-mg-choose" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="m-mg-choose-title">
+  <div id="m-mg-choose" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="m-mg-choose-title" data-pop="sm" data-own-close>
     <div class="modal-box">
       <div class="modal-hd">
         <h3 id="m-mg-choose-title" class="modal-title">Advisor</h3>
@@ -1292,58 +1291,57 @@
     </div>
   </div>
 
-  <div id="substitute-picker-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="substitute-picker-modal-title">
+  <div id="substitute-picker-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="substitute-picker-modal-title" data-pop="md" data-own-close>
     <div class="modal-box modal-box-lg">
       <div class="modal-hd">
         <div>
-          <h3 id="substitute-picker-modal-title" class="modal-title"><re-icon icon="refresh"></re-icon> Free-Teacher Finder &amp; Assign Substitute</h3>
-          <p class="modal-sub" id="sub-modal-session-desc" style="font-size:12px;color:var(--tmu);margin-top:2px;">Period — · Class —</p>
+          <h3 id="substitute-picker-modal-title" class="modal-title"><re-icon icon="refresh"></re-icon> Assign a substitute</h3>
+          <p class="modal-sub" id="sub-modal-session-desc">Period — · Class —</p>
         </div>
         <button type="button" class="modal-close-btn" onclick="closeSubstituteModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
       <div class="modal-body">
-        <div style="margin-bottom:12px;">
-          <input type="text" id="sub-search-input" class="form-input form-input-sm" placeholder="Search teacher by name or dept…" oninput="filterSubstituteCandidates(this.value)">
+          <div class="mp-two sub-fields">
+            <div class="form-group">
+              <label for="sub-search-input">Find a teacher</label>
+              <input type="search" id="sub-search-input" class="form-input" placeholder="Name or department" oninput="filterSubstituteCandidates(this.value)">
+            </div>
+            <div class="form-group">
+              <label for="sub-assign-reason">Reason (optional)</label>
+              <input type="text" id="sub-assign-reason" class="form-input" placeholder="Regular teacher is at a workshop">
+            </div>
+          </div>
+          <div id="sub-candidates-list" aria-live="polite"></div>
         </div>
-        <div id="sub-candidates-list" style="max-height:300px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;">
-          <div style="padding:20px;text-align:center;color:var(--tdi);font-size:12px;">Finding free faculty candidates…</div>
-        </div>
-        <div class="form-group" style="margin-top:14px;margin-bottom:0;">
-          <label for="sub-assign-reason" style="font-size:12px;font-weight:600;">Substitution Reason / Note (Optional):</label>
-          <input type="text" id="sub-assign-reason" class="form-input form-input-sm" placeholder="e.g. Regular teacher attending university workshop">
-        </div>
-      </div>
-      <div class="modal-ft">
+        <div class="modal-ft">
         <button type="button" class="btn btn-sec" onclick="closeSubstituteModal()">Cancel</button>
       </div>
     </div>
   </div>
 
   
-  <div id="cancel-session-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cancel-session-modal-title">
+  <div id="cancel-session-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cancel-session-modal-title" data-pop="sm" data-own-close>
     <div class="modal-box">
       <div class="modal-hd">
-        <h3 id="cancel-session-modal-title" class="modal-title"><re-icon icon="forbidden-circle"></re-icon> Cancel Class Period</h3>
+        <h3 id="cancel-session-modal-title" class="modal-title"><re-icon icon="forbidden-circle"></re-icon> Cancel this period</h3>
         <button type="button" class="modal-close-btn" onclick="closeCancelSessionModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
       <div class="modal-body">
-        <div style="background:#fee2e2;color:#b91c1c;padding:10px 14px;border-radius:8px;font-size:12px;font-weight:600;margin-bottom:12px;">
-          <re-icon icon="alert-triangle"></re-icon> This will mark period <span id="cancel-modal-period">—</span> of <span id="cancel-modal-class">—</span> as Cancelled.
-        </div>
+        <div class="mp-note danger">Period <b id="cancel-modal-period">—</b> of <b id="cancel-modal-class">—</b> will be marked as cancelled.</div>
         <div class="form-group">
-          <label for="cancel-session-reason">Cancellation Reason (Required):</label>
+          <label for="cancel-session-reason">Cancellation Reason <span class="req">*</span></label>
           <textarea id="cancel-session-reason" class="form-input" rows="3" placeholder="e.g. Faculty emergency, campus technical disruption…"></textarea>
         </div>
       </div>
       <div class="modal-ft">
         <button type="button" class="btn btn-sec" onclick="closeCancelSessionModal()">Close</button>
-        <button type="button" class="btn btn-danger" onclick="confirmCancelSession()">Confirm Cancellation</button>
+        <button type="button" class="btn btn-danger" onclick="confirmCancelSession()">Cancel this period</button>
       </div>
     </div>
   </div>
 
   
-  <div id="move-room-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="move-room-modal-title">
+  <div id="move-room-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="move-room-modal-title" data-pop="md" data-own-close>
     <div class="modal-box">
       <div class="modal-hd">
         <h3 id="move-room-modal-title" class="modal-title"><re-icon icon="pin"></re-icon> Move Session Room</h3>
@@ -1352,17 +1350,17 @@
       <div class="modal-body">
         <div class="form-group">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-            <label style="margin:0;">Suggested Free Rooms (One-Click):</label>
+            <label style="margin:0;">Suggested Free Rooms (One-Click)</label>
             <span id="move-room-free-meta" style="font-size:11px;color:var(--tmu);">Checking availability…</span>
           </div>
           <div id="move-room-free-list" class="ctrl-room-chip-wrap"></div>
         </div>
         <div class="form-group">
-          <label for="move-room-name">New Room / Venue (Required):</label>
+          <label for="move-room-name">New Room / Venue <span class="req">*</span></label>
           <input type="text" id="move-room-name" class="form-input" placeholder="e.g. LH-204, Seminar Hall A, Comp Lab 2">
         </div>
-        <div class="form-group" style="margin-bottom:0;">
-          <label for="move-room-reason">Reason for Relocation (Optional):</label>
+        <div class="form-group">
+          <label for="move-room-reason">Reason for Relocation (Optional)</label>
           <input type="text" id="move-room-reason" class="form-input" placeholder="e.g. Projector malfunction in LH-101">
         </div>
       </div>
@@ -1373,81 +1371,77 @@
     </div>
   </div>
 
-  <div id="m-edit-teacher-mgmt" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="m-edit-teacher-mgmt-title" style="display:none;">
-    <div class="modal-box" style="max-width:560px;">
+  <div id="m-edit-teacher-mgmt" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="m-edit-teacher-mgmt-title" style="display:none;" data-pop="md">
+    <div class="modal-box">
       <div class="modal-hd">
         <div>
-          <h3 id="m-edit-teacher-mgmt-title" class="modal-title">Edit Faculty Workload &amp; Leaves</h3>
+          <h3 id="m-edit-teacher-mgmt-title" class="modal-title">Workload and leave</h3>
           <div id="tm-edit-sub" style="font-size:12px;color:var(--tmu);margin-top:2px;">—</div>
         </div>
         <button type="button" class="modal-close-btn" onclick="closeModal('m-edit-teacher-mgmt')" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
       <div class="modal-body">
         <input type="hidden" id="tm-edit-trackId">
-        <div style="font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:var(--gD);margin-bottom:8px;">Workload Override (Leave blank to inherit dept policy)</div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;margin-bottom:16px;">
-          <div class="form-group" style="margin-bottom:0;">
-            <label for="tm-min-wk">Min / Week</label>
+        <div class="pop-part">Classes <span>Empty means the department limit</span></div>
+        <div class="pop-four">
+          <div class="form-group">
+            <label for="tm-min-wk">Least a week</label>
             <input type="number" id="tm-min-wk" class="form-input" min="0" max="60" placeholder="Policy">
           </div>
-          <div class="form-group" style="margin-bottom:0;">
-            <label for="tm-max-wk">Max / Week</label>
+          <div class="form-group">
+            <label for="tm-max-wk">Most a week</label>
             <input type="number" id="tm-max-wk" class="form-input" min="0" max="60" placeholder="Policy">
           </div>
-          <div class="form-group" style="margin-bottom:0;">
-            <label for="tm-max-day">Max / Day</label>
+          <div class="form-group">
+            <label for="tm-max-day">Most a day</label>
             <input type="number" id="tm-max-day" class="form-input" min="0" max="12" placeholder="Policy">
           </div>
-          <div class="form-group" style="margin-bottom:0;">
-            <label for="tm-max-row">Max In Row</label>
+          <div class="form-group">
+            <label for="tm-max-row">Most in a row</label>
             <input type="number" id="tm-max-row" class="form-input" min="0" max="12" placeholder="Policy">
           </div>
         </div>
 
-        <div style="font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:var(--gD);margin-bottom:8px;">Remaining Leaves Override (Days)</div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;margin-bottom:8px;">
-          <div class="form-group" style="margin-bottom:0;">
-            <label for="tm-rem-total">Total Remaining</label>
+        <div class="pop-part">Leave left, in days <span>Empty means counted by itself</span></div>
+        <div class="pop-four">
+          <div class="form-group">
+            <label for="tm-rem-total">Total left</label>
             <input type="number" id="tm-rem-total" class="form-input" min="0" max="365" step="0.5" placeholder="Auto">
           </div>
-          <div class="form-group" style="margin-bottom:0;">
+          <div class="form-group">
             <label for="tm-rem-cl">Casual (CL)</label>
             <input type="number" id="tm-rem-cl" class="form-input" min="0" max="365" step="0.5" placeholder="Auto">
           </div>
-          <div class="form-group" style="margin-bottom:0;">
+          <div class="form-group">
             <label for="tm-rem-ml">Medical (ML)</label>
             <input type="number" id="tm-rem-ml" class="form-input" min="0" max="365" step="0.5" placeholder="Auto">
           </div>
-          <div class="form-group" style="margin-bottom:0;">
+          <div class="form-group">
             <label for="tm-rem-el">Earned (EL)</label>
             <input type="number" id="tm-rem-el" class="form-input" min="0" max="365" step="0.5" placeholder="Auto">
           </div>
         </div>
-        <div id="tm-policy-hint" style="font-size:11.5px;color:var(--tmu);">Clearing fields restores automatic department policy calculation.</div>
+        <div id="tm-policy-hint" class="mp-note">Clearing fields restores automatic department policy calculation.</div>
       </div>
-      <div class="modal-ft" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-        <button type="button" class="btn btn-sec btn-sm" onclick="resetTeacherMgmtDefaults()">Reset to Policy Default</button>
-        <div style="display:flex;gap:8px;">
-          <button type="button" class="btn btn-sec" onclick="closeModal('m-edit-teacher-mgmt')">Cancel</button>
-          <button type="button" class="btn btn-pri" id="tm-save-btn" onclick="saveTeacherMgmtModal(this)">Save Changes</button>
-        </div>
+      <div class="modal-ft">
+        <button type="button" class="btn btn-sec mp-left" onclick="resetTeacherMgmtDefaults()">Use the department limits</button>
+        <button type="button" class="btn btn-sec" onclick="closeModal('m-edit-teacher-mgmt')">Cancel</button>
+        <button type="button" class="btn btn-pri" id="tm-save-btn" onclick="saveTeacherMgmtModal(this)">Save changes</button>
       </div>
     </div>
   </div>
 
   
-  <div id="session-note-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="session-note-modal-title">
+  <div id="session-note-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="session-note-modal-title" data-pop="sm" data-own-close>
     <div class="modal-box">
       <div class="modal-hd">
-        <h3 id="session-note-modal-title" class="modal-title"><re-icon icon="file-text"></re-icon> Executive Session Note</h3>
+        <h3 id="session-note-modal-title" class="modal-title"><re-icon icon="file-text"></re-icon> Note on this session</h3>
         <button type="button" class="modal-close-btn" onclick="closeSessionNoteModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
       <div class="modal-body">
-        <p style="font-size:12.5px;color:var(--tmu);margin-bottom:10px;">
-          Attach an administrative note or remark to this class session.
-        </p>
-        <div class="form-group" style="margin-bottom:0;">
-          <label for="session-note-text">Note Text:</label>
+        <p class="mp-text">The note is kept with this class session.</p>
+        <div class="form-group">
+          <label for="session-note-text">Note Text</label>
           <textarea id="session-note-text" class="form-input" rows="4" placeholder="e.g. Controller inspected class at 10:15 AM. 4 students arrived 10 mins late."></textarea>
         </div>
       </div>
@@ -1459,19 +1453,19 @@
   </div>
 
   
-  <div id="student-record-modal" class="modal-bg" role="dialog" aria-modal="true" aria-label="Student profile" style="z-index:1050;" onclick="if(event.target===this)closeStudentRecordModal()">
-    <div class="modal stx stx-drawer" id="stx-drawer"></div>
+  <div id="student-record-modal" class="modal-bg" data-pop="lg" data-own-close>
+    <div class="modal stx stx-drawer" id="stx-drawer" aria-label="Student record"></div>
   </div>
 
   
-  <div id="warning-letter-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="warning-letter-modal-title" style="z-index:1100;">
-    <div class="modal-box modal-box-xl" style="max-height:92vh;display:flex;flex-direction:column;">
+  <div id="warning-letter-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="warning-letter-modal-title" data-pop="lg" data-own-close>
+    <div class="modal-box modal-box-xl">
       <div class="modal-hd">
         <h3 id="warning-letter-modal-title" class="modal-title"><re-icon icon="file-text"></re-icon> Official Attendance Warning Letterhead</h3>
         <button type="button" class="modal-close-btn" onclick="closeWarningLetterModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
       </div>
-      <div class="modal-body" style="overflow-y:auto;flex:1;background:var(--gP);padding:16px;">
-        <div id="wl-no-inst-banner" style="display:none;margin-bottom:12px;padding:12px 16px;border-radius:12px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:13px;font-weight:600;">
+      <div class="modal-body wl-body">
+        <div id="wl-no-inst-banner" class="mp-note danger" style="display:none;">
           College name is not set in Settings. Please set it first — ask the Sudo Admin to configure the Institution Name in Settings.
         </div>
         <div class="letterhead-sheet" id="letterhead-print-area">
@@ -1511,7 +1505,7 @@
           </div>
         </div>
       </div>
-      <div class="modal-ft" style="display:flex;justify-content:space-between;align-items:center;">
+      <div class="modal-ft">
         <button type="button" class="btn btn-sec" onclick="closeWarningLetterModal()">Close</button>
         <button type="button" class="btn btn-pri" id="wl-print-btn" onclick="printWarningLetter()"><re-icon icon="printer" size="14"></re-icon> Print / Save PDF</button>
       </div>
@@ -1519,21 +1513,21 @@
   </div>
 
   
-  <div id="class-live-drawer" class="drawer-backdrop" onclick="onDrawerBackdropClick(event)">
-    <div class="drawer-panel" id="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawer-class-title">
-      <div class="drawer-hd">
+  <div id="class-live-drawer" class="modal-bg" data-pop="lg" data-own-close>
+    <div class="drawer-panel modal" id="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawer-class-title">
+      <div class="drawer-hd modal-hd">
         <div class="drawer-title-wrap">
-          <h2 id="drawer-class-title">Class Live View</h2>
-          <div class="drawer-title-sub" id="drawer-class-sub">Room — · Advisor: — · — Enrolled</div>
+          <h2 id="drawer-class-title" class="modal-title">Class Live View</h2>
+          <div class="drawer-title-sub modal-sub" id="drawer-class-sub">Room — · Advisor: — · — Enrolled</div>
         </div>
         <div class="drawer-skel-hd" aria-hidden="true">
           <div class="ctrl-skel-line drawer-skel-title"></div>
           <div class="ctrl-skel-line drawer-skel-sub"></div>
         </div>
-        <button type="button" class="modal-close-btn" onclick="closeClassDrawer()" style="font-size:20px;cursor:pointer;" aria-label="Close drawer"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" class="modal-close-btn" onclick="closeClassDrawer()" aria-label="Close drawer"><re-icon icon="x" size="16"></re-icon></button>
       </div>
 
-      <div class="drawer-body">
+      <div class="drawer-body modal-body">
         <div class="drawer-skel" id="drawer-loading-skel" aria-hidden="true">
           <div class="drawer-skel-now">
             <div class="drawer-skel-row">
@@ -1663,7 +1657,7 @@
         </div>
       </div>
 
-      <div class="drawer-actions-ft">
+      <div class="drawer-actions-ft modal-ft">
         <div class="drawer-skel-actions" aria-hidden="true">
           <div class="ctrl-skel-pill drawer-skel-act" style="width:124px"></div>
           <div class="ctrl-skel-pill drawer-skel-act" style="width:108px"></div>
@@ -1681,350 +1675,335 @@
       </div>
     </div>
   </div>
-  <div id="staff-panel" class="drawer-backdrop">
-    <div class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="staff-panel-title">
-      <div class="drawer-hd"><div class="drawer-title-wrap"><h2 id="staff-panel-title">Staff member</h2><div class="drawer-title-sub" id="staff-panel-sub"></div></div>
+  <div id="staff-panel" class="modal-bg" data-pop="side" data-own-close>
+    <div class="drawer-panel modal" role="dialog" aria-modal="true" aria-labelledby="staff-panel-title">
+      <div class="drawer-hd modal-hd"><div class="drawer-title-wrap"><h2 id="staff-panel-title" class="modal-title">Staff member</h2><div class="drawer-title-sub modal-sub" id="staff-panel-sub"></div></div>
         <button type="button" class="modal-close-btn" id="staff-panel-close" aria-label="Close"><re-icon icon="x" size="16"></re-icon></button></div>
-      <div class="drawer-body" id="staff-panel-body"></div>
-      <div id="staff-panel-acts"></div>
+      <div class="drawer-body modal-body" id="staff-panel-body"></div>
+      <div id="staff-panel-acts" class="modal-ft"></div>
     </div>
   </div>
 
   
-  <div class="modal-backdrop cx-panel" id="m-part-detail" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="part-detail-title">
+  <div class="modal-backdrop cx-panel" id="m-part-detail" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="part-detail-title" data-pop="side">
     <div class="modal-box">
-      <div>
+      <div class="modal-hd">
         <div>
-          <h2 id="part-detail-title">Activity Details</h2>
-          <div id="part-detail-sub">—</div>
+          <h2 id="part-detail-title" class="modal-title">Activity Details</h2>
+          <div id="part-detail-sub" class="modal-sub">—</div>
         </div>
-        <button type="button" onclick="closeModal('m-part-detail')" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-part-detail')" aria-label="Close modal" class="modal-close"><re-icon icon="x" size="16"></re-icon></button>
       </div>
-      <div id="part-detail-body">
+      <div id="part-detail-body" class="modal-body">
       </div>
-      <div id="part-detail-actions">
+      <div id="part-detail-actions" class="modal-ft">
         <button type="button" class="btn btn-sec" onclick="closeModal('m-part-detail')">Close</button>
       </div>
     </div>
   </div>
 
   
-  <div class="modal-backdrop" id="m-part-reject-od" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;padding:16px;" role="dialog" aria-modal="true" aria-labelledby="m-part-reject-od-title">
-    <div class="modal-box" style="background:#fff;border-radius:16px;max-width:540px;width:100%;box-shadow:0 20px 25px -5px rgba(0,0,0,0.1);padding:24px;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--br);padding-bottom:12px;margin-bottom:16px;">
+  <div class="modal-backdrop" id="m-part-reject-od" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="m-part-reject-od-title" data-pop="md">
+    <div class="modal-box">
+      <div class="modal-hd">
         <div>
-          <h2 id="m-part-reject-od-title" style="font-size:18px;font-weight:700;color:#dc2626;margin:0;"><re-icon icon="alert-triangle"></re-icon> Revoke Approved OD</h2>
-          <div style="font-size:12px;color:var(--tdi);margin-top:2px;" id="part-reject-sub">Converts OD-Present records to Absent</div>
+          <h2 id="m-part-reject-od-title" class="modal-title">Revoke approved OD</h2>
+          <div id="part-reject-sub" class="modal-sub">The chosen days change from On Duty to Absent</div>
         </div>
-        <button type="button" onclick="closeModal('m-part-reject-od')" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--tdi);" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-part-reject-od')" aria-label="Close modal" class="modal-close"><re-icon icon="x" size="16"></re-icon></button>
       </div>
 
-      <div style="display:flex;flex-direction:column;gap:12px;">
-        <div>
-          <label style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Select Dates to Revoke:</label>
-          <div id="part-reject-dates-wrap" style="display:flex;flex-wrap:wrap;gap:8px;padding:8px;background:var(--gP);border:1px solid var(--br);border-radius:8px;">
+      <div class="modal-body">
+        <div class="form-group" role="group" aria-labelledby="part-reject-dates-lbl">
+          <span class="pop-lbl" id="part-reject-dates-lbl">Days</span>
+          <div id="part-reject-dates-wrap">
             
           </div>
         </div>
 
-        <div>
-          <label for="part-reject-reason" style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Reason for Revocation *:</label>
-          <textarea id="part-reject-reason" class="form-ctrl" rows="3" placeholder="Enter reason for revoking approved OD (audited)…" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;"></textarea>
+        <div class="form-group">
+          <label for="part-reject-reason">Reason <span class="req">*</span></label>
+          <textarea id="part-reject-reason" class="form-ctrl" rows="3" placeholder="The student did not attend the event"></textarea>
         </div>
 
-        <div id="part-reject-preview-box" style="display:none;background:#fef2f2;border:1px solid #fecaca;padding:10px 14px;border-radius:8px;font-size:12px;color:#991b1b;">
+        <div id="part-reject-preview-box" class="mp-note danger" style="display:none;">
           
         </div>
       </div>
 
-      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid var(--br);padding-top:14px;">
+      <div class="modal-ft">
         <button type="button" class="btn btn-sec" onclick="closeModal('m-part-reject-od')">Cancel</button>
-        <button type="button" class="btn btn-sec" onclick="previewODRevocation()"><re-icon icon="search" size="14"></re-icon> Preview Impact</button>
-        <button type="button" class="btn btn-danger" id="btn-confirm-od-rejection" onclick="confirmODRevocation()">Confirm Revocation</button>
+        <button type="button" class="btn btn-sec" onclick="previewODRevocation()"><re-icon icon="search" size="14"></re-icon> See what changes</button>
+        <button type="button" class="btn btn-danger" id="btn-confirm-od-rejection" onclick="confirmODRevocation()">Revoke OD</button>
       </div>
     </div>
   </div>
 
   
-  <div class="modal-backdrop cx-panel" id="m-fl-review" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="fl-rev-title">
+  <div class="modal-backdrop cx-panel" id="m-fl-review" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="fl-rev-title" data-pop="side">
     <div class="modal-box">
-      <div>
+      <div class="modal-hd">
         <div>
-          <h2 id="fl-rev-title">Faculty Leave Review</h2>
-          <div id="fl-rev-sub">—</div>
+          <h2 id="fl-rev-title" class="modal-title">Faculty Leave Review</h2>
+          <div id="fl-rev-sub" class="modal-sub">—</div>
         </div>
-        <button type="button" onclick="closeModal('m-fl-review')" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-fl-review')" aria-label="Close modal" class="modal-close"><re-icon icon="x" size="16"></re-icon></button>
       </div>
-      <div id="fl-rev-body">
+      <div id="fl-rev-body" class="modal-body">
       </div>
-      <div id="fl-rev-actions">
+      <div id="fl-rev-actions" class="modal-ft">
         <button type="button" class="btn btn-sec" onclick="closeModal('m-fl-review')">Close</button>
       </div>
     </div>
   </div>
 
-  <div class="modal-backdrop" id="m-auto-sub-drawer" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.58);z-index:10010;align-items:center;justify-content:center;padding:16px;" role="dialog" aria-modal="true" aria-labelledby="auto-sub-title">
-    <div class="modal-box" style="background:var(--sf,#ffffff);border-radius:16px;max-width:860px;width:100%;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 24px 48px -12px rgba(20,83,45,0.22);border:1px solid var(--br,#d7e3d8);overflow:hidden;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;padding:18px 22px;background:var(--gP,#f3f8f4);border-bottom:1px solid var(--br,#d7e3d8);">
+  <div class="modal-backdrop" id="m-auto-sub-drawer" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="auto-sub-title" data-pop="lg" data-own-close>
+    <div class="modal-box">
+      <div class="modal-hd">
         <div>
-          <h2 id="auto-sub-title" style="font-family:'Playfair Display',Georgia,serif;font-size:20px;font-weight:700;color:var(--gD,#14532d);margin:0;">Auto-Substitution Planner</h2>
-          <div id="auto-sub-subtitle" style="font-size:12.5px;color:var(--tmu,#526656);margin-top:3px;">Select substitute teachers for affected periods · Timetable &amp; Manage X Matrix auto-update upon teacher approval.</div>
+          <h2 id="auto-sub-title" class="modal-title">Substitutes for this leave</h2>
+          <div id="auto-sub-subtitle" class="modal-sub">Choose a substitute for each period</div>
         </div>
-        <button type="button" onclick="closeAutoSubDrawer()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--tmu,#526656);padding:4px;" aria-label="Close Auto-Substitution Planner"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeAutoSubDrawer()" aria-label="Close" class="modal-close"><re-icon icon="x" size="16"></re-icon></button>
       </div>
 
-      <div id="auto-sub-summary" style="display:flex;gap:10px;flex-wrap:wrap;padding:12px 22px;background:#ffffff;border-bottom:1px solid var(--brl,#e5efe6);"></div>
+      <div id="auto-sub-summary"  class="sub-plan-sum"></div>
 
-      <div id="auto-sub-body" style="padding:16px 22px;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:10px;background:#fafcfa;">
+      <div id="auto-sub-body" class="modal-body">
         <div style="padding:28px;text-align:center;color:var(--tmu);">Loading affected timetable periods and free faculty…</div>
       </div>
 
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 22px;background:var(--gP,#f3f8f4);border-top:1px solid var(--br,#d7e3d8);flex-wrap:wrap;">
-        <div style="font-size:11.5px;color:var(--tmu,#526656);">
-          <re-icon icon="info" size="13"></re-icon> Requests stay <b>Pending</b> until the selected teacher approves, then Timetable, Manage X Matrix &amp; Class/Teacher matrices sync automatically.
-        </div>
-        <div style="display:flex;gap:8px;align-items:center;">
-          <button type="button" class="btn btn-sec" onclick="closeAutoSubDrawer()">Close</button>
-          <button type="button" class="btn btn-pri" id="btn-auto-sub-send" onclick="submitAutoSubRequests(this)"><re-icon icon="send" size="13"></re-icon> Send Substitution Requests</button>
-        </div>
+      <div class="modal-ft">
+        <p class="sub-plan-note">A request waits until the chosen teacher agrees. The timetable changes by itself after that.</p>
+        <button type="button" class="btn btn-sec" onclick="closeAutoSubDrawer()">Close</button>
+        <button type="button" class="btn btn-pri" id="btn-auto-sub-send" onclick="submitAutoSubRequests(this)"><re-icon icon="send" size="13"></re-icon> Send requests</button>
       </div>
     </div>
   </div>
 
   
-  <div class="modal-backdrop" id="m-fl-assign-sub" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:10000;align-items:center;justify-content:center;padding:16px;" role="dialog" aria-modal="true" aria-labelledby="m-fl-assign-sub-title">
-    <div class="modal-box" style="background:#fff;border-radius:16px;max-width:580px;width:100%;max-height:85vh;overflow-y:auto;box-shadow:0 20px 25px -5px rgba(0,0,0,0.1);padding:24px;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--br);padding-bottom:12px;margin-bottom:16px;">
+  <div class="modal-backdrop" id="m-fl-assign-sub" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="m-fl-assign-sub-title" data-pop="md">
+    <div class="modal-box">
+      <div class="modal-hd">
         <div>
-          <h2 style="font-size:18px;font-weight:700;color:var(--td);margin:0;"><re-icon icon="refresh"></re-icon> Assign Substitute Faculty</h2>
-          <div style="font-size:12px;color:var(--tdi);margin-top:2px;" id="fl-assign-sub-info">—</div>
+          <h2 id="m-fl-assign-sub-title" class="modal-title"><re-icon icon="refresh"></re-icon> Assign a substitute</h2>
+          <div id="fl-assign-sub-info" class="modal-sub">—</div>
         </div>
-        <button type="button" onclick="closeModal('m-fl-assign-sub')" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--tdi);" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-fl-assign-sub')" aria-label="Close modal" class="modal-close"><re-icon icon="x" size="16"></re-icon></button>
       </div>
 
-      <div style="display:flex;flex-direction:column;gap:14px;">
-        <div>
-          <label style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Available Faculty (Ranked by Availability &amp; Subject Match):</label>
-          <div id="fl-sub-candidates-list" style="display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;padding:8px;background:var(--gP);border:1px solid var(--br);border-radius:8px;">
-            <div style="text-align:center;color:var(--tdi);font-size:12px;padding:12px;">Searching free teachers…</div>
-          </div>
+      <div class="modal-body">
+        <div class="form-group sub-fields">
+          <label for="fl-assign-reason">Note for the substitute (optional)</label>
+          <input type="text" id="fl-assign-reason" class="form-ctrl" placeholder="Lab duty at the same time">
         </div>
-
-        <div>
-          <label for="fl-assign-reason" style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Assignment Note / Instructions (Optional):</label>
-          <input type="text" id="fl-assign-reason" class="form-ctrl" placeholder="e.g. Assigned by HOD due to lab duty conflict" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
-        </div>
+        <div id="fl-sub-candidates-list" aria-live="polite"></div>
       </div>
-
-      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid var(--br);padding-top:14px;">
+      <div class="modal-ft">
         <button type="button" class="btn btn-sec" onclick="closeModal('m-fl-assign-sub')">Cancel</button>
-        <button type="button" class="btn btn-pri" id="btn-confirm-assign-sub" onclick="confirmDirectAssignSub()">Confirm Assignment</button>
+        
       </div>
     </div>
   </div>
 
   
-  <div class="modal-backdrop" id="m-fl-policy-edit" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;padding:16px;" role="dialog" aria-modal="true" aria-labelledby="m-fl-policy-edit-title">
-    <div class="modal-box" style="background:#fff;border-radius:16px;max-width:540px;width:100%;box-shadow:0 20px 25px -5px rgba(0,0,0,0.1);padding:24px;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--br);padding-bottom:12px;margin-bottom:16px;">
+  <div class="modal-backdrop" id="m-fl-policy-edit" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="m-fl-policy-edit-title" data-pop="md">
+    <div class="modal-box">
+      <div class="modal-hd">
         <div>
-          <h2 id="m-fl-policy-edit-title" style="font-size:18px;font-weight:700;color:var(--td);margin:0;"><re-icon icon="settings"></re-icon> Department Leave Policy</h2>
-          <div style="font-size:12px;color:var(--tdi);margin-top:2px;" id="fl-policy-sub">—</div>
+          <h2 id="m-fl-policy-edit-title" class="modal-title"><re-icon icon="settings"></re-icon> Leave rules of the department</h2>
+          <div id="fl-policy-sub" class="modal-sub">—</div>
         </div>
-        <button type="button" onclick="closeModal('m-fl-policy-edit')" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--tdi);" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-fl-policy-edit')" aria-label="Close modal" class="modal-close"><re-icon icon="x" size="16"></re-icon></button>
       </div>
 
-      <div style="display:flex;flex-direction:column;gap:12px;">
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-          <div>
-            <label for="pol-cl" style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Casual Leave (CL) / Year:</label>
-            <input type="number" id="pol-cl" class="form-ctrl" min="0" max="60" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
+      <div class="modal-body">
+        <div class="mp-two">
+          <div class="form-group">
+            <label for="pol-cl">Casual leave a year (days)</label>
+            <input type="number" id="pol-cl" class="form-ctrl" min="0" max="60">
           </div>
-          <div>
-            <label for="pol-ml" style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Medical Leave (ML) / Year:</label>
-            <input type="number" id="pol-ml" class="form-ctrl" min="0" max="60" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
-          </div>
-        </div>
-
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-          <div>
-            <label for="pol-el" style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Earned Leave (EL) / Year:</label>
-            <input type="number" id="pol-el" class="form-ctrl" min="0" max="60" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
-          </div>
-          <div>
-            <label for="pol-threshold" style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Medical Doc Required From (Days):</label>
-            <input type="number" id="pol-threshold" class="form-ctrl" min="1" max="15" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
+          <div class="form-group">
+            <label for="pol-ml">Medical leave a year (days)</label>
+            <input type="number" id="pol-ml" class="form-ctrl" min="0" max="60">
           </div>
         </div>
 
-        <div>
-          <label style="font-size:13px;color:var(--tmu);display:flex;align-items:center;gap:8px;cursor:pointer;">
-            <input type="checkbox" id="pol-carry-forward" style="width:16px;height:16px;">
-            <span>Allow Carry Forward for Earned Leave</span>
-          </label>
+        <div class="mp-two">
+          <div class="form-group">
+            <label for="pol-el">Earned leave a year (days)</label>
+            <input type="number" id="pol-el" class="form-ctrl" min="0" max="60">
+          </div>
+          <div class="form-group">
+            <label for="pol-threshold">Medical proof needed from (days)</label>
+            <input type="number" id="pol-threshold" class="form-ctrl" min="1" max="15">
+          </div>
         </div>
 
-        <div id="pol-reason-wrap">
-          <label for="pol-reason" style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Reason for Revision *:</label>
-          <input type="text" id="pol-reason" class="form-ctrl" placeholder="e.g. Academic Council revised leave quota" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
+        <label class="pop-check"><input type="checkbox" id="pol-carry-forward"> Earned leave that is left goes to the next year</label>
+        <div id="pol-reason-wrap" class="form-group">
+          <label for="pol-reason">Reason for the change <span class="req">*</span></label>
+          <input type="text" id="pol-reason" class="form-ctrl" placeholder="e.g. Academic Council revised leave quota">
         </div>
       </div>
 
-      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid var(--br);padding-top:14px;">
+      <div class="modal-ft">
         <button type="button" class="btn btn-sec" onclick="closeModal('m-fl-policy-edit')">Close</button>
-        <button type="button" class="btn btn-pri" id="btn-save-fl-policy" onclick="saveDepartmentLeavePolicy()">Save Policy</button>
+        <button type="button" class="btn btn-pri" id="btn-save-fl-policy" onclick="saveDepartmentLeavePolicy()">Save rules</button>
       </div>
     </div>
   </div>
 
   
-  <div class="modal-backdrop" id="m-declare-holiday" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;padding:16px;" role="dialog" aria-modal="true" aria-labelledby="m-declare-holiday-title">
-    <div class="modal-box" style="background:#fff;border-radius:16px;max-width:500px;width:100%;box-shadow:0 20px 25px -5px rgba(0,0,0,0.1);padding:24px;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--br);padding-bottom:12px;margin-bottom:16px;">
+  <div class="modal-backdrop" id="m-declare-holiday" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="m-declare-holiday-title" data-pop="md">
+    <div class="modal-box">
+      <div class="modal-hd">
         <div>
-          <h2 id="m-declare-holiday-title" style="font-size:18px;font-weight:700;color:var(--td);margin:0;"><re-icon icon="calendar"></re-icon> Declare Academic Event / Holiday</h2>
-          <div style="font-size:12px;color:var(--tdi);margin-top:2px;">Immediate calendar reflection and session synchronization</div>
+          <h2 id="m-declare-holiday-title" class="modal-title"><re-icon icon="calendar"></re-icon> Declare a holiday</h2>
+          <div class="modal-sub">The calendar and today's classes follow at once</div>
         </div>
-        <button type="button" onclick="closeModal('m-declare-holiday')" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--tdi);" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-declare-holiday')" aria-label="Close modal" class="modal-close"><re-icon icon="x" size="16"></re-icon></button>
       </div>
-      <div style="display:flex;flex-direction:column;gap:12px;">
-        <div>
-          <label for="hol-date" style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Date *:</label>
-          <input type="date" id="hol-date" class="form-ctrl" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="hol-date">Date <span class="req">*</span></label>
+          <input type="date" id="hol-date" class="form-ctrl">
         </div>
-        <div>
-          <label for="hol-type" style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Classification *:</label>
-          <select id="hol-type" class="form-ctrl" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
-            <option value="holiday">Institutional Holiday / Day Off</option>
-            <option value="half-day">Half Day (Classes suspended after 1:00 PM)</option>
-            <option value="leave">Department Holiday</option>
+        <div class="form-group">
+          <label for="hol-type">Kind of day <span class="req">*</span></label>
+          <select id="hol-type" class="form-ctrl">
+            <option value="holiday">Holiday for the whole college</option>
+            <option value="half-day">Half day, no classes after 1:00 PM</option>
+            <option value="leave">Holiday for one department</option>
           </select>
         </div>
-        <div id="hol-dept-row" style="display:none;">
-          <label for="hol-dept" style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">For:</label>
-          <select id="hol-dept" class="form-ctrl" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;"></select>
+        <div id="hol-dept-row" class="form-group" style="display:none;">
+          <label for="hol-dept">For</label>
+          <select id="hol-dept" class="form-ctrl"></select>
         </div>
-        <div>
-          <label for="hol-desc" style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Description / Reason *:</label>
-          <input type="text" id="hol-desc" class="form-ctrl" placeholder="e.g. Founder's Day / Heavy Rain Alert" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
+        <div class="form-group">
+          <label for="hol-desc">Reason <span class="req">*</span></label>
+          <input type="text" id="hol-desc" class="form-ctrl" placeholder="e.g. Founder's Day / Heavy Rain Alert">
         </div>
-        <div>
-          <div style="font-size:12px;font-weight:700;color:var(--tmu);margin-bottom:4px;">Coming department holidays</div>
-          <div id="hol-dept-list" aria-live="polite" style="max-height:150px;overflow-y:auto;font-size:13px;color:var(--td);"></div>
+        <div class="form-group">
+          <span class="pop-lbl">Coming department holidays</span>
+          <div id="hol-dept-list" aria-live="polite"></div>
         </div>
       </div>
-      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid var(--br);padding-top:14px;">
+      <div class="modal-ft">
         <button type="button" class="btn btn-sec" onclick="closeModal('m-declare-holiday')">Cancel</button>
-        <button type="button" class="btn btn-pri" id="btn-confirm-holiday" onclick="confirmDeclareHoliday()">Declare Event</button>
+        <button type="button" class="btn btn-pri" id="btn-confirm-holiday" onclick="confirmDeclareHoliday()">Declare holiday</button>
       </div>
     </div>
   </div>
 
   
-  <div class="modal-backdrop" id="m-extend-lock" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;padding:16px;" role="dialog" aria-modal="true" aria-labelledby="m-extend-lock-title">
-    <div class="modal-box" style="background:#fff;border-radius:16px;max-width:480px;width:100%;box-shadow:0 20px 25px -5px rgba(0,0,0,0.1);padding:24px;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid var(--br);padding-bottom:12px;margin-bottom:16px;">
+  <div class="modal-backdrop" id="m-extend-lock" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="m-extend-lock-title" data-pop="sm">
+    <div class="modal-box">
+      <div class="modal-hd">
         <div>
-          <h2 id="m-extend-lock-title" style="font-size:18px;font-weight:700;color:var(--td);margin:0;"><re-icon icon="timer"></re-icon> Extend Attendance Lock Window</h2>
-          <div style="font-size:12px;color:var(--tdi);margin-top:2px;">Permit delayed attendance submission due to technical/power outage</div>
+          <h2 id="m-extend-lock-title" class="modal-title"><re-icon icon="timer"></re-icon> Give more time to mark attendance</h2>
+          <div class="modal-sub">For a network or power failure</div>
         </div>
-        <button type="button" onclick="closeModal('m-extend-lock')" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--tdi);" aria-label="Close modal"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-extend-lock')" aria-label="Close modal" class="modal-close"><re-icon icon="x" size="16"></re-icon></button>
       </div>
-      <div style="display:flex;flex-direction:column;gap:12px;">
-        <div>
-          <label for="lock-ext-mins" style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Extension Duration (Minutes) *:</label>
-          <select id="lock-ext-mins" class="form-ctrl" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
-            <option value="30">+30 Minutes Window</option>
-            <option value="60" selected>+60 Minutes Window (1 Hour)</option>
-            <option value="120">+120 Minutes Window (2 Hours)</option>
-            <option value="240">Until End of Day</option>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="lock-ext-mins">Extra time <span class="req">*</span></label>
+          <select id="lock-ext-mins" class="form-ctrl">
+            <option value="30">30 minutes</option>
+            <option value="60" selected>1 hour</option>
+            <option value="120">2 hours</option>
+            <option value="240">Until the end of the day</option>
           </select>
         </div>
-        <div>
-          <label for="lock-ext-reason" style="font-size:12px;font-weight:700;color:var(--tmu);display:block;margin-bottom:4px;">Justification / Outage Cause *:</label>
-          <input type="text" id="lock-ext-reason" class="form-ctrl" placeholder="e.g. Campus network maintenance, severe power disruption" style="width:100%;border-radius:8px;border:1px solid var(--gLr);padding:8px;font-size:13px;">
+        <div class="form-group">
+          <label for="lock-ext-reason">Reason <span class="req">*</span></label>
+          <input type="text" id="lock-ext-reason" class="form-ctrl" placeholder="e.g. Campus network maintenance, severe power disruption">
         </div>
       </div>
-      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:20px;border-top:1px solid var(--br);padding-top:14px;">
+      <div class="modal-ft">
         <button type="button" class="btn btn-sec" onclick="closeModal('m-extend-lock')">Cancel</button>
-        <button type="button" class="btn btn-warning" id="btn-confirm-extend-lock" onclick="confirmExtendAttendanceLock()">Extend Lock Window</button>
+        <button type="button" class="btn btn-pri" id="btn-confirm-extend-lock" onclick="confirmExtendAttendanceLock()">Give extra time</button>
       </div>
     </div>
   </div>
 
   
   <!-- Bulk OD / Medical Leave Retroactive Attendance Credit Modal -->
-  <div id="m-retro-claim" class="modal-backdrop allow-backdrop-close" onclick="if(event.target===this)closeModal('m-retro-claim')">
-    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="retro-claim-title" style="max-width:860px;width:95%;padding:22px 24px;">
-      <div class="modal-head" style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--br,#d4e5d9);padding-bottom:12px;">
+  <div id="m-retro-claim" class="modal-backdrop allow-backdrop-close" data-pop="lg">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="retro-claim-title">
+      <div class="modal-hd">
         <div>
-          <h3 id="retro-claim-title" style="margin:0;font-family:'Playfair Display',Georgia,serif;color:var(--gD,#14532d);">OD / Medical Bulk Claim &amp; Retroactive Credit</h3>
-          <div style="font-size:12px;color:var(--tmu,#526656);margin-top:2px;">Submit date-range event/medical claims and auto-convert marked absences into verified OD credit upon HOD approval.</div>
+          <h3 id="retro-claim-title" class="modal-title">On-duty and medical claims</h3>
+          <div class="modal-sub">Absences in the chosen dates turn into on-duty credit once the HOD approves the claim</div>
         </div>
-        <button type="button" class="btn btn-sm btn-sec" onclick="closeModal('m-retro-claim')" aria-label="Close">✕</button>
+        <button type="button" class="modal-close" onclick="closeModal('m-retro-claim')" aria-label="Close"></button>
       </div>
-      <div style="display:flex;gap:8px;margin:14px 0 12px;border-bottom:1px solid var(--br,#d4e5d9);padding-bottom:10px;">
-        <button type="button" class="btn btn-sm btn-pri" id="retro-tab-queue" onclick="switchRetroTab('queue')">Claims Queue</button>
-        <button type="button" class="btn btn-sm btn-sec" id="retro-tab-submit" onclick="switchRetroTab('submit')">+ Submit Bulk Claim</button>
-        <button type="button" class="btn btn-sm btn-sec" style="margin-left:auto;" onclick="loadRetroClaims()">Refresh</button>
+      <div class="pop-tabs" role="group" aria-label="Claims">
+        <button type="button" class="ctrl-tab act" id="retro-tab-queue" aria-pressed="true" onclick="switchRetroTab('queue')">Claims</button>
+        <button type="button" class="ctrl-tab" id="retro-tab-submit" aria-pressed="false" onclick="switchRetroTab('submit')">New claim</button>
       </div>
-      <div id="retro-pane-queue" style="max-height:58vh;overflow-y:auto;">
-        <div id="retro-claims-list" style="font-size:13px;color:var(--tmu);">Loading claims…</div>
+      <div class="modal-body">
+        <div id="retro-pane-queue">
+          <div id="retro-claims-list">Loading claims…</div>
+        </div>
+        <div id="retro-pane-submit" style="display:none;">
+          <div class="mp-two">
+            <div class="form-group">
+              <label for="retro-type">Type of claim</label>
+              <select id="retro-type" class="form-ctrl">
+                <option value="OD">On-Duty (Symposium / Sports / Event)</option>
+                <option value="MEDICAL">Medical Leave (Hospitalization / Certified)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="retro-title">Name of the event or illness <span class="req">*</span></label>
+              <input type="text" id="retro-title" class="form-ctrl" placeholder="Inter-college symposium" maxlength="160">
+            </div>
+            <div class="form-group">
+              <label for="retro-start">From <span class="req">*</span></label>
+              <input type="date" id="retro-start" class="form-ctrl">
+            </div>
+            <div class="form-group">
+              <label for="retro-end">To <span class="req">*</span></label>
+              <input type="date" id="retro-end" class="form-ctrl">
+            </div>
+            <div class="form-group">
+              <label for="retro-org">Organiser or hospital (optional)</label>
+              <input type="text" id="retro-org" class="form-ctrl" placeholder="IEEE student chapter" maxlength="160">
+            </div>
+            <div class="form-group">
+              <label for="retro-periods">Periods (leave empty for full days)</label>
+              <input type="text" id="retro-periods" class="form-ctrl" placeholder="1, 2, 3">
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="retro-students">Students (register numbers, with commas between them)</label>
+            <textarea id="retro-students" class="form-ctrl" rows="2" placeholder="21CS001, 21CS014, 21CS022"></textarea>
+          </div>
+          <div class="mp-two">
+            <div class="form-group">
+              <label for="retro-class-id">Or a whole class</label>
+              <select id="retro-class-id" class="form-ctrl">
+                <option value="">No class chosen</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="retro-evidence">Link to the proof (optional)</label>
+              <input type="url" id="retro-evidence" class="form-ctrl" placeholder="https://drive.google.com/...">
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="retro-remarks">Remarks for the HOD (optional)</label>
+            <input type="text" id="retro-remarks" class="form-ctrl" maxlength="1000">
+          </div>
+        </div>
       </div>
-      <div id="retro-pane-submit" style="display:none;max-height:60vh;overflow-y:auto;">
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
-          <div>
-            <label for="retro-type" class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Claim Type</label>
-            <select id="retro-type" class="fc" style="width:100%;">
-              <option value="OD">On-Duty (Symposium / Sports / Event)</option>
-              <option value="MEDICAL">Medical Leave (Hospitalization / Certified)</option>
-            </select>
-          </div>
-          <div>
-            <label for="retro-title" class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Event / Medical Title *</label>
-            <input type="text" id="retro-title" class="fc" style="width:100%;" placeholder="e.g., Inter-College Symposium 2026" maxlength="160">
-          </div>
-          <div>
-            <label for="retro-start" class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Start Date *</label>
-            <input type="date" id="retro-start" class="fc" style="width:100%;">
-          </div>
-          <div>
-            <label for="retro-end" class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">End Date *</label>
-            <input type="date" id="retro-end" class="fc" style="width:100%;">
-          </div>
-          <div>
-            <label for="retro-org" class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Organizer / Hospital (Optional)</label>
-            <input type="text" id="retro-org" class="fc" style="width:100%;" placeholder="e.g., IEEE Student Chapter / City Hospital" maxlength="160">
-          </div>
-          <div>
-            <label for="retro-periods" class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Specific Periods (Optional, blank = All)</label>
-            <input type="text" id="retro-periods" class="fc" style="width:100%;" placeholder="e.g., 1,2,3 or leave blank for full days">
-          </div>
-        </div>
-        <div style="margin-bottom:12px;">
-          <label for="retro-students" class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Target Students (Comma-separated Register Nos / Track IDs)</label>
-          <textarea id="retro-students" class="fc" rows="2" style="width:100%;" placeholder="e.g., 21CS001, 21CS014, 21CS022 (or leave blank and pick a full class below)"></textarea>
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px;">
-          <div>
-            <label for="retro-class-id" class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Or Entire Class (Optional)</label>
-            <select id="retro-class-id" class="fc" style="width:100%;">
-              <option value="">-- Select Class (optional) --</option>
-            </select>
-          </div>
-          <div>
-            <label for="retro-evidence" class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Evidence / Proof Link (Optional)</label>
-            <input type="url" id="retro-evidence" class="fc" style="width:100%;" placeholder="https://drive.google.com/...">
-          </div>
-        </div>
-        <div style="margin-bottom:14px;">
-          <label for="retro-remarks" class="fl" style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Remarks</label>
-          <input type="text" id="retro-remarks" class="fc" style="width:100%;" placeholder="Additional notes for HOD review" maxlength="1000">
-        </div>
-        <div style="display:flex;justify-content:flex-end;gap:8px;">
-          <button type="button" class="btn btn-sec" onclick="switchRetroTab('queue')">Cancel</button>
-          <button type="button" class="btn btn-pri" id="retro-submit-btn" onclick="submitRetroClaimFromController(this)">Submit Bulk Claim</button>
-        </div>
+      <div class="modal-ft">
+        <button type="button" class="btn btn-sec" id="retro-refresh" onclick="loadRetroClaims()">Refresh</button>
+        <button type="button" class="btn btn-sec retro-new" onclick="switchRetroTab('queue')" hidden>Cancel</button>
+        <button type="button" class="btn btn-pri retro-new" id="retro-submit-btn" onclick="submitRetroClaimFromController(this)" hidden>Submit claim</button>
       </div>
     </div>
   </div>
@@ -2053,14 +2032,15 @@
   <script src="/js/core/session.js?v=5.0.0-ctrl"></script>
   <script src="/js/shared/fieldRules.js?v=5.0.0-ctrl"></script>
   <script src="/js/core/api.js?v=5.0.0-ctrl"></script>
+  <script src="/js/shared/phonePortal.shared.js?v=3.11.4"></script>
   <script src="/js/shared/exportTrigger.shared.js?v=5.0.0-ctrl"></script>
   <script src="/js/core/toast.js?v=5.0.0-ctrl"></script>
   <script src="/js/core/btnState.js?v=5.0.0-ctrl"></script>
-  <script src="/js/core/modal.js?v=5.0.0-ctrl"></script>
-  <script src="/js/core/popup.js?v=5.0.0-ctrl"></script>
+  <script src="/js/core/modal.js?v=3.11.4"></script>
+  <script src="/js/core/popup.js?v=3.11.4"></script>
   <script src="/js/shared/featureLock.shared.js?v=5.0.0-ctrl"></script>
-  <script src="/js/core/guard.js?v=5.0.0-ctrl"></script>
-  <script src="/js/shared/sidebar.shared.js?v=5.0.1-ctrl"></script>
+  <script src="/js/core/guard.js?v=5.0.1-ctrl"></script>
+  <script src="/js/shared/sidebar.shared.js?v=3.11.4"></script>
   <script src="/js/core/forgotPw.js?v=3.11.0"></script>
   <script src="/js/shared/recentLogins.shared.js?v=3.11.1"></script>
   <script src="/js/shared/profile.shared.js?v=3.11.1"></script>
@@ -2069,19 +2049,21 @@
   <script src="/js/pages/timetableWorkload.module.js?v=1.0.3"></script>
   <script src="/js/shared/broadcast.shared.js?v=5.0.0-ctrl"></script>
   <script src="/js/core/notifications.page.js?v=20261224b"></script>
+  <script src="/js/shared/subPicker.shared.js?v=3.11.4"></script>
   <script src="/js/pages/controller.access.js?v=3.11.0"></script>
   <script src="/js/od-detail-renderer.js?v=5.0.0-ctrl"></script>
-  <script src="/js/pages/admin.students.js?v=5.0.1-ctrl"></script>
-  <script src="/js/pages/controller.page.js?v=3.11.2"></script>
+  <script src="/js/shared/studentDayView.shared.js?v=3.11.4"></script>
+  <script src="/js/pages/admin.students.js?v=3.11.4"></script>
+  <script src="/js/pages/controller.page.js?v=3.11.4"></script>
   <script src="/js/pages/controller.enhancements.js?v=5.0.3-ctrl"></script>
-  <script src="/js/pages/controller.motion.js?v=5.1.2-ctrl"></script>
+  <script src="/js/pages/controller.motion.js?v=3.11.4"></script>
   <script src="/js/pages/controller.attendance.js?v=1.0.0"></script>
-  <script src="/js/shared/slotTip.shared.js?v=1.0.0"></script>
+  <script src="/js/shared/slotTip.shared.js?v=1.0.1"></script>
   <script src="/js/pages/timetable.dashboard.js?v=20261225"></script>
   <script src="/js/pages/controller.day.js?v=5.0.8-ctrl"></script>
-  <script src="/js/pages/controller.screens.js?v=3.11.0"></script>
+  <script src="/js/pages/controller.screens.js?v=3.11.4"></script>
   <script src="/js/pages/controller.manage.js?v=3.11.0"></script>
-  <script src="/js/pages/controller.ui.js?v=3.11.0"></script>
+  <script src="/js/pages/controller.ui.js?v=3.11.4"></script>
   <script src="/js/pages/controller.routes.js?v=3.11.0"></script>
 
 </body>

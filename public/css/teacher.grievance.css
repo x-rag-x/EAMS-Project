@@ -1,13 +1,11 @@
 /* "Raise a grievance" (js/pages/teacher/griev.form.js) "Get a substitute" (substitute.js) and "Swap with a colleague" (swap.js) popups of the teacher portal.
    Left: what the teacher tells. Right: what then happens, with the real dates of the chosen priority. */
-:is(#mgriev, #m-class-sub, #m-class-swap) .gf-modal { --gf-line: rgba(27, 94, 32, .14); --gf-field: #cfdccd; --gf-soft: #f4f8f3; --gf-wrong: #b91c1c; width: 940px; font-family: 'Poppins', sans-serif; color: var(--td); }
-:is(#mgriev, #m-class-sub, #m-class-swap) .gf-modal.is-done { width: 460px; }
-:is(#mgriev, #m-class-sub, #m-class-swap) .modal-hd { align-items: center; margin: 0; padding: 15px 24px; }
-:is(#mgriev, #m-class-sub, #m-class-swap) .modal-title { font-size: 18px; font-weight: 600; }
+:is(#mgriev, #m-class-sub, #m-class-swap) .gf-modal { --gf-line: rgba(27, 94, 32, .14); --gf-field: #cfdccd; --gf-soft: #f4f8f3; --gf-wrong: #b91c1c; font-family: 'Poppins', sans-serif; color: var(--td); }
+:is(#mgriev, #m-class-sub, #m-class-swap)[data-pop]:not(#_#_#_) > .gf-modal.is-done { max-width: 460px; }
 .gf-form { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .gf-form[hidden], .gf-done[hidden], .gf-field[hidden] { display: none; }
 .gf-form .muster-draft-bar { margin: 12px 24px 0; }
-:is(#mgriev, #m-class-sub, #m-class-swap) .gf-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; margin: 0; padding: 0; }
+:is(#mgriev, #m-class-sub, #m-class-swap):not(#_#_#_) .gf-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; padding: 0; }
 .gf-form fieldset { min-width: 0; border: 0; }
 .gf-form :is(input, select, textarea) { font: inherit; color: inherit; }
 
