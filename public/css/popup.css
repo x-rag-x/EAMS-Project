@@ -184,7 +184,8 @@ div.mp-note { margin: 0; line-height: 1.55; }
 @keyframes mp-sheet { from { transform: translateY(40px); opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-pop]:not(#_#_), [data-pop]:not(#_#_) .mp-x { transition: none; }
+  /* base.css gives everything a 0.01ms transition here, and a busy page can stay on the value it started from */
+  [data-pop]:not(#_#_), [data-pop]:not(#_#_) * { transition: none !important; }
   [data-pop].open:not(#_#_) > .mp-card { animation: none; }
 }
 

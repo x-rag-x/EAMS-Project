@@ -176,7 +176,11 @@ textarea.tp-in { resize: vertical; }
   .publish-diff-row { flex-wrap: wrap; }
   #slot-modal .tt-wm-form-card { grid-template-columns: minmax(0, 1fr); }
   #slot-modal .tt-wm-form-card > * { grid-column: auto !important; }
-  #subject-coverage-slot-modal .tt-cov-hero { flex-wrap: wrap; }
+  #subject-coverage-slot-modal .tt-cov-hero { position: relative; flex-wrap: wrap; }
+  #subject-coverage-slot-modal:not(#_#_) .tt-cov-hero-right .mp-x { position: absolute; top: 14px; right: 12px; margin: 0; }
+  [data-pop]:not(#_#_) .tp-tabs .pill-tabs { display: flex; flex-direction: column; width: 100%; height: auto; border-radius: 18px; }
+  [data-pop]:not(#_#_) .tp-tabs .pill-tabs > button { width: 100%; min-height: 40px; justify-content: center; }
+  [data-pop]:not(#_#_) .tp-tabs .tag { flex: none; width: auto; }
   #subject-coverage-slot-modal .tt-cov-hero-left { flex: 1 1 100%; padding-right: 44px; box-sizing: border-box; }
   .tp-tools, .tp-acts { width: 100%; }
   .tp-tools > *, .tp-acts > * { flex: 1 1 auto; }

@@ -63,7 +63,7 @@ for (const [portal, [who, address]] of Object.entries(PAGES)) {
       await signIn(page, seed[who]);
       await page.goto(server.baseUrl + address, { waitUntil: 'load' });
       // the shell appears once the page has checked the session
-      await page.waitForFunction(() => { const shell = document.querySelector('.app-shell'); return typeof window.openModal === 'function' && (!shell || shell.getClientRects().length > 0); });
+      await page.waitForFunction(() => { const shell = document.querySelector('#app-shell, .app-shell'); return typeof window.openModal === 'function' && (!shell || shell.getClientRects().length > 0); });
       const { wrong, seen } = await page.evaluate(frames, WIDTH);
       expect(wrong, `${portal} at ${width}px`).toEqual([]);
       expect(seen).toBeGreaterThan(0);

@@ -171,10 +171,13 @@ test('2.4 counters stand two in a row', async ({ page }) => {
   for (const [address, card] of [['/admin/department', '#stats-dept > *'], ['/rooms/explorer', '.facilities-kpi-row > *'], ['/control/users/students', '#ug-stats-strip > *'], ['/admin/trust/students', '.trust-kpis > *']]) {
     await open(page, 'sudo', address);
     await expect(page.locator(card).nth(1), address).toBeVisible({ timeout: 20000 });
-    const [a, b, c] = await Promise.all([0, 1, 2].map((i) => page.locator(card).nth(i).boundingBox()));
-    expect(Math.abs(a.y - b.y), address).toBeLessThan(2);
-    expect(c.y, address).toBeGreaterThan(a.y + 10);
-    expect(b.x + b.width, address).toBeLessThanOrEqual(390);
+    await expect(async () => { // a page may draw its counters again while they are measured
+      const [a, b, c] = await page.locator(card).evaluateAll((list) => list.slice(0, 3).map((e) => e.getBoundingClientRect().toJSON()));
+      expect(a.width, address).toBeGreaterThan(0);
+      expect(Math.abs(a.y - b.y), address).toBeLessThan(2);
+      expect(c.y, address).toBeGreaterThan(a.y + 10);
+      expect(b.x + b.width, address).toBeLessThanOrEqual(390);
+    }).toPass({ timeout: 8000 });
   }
 });
 
