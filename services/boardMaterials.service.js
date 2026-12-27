@@ -94,6 +94,12 @@ async function castStateOf({ material, session, roomKey, periodNumbers, endTime,
   };
 }
 
+const roomStopGen = new Map();
+
+function bumpRoomStop(roomKey) {
+  if (roomKey) roomStopGen.set(roomKey, (roomStopGen.get(roomKey) || 0) + 1);
+}
+
 function putOnBoard(roomKey, cast) {
   const state = boardCast.setRoomCastState(roomKey, cast);
   return { state, delivered: boardSocket.broadcastBoardMaterial(roomKey, 'material_cast', state) };
@@ -101,6 +107,7 @@ function putOnBoard(roomKey, cast) {
 
 /** The board goes back to its main page. */
 function takeOffBoard(roomKey, sessionId) {
+  bumpRoomStop(roomKey);
   boardCast.clearRoomCastState(roomKey);
   return boardSocket.broadcastBoardMaterial(roomKey, 'material_stop', { roomKey, sessionId: String(sessionId || '') });
 }
@@ -201,6 +208,7 @@ async function openAutoFile(roomId, context = null) {
   const ctx = context || await resolveRoomCurrentContext(roomId);
   const roomKey = keyOf(ctx && ctx.room);
   if (!roomKey || boardCast.getRoomCastState(roomKey)) return null;
+  const stopGen = roomStopGen.get(roomKey) || 0;
 
   const { state, block } = BoardDay.at(ctx, BoardDay.blocksOf(ctx), TaLogic.toMin(now.hhmm));
   const link = state === 'class' && links.find(l => isInBlock(l, block, ctx.room) && !isReplaced(l, block) && !castProblem(l.material));
@@ -208,7 +216,7 @@ async function openAutoFile(roomId, context = null) {
   const cast = await castInBlock(link, block, roomKey);
   // Asked again after the waiting: the teacher may just have stopped it, taken attendance or shown another file
   const isStillChosen = await M.SlotMaterialLink.exists({ _id: link._id, autoDisplay: true, autoDoneAt: null });
-  if (!isStillChosen || boardCast.getRoomCastState(roomKey)) return null;
+  if (!isStillChosen || (roomStopGen.get(roomKey) || 0) !== stopGen || boardCast.getRoomCastState(roomKey)) return null;
   const { state: shown, delivered } = putOnBoard(roomKey, { ...cast, isAuto: true });
   await logAction('SYSTEM', 'Smart Board', 'system', 'BOARD_CAST_START',
     `Opened "${cast.title}" (${cast.kind}) by itself on ${roomKey} for ${cast.className}, chosen by ${link.attachedByTrackId} (delivered to ${delivered} board(s))`,
@@ -238,11 +246,18 @@ async function releaseForAttendance({ user, classId, classIds, date, periodNumbe
     const ids = [...new Set((Array.isArray(classIds) && classIds.length ? classIds : [classId]).filter(Boolean).map(String))];
     const lessons = ids.map(id => ({ date, classId: id, periodNumbers: periodNumbers.map(Number) }));
     const idSet = new Set(ids);
-    const casts = boardCast.runningCasts().filter(c => c.date === date && c.periodNumbers.some(p => periodNumbers.map(Number).includes(p)) &&
+    const pNums = periodNumbers.map(Number);
+    const matchCast = (c) => c.date === date && c.periodNumbers.some(p => pNums.includes(p)) &&
       // The same teacher at the same time: the file belongs to the other class of two taught together
-      (idSet.has(String(c.classId)) || isSameId(c.castByTrackId, user.trackId)));
-    casts.forEach(c => takeOffBoard(c.roomKey, c.sessionId));
-    await Promise.all([...lessons, ...casts].map(cls => markAutoDone(cls)));
+      (idSet.has(String(c.classId)) || isSameId(c.castByTrackId, user.trackId));
+    const casts = boardCast.runningCasts().filter(matchCast);
+    // Mark auto-display done before clearing the board so a concurrent bell tick cannot re-open it right after material_stop
+    try {
+      await Promise.all([...lessons, ...casts].map(cls => markAutoDone(cls)));
+    } finally {
+      const toStop = new Map([...casts, ...boardCast.runningCasts().filter(matchCast)].map(c => [`${c.roomKey}:${c.sessionId}`, c]));
+      toStop.forEach(c => takeOffBoard(c.roomKey, c.sessionId));
+    }
   } catch (err) {
     console.error('[Board files] The board was not released for attendance:', err.message);
   }

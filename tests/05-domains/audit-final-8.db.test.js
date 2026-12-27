@@ -1,32 +1,26 @@
 'use strict';
 
+require('../_infra/bootstrap');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const mongoose = require('mongoose');
-const { MongoMemoryReplSet } = require('mongodb-memory-server');
+const { startMongo, clearDatabase, stopMongo } = require('../_infra/mongo');
 
 const M = require('../../models');
 const { onAttendanceSaved } = require('../../utils/sessionHooks');
 const { backups } = require('../../services/restoreSession');
 const { windowSections, countUnassignedSections } = require('../../routes/bulk/window.routes');
 
-let replSet;
-
 test.before(async () => {
-  replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-  await mongoose.connect(replSet.getUri());
+  await startMongo({ replicaSet: true });
 });
 
 test.after(async () => {
-  await mongoose.disconnect();
-  if (replSet) await replSet.stop();
+  await stopMongo({ drop: true });
 });
 
 test.beforeEach(async () => {
-  const collections = mongoose.connection.collections;
-  for (const k of Object.keys(collections)) {
-    await collections[k].deleteMany({});
-  }
+  await clearDatabase();
 });
 
 test('BUG-062: correcting an already-saved register preserves original savedAt and onTime status', async () => {

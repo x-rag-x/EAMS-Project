@@ -1020,11 +1020,11 @@ router.post('/cast/stop', authMiddleware, teacherOnly, validate(S['POST /cast/st
   if (running && !(await canChangeCast(req.user, running, session))) {
     return res.status(409).json({ error: 'Another class is casting on this room board' });
   }
-  const delivered = boardFiles.takeOffBoard(roomKey, session._id);
-  // Also a file that still waits for its board, for every period of the class, stays closed
+  // Mark auto-display done before clearing the board so a concurrent bell tick cannot re-open it right after material_stop
   const block = findBlock(await ownBlocksOn(req.user, session.date).catch(() => []), session.classId, session.periodNumber);
   await boardFiles.markAutoDone({ date: session.date, classId: session.classId, periodNumbers: block ? block.periodNumbers : [session.periodNumber] });
   if (running) await boardFiles.markAutoDone(running);
+  const delivered = boardFiles.takeOffBoard(roomKey, session._id);
   return res.json({ ok: true, delivered });
 }));
 
