@@ -1,19 +1,30 @@
-name: Continuous Integration
+name: CI
 
 on:
   push:
     branches: [ main, master, develop ]
   pull_request:
     branches: [ main, master, develop ]
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_ENV: test
+  TZ: Asia/Kolkata
 
 jobs:
-  test:
-    name: Lint, Audit & Test Suite
+  verify:
+    name: Lint, Gates & Rings 0–7
     runs-on: ubuntu-latest
-
-    env:
-      NODE_ENV: test
-      TZ: Asia/Kolkata
+    timeout-minutes: 20
 
     steps:
       - name: Checkout Code
@@ -26,7 +37,7 @@ jobs:
           cache: 'npm'
 
       - name: Install Dependencies
-        run: npm ci || npm install
+        run: npm ci
 
       - name: ESLint Check (0 Errors Enforced)
         run: npx eslint . --quiet
@@ -36,11 +47,130 @@ jobs:
           npm run test:doctor
           npm run test:discover
 
-      - name: Storage, Sidebar & Route Checks
-        run: |
-          node scripts/check-storage-patterns.js
-          node scripts/check-sidebar.js
-          node scripts/check-routes.js
-
-      - name: Run 10-Ring Backend, DB, Contract & Security Suite (Rings 0–7)
+      - name: Run Rings 0–7 (Static, Unit, DB, Contracts, Middleware, Domains, WS/Jobs, Security)
+        id: test
         run: npm test
+
+      - name: Export Audit Reports
+        if: always() && steps.test.outcome != 'skipped'
+        run: |
+          if node -e "process.exit(require('./tests/_tool/history').loadRun('latest') ? 0 : 1)"; then
+            node tests/_tool/cli.js export --format html
+            node tests/_tool/cli.js export --format junit
+            node tests/_tool/cli.js export --format sarif
+          else
+            echo "No recorded run found to export."
+          fi
+
+      - name: Upload Verify Artifacts
+        if: always() && steps.test.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: muster-verify-artifacts
+          path: tests/_artifacts/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  e2e:
+    name: Ring 8 · Playwright E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Read Playwright Version
+        id: pw-version
+        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test']?.version || 'unknown'")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright Chromium
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.pw-version.outputs.version }}
+
+      - name: Install Playwright Chromium
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+
+      - name: Install Playwright System Dependencies
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+
+      - name: Run Ring 8 (Playwright Normal-Desktop E2E)
+        id: e2e
+        run: npm run test:e2e
+
+      - name: Export E2E Audit Reports
+        if: always() && steps.e2e.outcome != 'skipped'
+        run: |
+          if node -e "process.exit(require('./tests/_tool/history').loadRun('latest') ? 0 : 1)"; then
+            node tests/_tool/cli.js export --format html
+            node tests/_tool/cli.js export --format junit
+            node tests/_tool/cli.js export --format sarif
+          else
+            echo "No recorded run found to export."
+          fi
+
+      - name: Upload E2E Artifacts
+        if: always() && steps.e2e.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: muster-e2e-artifacts
+          path: tests/_artifacts/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  perf:
+    name: Ring 9 · Perf & Soak
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Ring 9 (Perf & Soak)
+        id: perf
+        run: npm run test:perf
+
+      - name: Export Perf Audit Reports
+        if: always() && steps.perf.outcome != 'skipped'
+        run: |
+          if node -e "process.exit(require('./tests/_tool/history').loadRun('latest') ? 0 : 1)"; then
+            node tests/_tool/cli.js export --format html
+            node tests/_tool/cli.js export --format junit
+            node tests/_tool/cli.js export --format sarif
+          else
+            echo "No recorded run found to export."
+          fi
+
+      - name: Upload Perf Artifacts
+        if: always() && steps.perf.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: muster-perf-artifacts
+          path: tests/_artifacts/
+          retention-days: 14
+          if-no-files-found: ignore

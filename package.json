@@ -38,7 +38,7 @@
     "lint:fix": "eslint . --fix"
   },
   "engines": {
-    "node": "22.x"
+    "node": "24.x"
   },
   "dependencies": {
     "@node-rs/bcrypt": "^1.10.9",

@@ -6,7 +6,7 @@
 
 <p> <strong>Electronic Attendance, Weft Timetable Studio &amp; Campus Operations Platform</strong><br /> <em>One unified, zero-framework institutional platform for students, faculty, coordinators, HODs, principals, smart boards, and admins.</em> </p>
 
-<p> <a href="https://github.com/x-rag-x/EAMS-Project/actions/workflows/ci.yml"><img src="https://github.com/x-rag-x/EAMS-Project/actions/workflows/ci.yml/badge.svg" alt="CI" /></a> <a href="https://github.com/x-rag-x/EAMS-Project/actions/workflows/test.yml"><img src="https://github.com/x-rag-x/EAMS-Project/actions/workflows/test.yml/badge.svg" alt="10-Ring Audit & Tests" /></a> <img src="https://img.shields.io/badge/release-v3.13-1b5e20?style=flat-square" alt="Release v3.13" /> <img src="https://img.shields.io/badge/runtime-Node.js%2022%20%2B%20Express%204-2e7d32?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 22 and Express 4" /> <img src="https://img.shields.io/badge/database-MongoDB%20%C2%B7%20Mongoose%209-388e3c?style=flat-square&logo=mongodb&logoColor=white" alt="MongoDB Mongoose 9" /> <img src="https://img.shields.io/badge/realtime-4%20WebSocket%20Channels-388e3c?style=flat-square" alt="4 WebSocket Channels" /> <img src="https://img.shields.io/badge/frontend-Zero--Framework%20HTML%2FCSS%2FJS-4caf50?style=flat-square" alt="Zero-Framework Frontend" /> <img src="https://img.shields.io/badge/qa-10--Ring%20Audit%20%2B%20Playwright-1b5e20?style=flat-square" alt="10-Ring QA" /> </p>
+<p> <a href="https://github.com/x-rag-x/EAMS-Project/actions/workflows/ci.yml"><img src="https://github.com/x-rag-x/EAMS-Project/actions/workflows/ci.yml/badge.svg" alt="CI" /></a> <img src="https://img.shields.io/badge/release-v3.13-1b5e20?style=flat-square" alt="Release v3.13" /> <img src="https://img.shields.io/badge/runtime-Node.js%2022%20%2B%20Express%204-2e7d32?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 22 and Express 4" /> <img src="https://img.shields.io/badge/database-MongoDB%20%C2%B7%20Mongoose%209-388e3c?style=flat-square&logo=mongodb&logoColor=white" alt="MongoDB Mongoose 9" /> <img src="https://img.shields.io/badge/realtime-4%20WebSocket%20Channels-388e3c?style=flat-square" alt="4 WebSocket Channels" /> <img src="https://img.shields.io/badge/frontend-Zero--Framework%20HTML%2FCSS%2FJS-4caf50?style=flat-square" alt="Zero-Framework Frontend" /> <img src="https://img.shields.io/badge/qa-10--Ring%20Audit%20%2B%20Playwright-1b5e20?style=flat-square" alt="10-Ring QA" /> </p>
 
 <p> <a href="#core-pillars">Highlights</a> &nbsp;&bull;&nbsp; <a href="#system-architecture">Architecture</a> &nbsp;&bull;&nbsp; <a href="#deep-engineering">Engineering</a> &nbsp;&bull;&nbsp; <a href="#portals--role-matrix">19 Portals</a> &nbsp;&bull;&nbsp; <a href="#security--defense-in-depth">Security</a> &nbsp;&bull;&nbsp; <a href="#10-ring-audit--qa-architecture">10-Ring QA</a> &nbsp;&bull;&nbsp; <a href="#codebase-anatomy">Codebase</a> &nbsp;&bull;&nbsp; <a href="#design-system">Design System</a> &nbsp;&bull;&nbsp; <a href="#release-history">Releases</a> &nbsp;&bull;&nbsp; <a href="#author">Author</a> </p>
 
@@ -245,7 +245,7 @@ Muster serves **19 standalone HTML portals** from `public/`, enforced server-sid
 
 ## 10-Ring Audit & QA Architecture
 
-Muster is verified by **`muster-test`** (`tests/_tool/`), a custom **10-Ring testing and security audit harness** built on Node 24's native test runner, an isolated `mongodb-memory-server` replica set, `supertest`, and Playwright—complete with a 9-tab reporting UI and HTML, JUnit, and SARIF exporters integrated into GitHub Actions (`.github/workflows/ci.yml` & `test.yml`).
+Muster is verified by **`muster-test`** (`tests/_tool/`), a custom **10-Ring testing and security audit harness** built on Node 24's native test runner, an isolated `mongodb-memory-server` replica set, `supertest`, and Playwright—complete with a 9-tab reporting UI and HTML, JUnit, and SARIF exporters integrated into GitHub Actions (`.github/workflows/ci.yml`).
 
 | Ring | Suite | Verification Scope |
 | :---: | :--- | :--- |
@@ -288,7 +288,7 @@ EAMS-Project/
 ├── public/               # 19 HTML portals, 73 CSS files, 179 JS files, logos & SVG brand assets (278 files)
 ├── scripts/              # Dev runner, setup CLI, HTML/XSS/sidebar/route auditors & DB migrations (70 files)
 ├── tests/                # 10-Ring audit & test suite (Rings 0–9), fixtures & muster-test CLI (218 active files excl. _legacy)
-└── .github/workflows/    # ci.yml (ESLint + Static + Rings 0–7) & test.yml (Rings 0–9 + HTML/JUnit/SARIF)
+└── .github/workflows/    # ci.yml (ESLint, Rings 0–7, Playwright Ring 8, Ring 9 Perf & HTML/JUnit/SARIF)
 ```
 
 ---
