@@ -152,6 +152,8 @@ function formatCountPayload(raw, lastRecalculatedAt) {
  * Falls back to MongoDB singleton { key: 'global' }.
  * Automatically self-seeds via recountAll('system_init') if document does not exist.
  */
+let pendingSeedPromise = null;
+
 async function getCounts() {
   const now = Date.now();
   if (countCache && cacheExpiresAt > now) {
@@ -168,18 +170,19 @@ async function getCounts() {
     const q = M.AggregatedCount.findOne({ key: SINGLETON_KEY });
     let doc = q && typeof q.lean === 'function' ? await q.lean() : await q;
     if (!doc) {
-      // Self-seed on missing document
-      const recountRes = await recountAll('system_init');
-      return recountRes.counts;
+      // Singleflight cold-start self-seed so concurrent requests don't collide on { key: 'global' } upsert
+      if (!pendingSeedPromise) {
+        pendingSeedPromise = recountAll('system_init').finally(() => { pendingSeedPromise = null; });
+      }
+      const recountRes = await pendingSeedPromise;
+      return { ...recountRes.counts };
     }
 
     countCache = formatCountPayload(doc, doc.lastRecalculatedAt);
     cacheExpiresAt = now + CACHE_TTL_MS;
     return { ...countCache };
   } catch (err) {
-    countCache = formatCountPayload(inMemoryDbStore, new Date());
-    cacheExpiresAt = now + CACHE_TTL_MS;
-    return { ...countCache };
+    return formatCountPayload(inMemoryDbStore, new Date());
   }
 }
 
