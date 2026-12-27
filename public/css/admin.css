@@ -4418,7 +4418,7 @@
       position: fixed;
       left: 0;
       top: 0;
-      z-index: 1200;
+      z-index: 12500;
       display: flex;
       flex-direction: column;
       gap: 5px;
@@ -8337,6 +8337,260 @@ input.stu-pw-inp[type="text"] {
 .pa-mod-chip input[type="checkbox"] {
   accent-color: var(--gD);
   cursor: pointer;
+}
+
+/* ── Detailed Multi-Page pageRights Modal (#modal-portal-admin) ── */
+.pam-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pam-pages-section .fl code {
+  font-family: 'DM Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--gD);
+  background: var(--gLt);
+  padding: 1px 6px;
+  border-radius: 5px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.pam-sel-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--gLt);
+  color: var(--gD);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.pam-pages-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pam-page-card {
+  border: 1.5px solid var(--br);
+  border-radius: 14px;
+  background: #fff;
+  overflow: hidden;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+}
+.pam-page-card.is-selected {
+  border-color: var(--gM);
+  box-shadow: 0 4px 14px rgba(27, 94, 32, 0.08);
+}
+.pam-page-card.is-locked {
+  opacity: 0.62;
+  background: #f8faf8;
+}
+.pam-page-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  cursor: pointer;
+  user-select: none;
+  background: transparent;
+}
+.pam-page-card.is-selected .pam-page-head {
+  background: var(--gP);
+}
+.pam-page-card.is-locked .pam-page-head {
+  cursor: not-allowed;
+}
+.pam-page-chk {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  accent-color: var(--gD);
+  cursor: pointer;
+}
+.pam-page-ic {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--gLt);
+  color: var(--gD);
+  flex-shrink: 0;
+}
+.pam-page-card.is-locked .pam-page-ic {
+  background: #e9ece9;
+  color: var(--tmu);
+}
+.pam-page-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.pam-page-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pam-page-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--td);
+}
+.pam-page-desc {
+  font-size: 11.5px;
+  color: var(--tmu);
+  margin-top: 1px;
+}
+.pam-page-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.pam-summary-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tmu);
+  background: #f1f5f1;
+  white-space: nowrap;
+}
+.pam-page-card.is-selected .pam-summary-pill {
+  background: var(--gLt);
+  color: var(--gD);
+}
+.pam-sudo-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #92400e;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  white-space: nowrap;
+}
+.pam-expand-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--br);
+  background: #fff;
+  color: var(--tmu);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.16s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.pam-expand-btn:hover {
+  color: var(--gD);
+  border-color: var(--gM);
+}
+.pam-page-card.is-expanded .pam-expand-btn {
+  transform: rotate(180deg);
+  color: var(--gD);
+  border-color: var(--gM);
+}
+.pam-page-detail {
+  display: none;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--br);
+  background: #fff;
+  flex-direction: column;
+  gap: 12px;
+}
+.pam-page-card.is-expanded .pam-page-detail {
+  display: flex;
+}
+.pam-detail-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.pam-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pam-detail-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.35px;
+  color: var(--tmu);
+}
+.pam-detail-lbl code {
+  font-family: 'DM Mono', monospace;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--gD);
+  background: var(--gLt);
+  padding: 1px 5px;
+  border-radius: 4px;
+  text-transform: none;
+  letter-spacing: 0;
+  margin-left: 4px;
+}
+.pam-detail-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pam-detail-chip-row .pa-mod-chip {
+  padding: 5px 10px;
+  font-size: 11.5px;
+  border-radius: 8px;
+  gap: 6px;
+}
+.pam-detail-chip-row .pa-mod-chip.is-always {
+  cursor: default;
+  opacity: 0.9;
+}
+.pam-meta-note {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.pam-options-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.pam-date-presets {
+  margin-top: 6px;
+}
+.pam-ft-summary {
+  margin-right: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tmu);
+}
+@media (max-width: 780px) {
+  .pam-options-grid {
+    grid-template-columns: 1fr;
+  }
+  .pam-page-head {
+    flex-wrap: wrap;
+  }
+  .pam-page-right {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .pam-ft-summary {
+    display: none;
+  }
 }
 
 /* ══ ADMIN CSS SKELETON ANIMATION LOADERS ══ */

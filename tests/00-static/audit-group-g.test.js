@@ -25,7 +25,7 @@ describe('Audit 3.12 · Group G checks (class reps & live attendance)', () => {
 
   it('BUG-097: repShare notification links to /student/reports and /student/rep-att aliases to reports', () => {
     assert.match(read('services/notify/actions.js'), /repShare:\s*\{\s*Teacher:\s*\(\) => '\/teacher\/attendance',\s*Student:\s*\(\) => '\/student\/reports'\s*\}/);
-    assert.match(read('public/js/shared/route.shared.js'), /alias:\s*\{\s*'rep-att':\s*'reports'\s*\}/);
+    assert.match(read('public/js/shared/route.shared.js'), /moved:\s*\{\s*'rep-att':\s*'reports'\s*\}/);
   });
 
   it('BUG-098: QR rotation window anchors to session startTime and verifyQrToken matches it', () => {

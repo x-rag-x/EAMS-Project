@@ -439,7 +439,7 @@
         + '<p data-f="text"></p>'
         + '<div class="acts">'
         + '<button type="button" class="btn lead" data-act="notify-all">' + ico('bell') + '<span data-f="cta"></span></button>'
-        + '<button type="button" class="btn" data-act="analytics">' + ico('trend-up') + 'Open analytics</button>'
+        + (!window.Guard || !window.Guard.access || window.Guard.canTab('admin', 'reports') ? '<button type="button" class="btn" data-act="analytics">' + ico('trend-up') + 'Open analytics</button>' : '')
         + '</div>'
         + '</div>'
         + '<div class="field-wrap in" style="--i:1">'
@@ -1414,7 +1414,7 @@
     'notify-all': notifyAll,
     notify: function (d) { notifyDrawer(d.id); },
     grievances: function () { openInbox('grv'); },
-    analytics: function () { jump('analytics', '#mu-analytics'); },
+    analytics: function () { window.nav('reports'); },
     stat: function (d) {
       var map = {
         students: findDefaulter,

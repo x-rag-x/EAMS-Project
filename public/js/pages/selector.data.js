@@ -66,7 +66,7 @@
       ['Write a notice', '/hod/notices/write'], ['Student directory', '/hod/students/directory'], ['Overview', '/hod/overview'], ['Management', '/hod/management'], ['Staff workload', '/hod/staff/workload'], ['Department activity', '/hod/department/activity']] },
     admin: { to: '/admin', icon: 'shield', about: 'Departments, people and access', pages: [
       ['Students', '/admin/student'], ['Teachers', '/admin/teacher'], ['Classes', '/admin/class'], ['Departments', '/admin/department'],
-      ['Access requests', '/admin/access/requests'], ['Trust and devices', '/admin/trust'], ['Executive access', '/admin/access'], ['Grievances', '/admin/grievance'], ['Analytics', '/admin/reports']] },
+      ['Access requests', '/admin/access/requests'], ['Trust and devices', '/admin/trust'], ['Executive access', '/admin/access'], ['Grievances', '/admin/grievance'], ['Attendance', '/admin/attendance/students']] },
     manage: { to: '/manage', icon: 'cal', about: 'College days, exams and subjects', pages: [
       ['College days', '/manage/calendar'], ['Exam dates', '/manage/exam/dates'], ['Exam attendance', '/manage/exam/attendance'], ['Subjects', '/manage/subjects'], ['Years', '/manage/years'], ['Overview', '/manage/overview']] },
     timetable: { to: '/timetable/dashboard', icon: 'grid', about: 'Build, check and approve timetables', pages: [

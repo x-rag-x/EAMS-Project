@@ -457,7 +457,7 @@ function _adminSkeletonPage() {
 }
 
 // ─── NAVIGATION ──
-var PAGE_NAMES = ['dash', 'depts', 'struct', 'students', 'teachers', 'roles', 'logs', 'trust', 'grievance', 'profile', 'notifications'];
+var PAGE_NAMES = ['dash', 'depts', 'struct', 'students', 'teachers', 'reports', 'roles', 'logs', 'trust', 'grievance', 'profile', 'notifications'];
 
 function nav(pageName) {
   var pub = window._pubSettings || (window.Guard && window.Guard.publicSettings) || {};
@@ -501,6 +501,7 @@ function nav(pageName) {
     'notifications': function () { if (window.MusterNotifications) window.MusterNotifications.mount({ el: document.getElementById('pg-notifications'), portal: 'admin' }); },
     'profile': function () { if (window.MusterProfile) window.MusterProfile.show('profile-content', { editName: true }); },
     'dash': initDash,
+    'reports': function () { return window.AdminAttendance.init(); },
     'depts': function () {
       renderDepartments();
       var urlParams = new URLSearchParams(window.location.search);
@@ -1727,12 +1728,19 @@ function _getHodInitials(name) {
   return (name.slice(0, 2) || 'HD').toUpperCase();
 }
 
+/** The teachers of a department, from the full list: the Teachers page may be showing one department only. */
+function _teachersOfDept(dept) {
+  return _getAllTeachersList().filter(function (t) {
+    return String(t.deptId) === String(dept._id) || (t.dept && (t.dept === dept.name || t.dept === dept.code));
+  });
+}
+
 function _getDeptHod(dept) {
   if (!dept) return null;
   if (dept.hodName && dept.hodName.trim()) {
     return { name: dept.hodName.trim(), id: dept.hodId || null };
   }
-  var allTch = (_teacherData && _teacherData.length) ? _teacherData : (DB.get('users') || []);
+  var allTch = _getAllTeachersList();
   var deptIdStr = String(dept._id || '');
   var deptName = dept.name || '';
   var deptCode = dept.code || '';
@@ -1810,12 +1818,7 @@ function renderDepartments() {
     var subjectCount = isSubjectsLoaded ? deptSubjects.length : _adminSkeletonInline('28px');
     var studentCount = isClassesLoaded ? (isSupporting ? studyingClasses.reduce(function (sum, item) { return sum + (Number(item.cls.studentCount) || 0); }, 0) : deptClasses.reduce(function (sum, c) { return sum + (c.studentCount || 0); }, 0)) : _adminSkeletonInline('28px');
 
-    var allTch = (_teacherData && _teacherData.length) ? _teacherData : (DB.get('users') || []);
-    var deptTeachers = allTch.filter(function (t) {
-      var isTchRole = (t.role === 'teacher' || t.role === 'hod' || !t.role);
-      var matchDept = String(t.deptId) === String(dept._id) || (t.dept && (t.dept === dept.name || t.dept === dept.code));
-      return isTchRole && matchDept;
-    });
+    var deptTeachers = _teachersOfDept(dept);
     var teacherCount = isUsersLoaded ? deptTeachers.length : _adminSkeletonInline('28px');
 
     var deptDesc = dept.description || (isSupporting ? 'Teaches courses to programme depts' : 'Runs its own classes and student batches');
@@ -2034,7 +2037,12 @@ function switchDeptTab(tabName) {
     if (btn) btn.classList.toggle('act', t === tabName);
     if (panel) panel.style.display = (t === tabName ? 'block' : 'none');
   });
-  MusterRec.tab('m-edit-dept', tabName);
+  if (document.querySelector('#m-edit-dept .pop-tabs')) {
+    MusterRec.tab('m-edit-dept', tabName);
+  } else {
+    var _dmBody = document.querySelector('#m-edit-dept .subj-modal-body');
+    if (_dmBody) _dmBody.scrollTop = 0;
+  }
 
   if (tabName === 'edit' && currentDeptId) {
     var dept = (DB.get('depts') || []).find(function (d) { return String(d._id) === String(currentDeptId); });
@@ -2092,29 +2100,137 @@ function _renderDeptUnifiedOverview(dept) {
   var badgeTchr = document.getElementById('dm-badge-tchr');
   if (badgeTchr) badgeTchr.textContent = deptTeachers.length;
 
-  container.innerHTML = MusterRec.facts([
-      { n: displayClassesCount, label: isSupporting ? 'Classes that study here' : 'Classes', act: 'classes' },
-      { n: deptSubjects.length, label: 'Subjects', act: 'subjects' },
-      { n: deptTeachers.length, label: 'Teachers', act: 'faculty' },
-      { n: totalStudents, label: 'Students', act: 'students' }
-    ]) +
-    MusterRec.pairs([
-      { label: 'Code', value: dept.code },
-      { label: 'Number', value: dept.number || dept.deptNum },
-      { label: 'Kind', value: isSupporting ? 'Service department' : 'Programme department' }
-    ]) +
-    (isSupporting ? '' : MusterRec.part({
-      title: 'Classes', all: 'classes', empty: 'This department has no classes yet.', add: { act: 'add-class', label: 'Add a class' },
-      rows: deptClasses.map(function (c) {
-        return { title: c.name, sub: [c.year, c.section ? 'Section ' + c.section : ''].filter(Boolean).join(', '), right: (Number(c.studentCount) || 0) + ' students', act: 'open-class', id: c._id };
-      })
-    })) +
-    MusterRec.part({
-      title: 'Teachers', all: 'faculty', empty: 'This department has no teachers yet.', add: { act: 'add-teacher', label: 'Add a teacher' },
-      rows: deptTeachers.map(function (t) {
-        return { title: t.name || 'Teacher', sub: t.desig || t.designation || '', act: 'open-teacher', id: t._id || t.trackId };
-      })
-    });
+  // Classes quick preview list (programme departments only)
+  var classesPreviewHtml = '';
+  if (!isSupporting) {
+    if (deptClasses.length) {
+      classesPreviewHtml = '<div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(220px, 1fr));gap:10px;">'
+        + deptClasses.slice(0, 6).map(function (c) {
+          return '<div style="padding:10px 12px;background:#fbfcfd;border:1px solid var(--br);border-radius:10px;display:flex;align-items:center;justify-content:space-between;">'
+            + '<div>'
+            + '  <div style="font-weight:700;font-size:13px;color:var(--td);">' + escapeHtml(c.name) + '</div>'
+            + '  <div style="font-size:11px;color:var(--tmu);margin-top:2px;">Sec ' + escapeHtml(c.section || 'A') + ' · ' + escapeHtml(c.year || '—') + '</div>'
+            + '</div>'
+            + '<button type="button" class="btn-xs btn-out" onclick="closeModalBg(\'m-edit-dept\');openCD(\'' + c._id + '\', \'' + dept._id + '\', \'overview\')" title="Open Class Details" style="padding:3px 7px;"><re-icon icon="external-link" size="11"></re-icon></button>'
+            + '</div>';
+        }).join('')
+        + '</div>';
+    } else {
+      classesPreviewHtml = '<div style="text-align:center;padding:16px;color:var(--tmu);font-size:12px;background:var(--bg2,#f8faf8);border-radius:8px;">No class sections registered in this department yet.</div>';
+    }
+  }
+
+  // Teachers quick preview list
+  var teachersPreviewHtml = '';
+  if (deptTeachers.length) {
+    teachersPreviewHtml = '<div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(220px, 1fr));gap:10px;">'
+      + deptTeachers.slice(0, 6).map(function (t) {
+        var tInitial = ((t.name || '')[0] || 'T').toUpperCase();
+        var tid = t._id || t.trackId;
+        return '<div style="padding:10px 12px;background:#fbfcfd;border:1px solid var(--br);border-radius:10px;display:flex;align-items:center;justify-content:space-between;">'
+          + '<div style="display:flex;align-items:center;gap:8px;min-width:0;">'
+          + '  <div style="width:28px;height:28px;border-radius:50%;background:rgba(59,130,246,0.12);color:#2563eb;font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0;">' + escapeHtml(tInitial) + '</div>'
+          + '  <div style="min-width:0;">'
+          + '    <div style="font-weight:700;font-size:12.5px;color:var(--td);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtml(t.name || 'Faculty') + '</div>'
+          + '    <div style="font-size:10.5px;color:var(--tmu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtml(t.desig || t.designation || 'Faculty') + '</div>'
+          + '  </div>'
+          + '</div>'
+          + '<button type="button" class="btn-xs btn-out" onclick="closeModalBg(\'m-edit-dept\');openTD(\'' + tid + '\')" title="Open Teacher Profile" style="padding:3px 7px;"><re-icon icon="external-link" size="11"></re-icon></button>'
+          + '</div>';
+      }).join('')
+      + '</div>';
+  } else {
+    teachersPreviewHtml = '<div style="text-align:center;padding:16px;color:var(--tmu);font-size:12px;background:var(--bg2,#f8faf8);border-radius:8px;">No faculty members registered in this department yet.</div>';
+  }
+
+  var classesPreviewCardHtml = '';
+  if (!isSupporting) {
+    classesPreviewCardHtml =
+      '<!-- 3. CLASSES PREVIEW CARD -->'
+      + '<div class="subj-section-card">'
+      + '  <div class="subj-section-hd">'
+      + '    <div class="subj-section-title"><re-icon icon="chalkboard" size="14"></re-icon> <span>Registered Class Sections</span><span style="background:var(--gLt);color:var(--gD);font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;margin-left:4px;">' + deptClasses.length + '</span></div>'
+      + '    <button type="button" class="btn-xs btn-out" onclick="switchDeptTab(\'classes\')"><re-icon icon="list" size="12"></re-icon> Full Classes Tab</button>'
+      + '  </div>'
+      + '  <div class="subj-section-bd" style="padding:14px 18px;">'
+      +      classesPreviewHtml
+      + '  </div>'
+      + '</div>';
+  }
+
+  container.innerHTML =
+    '<!-- 1. STATS KPI GRID -->'
+    + '<div class="subj-stats-grid">'
+    + '  <div class="subj-stat-card stat-green" onclick="openDeptClasses(\'' + dept._id + '\')" style="cursor:pointer;" title="' + (isSupporting ? 'View active classes studying this department\'s subjects' : 'Explore classes in Class &amp; Subjects') + '">'
+    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Classes</span><div class="subj-stat-ic"><re-icon icon="chalkboard" size="15"></re-icon></div></div>'
+    + '    <div class="subj-stat-val">' + displayClassesCount + ' <span class="subj-stat-unit">' + (displayClassesCount === 1 ? 'Cohort' : 'Cohorts') + '</span></div>'
+    + '    <div class="subj-stat-sub">' + (isSupporting ? (displayClassesCount > 0 ? 'Active teaching cohorts' : 'No studying cohorts') : (deptClasses.length > 0 ? 'Active section cohorts' : 'No cohorts created')) + '</div>'
+    + '  </div>'
+    + '  <div class="subj-stat-card stat-blue" onclick="openDeptSubjects(\'' + dept._id + '\')" style="cursor:pointer;" title="Explore curriculum in Class &amp; Subjects">'
+    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Curriculum</span><div class="subj-stat-ic"><re-icon icon="book-open" size="15"></re-icon></div></div>'
+    + '    <div class="subj-stat-val">' + deptSubjects.length + ' <span class="subj-stat-unit">' + (deptSubjects.length === 1 ? 'Subject' : 'Subjects') + '</span></div>'
+    + '    <div class="subj-stat-sub">' + (deptSubjects.length > 0 ? 'Registered degree courses' : 'Pending syllabus courses') + '</div>'
+    + '  </div>'
+    + '  <div class="subj-stat-card stat-amber" onclick="openDeptTeachers(\'' + dept._id + '\')" style="cursor:pointer;" title="View department faculty in Teachers page">'
+    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Faculty</span><div class="subj-stat-ic"><re-icon icon="teacher" size="15"></re-icon></div></div>'
+    + '    <div class="subj-stat-val">' + deptTeachers.length + ' <span class="subj-stat-unit">' + (deptTeachers.length === 1 ? 'Teacher' : 'Teachers') + '</span></div>'
+    + '    <div class="subj-stat-sub">' + (deptTeachers.length > 0 ? 'Department academic staff' : 'No teachers assigned') + '</div>'
+    + '  </div>'
+    + '  <div class="subj-stat-card stat-purple" onclick="openDeptStudents(\'' + dept._id + '\')" style="cursor:pointer;" title="View department students in Students page">'
+    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Students</span><div class="subj-stat-ic"><re-icon icon="graduation-cap" size="15"></re-icon></div></div>'
+    + '    <div class="subj-stat-val">' + totalStudents + ' <span class="subj-stat-unit">Enrolled</span></div>'
+    + '    <div class="subj-stat-sub">' + (totalStudents > 0 ? (isSupporting ? 'Studying enrolled students' : 'Registered student count') : 'No student enrollments') + '</div>'
+    + '  </div>'
+    + '</div>'
+    + '<!-- 2. SPECIFICATIONS CARD -->'
+    + '<div class="subj-section-card">'
+    + '  <div class="subj-section-hd">'
+    + '    <div class="subj-section-title"><re-icon icon="settings" size="14"></re-icon> <span>Department Specifications &amp; Governance</span></div>'
+    + '    <button type="button" class="btn-xs btn-out" onclick="switchDeptTab(\'edit\')"><re-icon icon="edit" size="12"></re-icon> Edit Details</button>'
+    + '  </div>'
+    + '  <div class="subj-section-bd">'
+    + '    <div class="subj-specs-grid">'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Department Name</span><span class="subj-spec-val" style="font-weight:700;">' + escapeHtml(dept.name || '—') + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Department Code</span><span class="subj-spec-val" style="font-family:monospace;letter-spacing:.3px;color:var(--gD);">' + escapeHtml(dept.code || '—') + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Dept Reg Number</span><span class="subj-spec-val">' + escapeHtml(dept.number || dept.deptNum || '—') + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Classification</span><span class="subj-spec-val" style="display:inline-flex;align-items:center;gap:6px;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + (_isServiceDeptCategory(dept.category) ? '#0284c7' : '#10b981') + ';"></span> ' + (_isServiceDeptCategory(dept.category) ? 'Service Department' : 'Programme Department') + '</span></div>'
+    + '    </div>'
+    + '  </div>'
+    + '</div>'
+    + '<!-- 2.5 QUICK LINKS CARD -->'
+    + '<div class="subj-section-card">'
+    + '  <div class="subj-section-hd">'
+    + '    <div class="subj-section-title"><re-icon icon="bolt" size="14"></re-icon> <span>Quick Links</span></div>'
+    + '  </div>'
+    + '  <div class="subj-section-bd" style="padding:14px 18px;">'
+    + '    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">'
+    + '      <button type="button" class="btn btn-pri btn-sm" onclick="closeModalBg(\'m-edit-dept\');openDeptStructure(\'' + dept._id + '\')"><re-icon icon="folder" size="13"></re-icon> Explore</button>'
+    + (isSupporting ? '' : '      <button type="button" class="btn btn-out btn-sm" onclick="openDeptAddClass(\'' + dept._id + '\')"><re-icon icon="plus" size="13"></re-icon> Add class</button>')
+    + '      <button type="button" class="btn btn-out btn-sm" onclick="openDeptAddSubject(\'' + dept._id + '\')"><re-icon icon="book-open" size="13"></re-icon> Add subject</button>'
+    + '      <button type="button" class="btn btn-out btn-sm" onclick="openDeptAddTeacher(\'' + dept._id + '\')"><re-icon icon="users" size="13"></re-icon> Add teachers</button>'
+    + '      <button type="button" class="btn bdan bsm" style="margin-left:auto;" onclick="dDept(\'' + dept._id + '\')"><re-icon icon="trash2" size="13"></re-icon> Delete dept</button>'
+    + '    </div>'
+    + '  </div>'
+    + '</div>'
+    + classesPreviewCardHtml
+    + '<!-- 4. FACULTY PREVIEW CARD -->'
+    + '<div class="subj-section-card">'
+    + '  <div class="subj-section-hd">'
+    + '    <div class="subj-section-title"><re-icon icon="teacher" size="14"></re-icon> <span>Department Faculty</span><span style="background:var(--gLt);color:var(--gD);font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;margin-left:4px;">' + deptTeachers.length + '</span></div>'
+    + '    <button type="button" class="btn-xs btn-out" onclick="switchDeptTab(\'faculty\')"><re-icon icon="users" size="12"></re-icon> Full Faculty Tab</button>'
+    + '  </div>'
+    + '  <div class="subj-section-bd" style="padding:14px 18px;">'
+    +      teachersPreviewHtml
+    + '  </div>'
+    + '</div>'
+    + '<!-- 5. FOOTER ACTION TOOLBAR -->'
+    + '<div class="subj-overview-ft">'
+    + '  <button type="button" class="btn bdan bsm" onclick="dDept(\'' + dept._id + '\')"><re-icon icon="trash2" size="14"></re-icon> Delete Department</button>'
+    + '  <div style="display:flex;gap:10px;align-items:center;">'
+    + '    <button type="button" class="btn-out bsm" onclick="switchDeptTab(\'edit\')"><re-icon icon="edit" size="14"></re-icon> Edit Details</button>'
+    + '    <button type="button" class="btn-pri bsm" onclick="closeModalBg(\'m-edit-dept\');openDeptStructure(\'' + dept._id + '\')"><re-icon icon="folder" size="14"></re-icon> Explore Structure</button>'
+    + '  </div>'
+    + '</div>';
   var addClass = document.getElementById('dm-act-class');
   if (addClass) addClass.hidden = isSupporting;
 }
@@ -2175,34 +2291,105 @@ function _renderDeptClassesTab(dept) {
   var addBtn = document.getElementById('dm-classes-add-btn');
   if (bannerText) {
     bannerText.textContent = isSupporting
-      ? 'Classes of other departments that study a subject of ' + (dept.name || 'this department') + '.'
-      : 'Classes of this department.';
+      ? 'Active cohorts and sections from other departments studying courses offered by ' + (dept.name || 'this department') + '.'
+      : 'Active cohorts and section groups registered under this department.';
   }
   if (addBtn) {
     addBtn.style.display = isSupporting ? 'none' : '';
   }
 
   if (isSupporting) {
-    var studying = _getDeptStudyingClasses(dept);
-    container.innerHTML = studying.length
-      ? MusterRec.table(['Class', 'Year', 'Students', 'Subjects', ''], studying.map(function (entry) {
-          var c = entry.cls;
-          return [{ t: c.name, sub: c.deptName }, [c.year, c.sem ? 'semester ' + c.sem : ''].filter(Boolean).join(', '), Number(c.studentCount) || 0,
-            entry.subjectsList.join(', '), { act: 'open-class-back', id: c._id, label: 'Open' }];
-        }))
-      : MusterRec.none('No class studies a subject of this department yet.');
+    var studyingClasses = _getDeptStudyingClasses(dept);
+
+    if (!studyingClasses.length) {
+      container.innerHTML = '<div style="text-align:center;padding:32px 18px;color:var(--tmu);font-size:13px;background:var(--bg2,#f8faf8);">'
+        + '<re-icon icon="chalkboard" size="24" style="color:var(--tdi);margin-bottom:6px;"></re-icon>'
+        + '<div>No active classes currently studying this department\'s subjects.</div>'
+        + '</div>';
+      return;
+    }
+
+    var rowsHtml = studyingClasses.map(function (entry, idx) {
+      var c = entry.cls;
+      var stus = (c.studentCount != null && c.studentCount !== '' && !isNaN(c.studentCount)) ? c.studentCount : 0;
+      var yearSem = (c.year || '—') + (c.sem ? ' · Sem ' + c.sem : '');
+
+      var subjectsHtml = entry.subjectsList.map(function (s) {
+        return '<span style="font-weight:600;color:var(--gD);background:var(--gLt);padding:2px 8px;border-radius:6px;font-size:11.5px;display:inline-block;margin:1px 2px;">' + escapeHtml(s) + '</span>';
+      }).join(' ');
+
+      return '<tr style="border-bottom:1px solid var(--br);">'
+        + '<td style="padding:10px 14px;font-size:12px;color:var(--tmu);font-weight:600;width:38px;">' + (idx + 1) + '</td>'
+        + '<td style="padding:10px 14px;font-weight:700;color:var(--td);font-size:13px;">'
+        + '  <div>' + escapeHtml(c.name) + '</div>'
+        + (c.deptName ? '  <div style="font-size:11px;color:var(--tmu);font-weight:400;margin-top:2px;">' + escapeHtml(c.deptName) + '</div>' : '')
+        + '</td>'
+        + '<td style="padding:10px 14px;font-size:12.5px;color:var(--td);">' + escapeHtml(yearSem) + '</td>'
+        + '<td style="padding:10px 14px;font-weight:700;color:var(--td);">' + stus + '</td>'
+        + '<td style="padding:10px 14px;">' + subjectsHtml + '</td>'
+        + '<td style="padding:10px 14px;text-align:right;">'
+        + '  <button type="button" class="btn-xs btn-out" onclick="closeModalBg(\'m-edit-dept\');openCD(\'' + c._id + '\', \'' + dept._id + '\', \'dept-classes\')"><re-icon icon="eye" size="12"></re-icon> View Class</button>'
+        + '</td>'
+        + '</tr>';
+    }).join('');
+
+    container.innerHTML = '<table class="tbl" style="width:100%;margin:0;border-collapse:collapse;">'
+      + '<thead><tr style="background:#f8fafc;border-bottom:1px solid var(--br);">'
+      + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;width:38px;">#</th>'
+      + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Class Name</th>'
+      + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Year &amp; Sem</th>'
+      + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Students</th>'
+      + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Subject Name</th>'
+      + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:right;text-transform:uppercase;">Actions</th>'
+      + '</tr></thead>'
+      + '<tbody>' + rowsHtml + '</tbody>'
+      + '</table>';
     return;
   }
 
-  var deptClasses = (DB.get('classes') || []).filter(function (c) {
+  var allCls = DB.get('classes') || [];
+  var deptClasses = allCls.filter(function (c) {
     return String(c.deptId) === String(dept._id) || (dept.name && c.deptName === dept.name);
   });
-  container.innerHTML = deptClasses.length
-    ? MusterRec.table(['Class', 'Batch', 'Year', 'Section', 'Room', 'Students', ''], deptClasses.map(function (c) {
-        return [{ t: c.name }, c.batch, [c.year, c.sem ? 'semester ' + c.sem : ''].filter(Boolean).join(', '), c.section || 'A',
-          (c.roomId && c.roomId.hallNo) || c.hallNo, Number(c.studentCount) || 0, { act: 'open-class', id: c._id, label: 'Open' }];
-      }))
-    : MusterRec.none('This department has no classes yet.');
+
+  if (!deptClasses.length) {
+    container.innerHTML = '<div style="text-align:center;padding:32px 18px;color:var(--tmu);font-size:13px;background:var(--bg2,#f8faf8);">'
+      + '<re-icon icon="chalkboard" size="24" style="color:var(--tdi);margin-bottom:6px;"></re-icon>'
+      + '<div>No class cohorts or sections registered under this department yet.</div>'
+      + '</div>';
+    return;
+  }
+
+  var rowsHtml = deptClasses.map(function (c, idx) {
+    var displayHall = (c.roomId && c.roomId.hallNo) || c.hallNo || '—';
+    var stus = (c.studentCount != null && c.studentCount !== '' && !isNaN(c.studentCount)) ? c.studentCount : 0;
+    return '<tr style="border-bottom:1px solid var(--br);">'
+      + '<td style="padding:10px 14px;font-size:12px;color:var(--tmu);font-weight:600;width:38px;">' + (idx + 1) + '</td>'
+      + '<td style="padding:10px 14px;font-weight:700;color:var(--td);font-size:13px;">' + escapeHtml(c.name) + '</td>'
+      + '<td style="padding:10px 14px;font-size:12.5px;color:var(--td);">' + escapeHtml(c.batch || '—') + '</td>'
+      + '<td style="padding:10px 14px;font-size:12.5px;color:var(--td);">' + escapeHtml(c.year || '—') + ' · Sem ' + escapeHtml(c.sem || '—') + '</td>'
+      + '<td style="padding:10px 14px;"><span style="font-weight:700;padding:2px 8px;border-radius:6px;background:var(--gLt);color:var(--gD);font-size:11.5px;">Sec ' + escapeHtml(c.section || 'A') + '</span></td>'
+      + '<td style="padding:10px 14px;font-size:12px;color:var(--tmu);"><re-icon icon="pin" size="12"></re-icon> ' + escapeHtml(displayHall) + '</td>'
+      + '<td style="padding:10px 14px;font-weight:700;color:var(--td);">' + stus + '</td>'
+      + '<td style="padding:10px 14px;text-align:right;">'
+      + '  <button type="button" class="btn-xs btn-out" onclick="closeModalBg(\'m-edit-dept\');openCD(\'' + c._id + '\', \'' + dept._id + '\')"><re-icon icon="eye" size="12"></re-icon> View Class</button>'
+      + '</td>'
+      + '</tr>';
+  }).join('');
+
+  container.innerHTML = '<table class="tbl" style="width:100%;margin:0;border-collapse:collapse;">'
+    + '<thead><tr style="background:#f8fafc;border-bottom:1px solid var(--br);">'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">#</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Class Name</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Batch</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Year &amp; Sem</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Section</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Room</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Students</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:right;text-transform:uppercase;">Action</th>'
+    + '</tr></thead>'
+    + '<tbody>' + rowsHtml + '</tbody>'
+    + '</table>';
 }
 
 function _renderDeptSubjectsTab(dept) {
@@ -2211,12 +2398,44 @@ function _renderDeptSubjectsTab(dept) {
 
   var deptSubjects = _getDeptSubjects(dept);
 
-  container.innerHTML = deptSubjects.length
-    ? MusterRec.table(['Subject', 'Type', 'Credits', 'Regulation', ''], deptSubjects.map(function (s) {
-        return [{ t: s.name, code: s.courseCode || s.code || s.shortForm }, s.type || 'Theory', s.credits != null ? s.credits : 3, s.regulation || '2025',
-          { act: 'open-subject', id: s._id, label: 'Open' }];
-      }))
-    : MusterRec.none('This department has no subjects yet.');
+  if (!deptSubjects.length) {
+    container.innerHTML = '<div style="text-align:center;padding:32px 18px;color:var(--tmu);font-size:13px;background:var(--bg2,#f8faf8);">'
+      + '<re-icon icon="book-open" size="24" style="color:var(--tdi);margin-bottom:6px;"></re-icon>'
+      + '<div>No curriculum course subjects registered under this department yet.</div>'
+      + '</div>';
+    return;
+  }
+
+  var rowsHtml = deptSubjects.map(function (s, idx) {
+    var code = s.courseCode || s.code || s.shortForm || '—';
+    var type = s.type || 'Theory';
+    var typeLower = type.toLowerCase();
+    return '<tr style="border-bottom:1px solid var(--br);">'
+      + '<td style="padding:10px 14px;font-size:12px;color:var(--tmu);font-weight:600;width:38px;">' + (idx + 1) + '</td>'
+      + '<td style="padding:10px 14px;">'
+      + '  <div style="font-weight:700;color:var(--td);font-size:13px;">' + escapeHtml(s.name) + '</div>'
+      + '  <div style="font-size:11px;font-family:monospace;color:var(--gD);margin-top:2px;">' + escapeHtml(code) + '</div>'
+      + '</td>'
+      + '<td style="padding:10px 14px;"><span class="subj-type-badge ' + (typeLower === 'lab' ? 'lab' : 'theory') + '" style="font-size:11.5px;padding:2px 8px;">' + escapeHtml(type) + '</span></td>'
+      + '<td style="padding:10px 14px;font-weight:700;color:var(--td);">' + (s.credits != null ? s.credits : '3') + ' Credits</td>'
+      + '<td style="padding:10px 14px;font-size:12px;color:var(--tmu);">' + escapeHtml(s.regulation || '2025') + '</td>'
+      + '<td style="padding:10px 14px;text-align:right;">'
+      + '  <button type="button" class="btn-xs btn-out" onclick="closeModalBg(\'m-edit-dept\');openSD(\'' + s._id + '\')"><re-icon icon="eye" size="12"></re-icon> View Subject</button>'
+      + '</td>'
+      + '</tr>';
+  }).join('');
+
+  container.innerHTML = '<table class="tbl" style="width:100%;margin:0;border-collapse:collapse;">'
+    + '<thead><tr style="background:#f8fafc;border-bottom:1px solid var(--br);">'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">#</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Subject Name</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Type</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Credits</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Regulation</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:right;text-transform:uppercase;">Action</th>'
+    + '</tr></thead>'
+    + '<tbody>' + rowsHtml + '</tbody>'
+    + '</table>';
 }
 
 function _renderDeptFacultyTab(dept) {
@@ -2229,11 +2448,45 @@ function _renderDeptFacultyTab(dept) {
       (String(t.deptId) === String(dept._id) || (t.dept && (t.dept === dept.name || t.dept === dept.code)));
   });
 
-  container.innerHTML = deptTeachers.length
-    ? MusterRec.table(['Teacher', 'Employee ID', 'Designation', 'Email', ''], deptTeachers.map(function (t) {
-        return [{ t: t.name || 'Teacher' }, t.empId || t.employeeNo, t.desig || t.designation, t.email, { act: 'open-teacher', id: t._id || t.trackId, label: 'Open' }];
-      }))
-    : MusterRec.none('This department has no teachers yet.');
+  if (!deptTeachers.length) {
+    container.innerHTML = '<div style="text-align:center;padding:32px 18px;color:var(--tmu);font-size:13px;background:var(--bg2,#f8faf8);">'
+      + '<re-icon icon="teacher" size="24" style="color:var(--tdi);margin-bottom:6px;"></re-icon>'
+      + '<div>No teaching faculty members registered under this department yet.</div>'
+      + '</div>';
+    return;
+  }
+
+  var rowsHtml = deptTeachers.map(function (t, idx) {
+    var tid = t._id || t.trackId;
+    var tInitial = ((t.name || '')[0] || 'T').toUpperCase();
+    return '<tr style="border-bottom:1px solid var(--br);">'
+      + '<td style="padding:10px 14px;font-size:12px;color:var(--tmu);font-weight:600;width:38px;">' + (idx + 1) + '</td>'
+      + '<td style="padding:10px 14px;">'
+      + '  <div style="font-weight:700;color:var(--td);font-size:13px;display:flex;align-items:center;gap:8px;">'
+      + '    <span style="width:24px;height:24px;border-radius:50%;background:rgba(59,130,246,0.12);color:#2563eb;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;">' + escapeHtml(tInitial) + '</span>'
+      + '    <span>' + escapeHtml(t.name || 'Faculty') + '</span>'
+      + '  </div>'
+      + '</td>'
+      + '<td style="padding:10px 14px;font-family:monospace;font-size:12.5px;color:var(--td);">' + escapeHtml(t.empId || t.employeeNo || '—') + '</td>'
+      + '<td style="padding:10px 14px;font-size:12.5px;color:var(--td);">' + escapeHtml(t.desig || t.designation || 'Faculty') + '</td>'
+      + '<td style="padding:10px 14px;font-size:12px;color:var(--tmu);">' + escapeHtml(t.email || '—') + '</td>'
+      + '<td style="padding:10px 14px;text-align:right;">'
+      + '  <button type="button" class="btn-xs btn-out" onclick="closeModalBg(\'m-edit-dept\');openTD(\'' + tid + '\')"><re-icon icon="eye" size="12"></re-icon> View Faculty</button>'
+      + '</td>'
+      + '</tr>';
+  }).join('');
+
+  container.innerHTML = '<table class="tbl" style="width:100%;margin:0;border-collapse:collapse;">'
+    + '<thead><tr style="background:#f8fafc;border-bottom:1px solid var(--br);">'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">#</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Faculty Name</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Employee ID</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Designation</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Email</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:right;text-transform:uppercase;">Action</th>'
+    + '</tr></thead>'
+    + '<tbody>' + rowsHtml + '</tbody>'
+    + '</table>';
 }
 
 function openDeptModal(deptId, initialTab) {
@@ -2259,13 +2512,16 @@ function openDeptModal(deptId, initialTab) {
 
   openModal_('m-edit-dept');
 
-  // If service department, ensure assignments and classes are synced
-  if (_isServiceDeptCategory(dept.category)) {
-    ensureLoaded(['assignments', 'classes', 'subjects']).then(function () {
+  // Opened before the lists have arrived: load what is missing and draw the tabs again
+  var needed = ['classes', 'subjects', 'users'].concat(_isServiceDeptCategory(dept.category) ? 'assignments' : []);
+  if (needed.some(function (c) { return !_loaded[c]; })) {
+    ensureLoaded(needed).then(function () {
+      if (String(currentDeptId) !== String(deptId)) return; // another department is open by now
       var curDept = (DB.get('depts') || []).find(function (x) { return String(x._id) === String(deptId); }) || dept;
       _renderDeptUnifiedOverview(curDept);
       _renderDeptClassesTab(curDept);
       _renderDeptSubjectsTab(curDept);
+      _renderDeptFacultyTab(curDept);
     });
   }
 }
@@ -4171,7 +4427,12 @@ function switchClassTab(tabName) {
     if (tBtn) tBtn.classList.toggle('act', t === tabName);
     if (panel) panel.style.display = (t === tabName ? 'block' : 'none');
   });
-  MusterRec.tab('m-cls-detail', tabName);
+  if (document.querySelector('#m-cls-detail .pop-tabs')) {
+    MusterRec.tab('m-cls-detail', tabName);
+  } else {
+    var clsBody = document.querySelector('#m-cls-detail .subj-modal-body');
+    if (clsBody) clsBody.scrollTop = 0;
+  }
 
   if (tabName === 'students' && !_classRosterCache && currentClassId) {
     loadClassStudents();
@@ -4296,33 +4557,180 @@ function _renderClassUnifiedOverview(cls, customAssignments) {
   var stuBadge = document.getElementById('cm-badge-stu');
   if (stuBadge) stuBadge.textContent = studentCount;
 
-  container.innerHTML = MusterRec.facts([
-      { n: studentCount, label: 'Students', id: 'cd-stat-stu-val', act: 'students' },
-      { n: assignments.length, label: 'Subjects', act: 'subjects' },
-      { n: uniqueFaculty.length, label: 'Teachers', act: 'subjects' },
-      { n: displayHall, label: 'Room' }
-    ]) +
-    MusterRec.pairs([
-      { label: 'Class advisor', value: 'Not chosen yet', id: 'cd-advisor-name' },
-      { label: 'Department', value: cls.deptName },
-      { label: 'Class reps', value: 'Not chosen yet', id: 'cd-rep-name', subId: 'cd-rep-sub' },
-      { label: 'Year and semester', value: [cls.year, cls.sem ? 'Semester ' + cls.sem : ''].filter(Boolean).join(', ') },
-      { label: 'Room and board', value: displayHall, id: 'cd-room-board-title', subId: 'cd-room-board-sub' },
-      { label: 'Batch', value: [cls.batch, cls.section ? 'Section ' + cls.section : ''].filter(Boolean).join(', ') }
-    ]) +
-    MusterRec.part({
-      title: 'Subjects and teachers', all: 'subjects', empty: 'No subjects yet. The timetable and attendance need at least one.', add: { act: 'assign', label: 'Assign a subject' },
-      rows: assignments.map(function (a) {
-        var subj = (DB.get('subjects') || []).find(function (x) { return String(x._id) === String(a.subjectId); });
-        var tch = (DB.get('teachers') || []).find(function (t) { return String(t._id) === String(a.teacherId); });
-        var hall = a.hallNo || (displayHall !== '—' ? displayHall : '');
-        return {
-          title: a.subjectName || (subj ? subj.name : 'Subject'), code: subj ? (subj.courseCode || subj.code || subj.shortForm) : '',
-          sub: [a.teacherName || (tch ? tch.name : 'No teacher yet'), tch && (tch.designation || tch.desig)].filter(Boolean).join(', '),
-          right: hall ? 'Room ' + hall : 'No room'
-        };
-      })
-    });
+  // Assignments card markup
+  var assignmentsHtml = '';
+  if (assignments.length > 0) {
+    assignmentsHtml = '<div class="subj-asgn-grid">' + assignments.map(function (a) {
+      var subj = (DB.get('subjects') || []).find(function (s) { return String(s._id) === String(a.subjectId); });
+      var subjCode = subj ? (subj.courseCode || subj.code || subj.shortForm || '') : '';
+      var subjType = subj && subj.type ? subj.type : 'Theory';
+
+      var tch = (DB.get('teachers') || []).find(function (t) { return String(t._id) === String(a.teacherId); });
+      var tName = a.teacherName || (tch ? tch.name : 'Unassigned Faculty');
+      var tInitial = (tName.charAt(0) || 'T').toUpperCase();
+      var tDesig = tch && (tch.designation || tch.desig) ? ' · ' + (tch.designation || tch.desig) : '';
+
+      var hall = a.hallNo ? 'Hall ' + a.hallNo : (displayHall !== '—' ? 'Hall ' + displayHall : 'Hall Unassigned');
+
+      return '<div class="subj-asgn-card">'
+        + '<div class="subj-asgn-left">'
+        + '  <div class="subj-asgn-cls">'
+        + '    <re-icon icon="book-open" size="14"></re-icon>'
+        + '    <span style="font-weight:700;">' + escapeHtml(a.subjectName || (subj ? subj.name : 'Subject')) + '</span>'
+        + (subjCode ? ' <span style="font-size:11px;font-family:monospace;background:var(--gLt);color:var(--gD);padding:1px 6px;border-radius:4px;margin-left:4px;">' + escapeHtml(subjCode) + '</span>' : '')
+        + '  </div>'
+        + '  <div class="subj-asgn-tchr">'
+        + '    <span class="subj-tchr-av">' + escapeHtml(tInitial) + '</span>'
+        + '    <span>' + escapeHtml(tName) + '<span style="font-size:11px;color:var(--tmu);font-weight:400;">' + escapeHtml(tDesig) + '</span></span>'
+        + '  </div>'
+        + '</div>'
+        + '<div class="subj-asgn-right">'
+        + '  <span class="subj-asgn-hall"><re-icon icon="pin" size="12"></re-icon> ' + escapeHtml(hall) + '</span>'
+        + '  <button type="button" class="btn bdan bxs" onclick="rmAsgn(\'' + a._id + '\',\'class\')" title="Remove Assignment" style="padding:4px 8px;border-radius:6px;"><re-icon icon="trash2" size="12"></re-icon></button>'
+        + '</div>'
+        + '</div>';
+    }).join('') + '</div>';
+  } else {
+    assignmentsHtml = '<div class="subj-asgn-empty">'
+      + '<div class="subj-empty-icon"><re-icon icon="book-open" size="24"></re-icon></div>'
+      + '<div class="subj-empty-title">No Subjects Assigned Yet</div>'
+      + '<div class="subj-empty-desc">This class section does not have any curriculum subjects or teaching faculty mapped to it yet. Assign subjects to enable timetable scheduling and attendance tracking.</div>'
+      + '<button type="button" class="btn-out btn-sm" onclick="asgnSubj(\'' + cls._id + '\')" style="margin-top:4px;"><re-icon icon="plus" size="13"></re-icon> Assign Subject</button>'
+      + '</div>';
+  }
+
+  container.innerHTML =
+    '<!-- 1. STATS KPI GRID -->'
+    + '<div class="subj-stats-grid">'
+    + '  <div class="subj-stat-card stat-green">'
+    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Students</span><div class="subj-stat-ic"><re-icon icon="users" size="15"></re-icon></div></div>'
+    + '    <div class="subj-stat-val"><span id="cd-stat-stu-val">' + studentCount + '</span> <span class="subj-stat-unit">Students</span></div>'
+    + '    <div class="subj-stat-sub">Official class roster count</div>'
+    + '  </div>'
+    + '  <div class="subj-stat-card stat-blue">'
+    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Subjects</span><div class="subj-stat-ic"><re-icon icon="book-open" size="15"></re-icon></div></div>'
+    + '    <div class="subj-stat-val">' + assignments.length + ' <span class="subj-stat-unit">' + (assignments.length === 1 ? 'Subject' : 'Subjects') + '</span></div>'
+    + '    <div class="subj-stat-sub">' + (assignments.length > 0 ? 'Active course allocations' : 'Pending course mapping') + '</div>'
+    + '  </div>'
+    + '  <div class="subj-stat-card stat-amber">'
+    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Faculty</span><div class="subj-stat-ic"><re-icon icon="teacher" size="15"></re-icon></div></div>'
+    + '    <div class="subj-stat-val">' + uniqueFaculty.length + ' <span class="subj-stat-unit">' + (uniqueFaculty.length === 1 ? 'Teacher' : 'Teachers') + '</span></div>'
+    + '    <div class="subj-stat-sub">' + (uniqueFaculty.length > 0 ? 'Instructors &amp; lab mentors' : 'No instructors assigned') + '</div>'
+    + '  </div>'
+    + '  <div class="subj-stat-card stat-purple">'
+    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Room / Hall</span><div class="subj-stat-ic"><re-icon icon="pin" size="15"></re-icon></div></div>'
+    + '    <div class="subj-stat-val"><span class="subj-type-badge theory">' + escapeHtml(displayHall) + '</span></div>'
+    + '    <div class="subj-stat-sub">' + (displayHall !== '—' ? 'Designated lecture room' : 'Room unassigned') + '</div>'
+    + '  </div>'
+    + '</div>'
+    + '<!-- 2. SPECIFICATIONS CARD -->'
+    + '<div class="subj-section-card">'
+    + '  <div class="subj-section-hd">'
+    + '    <div class="subj-section-title"><re-icon icon="settings" size="14"></re-icon> <span>Class Specifications &amp; Academic Structure</span></div>'
+    + '    <button type="button" class="btn-xs btn-out" onclick="switchClassTab(\'edit\')"><re-icon icon="edit" size="12"></re-icon> Edit Details</button>'
+    + '  </div>'
+    + '  <div class="subj-section-bd">'
+    + '    <div class="subj-specs-grid">'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Class Name</span><span class="subj-spec-val" style="font-family:monospace;letter-spacing:.3px;">' + escapeHtml(cls.name || '—') + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Batch</span><span class="subj-spec-val">' + escapeHtml(cls.batch || '—') + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Academic Year</span><span class="subj-spec-val">' + escapeHtml(cls.year || '—') + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Semester &amp; Section</span><span class="subj-spec-val" style="color:var(--gD);">Sem ' + escapeHtml(cls.sem || '—') + ' · Sec ' + escapeHtml(cls.section || '—') + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Department</span><span class="subj-spec-val">' + escapeHtml(cls.deptName || '—') + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Room No.</span><span class="subj-spec-val" style="display:inline-flex;align-items:center;gap:5px;"><re-icon icon="pin" size="13" style="color:var(--gD);"></re-icon> ' + (displayHall !== '—' ? escapeHtml(displayHall) : 'Unassigned') + '</span></div>'
+    + '    </div>'
+    + '  </div>'
+    + '</div>'
+    + '<!-- 3. ADVISOR, REPRESENTATIVES & FACILITIES ROW -->'
+    + '<div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(260px, 1fr));gap:12px;">'
+    + '  <div class="subj-section-card" style="margin:0;">'
+    + '    <div class="subj-section-hd" style="padding:10px 14px;">'
+    + '      <div class="subj-section-title" style="font-size:12.5px;"><re-icon icon="user-check" size="14"></re-icon> <span>Class Advisor</span></div>'
+    + '      <button type="button" class="btn-xs btn-out" id="cd-advisor-btn" onclick="openAdvisorModal()" style="padding:3px 8px;font-size:11px;"><re-icon icon="user" size="11"></re-icon> Assign Advisor</button>'
+    + '    </div>'
+    + '    <div class="subj-section-bd" style="padding:12px 14px;display:flex;align-items:center;gap:12px;">'
+    + '      <div style="width:38px;height:38px;border-radius:10px;background:var(--gLt);color:var(--gD);display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;">'
+    + '        <re-icon icon="user-check" size="18"></re-icon>'
+    + '      </div>'
+    + '      <div style="flex:1;min-width:0;">'
+    + '        <div id="cd-advisor-name" style="font-size:13.5px;font-weight:700;color:var(--td);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Not Assigned</div>'
+    + '        <div id="cd-advisor-sub" style="font-size:11px;color:var(--tmu);margin-top:2px;">Designated Student Mentor</div>'
+    + '      </div>'
+    + '    </div>'
+    + '  </div>'
+    + '  <div class="subj-section-card" style="margin:0;">'
+    + '    <div class="subj-section-hd" style="padding:10px 14px;">'
+    + '      <div class="subj-section-title" style="font-size:12.5px;"><re-icon icon="sparkles" size="14"></re-icon> <span>Class Representatives</span></div>'
+    + '      <button type="button" class="btn-xs btn-out" id="cd-rep-btn" onclick="openRepresentativeModal()" style="padding:3px 8px;font-size:11px;"><re-icon icon="users" size="11"></re-icon> Assign Rep</button>'
+    + '    </div>'
+    + '    <div class="subj-section-bd" style="padding:12px 14px;display:flex;align-items:center;gap:12px;">'
+    + '      <div style="width:38px;height:38px;border-radius:10px;background:rgba(16,185,129,0.12);color:#059669;display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;">'
+    + '        <re-icon icon="users" size="18"></re-icon>'
+    + '      </div>'
+    + '      <div style="flex:1;min-width:0;">'
+    + '        <div id="cd-rep-name" style="font-size:13px;font-weight:700;color:var(--td);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Not Assigned</div>'
+    + '        <div id="cd-rep-sub" style="font-size:11px;color:var(--tmu);margin-top:2px;">2 max · 1 required</div>'
+    + '      </div>'
+    + '    </div>'
+    + '  </div>'
+    + '  <div class="subj-section-card" style="margin:0;">'
+    + '    <div class="subj-section-hd" style="padding:10px 14px;">'
+    + '      <div class="subj-section-title" style="font-size:12.5px;"><re-icon icon="tv" size="14"></re-icon> <span>Campus Facility &amp; Board</span></div>'
+    + (((window.Guard && typeof window.Guard.isPageHidden === 'function' && window.Guard.isPageHidden('pageRooms')) ||
+        (window._pubSettings && window._pubSettings.pages && (window._pubSettings.pages.pageRooms === 'hidden' || window._pubSettings.pages.pageRooms === false)))
+      ? ''
+      : '      <button type="button" class="btn-xs btn-out" id="cd-room-board-btn" onclick="openRoomBoardFromClass()" style="padding:3px 8px;font-size:11px;">Open in Hub <re-icon icon="arrow-right" size="10"></re-icon></button>')
+    + '    </div>'
+    + '    <div class="subj-section-bd" style="padding:12px 14px;display:flex;align-items:center;gap:12px;">'
+    + '      <div style="width:38px;height:38px;border-radius:10px;background:rgba(59,130,246,0.1);color:#2563eb;display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;">'
+    + '        <re-icon icon="building" size="18"></re-icon>'
+    + '      </div>'
+    + '      <div style="flex:1;min-width:0;">'
+    + '        <div id="cd-room-board-title" style="font-size:13.5px;font-weight:700;color:var(--td);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + (displayHall !== '—' ? 'Hall: ' + escapeHtml(displayHall) : 'No Room Assigned') + '</div>'
+    + '        <div id="cd-room-board-sub" style="font-size:11px;color:var(--tmu);margin-top:2px;">Base classroom location</div>'
+    + '      </div>'
+    + '    </div>'
+    + '  </div>'
+    + '</div>'
+    + '<!-- 4. CURRICULUM ALLOCATIONS PREVIEW CARD -->'
+    + '<div class="subj-section-card">'
+    + '  <div class="subj-section-hd">'
+    + '    <div class="subj-section-title"><re-icon icon="book-open" size="14"></re-icon> <span>Curriculum &amp; Teaching Faculty</span><span style="background:var(--gLt);color:var(--gD);font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;margin-left:4px;">' + assignments.length + '</span></div>'
+    + '    <div style="display:flex;gap:6px;">'
+    + '      <button type="button" class="btn-xs btn-out" onclick="switchClassTab(\'subjects\')"><re-icon icon="list" size="12"></re-icon> View Full Table</button>'
+    + '      <button type="button" class="btn-xs btn-pri" onclick="asgnSubj(\'' + cls._id + '\')"><re-icon icon="plus" size="12"></re-icon> Assign Subject</button>'
+    + '    </div>'
+    + '  </div>'
+    + '  <div class="subj-section-bd" style="padding:14px 18px;">'
+    +      assignmentsHtml
+    + '  </div>'
+    + '</div>'
+    + '<!-- 5. ENROLLED STUDENTS SUMMARY CARD -->'
+    + '<div class="subj-section-card">'
+    + '  <div class="subj-section-hd">'
+    + '    <div class="subj-section-title"><re-icon icon="users" size="14"></re-icon> <span>Enrolled Students Roster</span><span style="background:var(--gLt);color:var(--gD);font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;margin-left:4px;">' + studentCount + '</span></div>'
+    + '    <button type="button" class="btn-xs btn-out" onclick="switchClassTab(\'students\')"><re-icon icon="trend-up" size="12"></re-icon> View Demographics &amp; Stats</button>'
+    + '  </div>'
+    + '  <div class="subj-section-bd" style="padding:14px 18px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;background:#fbfcfd;border-radius:8px;">'
+    + '    <div style="display:flex;align-items:center;gap:10px;">'
+    + '      <div style="width:36px;height:36px;border-radius:8px;background:rgba(16,185,129,0.1);color:#059669;display:flex;align-items:center;justify-content:center;font-size:16px;">'
+    + '        <re-icon icon="users" size="18"></re-icon>'
+    + '      </div>'
+    + '      <div>'
+    + '        <div style="font-size:13px;font-weight:700;color:var(--td);">' + studentCount + ' Enrolled Students' + (cls.section ? (' in Section ' + escapeHtml(cls.section)) : '') + '</div>'
+    + '        <div style="font-size:11.5px;color:var(--tmu);">View gender ratio, dayscholar &amp; hosteller distribution for this class.</div>'
+    + '      </div>'
+    + '    </div>'
+    + '    <button type="button" class="btn-out btn-sm" onclick="switchClassTab(\'students\')"><re-icon icon="arrow-right" size="13"></re-icon> View Roster Stats</button>'
+    + '  </div>'
+    + '</div>'
+    + '<!-- 6. FOOTER TOOLBAR -->'
+    + '<div class="subj-overview-ft">'
+    + '  <button type="button" class="btn bdan bsm" onclick="unifiedDeleteClass()"><re-icon icon="trash2" size="14"></re-icon> Delete Class</button>'
+    + '  <div style="display:flex;gap:10px;align-items:center;">'
+    + '    <button type="button" class="btn-out bsm" onclick="switchClassTab(\'edit\')"><re-icon icon="edit" size="14"></re-icon> Edit Details</button>'
+    + '    <button type="button" class="btn-pri bsm" onclick="asgnSubj(\'' + cls._id + '\')"><re-icon icon="plus" size="14"></re-icon> Assign Subject</button>'
+    + '  </div>'
+    + '</div>';
 
   _populateClassAdvisorSection(cls, _getAllTeachersList());
   _populateClassRepresentativesSection(cls);
@@ -4337,16 +4745,69 @@ function _renderClassSubjectsTab(cls, customAssignments) {
     ? customAssignments
     : (DB.get('assignments') || []).filter(function (a) { return String(a.classId) === String(cls._id); });
 
-  var displayHall = (cls.roomId && cls.roomId.hallNo) || cls.hallNo || '';
-  container.innerHTML = assignments.length
-    ? MusterRec.table(['Subject', 'Type', 'Teacher', 'Room', ''], assignments.map(function (a) {
-        var subj = (DB.get('subjects') || []).find(function (x) { return String(x._id) === String(a.subjectId); });
-        var tch = (DB.get('teachers') || []).find(function (t) { return String(t._id) === String(a.teacherId); });
-        var name = a.subjectName || (subj ? subj.name : 'Subject');
-        return [{ t: name, code: subj ? subj.courseCode || subj.code || subj.shortForm : '', sub: (subj && subj.credits != null ? subj.credits : 3) + ' credits' }, (subj && subj.type) || 'Theory',
-          { t: a.teacherName || (tch ? tch.name : 'No teacher yet'), sub: tch ? tch.designation || tch.desig : '' }, a.hallNo || displayHall, { act: 'remove', id: a._id, del: 'Remove ' + name }];
-      }))
-    : MusterRec.none('No subjects yet. The timetable and attendance need at least one.');
+  if (!assignments.length) {
+    container.innerHTML = '<div style="text-align:center;padding:36px 18px;color:var(--tmu);font-size:13px;background:var(--bg2,#f8faf8);">'
+      + '<div style="font-size:28px;margin-bottom:6px;color:var(--tdi);"><re-icon icon="book-open" size="28"></re-icon></div>'
+      + '<div style="font-weight:700;color:var(--td);font-size:14px;margin-bottom:4px;">No Curriculum Subjects Assigned</div>'
+      + '<div style="max-width:380px;margin:0 auto 12px;font-size:12px;color:var(--tmu);">Assign subjects and faculty mentors to schedule timetables and track student attendance for this class section.</div>'
+      + '<button type="button" class="btn-pri btn-sm" onclick="asgnSubj(\'' + cls._id + '\')"><re-icon icon="plus" size="13"></re-icon> Assign Subject</button>'
+      + '</div>';
+    return;
+  }
+
+  var displayHall = (cls.roomId && cls.roomId.hallNo) || cls.hallNo || '—';
+
+  var rowsHtml = assignments.map(function (a, idx) {
+    var subj = (DB.get('subjects') || []).find(function (s) { return String(s._id) === String(a.subjectId); });
+    var subjCode = subj ? (subj.courseCode || subj.code || subj.shortForm || '—') : '—';
+    var subjType = subj && subj.type ? subj.type : 'Theory';
+    var typeLower = subjType.toLowerCase();
+    var credits = subj && subj.credits != null ? subj.credits : '3';
+
+    var tch = (DB.get('teachers') || []).find(function (t) { return String(t._id) === String(a.teacherId); });
+    var tName = a.teacherName || (tch ? tch.name : 'Unassigned');
+    var tDesig = tch && (tch.designation || tch.desig) ? tch.designation || tch.desig : '';
+
+    var hall = a.hallNo ? a.hallNo : displayHall;
+
+    return '<tr style="border-bottom:1px solid var(--br);">'
+      + '<td style="padding:10px 14px;font-size:12px;color:var(--tmu);font-weight:600;width:38px;">' + (idx + 1) + '</td>'
+      + '<td style="padding:10px 14px;">'
+      + '  <div style="font-weight:700;color:var(--td);font-size:13px;">' + escapeHtml(a.subjectName || (subj ? subj.name : 'Subject')) + '</div>'
+      + '  <div style="font-size:11px;color:var(--tmu);margin-top:2px;display:flex;align-items:center;gap:6px;">'
+      + '    <span style="font-family:monospace;background:var(--gLt);color:var(--gD);padding:1px 5px;border-radius:4px;font-weight:700;">' + escapeHtml(subjCode) + '</span>'
+      + '    <span>' + credits + ' Credits</span>'
+      + '  </div>'
+      + '</td>'
+      + '<td style="padding:10px 14px;">'
+      + '  <span class="subj-type-badge ' + (typeLower === 'lab' ? 'lab' : 'theory') + '" style="font-size:11.5px;padding:2px 8px;">' + escapeHtml(subjType) + '</span>'
+      + '</td>'
+      + '<td style="padding:10px 14px;">'
+      + '  <div style="font-weight:600;color:var(--td);font-size:12.5px;display:flex;align-items:center;gap:6px;">'
+      + '    <re-icon icon="teacher" size="14" style="color:var(--gD);"></re-icon> ' + escapeHtml(tName)
+      + '  </div>'
+      + (tDesig ? '<div style="font-size:11px;color:var(--tmu);margin-top:2px;">' + escapeHtml(tDesig) + '</div>' : '')
+      + '</td>'
+      + '<td style="padding:10px 14px;font-size:12.5px;font-weight:600;color:var(--td);">'
+      + '  <span style="display:inline-flex;align-items:center;gap:4px;"><re-icon icon="pin" size="12" style="color:var(--tmu);"></re-icon> ' + escapeHtml(hall) + '</span>'
+      + '</td>'
+      + '<td style="padding:10px 14px;text-align:right;">'
+      + '  <button type="button" class="btn bdan bxs" onclick="rmAsgn(\'' + a._id + '\',\'class\')" title="Remove Assignment" style="padding:4px 8px;border-radius:6px;"><re-icon icon="trash2" size="12"></re-icon></button>'
+      + '</td>'
+      + '</tr>';
+  }).join('');
+
+  container.innerHTML = '<table class="tbl" style="width:100%;margin:0;border-collapse:collapse;">'
+    + '<thead><tr style="background:#f8fafc;border-bottom:1px solid var(--br);">'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">#</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Subject</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Type</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Faculty</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Location</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:right;text-transform:uppercase;">Action</th>'
+    + '</tr></thead>'
+    + '<tbody>' + rowsHtml + '</tbody>'
+    + '</table>';
 }
 
 function _renderClassStudentsTab(cls, students) {
@@ -4354,18 +4815,28 @@ function _renderClassStudentsTab(cls, students) {
   if (!container) return;
 
   if (students === null || students === undefined) {
-    container.innerHTML = MusterRec.none('The numbers are not loaded yet.', { act: 'load-students', label: 'Load them' });
+    container.innerHTML = '<div style="text-align:center;padding:36px 18px;color:var(--tmu);font-size:13px;background:var(--bg2,#f8faf8);border-radius:12px;border:1px dashed var(--br);">'
+      + '<div style="font-size:28px;margin-bottom:6px;color:var(--tdi);"><re-icon icon="trend-up" size="28"></re-icon></div>'
+      + '<div style="font-weight:700;color:var(--td);font-size:14px;margin-bottom:4px;">Demographics &amp; Stats Not Loaded</div>'
+      + '<div style="max-width:360px;margin:0 auto 12px;font-size:12px;color:var(--tmu);">Click below to load live enrolled student demographics from the institution database.</div>'
+      + '<button type="button" class="btn-pri btn-sm" onclick="loadClassStudents()"><re-icon icon="refresh" size="13"></re-icon> Load Demographics</button>'
+      + '</div>';
     return;
   }
 
   var list = Array.isArray(students) ? students : [];
   var countEl = document.getElementById('cm-roster-count');
-  if (countEl) countEl.textContent = list.length + (list.length === 1 ? ' student' : ' students');
+  if (countEl) countEl.textContent = list.length + ' Enrolled';
   var badgeEl = document.getElementById('cm-badge-stu');
   if (badgeEl) badgeEl.textContent = list.length;
 
   if (!list.length) {
-    container.innerHTML = MusterRec.none('This class has no students yet.', { act: 'students-page', label: 'Open in Students' });
+    container.innerHTML = '<div style="text-align:center;padding:36px 18px;color:var(--tmu);font-size:13px;background:var(--bg2,#f8faf8);border-radius:12px;border:1px dashed var(--br);">'
+      + '<re-icon icon="users" size="28" style="color:var(--tdi);margin-bottom:8px;"></re-icon>'
+      + '<div style="font-weight:700;color:var(--td);font-size:14px;margin-bottom:4px;">No Students Enrolled</div>'
+      + '<div style="font-size:12px;color:var(--tmu);max-width:320px;margin:0 auto 14px;">This class section currently has 0 enrolled students in the database.</div>'
+      + '<button type="button" class="btn-out btn-sm" onclick="openClassInStudentsTab()"><re-icon icon="users" size="13"></re-icon> Manage in Students Tab</button>'
+      + '</div>';
     return;
   }
 
@@ -4378,11 +4849,11 @@ function _renderClassStudentsTab(cls, students) {
 
   var hostellerBoys = 0;
   var hostellerGirls = 0;
-  
+  var hostellerOthers = 0;
 
   var dayScholarBoys = 0;
   var dayScholarGirls = 0;
-  
+  var dayScholarOthers = 0;
 
   list.forEach(function (s) {
     var g = String(s.gender || '').toLowerCase().trim();
@@ -4401,12 +4872,12 @@ function _renderClassStudentsTab(cls, students) {
       hostellers++;
       if (isBoy) hostellerBoys++;
       else if (isGirl) hostellerGirls++;
-      
+      else hostellerOthers++;
     } else {
       dayScholars++;
       if (isBoy) dayScholarBoys++;
       else if (isGirl) dayScholarGirls++;
-      
+      else dayScholarOthers++;
     }
   });
 
@@ -4415,28 +4886,185 @@ function _renderClassStudentsTab(cls, students) {
     return Math.round((num / denom) * 100) + '%';
   }
 
-  // one group of students: how many, and which share of the class, of the hostellers or day scholars, and of the girls or boys
-  function group(label, n, kind, kindTotal, who, whoTotal) {
-    return '<div><h4>' + label + '</h4><p><b>' + n + '</b> ' + getPct(n, total) + ' of the class</p>' +
-      '<small>' + getPct(n, kindTotal) + ' of the ' + kind + ', ' + getPct(n, whoTotal) + ' of the ' + who + '</small></div>';
-  }
-  function bar(title, parts) {
-    return '<div class="rec-bar2"><h4>' + title + '</h4><div class="rec-track">' + parts.map(function (x) { return '<i class="' + x[2] + '" style="width:' + (x[1] / total) * 100 + '%"></i>'; }).join('') + '</div>' +
-      '<p>' + parts.map(function (x) { return '<span><i class="' + x[2] + '"></i>' + x[0] + ' ' + x[1] + ' (' + getPct(x[1], total) + ')</span>'; }).join('') + '</p></div>';
-  }
+  var boysPct = getPct(boys, total);
+  var girlsPct = getPct(girls, total);
+  var dayScholarsPct = getPct(dayScholars, total);
+  var hostellersPct = getPct(hostellers, total);
 
-  container.innerHTML = MusterRec.facts([
-      { n: total, label: 'Students' }, { n: boys, label: 'Boys, ' + getPct(boys, total) }, { n: girls, label: 'Girls, ' + getPct(girls, total) }
-    ]) +
-    '<div class="rec-groups">' +
-      group('Hostellers — Girls', hostellerGirls, 'hostellers', hostellers, 'girls', girls) +
-      group('Hostellers — Boys', hostellerBoys, 'hostellers', hostellers, 'boys', boys) +
-      group('Day Scholars — Girls', dayScholarGirls, 'day scholars', dayScholars, 'girls', girls) +
-      group('Day Scholars — Boys', dayScholarBoys, 'day scholars', dayScholars, 'boys', boys) +
-    '</div><div class="rec-groups">' +
-      bar('Boys and girls', [['Boys', boys, 'k1'], ['Girls', girls, 'k2']].concat(othersGender ? [['Other or not given', othersGender, 'k3']] : [])) +
-      bar('Day scholars and hostellers', [['Day scholars', dayScholars, 'k1'], ['Hostellers', hostellers, 'k2']]) +
-    '</div>';
+  var hGirlsClassPct = getPct(hostellerGirls, total);
+  var hGirlsHostelPct = getPct(hostellerGirls, hostellers);
+  var hGirlsGenderPct = getPct(hostellerGirls, girls);
+
+  var hBoysClassPct = getPct(hostellerBoys, total);
+  var hBoysHostelPct = getPct(hostellerBoys, hostellers);
+  var hBoysGenderPct = getPct(hostellerBoys, boys);
+
+  var dsGirlsClassPct = getPct(dayScholarGirls, total);
+  var dsGirlsDsPct = getPct(dayScholarGirls, dayScholars);
+  var dsGirlsGenderPct = getPct(dayScholarGirls, girls);
+
+  var dsBoysClassPct = getPct(dayScholarBoys, total);
+  var dsBoysDsPct = getPct(dayScholarBoys, dayScholars);
+  var dsBoysGenderPct = getPct(dayScholarBoys, boys);
+
+  var boysWidthPct = total > 0 ? (boys / total) * 100 : 0;
+  var girlsWidthPct = total > 0 ? (girls / total) * 100 : 0;
+  var otherWidthPct = total > 0 ? (othersGender / total) * 100 : 0;
+
+  var dsWidthPct = total > 0 ? (dayScholars / total) * 100 : 0;
+  var hWidthPct = total > 0 ? (hostellers / total) * 100 : 0;
+
+  container.innerHTML =
+    '<div style="display:flex;flex-direction:column;gap:16px;">'
+
+    + '<!-- 1. TOP OVERALL STATS KPI GRID -->'
+    + '<div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:12px;">'
+    + '  <div class="subj-stat-card stat-green">'
+    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Total Count</span><div class="subj-stat-ic"><re-icon icon="users" size="15"></re-icon></div></div>'
+    + '    <div class="subj-stat-val">' + total + ' <span class="subj-stat-unit">Students</span></div>'
+    + '    <div class="subj-stat-sub">100% Class Roster</div>'
+    + '  </div>'
+
+    + '  <div class="subj-stat-card stat-blue">'
+    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Boys</span><div class="subj-stat-ic"><re-icon icon="user" size="15"></re-icon></div></div>'
+    + '    <div class="subj-stat-val">' + boys + ' <span class="subj-stat-unit">' + boysPct + '</span></div>'
+    + '    <div class="subj-stat-sub">Male students</div>'
+    + '  </div>'
+
+    + '  <div class="subj-stat-card stat-pink">'
+    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Girls</span><div class="subj-stat-ic"><re-icon icon="user" size="15"></re-icon></div></div>'
+    + '    <div class="subj-stat-val">' + girls + ' <span class="subj-stat-unit">' + girlsPct + '</span></div>'
+    + '    <div class="subj-stat-sub">Female students</div>'
+    + '  </div>'
+    + '</div>'
+
+    + '<!-- 2. SEPARATE STATS: HOSTELLER/DAYSCHOLAR x BOYS/GIRLS -->'
+    + '<div class="subj-section-card" style="margin:0;">'
+    + '  <div class="subj-section-hd" style="padding:11px 16px;">'
+    + '    <div class="subj-section-title" style="font-size:13px;"><re-icon icon="trend-up" size="14"></re-icon> <span>Demographic Cross-Segment Stats</span></div>'
+    + '    <span style="font-size:11px;color:var(--tmu);">Separate counts for hostellers &amp; day scholars by gender</span>'
+    + '  </div>'
+    + '  <div class="subj-section-bd" style="padding:14px 16px;">'
+    + '    <div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:12px;">'
+
+    + '      <!-- Hostellers - Girls -->'
+    + '      <div style="background:rgba(236,72,153,0.04);border:1px solid rgba(236,72,153,0.22);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;justify-content:space-between;position:relative;">'
+    + '        <div>'
+    + '          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">'
+    + '            <span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:#db2777;">Hostellers — Girls</span>'
+    + '            <span style="background:rgba(236,72,153,0.14);color:#db2777;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:8px;">Hostel · Female</span>'
+    + '          </div>'
+    + '          <div style="font-size:26px;font-weight:800;color:var(--td);line-height:1.1;display:flex;align-items:baseline;gap:6px;">'
+    + '            ' + hostellerGirls
+    + '            <span style="font-size:12px;font-weight:600;color:var(--tmu);">' + hGirlsClassPct + ' of class</span>'
+    + '          </div>'
+    + '        </div>'
+    + '        <div style="margin-top:10px;padding-top:10px;border-top:1px dashed rgba(236,72,153,0.2);display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--tmu);">'
+    + '          <span>Share of Hostellers: <b style="color:var(--td);">' + hGirlsHostelPct + '</b></span>'
+    + '          <span>Share of Girls: <b style="color:var(--td);">' + hGirlsGenderPct + '</b></span>'
+    + '        </div>'
+    + '      </div>'
+
+    + '      <!-- Hostellers - Boys -->'
+    + '      <div style="background:rgba(99,102,241,0.04);border:1px solid rgba(99,102,241,0.22);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;justify-content:space-between;position:relative;">'
+    + '        <div>'
+    + '          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">'
+    + '            <span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:#4f46e5;">Hostellers — Boys</span>'
+    + '            <span style="background:rgba(99,102,241,0.14);color:#4f46e5;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:8px;">Hostel · Male</span>'
+    + '          </div>'
+    + '          <div style="font-size:26px;font-weight:800;color:var(--td);line-height:1.1;display:flex;align-items:baseline;gap:6px;">'
+    + '            ' + hostellerBoys
+    + '            <span style="font-size:12px;font-weight:600;color:var(--tmu);">' + hBoysClassPct + ' of class</span>'
+    + '          </div>'
+    + '        </div>'
+    + '        <div style="margin-top:10px;padding-top:10px;border-top:1px dashed rgba(99,102,241,0.2);display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--tmu);">'
+    + '          <span>Share of Hostellers: <b style="color:var(--td);">' + hBoysHostelPct + '</b></span>'
+    + '          <span>Share of Boys: <b style="color:var(--td);">' + hBoysGenderPct + '</b></span>'
+    + '        </div>'
+    + '      </div>'
+
+    + '      <!-- Day Scholars - Girls -->'
+    + '      <div style="background:rgba(245,158,11,0.04);border:1px solid rgba(245,158,11,0.22);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;justify-content:space-between;position:relative;">'
+    + '        <div>'
+    + '          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">'
+    + '            <span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:#d97706;">Day Scholars — Girls</span>'
+    + '            <span style="background:rgba(245,158,11,0.14);color:#d97706;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:8px;">Day Scholar · Female</span>'
+    + '          </div>'
+    + '          <div style="font-size:26px;font-weight:800;color:var(--td);line-height:1.1;display:flex;align-items:baseline;gap:6px;">'
+    + '            ' + dayScholarGirls
+    + '            <span style="font-size:12px;font-weight:600;color:var(--tmu);">' + dsGirlsClassPct + ' of class</span>'
+    + '          </div>'
+    + '        </div>'
+    + '        <div style="margin-top:10px;padding-top:10px;border-top:1px dashed rgba(245,158,11,0.2);display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--tmu);">'
+    + '          <span>Share of Day Scholars: <b style="color:var(--td);">' + dsGirlsDsPct + '</b></span>'
+    + '          <span>Share of Girls: <b style="color:var(--td);">' + dsGirlsGenderPct + '</b></span>'
+    + '        </div>'
+    + '      </div>'
+
+    + '      <!-- Day Scholars - Boys -->'
+    + '      <div style="background:rgba(59,130,246,0.04);border:1px solid rgba(59,130,246,0.22);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;justify-content:space-between;position:relative;">'
+    + '        <div>'
+    + '          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">'
+    + '            <span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:#2563eb;">Day Scholars — Boys</span>'
+    + '            <span style="background:rgba(59,130,246,0.14);color:#2563eb;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:8px;">Day Scholar · Male</span>'
+    + '          </div>'
+    + '          <div style="font-size:26px;font-weight:800;color:var(--td);line-height:1.1;display:flex;align-items:baseline;gap:6px;">'
+    + '            ' + dayScholarBoys
+    + '            <span style="font-size:12px;font-weight:600;color:var(--tmu);">' + dsBoysClassPct + ' of class</span>'
+    + '          </div>'
+    + '        </div>'
+    + '        <div style="margin-top:10px;padding-top:10px;border-top:1px dashed rgba(59,130,246,0.2);display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--tmu);">'
+    + '          <span>Share of Day Scholars: <b style="color:var(--td);">' + dsBoysDsPct + '</b></span>'
+    + '          <span>Share of Boys: <b style="color:var(--td);">' + dsBoysGenderPct + '</b></span>'
+    + '        </div>'
+    + '      </div>'
+
+    + '    </div>'
+    + '  </div>'
+    + '</div>'
+
+    + '<!-- 3. VISUAL DISTRIBUTION BARS -->'
+    + '<div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(280px, 1fr));gap:12px;">'
+    + '  <!-- Gender Balance Bar -->'
+    + '  <div style="background:#f8fafc;padding:12px 16px;border-radius:12px;border:1px solid var(--br);">'
+    + '    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:12px;">'
+    + '      <span style="font-weight:700;color:var(--td);display:flex;align-items:center;gap:6px;">'
+    + '        <re-icon icon="users" size="14" style="color:var(--gD);"></re-icon> Gender Ratio'
+    + '      </span>'
+    + '      <span style="font-size:11px;font-weight:600;color:var(--tmu);">' + boys + ' Boys (' + boysPct + ') · ' + girls + ' Girls (' + girlsPct + ')' + (othersGender > 0 ? (' · ' + othersGender + ' Other') : '') + '</span>'
+    + '    </div>'
+    + '    <div style="height:10px;border-radius:5px;background:#e2e8f0;overflow:hidden;display:flex;">'
+    + '      <div style="width:' + boysWidthPct + '%;background:#3b82f6;" title="Boys: ' + boys + ' (' + boysPct + ')"></div>'
+    + '      <div style="width:' + girlsWidthPct + '%;background:#ec4899;" title="Girls: ' + girls + ' (' + girlsPct + ')"></div>'
+    +        (othersGender > 0 ? '<div style="width:' + otherWidthPct + '%;background:#8b5cf6;" title="Other: ' + othersGender + '"></div>' : '')
+    + '    </div>'
+    + '    <div style="display:flex;gap:14px;margin-top:6px;font-size:11px;color:var(--tmu);">'
+    + '      <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:8px;height:8px;border-radius:2px;background:#3b82f6;"></span> Boys ' + boysPct + '</span>'
+    + '      <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:8px;height:8px;border-radius:2px;background:#ec4899;"></span> Girls ' + girlsPct + '</span>'
+    +        (othersGender > 0 ? '<span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:8px;height:8px;border-radius:2px;background:#8b5cf6;"></span> Other ' + getPct(othersGender, total) + '</span>' : '')
+    + '    </div>'
+    + '  </div>'
+
+    + '  <!-- Residency Balance Bar -->'
+    + '  <div style="background:#f8fafc;padding:12px 16px;border-radius:12px;border:1px solid var(--br);">'
+    + '    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:12px;">'
+    + '      <span style="font-weight:700;color:var(--td);display:flex;align-items:center;gap:6px;">'
+    + '        <re-icon icon="home" size="14" style="color:#d97706;"></re-icon> Residency Ratio'
+    + '      </span>'
+    + '      <span style="font-size:11px;font-weight:600;color:var(--tmu);">' + dayScholars + ' Day Scholars (' + dayScholarsPct + ') · ' + hostellers + ' Hostellers (' + hostellersPct + ')</span>'
+    + '    </div>'
+    + '    <div style="height:10px;border-radius:5px;background:#e2e8f0;overflow:hidden;display:flex;">'
+    + '      <div style="width:' + dsWidthPct + '%;background:#f59e0b;" title="Day Scholars: ' + dayScholars + ' (' + dayScholarsPct + ')"></div>'
+    + '      <div style="width:' + hWidthPct + '%;background:#6366f1;" title="Hostellers: ' + hostellers + ' (' + hostellersPct + ')"></div>'
+    + '    </div>'
+    + '    <div style="display:flex;gap:14px;margin-top:6px;font-size:11px;color:var(--tmu);">'
+    + '      <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:8px;height:8px;border-radius:2px;background:#f59e0b;"></span> Day Scholars ' + dayScholarsPct + '</span>'
+    + '      <span style="display:inline-flex;align-items:center;gap:4px;"><span style="width:8px;height:8px;border-radius:2px;background:#6366f1;"></span> Hostellers ' + hostellersPct + '</span>'
+    + '    </div>'
+    + '  </div>'
+    + '</div>'
+
+    + '</div>';
 }
 
 function filterClassRoster(query) {
@@ -5640,7 +6268,7 @@ function saveClassSubjAssignments() {
           throw new Error('DB Error: ' + (d && d.error ? d.error : 'Unknown'));
         }
 
-        return apiCall('GET', '/assignments').then(function (all) {
+        return apiCall('GET', '/assignments?all=true').then(function (all) {
           if (Array.isArray(all)) DB.set('assignments', all);
           closeModalBg('m-asgn-subj');
           addLog('Assignments Bulk Saved', d.count + ' subjects <re-icon icon="arrow-right"></re-icon> ' + cls.name);
@@ -5735,7 +6363,7 @@ function rmAsgn(assignmentId, fromView) {
       if (d && d.error) {
         throw new Error('Error: ' + d.error);
       }
-      return apiCall('GET', '/assignments').then(function (all) {
+      return apiCall('GET', '/assignments?all=true').then(function (all) {
         if (Array.isArray(all)) DB.set('assignments', all);
         addLog('Assignment Removed', '');
         if (fromView === 'class') openCD(currentClassId);
@@ -5814,11 +6442,11 @@ function _renderUnifiedOverview(subj, customAssignments) {
   var fullCourseName = (subj.name || subj.courseName || subj.subjectName || '').trim() || '—';
   var credits = (subj.credits != null ? Number(subj.credits) : 0);
   var type = (subj.type || 'Theory').trim();
-  
+  var typeLower = type.toLowerCase();
 
   var regInfo = getSubjectRegulationInfo(subj);
   var regCode = (regInfo && regInfo.code ? String(regInfo.code) : String(subj.regulation || '2025')).replace(/^R(?:egulation)?\s*/i, '').trim() || '2025';
-  
+  var regName = 'Regulation ' + regCode;
 
   var deptName = (subj.deptName || '').trim();
   if (!deptName && subj.deptId) {
@@ -5839,32 +6467,98 @@ function _renderUnifiedOverview(subj, customAssignments) {
   var classesCount = assignments.length;
   var teachersCount = uniqueTeachers.length;
 
-  container.innerHTML = MusterRec.facts([
-      { n: credits, label: 'Credits' },
-      { n: classesCount, label: classesCount === 1 ? 'Class' : 'Classes', act: 'assign' },
-      { n: teachersCount, label: teachersCount === 1 ? 'Teacher' : 'Teachers', act: 'assign' },
-      { n: type, label: 'Type' }
-    ]) +
-    MusterRec.pairs([
-      { label: 'Full name', value: fullCourseName },
-      { label: 'Department', value: deptName },
-      { label: 'Course code', value: courseCode },
-      { label: 'Short name', value: shortForm },
-      { label: 'Subject code', value: subjectCode },
-      { label: 'Regulation', value: regCode }
-    ]) +
-    MusterRec.part({
-      title: 'Classes and teachers', all: 'assign', empty: 'No class has this subject yet.', add: { act: 'assign', label: 'Choose classes and teachers' },
-      rows: assignments.map(function (a) {
-        var cls = (DB.get('classes') || []).find(function (x) { return String(x._id) === String(a.classId); });
-        var tch = (DB.get('teachers') || []).find(function (t) { return String(t._id) === String(a.teacherId); });
-        return {
-          title: a.className || (cls ? cls.name : 'Class'),
-          sub: [a.teacherName || (tch ? tch.name : 'No teacher yet'), tch && (tch.designation || tch.desig)].filter(Boolean).join(', '),
-          right: a.hallNo ? 'Room ' + a.hallNo : 'No room'
-        };
-      })
-    });
+  var assignmentsHtml = '';
+  if (assignments.length > 0) {
+    assignmentsHtml = '<div class="subj-asgn-grid">' + assignments.map(function (a) {
+      var cls = (DB.get('classes') || []).find(function (c) { return String(c._id) === String(a.classId); });
+      var clsName = a.className || (cls ? cls.name : 'Class Section');
+
+      var tch = (DB.get('teachers') || []).find(function (t) { return String(t._id) === String(a.teacherId); });
+      var tName = a.teacherName || (tch ? tch.name : 'Unassigned Faculty');
+      var tInitial = (tName.charAt(0) || 'T').toUpperCase();
+      var tDesig = tch && (tch.designation || tch.desig) ? ' · ' + (tch.designation || tch.desig) : '';
+
+      var hall = a.hallNo ? 'Hall ' + a.hallNo : 'Hall Unassigned';
+
+      return '<div class="subj-asgn-card">'
+        + '<div class="subj-asgn-left">'
+        + '  <div class="subj-asgn-cls"><re-icon icon="chalkboard" size="14"></re-icon> <span>' + escapeHtml(clsName) + '</span></div>'
+        + '  <div class="subj-asgn-tchr"><span class="subj-tchr-av">' + escapeHtml(tInitial) + '</span> <span>' + escapeHtml(tName) + '<span style="font-size:11px;color:var(--tmu);font-weight:400;">' + escapeHtml(tDesig) + '</span></span></div>'
+        + '</div>'
+        + '<div class="subj-asgn-right">'
+        + '  <span class="subj-asgn-hall"><re-icon icon="pin" size="12"></re-icon> ' + escapeHtml(hall) + '</span>'
+        + '  <button type="button" class="btn-xs btn-out" onclick="switchSubjectTab(\'assign\')" title="Edit in Assign tab" style="padding:3px 7px;"><re-icon icon="edit" size="11"></re-icon></button>'
+        + '</div>'
+        + '</div>';
+    }).join('') + '</div>';
+  } else {
+    assignmentsHtml = '<div class="subj-asgn-empty">'
+      + '<div class="subj-empty-icon"><re-icon icon="clipboard-list" size="24"></re-icon></div>'
+      + '<div class="subj-empty-title">No Classes Assigned Yet</div>'
+      + '<div class="subj-empty-desc">This subject is not currently assigned to any class or faculty member. Link sections to designate teachers and lecture halls for timetable scheduling.</div>'
+      + '<button type="button" class="btn-out btn-sm" onclick="switchSubjectTab(\'assign\')" style="margin-top:4px;"><re-icon icon="plus" size="13"></re-icon> Assign Staff &amp; Hall</button>'
+      + '</div>';
+  }
+
+  container.innerHTML =
+    '<!-- 1. STATS GRID -->'
+    + '<div class="subj-stats-grid" id="sd-stats">'
+    + '  <div class="subj-stat-card stat-green">'
+    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Credits</span><div class="subj-stat-ic"><re-icon icon="graduation-cap" size="15"></re-icon></div></div>'
+    + '    <div class="subj-stat-val">' + credits + ' <span class="subj-stat-unit">Credits</span></div>'
+    + '    <div class="subj-stat-sub">~' + credits + ' hours / week load</div>'
+    + '  </div>'
+    + '  <div class="subj-stat-card stat-blue">'
+    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Classes</span><div class="subj-stat-ic"><re-icon icon="chalkboard" size="15"></re-icon></div></div>'
+    + '    <div class="subj-stat-val">' + classesCount + ' <span class="subj-stat-unit">' + (classesCount === 1 ? 'Class' : 'Classes') + '</span></div>'
+    + '    <div class="subj-stat-sub">' + (classesCount > 0 ? 'Assigned to active sections' : 'Unassigned in timetable') + '</div>'
+    + '  </div>'
+    + '  <div class="subj-stat-card stat-amber">'
+    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Faculty</span><div class="subj-stat-ic"><re-icon icon="teacher" size="15"></re-icon></div></div>'
+    + '    <div class="subj-stat-val">' + teachersCount + ' <span class="subj-stat-unit">' + (teachersCount === 1 ? 'Teacher' : 'Teachers') + '</span></div>'
+    + '    <div class="subj-stat-sub">' + (teachersCount > 0 ? 'Handling teaching instruction' : 'Pending faculty assignment') + '</div>'
+    + '  </div>'
+    + '  <div class="subj-stat-card stat-purple">'
+    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Type</span><div class="subj-stat-ic"><re-icon icon="book-open" size="15"></re-icon></div></div>'
+    + '    <div class="subj-stat-val"><span class="subj-type-badge ' + typeLower + '">' + escapeHtml(type) + '</span></div>'
+    + '    <div class="subj-stat-sub">Curricular Modality</div>'
+    + '  </div>'
+    + '</div>'
+    + '<!-- 2. SPECIFICATIONS CARD -->'
+    + '<div class="subj-section-card">'
+    + '  <div class="subj-section-hd">'
+    + '    <div class="subj-section-title"><re-icon icon="settings" size="14"></re-icon> <span>Subject Specifications &amp; Curriculum</span></div>'
+    + '    <button type="button" class="btn-xs btn-out" onclick="switchSubjectTab(\'edit\')"><re-icon icon="edit" size="12"></re-icon> Edit Details</button>'
+    + '  </div>'
+    + '  <div class="subj-section-bd">'
+    + '    <div class="subj-specs-grid">'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Course Code</span><span class="subj-spec-val" style="font-family:monospace;letter-spacing:.3px;">' + escapeHtml(courseCode) + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Full Course Name</span><span class="subj-spec-val">' + escapeHtml(fullCourseName) + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Short Code</span><span class="subj-spec-val">' + escapeHtml(shortForm) + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Subject Code (Full)</span><span class="subj-spec-val" style="color:var(--gD);font-family:monospace;">' + escapeHtml(subjectCode) + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Department</span><span class="subj-spec-val">' + escapeHtml(deptName) + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Regulation</span><span class="subj-spec-val" style="display:inline-flex;align-items:center;gap:6px;"><span style="font-size:11px;font-weight:700;padding:2px 7px;border-radius:4px;background:var(--gLt);color:var(--gD);">R' + escapeHtml(regCode) + '</span> ' + escapeHtml(regName) + '</span></div>'
+    + '    </div>'
+    + '  </div>'
+    + '</div>'
+    + '<!-- 3. ASSIGNMENTS CARD -->'
+    + '<div class="subj-section-card">'
+    + '  <div class="subj-section-hd">'
+    + '    <div class="subj-section-title"><re-icon icon="pin" size="14"></re-icon> <span>Class &amp; Faculty Assignments</span><span style="background:var(--gLt);color:var(--gD);font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;margin-left:4px;">' + classesCount + '</span></div>'
+    + '    <button type="button" class="btn-xs btn-out" onclick="switchSubjectTab(\'assign\')"><re-icon icon="plus" size="12"></re-icon> Assign Sections</button>'
+    + '  </div>'
+    + '  <div class="subj-section-bd" id="sd-asgn" style="padding:14px 18px;">'
+    +      assignmentsHtml
+    + '  </div>'
+    + '</div>'
+    + '<!-- 4. FOOTER TOOLBAR -->'
+    + '<div class="subj-overview-ft">'
+    + '  <button type="button" class="btn bdan bsm" onclick="unifiedDeleteSubject()"><re-icon icon="trash2" size="14"></re-icon> Delete Subject</button>'
+    + '  <div style="display:flex;gap:10px;align-items:center;">'
+    + '    <button type="button" class="btn-out bsm" onclick="switchSubjectTab(\'edit\')"><re-icon icon="edit" size="14"></re-icon> Edit Details</button>'
+    + '    <button type="button" class="btn-pri bsm" onclick="switchSubjectTab(\'assign\')"><re-icon icon="pin" size="14"></re-icon> Manage Staff &amp; Hall</button>'
+    + '  </div>'
+    + '</div>';
 }
 
 function switchSubjectTab(tabName) {
@@ -5878,7 +6572,12 @@ function switchSubjectTab(tabName) {
     if (btn) btn.classList.toggle('act', t === tabName);
     if (panel) panel.style.display = t === tabName ? 'block' : 'none';
   });
-  MusterRec.tab('m-subj-unified', tabName);
+  if (document.querySelector('#m-subj-unified .pop-tabs')) {
+    MusterRec.tab('m-subj-unified', tabName);
+  } else {
+    var _smBody = document.querySelector('#m-subj-unified .subj-modal-body');
+    if (_smBody) _smBody.scrollTop = 0;
+  }
 }
 
 function openSubjectModal(subjectId, initialTab) {
@@ -7241,7 +7940,7 @@ function apiBulkSaveAssignments(subjectId, assignments) {
         var currentSubj = (DB.get('subjects') || []).find(function (s) { return String(s._id) === String(subjectId); });
         if (currentSubj) _renderUnifiedOverview(currentSubj, enriched);
 
-        apiCall('GET', '/assignments')
+        apiCall('GET', '/assignments?all=true')
           .then(function (allAssignments) {
             if (Array.isArray(allAssignments)) {
               DB.set('assignments', allAssignments);
@@ -10178,11 +10877,10 @@ function _renderTeacherGrid(data) {
       + '<div class="emtx">' + emptyMsg + '</div>'
       + '<div style="margin-top:10px;font-size:12px;color:var(--tdi);">Add a teacher using the button above.</div></div>';
   } else {
-    var assignments = Array.isArray(DB.get('assignments')) ? DB.get('assignments') : [];
     // A phone shows 20 at a time (js/shared/phonePortal.shared.js)
     if (window.MusterPhone) display = window.MusterPhone.part('teachers', display, renderTeachers);
     grid.innerHTML = display.map(function (teacher) {
-      var assignmentCount = assignments.filter(function (a) { return a.teacherId === teacher._id; }).length;
+      var subjectCount = _subjectCountOf(teacher);
       var nameInitial = ((teacher.name || '')[0] || 'T').toUpperCase();
       var tid = teacher._id;
       var isActive = teacher.status ? teacher.status === 'active' : (teacher.active !== false);
@@ -10220,7 +10918,7 @@ function _renderTeacherGrid(data) {
         + '</span>'
         + '</div>'
         + '<div class="st2">'
-        + '<span>Subjects<b>' + assignmentCount + '</b></span>'
+        + '<span>Subjects<b>' + subjectCount + '</b></span>'
         + '<span>Status<em class="' + (isActive ? 'active' : 'inactive') + '">' + (isActive ? 'Active' : 'Inactive') + '</em></span>'
         + '</div>'
         + '<button class="vb" type="button" onclick="event.stopPropagation();openTD(\'' + tid + '\')" title="View / Edit teacher">'
@@ -10306,15 +11004,25 @@ function sortTeachersBy(column) {
   _renderTeacherGrid(_teacherData);
 }
 
+/** The teaching allocations of a teacher: one for each class and subject. */
+function _allocationsOf(teacher) {
+  return (DB.get('assignments') || []).filter(function (a) {
+    return String(a.teacherId) === String(teacher._id) || Boolean(teacher.trackId && a.teacherTrackId === teacher.trackId);
+  });
+}
+
+/** Three classes of one subject are one subject. */
+function _subjectCountOf(teacher) {
+  return new Set(_allocationsOf(teacher).map(function (a) { return String(a.subjectId || a.subjectName); })).size;
+}
+
 // Exports the currently filtered + sorted teacher list to an .xlsx file
 function exportTeachersXlsx() {
   var list = _getFilteredTeachers(_teacherData);
   if (!list.length) { dbToast('No teachers to export', 'warn'); return; }
-  var assignments = Array.isArray(DB.get('assignments')) ? DB.get('assignments') : [];
   var headers = ['#', 'Name', 'Emp ID', 'Department', 'Designation', 'Email', 'Roles', 'Subjects'];
   var rows = list.map(function (t, i) {
-    var tid = t.trackId || t._id;
-    var subjectCount = assignments.filter(function (a) { return a.teacherId === tid; }).length;
+    var subjectCount = _subjectCountOf(t);
     var roles = [];
     if (t.isHOD) roles.push('HOD');
     if (t.isClassAdvisor) roles.push('Class Advisor');
@@ -10404,7 +11112,12 @@ function switchTeacherTab(tabName) {
     if (btn) btn.classList.toggle('act', t === tabName);
     if (panel) panel.style.display = (t === tabName ? 'block' : 'none');
   });
-  MusterRec.tab('m-tch-detail', tabName);
+  if (document.querySelector('#m-tch-detail .pop-tabs')) {
+    MusterRec.tab('m-tch-detail', tabName);
+  } else {
+    var _tmBody = document.querySelector('#m-tch-detail .subj-modal-body');
+    if (_tmBody) _tmBody.scrollTop = 0;
+  }
 }
 
 MusterRec.on('m-edit-dept', {
@@ -10430,6 +11143,7 @@ MusterRec.on('m-subj-unified', {
 });
 MusterRec.on('m-tch-detail', {
   edit: function () { switchTeacherTab('edit'); }, classes: function () { switchTeacherTab('allocations'); }, add: function () { oaat(); }, remove: function (id) { rmAsgn(id, 'teacher'); },
+  delete: function () { var d = document.getElementById('td-del'); if (d && !d.hidden) d.click(); },
   'open-class': function (id) { closeModalBg('m-tch-detail'); openCD(id); }
 });
 window.switchTeacherTab = switchTeacherTab;
@@ -10509,6 +11223,8 @@ function _populateEditTeacherForm(teacher) {
 
   var delEl = document.getElementById('td-del');
   var tid = teacher._id || teacher.roleDocId || teacher.trackId;
+  var menuDelEl = document.querySelector('#m-tch-detail .rec-menu [data-rec="delete"]');
+  if (menuDelEl) menuDelEl.hidden = Boolean(teacher.isSudoAdmin);
   if (delEl) {
     delEl.hidden = Boolean(teacher.isSudoAdmin); // a Sudo Admin account cannot be deleted
     delEl.onclick = function () {
@@ -10521,7 +11237,7 @@ function _renderTeacherUnifiedOverview(teacher, assignments) {
   var container = document.getElementById('td-overview-content');
   if (!container || !teacher) return;
 
-  
+  var tid = teacher._id || teacher.roleDocId || teacher.trackId;
   var teacherAssignments = Array.isArray(assignments) ? assignments : [];
 
   // Update badge counter
@@ -10552,29 +11268,119 @@ function _renderTeacherUnifiedOverview(teacher, assignments) {
       (teacher.name && c.advisorTeacherName && c.advisorTeacherName.trim().toLowerCase() === teacher.name.trim().toLowerCase());
   });
 
-  container.innerHTML = MusterRec.facts([
-      { n: uniqueClasses.length, label: uniqueClasses.length === 1 ? 'Class' : 'Classes', act: 'classes' },
-      { n: uniqueSubjects.length, label: uniqueSubjects.length === 1 ? 'Subject' : 'Subjects', act: 'classes' },
-      { n: totalCredits ? 'About ' + totalCredits : 0, label: 'Hours a week' },
-      { n: advisorClasses.length, label: advisorClasses.length === 1 ? 'Class as advisor' : 'Classes as advisor' }
-    ]) +
-    MusterRec.pairs([
-      { label: 'Employee ID', value: teacher.empId || teacher.employeeNo },
-      { label: 'Designation', value: teacher.desig || teacher.designation },
-      { label: 'Department', value: _cleanTeacherDeptName(teacher.dept) || _cleanTeacherDeptName(teacher.department) },
-      { label: 'Username', value: teacher.username },
-      { label: 'Email', value: teacher.email }
-    ]) +
-    (advisorClasses.length ? MusterRec.part({
-      title: 'Class advisor of',
-      rows: advisorClasses.map(function (c) { return { title: c.name, sub: c.year || '', act: 'open-class', id: c._id }; })
-    }) : '') +
-    MusterRec.part({
-      title: 'Classes and subjects', all: 'classes', empty: 'This teacher has no classes yet.', add: { act: 'add', label: 'Add a class' },
-      rows: teacherAssignments.map(function (a) {
-        return { title: a.subjectName || 'Subject', sub: [a.className, a.deptName].filter(Boolean).join(', '), right: a.hallNo ? 'Room ' + a.hallNo : 'No room' };
-      })
-    });
+  var roleText = teacher.desig || teacher.designation || 'Faculty Member';
+  var advisorBadgeHtml = advisorClasses.length
+    ? '<span class="subj-type-badge lab" style="font-size:13px;padding:3px 10px;">Class Advisor (' + advisorClasses.length + ')</span>'
+    : '<span class="subj-type-badge theory" style="font-size:13px;padding:3px 10px;">' + escapeHtml(roleText) + '</span>';
+
+  // Assignments card markup
+  var assignmentsHtml = '';
+  if (teacherAssignments.length > 0) {
+    assignmentsHtml = '<div class="subj-asgn-grid">' + teacherAssignments.map(function (a) {
+      var hall = a.hallNo ? 'Hall ' + a.hallNo : 'Hall Unassigned';
+      return '<div class="subj-asgn-card">'
+        + '<div class="subj-asgn-left">'
+        + '  <div class="subj-asgn-cls"><re-icon icon="book-open" size="14"></re-icon> <span style="font-weight:700;">' + escapeHtml(a.subjectName || 'Subject') + '</span></div>'
+        + '  <div class="subj-asgn-tchr">'
+        + '    <span class="pill pri" style="font-size:11px;padding:2px 8px;border-radius:6px;"><re-icon icon="chalkboard" size="11"></re-icon> ' + escapeHtml(a.className || 'Class') + '</span>'
+        + (a.deptName ? ' <span style="font-size:11px;color:var(--tmu);">' + escapeHtml(a.deptName) + '</span>' : '')
+        + '  </div>'
+        + '</div>'
+        + '<div class="subj-asgn-right">'
+        + '  <span class="subj-asgn-hall"><re-icon icon="pin" size="12"></re-icon> ' + escapeHtml(hall) + '</span>'
+        + '  <button type="button" class="btn bdan bxs" onclick="rmAsgn(\'' + a._id + '\',\'teacher\')" title="Remove Assignment" style="padding:4px 8px;border-radius:6px;"><re-icon icon="trash2" size="12"></re-icon></button>'
+        + '</div>'
+        + '</div>';
+    }).join('') + '</div>';
+  } else {
+    assignmentsHtml = '<div class="subj-asgn-empty">'
+      + '<div class="subj-empty-icon"><re-icon icon="book-open" size="24"></re-icon></div>'
+      + '<div class="subj-empty-title">No Teaching Allocations Yet</div>'
+      + '<div class="subj-empty-desc">This faculty member is not currently assigned to teach any course subjects or class sections.</div>'
+      + '<button type="button" class="btn-out btn-sm" onclick="oaat()" style="margin-top:4px;"><re-icon icon="plus" size="13"></re-icon> Add Class Assignment</button>'
+      + '</div>';
+  }
+
+  // Advisor card
+  var advisorCardHtml = '';
+  if (advisorClasses.length > 0) {
+    advisorCardHtml = '<div class="subj-section-card" style="margin-top:12px;">'
+      + '<div class="subj-section-hd" style="padding:10px 14px;">'
+      + '  <div class="subj-section-title" style="font-size:12.5px;"><re-icon icon="user-check" size="14"></re-icon> <span>Assigned Class Advisor Mentorship</span><span class="pill pri" style="font-size:11px;padding:2px 8px;margin-left:4px;">' + advisorClasses.length + ' Sections</span></div>'
+      + '</div>'
+      + '<div class="subj-section-bd" style="padding:12px 14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">'
+      + advisorClasses.map(function (c) {
+        return '<div style="background:var(--gLt);border:1px solid var(--br);border-radius:8px;padding:6px 12px;display:flex;align-items:center;gap:8px;">'
+          + '<span style="font-weight:700;font-size:12.5px;color:var(--gD);">' + escapeHtml(c.name) + '</span>'
+          + '<button type="button" class="btn-xs btn-out" onclick="closeModalBg(\'m-tch-detail\');openCD(\'' + c._id + '\')" title="Open Class Details" style="padding:2px 6px;"><re-icon icon="external-link" size="10"></re-icon></button>'
+          + '</div>';
+      }).join('')
+      + '</div></div>';
+  }
+
+  container.innerHTML =
+    '<!-- 1. STATS KPI GRID -->'
+    + '<div class="subj-stats-grid">'
+    + '  <div class="subj-stat-card stat-green">'
+    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Classes</span><div class="subj-stat-ic"><re-icon icon="chalkboard" size="15"></re-icon></div></div>'
+    + '    <div class="subj-stat-val">' + uniqueClasses.length + ' <span class="subj-stat-unit">' + (uniqueClasses.length === 1 ? 'Section' : 'Sections') + '</span></div>'
+    + '    <div class="subj-stat-sub">' + (uniqueClasses.length > 0 ? 'Instructing cohorts' : 'No sections assigned') + '</div>'
+    + '  </div>'
+    + '  <div class="subj-stat-card stat-blue">'
+    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Subjects</span><div class="subj-stat-ic"><re-icon icon="book-open" size="15"></re-icon></div></div>'
+    + '    <div class="subj-stat-val">' + uniqueSubjects.length + ' <span class="subj-stat-unit">' + (uniqueSubjects.length === 1 ? 'Course' : 'Courses') + '</span></div>'
+    + '    <div class="subj-stat-sub">' + (uniqueSubjects.length > 0 ? 'Unique subjects taught' : 'No courses assigned') + '</div>'
+    + '  </div>'
+    + '  <div class="subj-stat-card stat-amber">'
+    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Weekly Load</span><div class="subj-stat-ic"><re-icon icon="clock" size="15"></re-icon></div></div>'
+    + '    <div class="subj-stat-val">~' + totalCredits + ' <span class="subj-stat-unit">Hrs / Wk</span></div>'
+    + '    <div class="subj-stat-sub">' + totalCredits + ' curriculum credits assigned</div>'
+    + '  </div>'
+    + '  <div class="subj-stat-card stat-purple">'
+    + '    <div class="subj-stat-hd"><span class="subj-stat-label">Role Status</span><div class="subj-stat-ic"><re-icon icon="user-check" size="15"></re-icon></div></div>'
+    + '    <div class="subj-stat-val">' + advisorBadgeHtml + '</div>'
+    + '    <div class="subj-stat-sub">' + (advisorClasses.length > 0 ? 'Designated Class Advisor' : 'Academic Faculty Member') + '</div>'
+    + '  </div>'
+    + '</div>'
+    + '<!-- 2. SPECIFICATIONS CARD -->'
+    + '<div class="subj-section-card">'
+    + '  <div class="subj-section-hd">'
+    + '    <div class="subj-section-title"><re-icon icon="settings" size="14"></re-icon> <span>Faculty Profile &amp; Departmental Data</span></div>'
+    + '    <button type="button" class="btn-xs btn-out" onclick="switchTeacherTab(\'edit\')"><re-icon icon="edit" size="12"></re-icon> Edit Details</button>'
+    + '  </div>'
+    + '  <div class="subj-section-bd">'
+    + '    <div class="subj-specs-grid">'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Faculty Name</span><span class="subj-spec-val" style="font-weight:700;">' + escapeHtml(teacher.name || teacher.fullName || '—') + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Employee ID</span><span class="subj-spec-val" style="font-family:monospace;letter-spacing:.3px;color:var(--gD);">' + escapeHtml(teacher.empId || teacher.employeeNo || '—') + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Department</span><span class="subj-spec-val">' + escapeHtml(_cleanTeacherDeptName(teacher.dept) || _cleanTeacherDeptName(teacher.department) || '—') + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Designation</span><span class="subj-spec-val">' + escapeHtml(teacher.desig || teacher.designation || 'Faculty') + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Email Address</span><span class="subj-spec-val" style="word-break:break-all;">' + escapeHtml(teacher.email || '—') + '</span></div>'
+    + '      <div class="subj-spec-item"><span class="subj-spec-label">Username</span><span class="subj-spec-val" style="font-family:monospace;">' + escapeHtml(teacher.username || '—') + '</span></div>'
+    + '    </div>'
+    + '  </div>'
+    + '</div>'
+    + advisorCardHtml
+    + '<!-- 3. TEACHING ALLOCATIONS PREVIEW CARD -->'
+    + '<div class="subj-section-card">'
+    + '  <div class="subj-section-hd">'
+    + '    <div class="subj-section-title"><re-icon icon="book-open" size="14"></re-icon> <span>Teaching Subject Allocations</span><span style="background:var(--gLt);color:var(--gD);font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;margin-left:4px;">' + teacherAssignments.length + '</span></div>'
+    + '    <div style="display:flex;gap:6px;">'
+    + '      <button type="button" class="btn-xs btn-out" onclick="switchTeacherTab(\'allocations\')"><re-icon icon="list" size="12"></re-icon> Full Table</button>'
+    + '      <button type="button" class="btn-xs btn-pri" onclick="oaat()"><re-icon icon="plus" size="12"></re-icon> Add Assignment</button>'
+    + '    </div>'
+    + '  </div>'
+    + '  <div class="subj-section-bd" style="padding:14px 18px;">'
+    +      assignmentsHtml
+    + '  </div>'
+    + '</div>'
+    + '<!-- 4. FOOTER ACTION TOOLBAR -->'
+    + '<div class="subj-overview-ft">'
+    + '  <button type="button" class="btn bdan bsm" onclick="_confirmDeleteTeacher(\'' + tid + '\',\'' + escapeHtml((teacher.name || '').replace(/'/g, "\\'")) + '\',true)"><re-icon icon="trash2" size="14"></re-icon> Delete Teacher</button>'
+    + '  <div style="display:flex;gap:10px;align-items:center;">'
+    + '    <button type="button" class="btn-out bsm" onclick="switchTeacherTab(\'edit\')"><re-icon icon="edit" size="14"></re-icon> Edit Profile</button>'
+    + '    <button type="button" class="btn-pri bsm" onclick="oaat()"><re-icon icon="plus" size="14"></re-icon> Add Assignment</button>'
+    + '  </div>'
+    + '</div>';
 }
 
 function _renderTeacherAllocationsTab(teacher, assignments) {
@@ -10583,14 +11389,63 @@ function _renderTeacherAllocationsTab(teacher, assignments) {
 
   var teacherAssignments = Array.isArray(assignments) ? assignments : [];
 
-  container.innerHTML = teacherAssignments.length
-    ? MusterRec.table(['Subject', 'Type', 'Class', 'Department', 'Room', ''], teacherAssignments.map(function (a) {
-        var subj = (DB.get('subjects') || []).find(function (x) { return String(x._id) === String(a.subjectId); });
-        var name = a.subjectName || (subj ? subj.name : 'Subject');
-        return [{ t: name, code: subj ? subj.courseCode || subj.code || subj.shortForm : '', sub: (subj && subj.credits != null ? subj.credits : 3) + ' credits' }, (subj && subj.type) || 'Theory',
-          { t: a.className || 'Class' }, a.deptName, a.hallNo, { act: 'remove', id: a._id, del: 'Remove ' + name + ' from ' + (a.className || 'the class') }];
-      }))
-    : MusterRec.none('This teacher has no classes yet.');
+  if (!teacherAssignments.length) {
+    container.innerHTML = '<div style="text-align:center;padding:36px 18px;color:var(--tmu);font-size:13px;background:var(--bg2,#f8faf8);">'
+      + '<div style="font-size:28px;margin-bottom:6px;color:var(--tdi);"><re-icon icon="book-open" size="28"></re-icon></div>'
+      + '<div style="font-weight:700;color:var(--td);font-size:14px;margin-bottom:4px;">No Teaching Course Allocations</div>'
+      + '<div style="max-width:380px;margin:0 auto 12px;font-size:12px;color:var(--tmu);">Assign subjects and classes to designate teaching responsibilities and schedule timetables for this faculty member.</div>'
+      + '<button type="button" class="btn-pri btn-sm" onclick="oaat()"><re-icon icon="plus" size="13"></re-icon> Add Assignment</button>'
+      + '</div>';
+    return;
+  }
+
+  var rowsHtml = teacherAssignments.map(function (a, idx) {
+    var subj = (DB.get('subjects') || []).find(function (s) { return String(s._id) === String(a.subjectId); });
+    var subjCode = subj ? (subj.courseCode || subj.code || subj.shortForm || '—') : '—';
+    var subjType = subj && subj.type ? subj.type : 'Theory';
+    var typeLower = subjType.toLowerCase();
+    var credits = subj && subj.credits != null ? subj.credits : '3';
+    var hall = a.hallNo ? a.hallNo : '—';
+
+    return '<tr style="border-bottom:1px solid var(--br);">'
+      + '<td style="padding:10px 14px;font-size:12px;color:var(--tmu);font-weight:600;width:38px;">' + (idx + 1) + '</td>'
+      + '<td style="padding:10px 14px;">'
+      + '  <div style="font-weight:700;color:var(--td);font-size:13px;">' + escapeHtml(a.subjectName || (subj ? subj.name : 'Subject')) + '</div>'
+      + '  <div style="font-size:11px;color:var(--tmu);margin-top:2px;display:flex;align-items:center;gap:6px;">'
+      + '    <span style="font-family:monospace;background:var(--gLt);color:var(--gD);padding:1px 5px;border-radius:4px;font-weight:700;">' + escapeHtml(subjCode) + '</span>'
+      + '    <span>' + credits + ' Credits</span>'
+      + '  </div>'
+      + '</td>'
+      + '<td style="padding:10px 14px;">'
+      + '  <span class="subj-type-badge ' + (typeLower === 'lab' ? 'lab' : 'theory') + '" style="font-size:11.5px;padding:2px 8px;">' + escapeHtml(subjType) + '</span>'
+      + '</td>'
+      + '<td style="padding:10px 14px;">'
+      + '  <div style="font-weight:600;color:var(--td);font-size:12.5px;display:flex;align-items:center;gap:6px;">'
+      + '    <re-icon icon="chalkboard" size="14" style="color:var(--gD);"></re-icon> ' + escapeHtml(a.className || 'Class')
+      + '  </div>'
+      + '</td>'
+      + '<td style="padding:10px 14px;font-size:12px;color:var(--tmu);">' + escapeHtml(a.deptName || '—') + '</td>'
+      + '<td style="padding:10px 14px;font-size:12.5px;font-weight:600;color:var(--td);">'
+      + '  <span style="display:inline-flex;align-items:center;gap:4px;"><re-icon icon="pin" size="12" style="color:var(--tmu);"></re-icon> ' + escapeHtml(hall) + '</span>'
+      + '</td>'
+      + '<td style="padding:10px 14px;text-align:right;">'
+      + '  <button type="button" class="btn bdan bxs" onclick="rmAsgn(\'' + a._id + '\',\'teacher\')" title="Remove Assignment" style="padding:4px 8px;border-radius:6px;"><re-icon icon="trash2" size="12"></re-icon></button>'
+      + '</td>'
+      + '</tr>';
+  }).join('');
+
+  container.innerHTML = '<table class="tbl" style="width:100%;margin:0;border-collapse:collapse;">'
+    + '<thead><tr style="background:#f8fafc;border-bottom:1px solid var(--br);">'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">#</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Subject</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Type</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Class Section</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Department</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:left;text-transform:uppercase;">Location</th>'
+    + '<th style="padding:10px 14px;font-size:11px;font-weight:700;color:var(--tmu);text-align:right;text-transform:uppercase;">Action</th>'
+    + '</tr></thead>'
+    + '<tbody>' + rowsHtml + '</tbody>'
+    + '</table>';
 }
 
 function openTeacherModal(teacherId, initialTab) {
@@ -10632,10 +11487,7 @@ function openTeacherModal(teacherId, initialTab) {
   currentTeacherId = teacher._id || teacher.roleDocId || teacherId;
   var tid = teacher._id || teacher.roleDocId || teacherId;
 
-  var assignments = Array.isArray(DB.get('assignments')) ? DB.get('assignments') : [];
-  var teacherAssignments = assignments.filter(function (a) {
-    return String(a.teacherId) === String(tid) || (teacher.trackId && a.teacherTrackId === teacher.trackId);
-  });
+  var teacherAssignments = _allocationsOf({ _id: tid, trackId: teacher.trackId });
 
   // Header
   _updateTeacherUnifiedModalHeader(teacher);
@@ -10704,8 +11556,7 @@ function saveTchEdit() {
       if (!d) return;
       if (typeof window.clearModalDraft === 'function') window.clearModalDraft('m-tch-detail');
       addLog('Teacher Updated', '"' + name + '"');
-      openTeacherModal(currentTeacherId, 'overview');
-      _refreshTeacherList();
+      openTeacherModal(currentTeacherId, 'overview'); // the list is fresh: apiUpdateTeacher waits for it
       return d;
     });
   }).catch(function (err) {
@@ -11042,7 +11893,7 @@ function saveTeacherAssignments() {
           throw new Error('DB Error: ' + (d && d.error ? d.error : 'Unknown'));
         }
 
-        return apiCall('GET', '/assignments').then(function (all) {
+        return apiCall('GET', '/assignments?all=true').then(function (all) {
           if (Array.isArray(all)) DB.set('assignments', all);
           closeModalBg('m-add-asgn-t');
           addLog('Teacher Assignments Bulk Saved', d.count + ' allocations <re-icon icon="arrow-right"></re-icon> ' + (teacher.name || 'Teacher'));
@@ -11653,9 +12504,9 @@ function ensureLoaded(collections, callback) {
   if (!toLoad.length) { if (callback) callback(); return Promise.resolve(); }
 
   var promises = toLoad.map(function (c) {
-    if (c === 'users') return syncUsersWithTeacherDetails().then(function () { _loaded.users = true; });
+    if (c === 'users') return syncUsersWithTeacherDetails().then(function (list) { _loaded.users = Boolean(list); });
     if (c === 'logs') return _fetchLogsInitial().then(function () { _loaded.logs = true; });
-    return syncFromAPI(c, '/' + c).then(function () { _loaded[c] = true; });
+    return syncFromAPI(c, '/' + c + (c === 'assignments' ? '?all=true' : '')).then(function () { _loaded[c] = true; });
   });
 
   return Promise.all(promises).then(function () {
@@ -11702,34 +12553,19 @@ function syncFromAPI(collection, apiPath) {
     });
 }
 
-function syncTeacherDirectory() {
-  return apiCall('GET', '/teachers').then(function (teacherList) {
-    if (!Array.isArray(teacherList)) return DB.get('users');
-    var byTrack = {};
-    teacherList.forEach(function (t) { if (t.trackId) byTrack[t.trackId] = t; });
-    var merged = DB.get('users').map(function (u) {
-      if (u.role !== 'teacher' || !u.trackId || !byTrack[u.trackId]) return u;
-      var t = byTrack[u.trackId];
-      return Object.assign({}, u, {
-        dept: t.dept, department: t.department,
-        deptId: t.deptId, deptCode: t.deptCode,
-        empId: t.empId, employeeNo: t.employeeNo,
-        desig: t.desig, designation: t.designation,
-        email: t.email, specials: t.specials || [],
-        pageRights: t.pageRights || [],
-        isHOD: t.isHOD, isClassAdvisor: t.isClassAdvisor,
-        isTimeTableCoordinator: t.isTimeTableCoordinator,
-        shadowId: u._id,
-        _id: t._id
-      });
-    });
-    DB.set('users', merged);
-    return merged;
-  }).catch(function () { return DB.get('users'); });
-}
-
+/**
+ * Every teacher record, in DB 'users'. The list of sign-in accounts (/users) is no source for this: it comes in pages of 50
+ * and has the students in it, so departments seemed to have no teachers. Answers null when the server did not.
+ */
 function syncUsersWithTeacherDetails() {
-  return syncFromAPI('users', '/users').then(syncTeacherDirectory);
+  return apiCall('GET', '/teachers').then(function (list) {
+    if (!Array.isArray(list)) return null;
+    DB.set('users', list.map(function (t) { return Object.assign({}, t, { role: 'teacher' }); }));
+    return DB.get('users');
+  }).catch(function (err) {
+    console.error('[Muster] The teachers could not be loaded:', err);
+    return null;
+  });
 }
 
 function syncYearConfig() {
@@ -11982,7 +12818,7 @@ function apiDeleteSubject(id, name) {
 function _refreshTeacherList() {
   var dept = document.getElementById('tf-dept') ? document.getElementById('tf-dept').value : '';
   var params = dept ? '?deptId=' + encodeURIComponent(dept) : '';
-  apiCall('GET', '/teachers' + params)
+  return apiCall('GET', '/teachers' + params)
     .then(function (list) {
       _teacherData = Array.isArray(list) ? list : [];
       _renderTeacherGrid(_teacherData);
@@ -12007,10 +12843,7 @@ function apiAddTeacher(data) {
         if (d.error) {
           throw new Error('Error: ' + d.error);
         }
-        return syncUsersWithTeacherDetails().then(function () {
-          _refreshTeacherList();
-          return d;
-        });
+        return Promise.all([syncUsersWithTeacherDetails(), _refreshTeacherList()]).then(function () { return d; });
       });
   }).catch(function(err) {
     var msg = (err && err.message) ? String(err.message).replace(/^Error:\s*/i, '') : '';
@@ -12030,10 +12863,7 @@ function apiDeleteTeacher(id, name) {
         if (d && d.error) {
           throw new Error(d.error);
         }
-        return syncUsersWithTeacherDetails().then(function () {
-          _refreshTeacherList();
-          return d;
-        });
+        return Promise.all([syncUsersWithTeacherDetails(), _refreshTeacherList()]).then(function () { return d; });
       });
   }).catch(function(err) {
     dbToast('We couldn’t delete the teacher just now', 'error', err);
@@ -12052,10 +12882,7 @@ function apiUpdateTeacher(id, data, name) {
         if (d.error) {
           throw new Error('Error: ' + d.error);
         }
-        return syncUsersWithTeacherDetails().then(function () {
-          _refreshTeacherList();
-          return d;
-        });
+        return Promise.all([syncUsersWithTeacherDetails(), _refreshTeacherList()]).then(function () { return d; });
       });
   }).catch(function(err) {
     dbToast('We couldn’t save the teacher just now', 'error', err);

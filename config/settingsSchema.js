@@ -518,6 +518,39 @@ function normalizeSettingInput(key, incomingValue) {
   return val;
 }
 
+const FORMAT_MESSAGES = {
+  'Expected HH:mm time': 'Enter a time such as 09:30',
+  'Invalid URL': 'Enter a web address that starts with https://',
+  'Invalid date': 'Enter a date',
+  'Invalid identifier': 'Use letters, numbers, dots and dashes only',
+  'Invalid IANA timezone': 'Enter a time zone such as Asia/Kolkata',
+  'Control characters not allowed': 'Remove the special characters that cannot be shown'
+};
+
+/** The rule that was broken, in words for the person at the form. */
+function plainRule(issue) {
+  if (issue.code === 'too_big' || issue.code === 'too_small') {
+    const limit = issue.code === 'too_big' ? issue.maximum : issue.minimum;
+    const word = issue.code === 'too_big' ? 'more' : 'less';
+    if (issue.origin === 'string') return issue.code === 'too_small' && limit <= 1 ? 'This cannot be empty' : `Use no ${word === 'more' ? 'more' : 'fewer'} than ${limit} characters`;
+    if (issue.origin === 'array') return `Use no ${word === 'more' ? 'more' : 'fewer'} than ${limit} entries`;
+    return `This cannot be ${word} than ${limit}`;
+  }
+  if (issue.code === 'invalid_type') {
+    if (issue.expected === 'int') return 'Enter a whole number';
+    if (issue.expected === 'number') return 'Enter a number';
+    return 'This value is not valid here';
+  }
+  if (issue.code === 'invalid_format' && issue.format === 'email') return 'Enter a valid email address';
+  if (issue.code === 'invalid_value') return 'Choose one of the listed options';
+  if (issue.code === 'invalid_union') {
+    const first = (issue.errors || []).flat().find(e => e.code !== 'invalid_value');
+    return first ? plainRule(first) : 'This value is not valid here';
+  }
+  if (issue.code === 'unrecognized_keys') return 'This setting is not known';
+  return FORMAT_MESSAGES[issue.message] || issue.message;
+}
+
 function validateSettingDomain(key, incomingValue) {
   if (!VALID_SETTING_KEYS.has(key)) {
     return {
@@ -538,7 +571,7 @@ function validateSettingDomain(key, incomingValue) {
       details: parsed.error.issues.map(i => ({
         path: i.path.join('.') || key,
         code: i.code,
-        message: i.message
+        message: plainRule(i)
       }))
     };
   }

@@ -14,6 +14,7 @@ const M = require('../models');
 const { getSettings } = require('../utils/settingsCache');
 const { todayIST, getStartOfInstitutionDaySync, getEndOfInstitutionDaySync } = require('../utils/institutionTime');
 const { classesNeeded } = require('./studentPortal/attendanceSummary');
+const { minimumOf } = require('./students/standing');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_DAYS = 186;
@@ -139,7 +140,7 @@ async function getTeacherInsights({ user, from, to, classId, subjectId }) {
     classesOfTeacher(callerIds, String(user._id)),
     M.Subject.find().select('_id trackId subjectCode name').lean(),
   ]);
-  const minimum = Number(settings?.controller?.defaulterPct ?? settings?.academic?.minAttendance ?? 75);
+  const minimum = minimumOf(settings?.academic || {});
   const lowest = Number(settings?.controller?.condonationBandPct?.[0] ?? settings?.academic?.lowAttendanceThreshold ?? Math.max(0, minimum - 10));
 
   const classes = classId ? own.filter(c => idsOf(c).includes(classId)) : own;

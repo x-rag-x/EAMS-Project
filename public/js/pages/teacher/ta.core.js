@@ -295,7 +295,7 @@
       var lv = {};
       r[1].forEach(function (l) {
         var hit = l.leaveType === 'Self-Declared Absence' ? (Array.isArray(l.periods) && l.periods.some(function (p) { return per.indexOf(Number(p)) >= 0; }))
-          : (!l.slot || l.slot === 'Full Day' || (l.slot === 'FN' && per.some(function (p) { return p <= 4; })) || (l.slot === 'AN' && per.some(function (p) { return p >= 5; })) || (Array.isArray(l.periods) && l.periods.some(function (p) { return per.indexOf(Number(p)) >= 0; })));
+          : (!l.slot || l.slot === 'Full Day' || (l.slot === 'FN' && per.some(function (p) { return p <= (l.fnPeriods || 4); })) || (l.slot === 'AN' && per.some(function (p) { return p > (l.fnPeriods || 4); })) || (l.slot === 'Custom Periods' && l.periods.some(function (p) { return per.indexOf(Number(p)) >= 0; })));
         if (hit && l.studentTrackId) lv[l.studentTrackId] = { self: l.leaveType === 'Self-Declared Absence', label: l.leaveCategory || '' };
       });
       return { entitlements: ent, leaves: lv };

@@ -1611,6 +1611,7 @@ function generateWarningLetterFromCurrent() {
   var prof = _currentStudentRecord.profile || {};
   var stats = _currentStudentRecord.stats || {};
   var math = _currentStudentRecord.math || {};
+  if (stats.overallPct == null) { dbToast('No attendance has been marked for this student yet.', 'warn'); return; }
   var sName = st.name || prof.fullName || 'Student';
   var sReg = st.registerNo || prof.registerNo || '—';
   var sRoll = st.rollNo || '—';
@@ -1627,12 +1628,12 @@ function generateWarningLetterFromCurrent() {
 
   var wlBody = document.getElementById('wl-letter-body');
   if (wlBody) {
-    var pct = stats.overallPct != null ? stats.overallPct : 0;
+    var pct = stats.overallPct;
     var held = stats.totalHeld || 0;
     var att = stats.totalAtt || 0;
     var thresh = math.threshold || 75;
     wlBody.innerHTML = '<p>Dear Parent / Guardian,</p>' +
-      '<p>This is to bring to your urgent notice that your ward <strong>' + escapeHtml(sName) + '</strong> (Register No: <strong>' + escapeHtml(sReg) + '</strong>, Class: <strong>' + escapeHtml(sClass) + '</strong>) currently has an overall attendance of <strong>' + pct + '%</strong> (' + att + ' of ' + held + ' classes attended), which is below the institutional minimum requirement of <strong>' + thresh + '%</strong>.</p>' +
+      '<p>This is to bring to your urgent notice that your ward <strong>' + escapeHtml(sName) + '</strong> (Register No: <strong>' + escapeHtml(sReg) + '</strong>, Class: <strong>' + escapeHtml(sClass) + '</strong>) currently has an overall attendance of <strong>' + pct + '%</strong> (' + att + ' of ' + held + ' classes attended' + (stats.adjustmentPct ? ', with a correction of ' + (stats.adjustmentPct > 0 ? '+' : '') + stats.adjustmentPct + '%' : '') + '), which is below the institutional minimum requirement of <strong>' + thresh + '%</strong>.</p>' +
       '<p>You are requested to advise your ward to attend all upcoming classes regularly to avoid condonation or examination eligibility restrictions.</p>';
   }
 
@@ -2039,9 +2040,9 @@ function renderStudentsTable(students) {
     var pct = s.attendancePct != null ? s.attendancePct : null;
     var standing = pct === null
       ? '<span class="status-tag">No records yet</span>'
-      : pct >= 75
+      : pct >= s.minimum
       ? '<span class="status-tag approved" style="font-weight:700;">' + pct + '%</span>'
-      : pct >= 65
+      : pct >= s.condonationMin
         ? '<span class="status-tag pending" style="font-weight:700;">' + pct + '%</span>'
         : '<span class="status-tag rejected" style="font-weight:700;">' + pct + '%</span>';
 
@@ -2065,7 +2066,7 @@ function renderStudentsTable(students) {
       '<td>' + residencyBadge + '</td>' +
       '<td>' + escapeHtml(s.gender || '—') + '</td>' +
       '<td>' + (s.classesAttended || 0) + ' / ' + (s.classesHeld || 0) + '</td>' +
-      '<td>' + standing + (s.attendancePct != null ? window.CtrlGraph.meter(pct, 100, window.CtrlGraph.pctTone(pct)) : '') + '</td>' +
+      '<td>' + standing + (s.attendancePct != null ? window.CtrlGraph.meter(pct, 100, window.CtrlGraph.pctTone(pct, s.minimum)) : '') + '</td>' +
       '<td style="text-align:right;">' +
         '<button type="button" class="btn btn-sm btn-sec" onclick="openStudentRecordModal(\'' + escapeHtml(s.trackId || s._id) + '\')" style="font-size:11.5px;padding:4px 9px;">' +
           '<re-icon icon="file-text" size="11"></re-icon> Record' +
@@ -2254,13 +2255,19 @@ function loadDefaultersData(band) {
       if (bCond) bCond.textContent = data.condonationCount != null ? data.condonationCount : 0;
       var bCrit = document.getElementById('count-def-crit');
       if (bCrit) bCrit.textContent = data.criticalCount != null ? data.criticalCount : 0;
+      var from = data.condonationBand[0];
+      _defBands = { minimum: data.threshold, condonation: from + '% to ' + data.threshold + '%', critical: 'Below ' + from + '%' };
+      [['lbl-def-cond', _defBands.condonation], ['lbl-def-crit', _defBands.critical], ['def-reset-min', 'Reset to ' + data.threshold + '%']].forEach(function (x) {
+        var el = document.getElementById(x[0]);
+        if (el) el.textContent = x[1];
+      });
       window.CtrlGraph.parts('short-graph', [
-        { label: '65% to 75%', value: Number(data.condonationCount) || 0, tone: 'low' },
-        { label: 'Below 65%', value: Number(data.criticalCount) || 0, tone: 'bad' }
+        { label: _defBands.condonation, value: Number(data.condonationCount) || 0, tone: 'low' },
+        { label: _defBands.critical, value: Number(data.criticalCount) || 0, tone: 'bad' }
       ]);
 
       var threshLbl = document.getElementById('defaulter-threshold-lbl');
-      if (threshLbl) threshLbl.textContent = 'below ' + (data.threshold || 75) + '%';
+      if (threshLbl) threshLbl.textContent = 'below ' + data.threshold + '% this academic year, up to yesterday';
 
       if (!cachedDefaulters.length) {
         tbody.innerHTML = '<tr><td colspan="10" class="text-center">No students in this band below minimum attendance threshold! <re-icon icon="confetti"></re-icon></td></tr>';
@@ -2276,8 +2283,8 @@ function loadDefaultersData(band) {
 
       tbody.innerHTML = cachedDefaulters.map(function (d) {
         var bandBadge = d.band === 'condonation'
-          ? '<span class="status-tag pending" style="background:#fffbeb;color:#d97706;">65% to 75%</span>'
-          : '<span class="status-tag rejected" style="background:#fef2f2;color:#dc2626;">Below 65%</span>';
+          ? '<span class="status-tag pending" style="background:#fffbeb;color:#d97706;">' + escapeHtml(_defBands.condonation) + '</span>'
+          : '<span class="status-tag rejected" style="background:#fef2f2;color:#dc2626;">' + escapeHtml(_defBands.critical) + '</span>';
         var classesNeededStr = d.classesNeeded != null ? (d.classesNeeded + ' classes') : '—';
         var adjVal = Number(d.adjustmentPct || 0);
         var adjBadge = adjVal !== 0
@@ -2407,6 +2414,9 @@ function setDefAdjustMode(mode) {
   }
 }
 
+// The minimum and the bands of the Shortage list, as the server judged it
+var _defBands = { minimum: '', condonation: 'Condonation', critical: 'Critical' };
+
 function openDefAdjustModal(preset) {
   if (window.CtrlAccess && window.CtrlAccess.isActingHod) {
     dbToast('Only the department’s own HOD or the Principal can adjust attendance percentages.', 'warning');
@@ -2423,10 +2433,10 @@ function openDefAdjustModal(preset) {
   var titleEl = document.getElementById('def-adjust-title');
   var reasonEl = document.getElementById('def-adjust-reason');
   var valEl = document.getElementById('def-adjust-value');
-  if (preset === 'reset75') {
-    if (titleEl) titleEl.textContent = 'Reset Attendance to 75%';
-    if (valEl) valEl.value = '75';
-    if (reasonEl) reasonEl.value = 'Reset attendance to 75% eligibility threshold';
+  if (preset === 'minimum') {
+    if (titleEl) titleEl.textContent = 'Reset Attendance to ' + _defBands.minimum + '%';
+    if (valEl) valEl.value = String(_defBands.minimum);
+    if (reasonEl) reasonEl.value = 'Reset attendance to ' + _defBands.minimum + '% eligibility threshold';
   } else {
     if (titleEl) titleEl.textContent = 'Adjust Attendance %';
     if (reasonEl) reasonEl.value = '';
@@ -3138,10 +3148,9 @@ function _ctrlWlBuildCtx() {
       var key = String(name || '').trim().toLowerCase();
       var t = staffByName[key] || null;
       var canon = (_ctrlWlState.workloadByTeacher && _ctrlWlState.workloadByTeacher[key]) || null;
-      var pol = (t && t.policyWorkload) || {};
       var ov = (t && t.workloadOverride) || {};
-      var minW = ov.minPerWeek != null ? Number(ov.minPerWeek) : (canon && canon.minPerWeek != null ? Number(canon.minPerWeek) : (pol.minPerWeek != null ? Number(pol.minPerWeek) : 18));
-      var maxW = ov.maxPerWeek != null ? Number(ov.maxPerWeek) : (canon && canon.allowedMax != null ? Number(canon.allowedMax) : (pol.maxPerWeek != null ? Number(pol.maxPerWeek) : 24));
+      var minW = ov.minPerWeek != null ? Number(ov.minPerWeek) : (canon && canon.minPerWeek != null ? Number(canon.minPerWeek) : null);
+      var maxW = ov.maxPerWeek != null ? Number(ov.maxPerWeek) : (canon && canon.allowedMax != null ? Number(canon.allowedMax) : null);
       return {
         tDoc: t ? {
           _id: t._id,
@@ -3161,8 +3170,8 @@ function _ctrlWlBuildCtx() {
       var canon = (_ctrlWlState.workloadByTeacher && _ctrlWlState.workloadByTeacher[key]) || null;
       var pol = (t && t.policyWorkload) || {};
       var ov = (t && t.workloadOverride) || {};
-      var minW = ov.minPerWeek != null ? Number(ov.minPerWeek) : (canon && canon.minPerWeek != null ? Number(canon.minPerWeek) : (pol.minPerWeek != null ? Number(pol.minPerWeek) : 18));
-      var maxW = ov.maxPerWeek != null ? Number(ov.maxPerWeek) : (canon && canon.allowedMax != null ? Number(canon.allowedMax) : (pol.maxPerWeek != null ? Number(pol.maxPerWeek) : 24));
+      var minW = ov.minPerWeek != null ? Number(ov.minPerWeek) : (canon && canon.minPerWeek != null ? Number(canon.minPerWeek) : null);
+      var maxW = ov.maxPerWeek != null ? Number(ov.maxPerWeek) : (canon && canon.allowedMax != null ? Number(canon.allowedMax) : null);
       var mine = (annotatedAll || entries).filter(function (e) {
         return e && String(e.teacher || '').trim().toLowerCase() === key;
       });
@@ -3176,6 +3185,8 @@ function _ctrlWlBuildCtx() {
         if (e.room) rooms.add(e.room);
         if (e.subject) subjects.add(e.subject);
       });
+      // The rulebook's figures: added up from the cells, a combined class would count once for every section
+      if (canon && typeof canon.theoryHours === 'number') { theory = canon.theoryHours; lab = canon.labHours; }
       var canonicalHours = (canon && typeof canon.workload === 'number')
         ? canon.workload
         : ((t && typeof t.weeklyHours === 'number') ? t.weeklyHours : (theory + lab));
@@ -4017,9 +4028,20 @@ function selectInboxItem(id) {
       var st = String(s.status || 'none').toLowerCase();
       return st === 'none' || st === 'rejected' || st === 'declined' || st === 'expired' || s.isUnresolved;
     });
+    // Asked, but no answer yet: nobody has said yes to these periods either
+    var unanswered = subs.filter(function (s) {
+      return uncoveredList.indexOf(s) < 0 && ['accepted', 'confirmed', 'released'].indexOf(String(s.status || 'none').toLowerCase()) < 0;
+    });
+    var declined = uncoveredList.filter(function (s) { return ['rejected', 'declined'].indexOf(String(s.status).toLowerCase()) >= 0; }).length;
+    var noCover = [
+      declined && declined + ' declined',
+      unanswered.length && unanswered.length + ' not answered',
+      uncoveredList.length - declined && (uncoveredList.length - declined) + ' without a substitute'
+    ].filter(Boolean).join(', ');
+    uncoveredList = subs.filter(function (s) { return uncoveredList.indexOf(s) >= 0 || unanswered.indexOf(s) >= 0; });
     var uncoveredBanner = uncoveredList.length > 0
       ? '<div style="padding:10px 12px;margin-bottom:12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12.5px;font-weight:700;">' +
-          '<re-icon icon="alert-triangle" size="13"></re-icon> ' + uncoveredList.length + ' period' + (uncoveredList.length === 1 ? '' : 's') + ' without confirmed cover: ' +
+          '<re-icon icon="alert-triangle" size="13"></re-icon> ' + uncoveredList.length + ' period' + (uncoveredList.length === 1 ? '' : 's') + ' without confirmed cover (' + noCover + '): ' +
           escapeHtml(uncoveredList.map(function (s) { return (s.date ? s.date + ' ' : '') + 'P' + (s.periodNumber || s.period || '?'); }).slice(0, 6).join(', ')) +
         '</div>'
       : '';
@@ -4358,7 +4380,7 @@ async function decideUnavailableSlots(actionType, item, btn) {
   if (!approve && actionType !== 'reject') return;
   var note = '';
   if (!approve) {
-    note = await showPrompt('Tell the teacher why these slots can’t be kept free.', '', 'Decline unavailable slots');
+    note = await showPrompt('Tell the teacher why these slots can’t be kept free.', '', 'Decline unavailable slots', { required: true, requiredMessage: 'Please enter a reason before declining.' });
     if (note === null || note === undefined) return;
     if (!String(note).trim()) { dbToast('Write a short reason first.', 'warn'); return; }
   }
@@ -4835,7 +4857,7 @@ async function decideFacultyLeave(id, action, btnArg) {
     endpoint = '/api/leave/faculty/' + id + '/hod-reject';
     bodyData = { reason: reason.trim() };
   } else if (action === 'return') {
-    var note = await showPrompt('Enter correction remarks to return to faculty:', '', 'Return Leave');
+    var note = await showPrompt('Enter correction remarks to return to faculty:', '', 'Return Leave', { required: true, requiredMessage: 'Please write what to correct.' });
     if (!note || !note.trim()) return;
     endpoint = '/api/leave/faculty/' + id + '/hod-return';
     bodyData = { note: note.trim() };
@@ -5865,7 +5887,7 @@ async function rejectOD(id) {
 }
 
 async function returnOD(id) {
-  var comments = await showPrompt('Enter correction comments to return to student:', '', 'Return OD');
+  var comments = await showPrompt('Enter correction comments to return to student:', '', 'Return OD', { required: true, requiredMessage: 'Please write what to correct.' });
   if (!comments || !comments.trim()) return;
 
   var token = getToken();
@@ -7002,16 +7024,13 @@ async function sendDefaulterWarningBatch(btnArg) {
     if (resp === null) return;
     note = String(resp || '').trim();
   }
-  var threshEl = document.getElementById('defaulter-threshold-lbl');
-  var threshMatch = threshEl ? String(threshEl.textContent || '').match(/(\d+)/) : null;
-  var threshold = threshMatch ? Number(threshMatch[1]) : 75;
 
   var token = getToken();
   var runReq = function () {
     return fetch('/api/controller/defaulters/warn-batch', {
       method: 'POST',
       headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ studentTrackIds: ids, threshold: threshold, customNote: note, sendEmail: true })
+      body: JSON.stringify({ studentTrackIds: ids, customNote: note, sendEmail: true })
     })
     .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; }); })
     .then(function (res) {

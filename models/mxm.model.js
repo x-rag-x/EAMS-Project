@@ -30,6 +30,7 @@ const MxmSubSchema = new Schema({
   toTrackId:   { type: String, default: '', maxlength: 64, trim: true },
   toId:        { type: Schema.Types.ObjectId, ref: 'Teacher', default: null },
   status:      { type: String, enum: ['', 'pending', 'approved', 'cancelled', 'needs_sub'], default: '', maxlength: 32 },
+  periodOnly:  { type: Boolean, default: false }, // the cover is for this period, not for the whole double or lab
   reason:      { type: String, default: '', maxlength: 500, trim: true }
 }, { _id: false });
 

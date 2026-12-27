@@ -13,6 +13,7 @@ const { getFreeTeachers } = require('../utils/freeTeachers');
 const timetableEffective = require('./timetableEffective');
 const mxmService = require('./mxmService');
 const { coverCounts, coverText } = require('./coverDuties');
+const { covers, forenoonPeriods } = require('../utils/staffLeave');
 
 const PER_DUTY = 12; // score lost for each cover duty above the lowest count
 
@@ -56,18 +57,6 @@ function enumerateLeaveDates(leaveReq, maxDays = 14) {
     out.push(dt.toISOString().slice(0, 10));
   }
   return out;
-}
-
-function periodAllowedByCoverage(periodNum, leaveReq) {
-  const p = Number(periodNum);
-  if (!Number.isFinite(p) || p <= 0) return false;
-  const cov = String(leaveReq.coverage || 'full_day').toLowerCase();
-  if (cov === 'fn') return p <= 4;
-  if (cov === 'an') return p >= 5;
-  if (cov === 'periods' && Array.isArray(leaveReq.periods) && leaveReq.periods.length > 0) {
-    return leaveReq.periods.map(Number).includes(p);
-  }
-  return true;
 }
 
 function slotMatchesTeacher(slotObj, leaveReq) {
@@ -344,6 +333,7 @@ async function getLeaveAffectedSlotsWithCandidates({ leaveReq }) {
   classes.forEach(c => classMap.set(String(c._id), c));
 
   const slotMap = new Map(); // key: `${date}|${periodNumber}|${classId||className}`
+  const forenoon = await forenoonPeriods();
 
   for (const dateStr of dates) {
     const weekday = weekdayOfYmd(dateStr);
@@ -356,7 +346,7 @@ async function getLeaveAffectedSlotsWithCandidates({ leaveReq }) {
       const className = tt.className || (clsDoc && clsDoc.name) || 'Class';
 
       for (const { periodNumber, entry } of dayEntries) {
-        if (!periodAllowedByCoverage(periodNumber, leaveReq)) continue;
+        if (!(Number(periodNumber) > 0) || !covers(leaveReq, Number(periodNumber), forenoon)) continue;
         if (!slotMatchesTeacher(entry, leaveReq)) continue;
 
         const key = `${dateStr}|${periodNumber}|${String(tt.classId || className)}`;
@@ -631,6 +621,7 @@ async function syncAcceptedSubstitutionToMatrices({ leaveReq, slot, actor = null
       toName,
       toTrackId,
       toId,
+      periodOnly: Boolean(leaveReq.substitutions), // a leave asks for each period of a double or lab; a swap hands over the block
       status: 'approved',
       reason: String(slot.notes || leaveReq.reason || 'Approved faculty leave substitution').trim()
     };

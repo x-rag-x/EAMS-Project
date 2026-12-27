@@ -15,12 +15,12 @@
   <script src="/js/shared/disabledTip.shared.js?v=3.11.4" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js"></script>
-  <link rel="stylesheet" href="/css/base.css?v=20261227">
+  <link rel="stylesheet" href="/css/base.css?v=3.14.0">
   <link rel="stylesheet" href="/css/bell.css?v=20261223n">
   <link rel="stylesheet" href="/css/sidebar.css?v=3.11.4">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
-  <link rel="stylesheet" href="/css/selector.css?v=20261225">
-  <link rel="stylesheet" href="/css/popup.css?v=3.12.1">
+  <link rel="stylesheet" href="/css/selector.css?v=20261227a">
+  <link rel="stylesheet" href="/css/popup.css?v=20261227a">
 </head>
 
 <body class="hb">
@@ -47,7 +47,7 @@
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l4.5 4.5"/></svg>
         <span>Find a page or action</span><kbd>Ctrl K</kbd>
       </button>
-      <a class="mbell" href="/teacher/notifications" data-muster-bell aria-label="Notifications" title="Notifications"><re-icon icon="bell" size="18"></re-icon><span class="mbell-n" id="mbell-count" hidden></span></a>
+      <a class="mbell" id="hb-bell" href="/teacher/notifications" data-muster-bell aria-label="Notifications" aria-haspopup="dialog" aria-controls="m-sel-notifications" title="Notifications"><re-icon icon="bell" size="18"></re-icon><span class="mbell-n" id="mbell-count" hidden></span></a>
       <div class="msb msb-solo">
         <div class="msb-prof msb-prof--down">
           <button class="msb-pbtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="msb-menu">
@@ -110,17 +110,42 @@
     </div>
   </dialog>
 
+  <!-- Medium Notifications Popup (shared popup.css frame) -->
+  <div class="modal-bg" id="m-sel-notifications" data-pop="md" role="dialog" aria-modal="true" aria-labelledby="hb-ntf-title">
+    <div class="mp-card">
+      <div class="mp-hd">
+        <span class="mp-ic" aria-hidden="true"><re-icon icon="bell" size="20"></re-icon></span>
+        <div>
+          <h3 class="mp-ttl" id="hb-ntf-title">Notifications</h3>
+          <div class="mp-sub" id="hb-ntf-sub">All your updates in one place</div>
+        </div>
+        <button type="button" class="mp-x" id="hb-ntf-x" aria-label="Close"></button>
+      </div>
+      <div class="pop-tabs" role="group" aria-label="Filter notifications">
+        <button type="button" class="act" data-ntf-tab="all" aria-pressed="true">All</button>
+        <button type="button" data-ntf-tab="unread" aria-pressed="false">Unread <span class="hb-ntf-tab-n" id="hb-ntf-unread-n" hidden>0</span></button>
+        <button type="button" data-ntf-tab="action" aria-pressed="false">Needs action <span class="hb-ntf-tab-n" id="hb-ntf-act-n" hidden>0</span></button>
+      </div>
+      <div class="mp-bd hb-ntf-bd" id="hb-ntf-body"></div>
+      <div class="mp-ft hb-ntf-ft">
+        <button type="button" class="btn-out mp-left" id="hb-ntf-readall" hidden>Mark all read</button>
+        <button type="button" class="btn-out" id="hb-ntf-close">Close</button>
+        <a class="btn-pri hb-ntf-all-link" id="hb-ntf-open-all" href="/teacher/notifications">Open all notifications</a>
+      </div>
+    </div>
+  </div>
+
   <script src="/js/core/session.js?v=3.12.0"></script>
   <script src="/js/core/notifications.page.js?v=20261226a"></script>
   <script src="/js/core/toast.js?v=20261217"></script>
   <script src="/js/core/popup.js?v=3.11.4"></script>
   <script src="/js/shared/pageLoader.shared.js?v=1.0.0"></script>
-  <script src="/js/core/guard.js?v=3.0.1-sb1"></script>
+  <script src="/js/core/guard.js?v=3.14.0"></script>
   <script src="/js/shared/sidebar.shared.js?v=3.11.4"></script>
   <script src="/js/pages/pages.routes.js"></script>
-  <script src="/js/pages/selector.data.js?v=20261225"></script>
+  <script src="/js/pages/selector.data.js?v=3.14.0"></script>
   <script src="/js/pages/selector.motion.js?v=20261225"></script>
-  <script src="/js/pages/selector.page.js?v=20261225"></script>
+  <script src="/js/pages/selector.page.js?v=20261227a"></script>
 </body>
 
 </html>

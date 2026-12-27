@@ -14,26 +14,6 @@
 (function (window, document) {
   'use strict';
 
-  // Small "Development mode" label when running in development on a non-localhost host
-  if (typeof document !== 'undefined' && typeof window !== 'undefined' && typeof document.addEventListener === 'function') {
-    var _showDevBadgeIfRemote = function () {
-      try {
-        var meta = document.querySelector('meta[name="muster-env"]');
-        var isDevMeta = meta && String(meta.getAttribute('content') || '').toLowerCase() === 'development';
-        var host = String((window.location && window.location.hostname) || '').toLowerCase();
-        var isLocal = !host || host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
-        if (!isDevMeta || isLocal || document.getElementById('muster-dev-mode-pill')) return;
-        var pill = document.createElement('div');
-        pill.id = 'muster-dev-mode-pill';
-        pill.textContent = 'Development mode';
-        pill.setAttribute('aria-label', 'This site is running in development mode');
-        pill.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:2147483000;background:#78350f;color:#fef3c7;border:1px solid #d97706;border-radius:999px;padding:3px 10px;font:700 11px/1.3 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.18);opacity:.92;';
-        if (document.body) document.body.appendChild(pill);
-      } catch (_) {}
-    };
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _showDevBadgeIfRemote);
-    else _showDevBadgeIfRemote();
-  }
   // BUG-035: Never show cached authenticated portal data after logout via browser Back/Forward cache
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('pageshow', function (evt) {

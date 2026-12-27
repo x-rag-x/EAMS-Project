@@ -60,8 +60,7 @@
   }
 
   function formatDateInput(offsetDays = 30) {
-    const d = new Date(Date.now() + offsetDays * 86400000);
-    return d.toISOString().slice(0, 10);
+    return collegeTime(Date.now() + offsetDays * 86400000).slice(0, 10);
   }
 
   function validateEndDateValue(val) {

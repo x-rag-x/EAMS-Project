@@ -950,7 +950,7 @@ var _memStore = {};
       var isAct = function(id) { var el = document.getElementById(id); return el && el.classList.contains('act'); };
       if (isAct('pg-dash'))    initDashboard();
       if (isAct('pg-sched'))   switchSchedTab(currentSchedTab || 'week');
-      if (isAct('pg-att'))     initAttendancePage();
+      if (isAct('pg-att'))     refreshAttendancePage();
       if (isAct('pg-rep-stu')) { populateStudentListFilters(); renderStudentList(); }
       if (isAct('pg-rep-def')) { populateDefaulterFilters(); renderDefaultersList(); }
       if (myClassesOpen()) initMyClassesPage(); // now with the students too
@@ -1222,6 +1222,7 @@ var _memStore = {};
       devices: [],
       timetable: []
     },
+    known: {}, // which lists the server has answered
     loading: false,
 
     init: function(preferredTab) {
@@ -1376,6 +1377,89 @@ var _memStore = {};
       });
     },
 
+    /** pending: this person has to decide now. verify: this person has to check a result. Everything else is only shown. */
+    statusOf: function(item) {
+      return String((item && (item.inboxStatus || item.status)) || 'pending').toLowerCase();
+    },
+
+    /** Only these can be ticked: the buttons of the bar approve or reject. */
+    canTick: function(item) {
+      return Boolean(item && item._id && !item.isTeam && this.statusOf(item) === 'pending');
+    },
+
+    /** The OD requests, each with its state for the signed-in person: one that went on to the HOD is no longer theirs. */
+    odItems: function(res, teams) {
+      var me = String((currentUser && currentUser.trackId) || '');
+      var mark = function(status, label) {
+        return function(r) { return Object.assign({}, r, { inboxStatus: status }, label && { inboxLabel: label }); };
+      };
+      var seen = {}, once = function(r) { var id = String(r._id || r.requestId); return seen[id] ? false : (seen[id] = true); };
+      var history = (res.history || []).map(function(r) {
+        var st = String(r.status || '').toLowerCase();
+        if (['approved', 'completed', 'awaiting_outcome', 'evidence_overdue'].indexOf(st) >= 0) return mark('approved', 'Approved')(r);
+        if (st !== 'pending') return mark(st)(r);
+        var mine = (r.approvalChain || []).filter(function(a) { return a.approverTrackId === me; }).pop();
+        var next = ({ mentor: 'the mentor', advisor: 'the class advisor', hod: 'the HOD', principal: 'the Principal' })[r.currentStage] || 'the next step';
+        return mark(mine ? mine.status : 'waiting', (mine && mine.status === 'approved' ? 'Approved by you, now with ' : 'With ') + next)(r);
+      });
+      return [].concat(
+        (teams || []).filter(function(t) { return t.status === 'submitted_by_student'; }).map(function(t) {
+          return Object.assign({}, t, { isTeam: true, inboxStatus: 'pending', inboxLabel: 'Team ready' });
+        }),
+        (res.pending || res.requests || []).map(mark('pending', 'Pending')),
+        (res.verify || []).map(mark('verify', 'Check the result')),
+        history
+      ).filter(once);
+    },
+
+    fetchOd: function() {
+      var self = this;
+      return Promise.all([
+        api('/api/od/pending?type=all', { headers: authHeaders(), cache: true, throwOnError: true })
+          .then(function(r) { return (r && typeof r.json === 'function') ? r.json() : r; }),
+        api('/api/od/group-invites/teacher-queue', { headers: authHeaders() }).then(function(r) { return r.ok ? r.json() : {}; }).catch(function() { return {}; })
+      ]).then(function(got) {
+        var teams = got[1].invites || [];
+        // The review windows look the request up here
+        Object.assign(_teacherODData, { pending: got[0].pending || got[0].requests || [], verify: got[0].verify || [], history: got[0].history || [] });
+        return self.odItems(got[0], teams);
+      });
+    },
+
+    fetchLeaves: function() {
+      return api('/api/student-leave/history', { headers: authHeaders(), cache: true, throwOnError: true })
+        .then(function(r) { return (r && typeof r.json === 'function') ? r.json() : r; })
+        .then(function(res) { return Array.isArray(res) ? res : (res.data || res.leaves || res.requests || []); });
+    },
+
+    fetchDevices: function() {
+      return api('/api/devices/pending', { headers: authHeaders(), cache: true, throwOnError: true })
+        .then(function(r) { return (r && typeof r.json === 'function') ? r.json() : r; })
+        .then(function(res) {
+          var items = Array.isArray(res) ? res : (res.tickets || res.devices || res.data || []);
+          // The server only lists tickets that wait for an answer, with names like PENDING_ADVISOR
+          return items.map(function(t) { return Object.assign({}, t, /^pending/i.test(t.status) && { inboxStatus: 'pending', inboxLabel: 'Pending' }); });
+        });
+    },
+
+    keep: function(tabName, items) {
+      this.data[tabName] = items;
+      this.known[tabName] = true;
+      try { sessionStorage.setItem('eams_inbox_' + tabName, JSON.stringify(items)); } catch (_) {}
+      this.updateBadges();
+    },
+
+    /** The number on the dashboard and in the side menu, from the same lists the inbox shows. */
+    loadCounts: function() {
+      var self = this;
+      var devices = window.DeviceVerificationAdvisor && window.DeviceVerificationAdvisor.hasAccess && window.DeviceVerificationAdvisor.hasAccess();
+      var quiet = function(tabName, get) {
+        return get.call(self).then(function(items) { self.keep(tabName, items); }).catch(function() { /* the number stays a dash */ });
+      };
+      updateHodTtVerificationBadge();
+      return Promise.all([quiet('leaves', self.fetchLeaves), quiet('od', self.fetchOd), devices ? quiet('devices', self.fetchDevices) : null]);
+    },
+
     loadQueue: function(tabName, forceRefresh) {
       var self = this;
       var container = document.getElementById('appr-list');
@@ -1404,14 +1488,10 @@ var _memStore = {};
       self.loading = true;
 
       if (tabName === 'leaves') {
-        return api('/api/student-leave/history', { headers: authHeaders(), cache: true, throwOnError: true })
-          .then(function(r) { return (r && typeof r.json === 'function') ? r.json() : r; })
-          .then(function(res) {
+        return self.fetchLeaves()
+          .then(function(items) {
             self.loading = false;
-            var items = Array.isArray(res) ? res : (res.data || res.leaves || res.requests || []);
-            self.data.leaves = items;
-            try { sessionStorage.setItem('eams_inbox_leaves', JSON.stringify(items)); } catch(_) {}
-            self.updateBadges();
+            self.keep('leaves', items);
             if (self.activeTab === 'leaves') self.renderCurrentQueue();
           })
           .catch(function(err) {
@@ -1419,16 +1499,10 @@ var _memStore = {};
             if (forceRefresh) throw err;
           });
       } else if (tabName === 'od') {
-        return api('/api/od/pending?type=all', { headers: authHeaders(), cache: true, throwOnError: true })
-          .then(function(r) { return (r && typeof r.json === 'function') ? r.json() : r; })
-          .then(function(res) {
+        return self.fetchOd()
+          .then(function(items) {
             self.loading = false;
-            var pending = Array.isArray(res.pending) ? res.pending : (Array.isArray(res.requests) ? res.requests : []);
-            var verify = Array.isArray(res.verify) ? res.verify : [];
-            var history = Array.isArray(res.history) ? res.history : [];
-            self.data.od = [].concat(pending, verify, history);
-            try { sessionStorage.setItem('eams_inbox_od', JSON.stringify(self.data.od)); } catch(_) {}
-            self.updateBadges();
+            self.keep('od', items);
             if (self.activeTab === 'od') self.renderCurrentQueue();
           })
           .catch(function(err) {
@@ -1436,14 +1510,10 @@ var _memStore = {};
             if (forceRefresh) throw err;
           });
       } else if (tabName === 'devices') {
-        return api('/api/devices/pending', { headers: authHeaders(), cache: true, throwOnError: true })
-          .then(function(r) { return (r && typeof r.json === 'function') ? r.json() : r; })
-          .then(function(res) {
+        return self.fetchDevices()
+          .then(function(items) {
             self.loading = false;
-            var items = Array.isArray(res) ? res : (res.tickets || res.devices || res.data || []);
-            self.data.devices = items;
-            try { sessionStorage.setItem('eams_inbox_devices', JSON.stringify(items)); } catch(_) {}
-            self.updateBadges();
+            self.keep('devices', items);
             if (self.activeTab === 'devices') self.renderCurrentQueue();
           })
           .catch(function() {
@@ -1462,18 +1532,11 @@ var _memStore = {};
     },
 
     updateBadges: function() {
-      var leavesPending = (this.data.leaves || []).filter(function(i) {
-        var s = (i.status || '').toLowerCase();
-        return s === 'pending';
-      }).length;
-      var odPending = (this.data.od || []).filter(function(i) {
-        var s = (i.status || '').toLowerCase();
-        return s === 'pending' || s === 'verify';
-      }).length;
-      var devPending = (this.data.devices || []).filter(function(i) {
-        var s = (i.status || '').toLowerCase();
-        return s === 'pending';
-      }).length;
+      var self = this;
+      var waiting = function(tabName) {
+        return (self.data[tabName] || []).filter(function(i) { return ['pending', 'verify'].indexOf(self.statusOf(i)) >= 0; }).length;
+      };
+      var leavesPending = waiting('leaves'), odPending = waiting('od'), devPending = waiting('devices');
       var ttPending = (this.data.timetable && this.data.timetable.length)
         ? this.data.timetable.filter(function(i) {
             var s = (i.status || '').toLowerCase();
@@ -1497,6 +1560,8 @@ var _memStore = {};
         sbTotal.textContent = totalPending;
         sbTotal.style.display = totalPending > 0 ? 'inline-block' : 'none';
       }
+      this.total = this.known.leaves && this.known.od ? totalPending : null;
+      renderApprovalsKpi();
     },
 
     renderCurrentQueue: function() {
@@ -1516,7 +1581,7 @@ var _memStore = {};
       var status = this.statusFilter;
 
       var filtered = rawItems.filter(function(item) {
-        var itemStatus = (item.status || 'pending').toLowerCase();
+        var itemStatus = window.ApprovalsInbox.statusOf(item);
         if (status === 'pending') {
           if (itemStatus !== 'pending' && itemStatus !== 'verify') return false;
         } else if (status === 'approved') {
@@ -1570,10 +1635,10 @@ var _memStore = {};
     _itemDetails: function(item, idx) {
       var tab = this.activeTab;
       var id = String(item._id || ('item-' + idx));
-      var status = (item.status || 'pending').toLowerCase();
+      var status = this.statusOf(item);
       var isPending = status === 'pending' || status === 'verify';
       var statusCls = status === 'approved' || status === 'completed' ? 'accent' : (status === 'rejected' ? 'danger' : 'amber');
-      var statusLabel = item.status || 'Pending';
+      var statusLabel = item.inboxLabel || item.status || 'Pending';
 
       var name = 'Applicant';
       var regNo = '';
@@ -1592,6 +1657,14 @@ var _memStore = {};
         var from = item.fromDate ? new Date(item.fromDate).toLocaleDateString() : '';
         var to = item.toDate ? new Date(item.toDate).toLocaleDateString() : '';
         dateMeta = from + (to && to !== from ? ' → ' + to : '');
+      } else if (item.isTeam) {
+        var size = (item.members || []).length;
+        name = item.teamHeadName || 'Team head';
+        regNo = item.teamHeadRegNo || '';
+        typeLabel = 'Group OD';
+        extraLabel = size + (size === 1 ? ' member' : ' members');
+        bodyText = (item.eventDetails && item.eventDetails.name) || 'Group OD';
+        dateMeta = odDateText(item);
       } else if (tab === 'od') {
         name = (item.student && item.student.name) || item.studentName || 'Student';
         regNo = (item.student && item.student.regNo) || item.studentRegNo || '';
@@ -1602,8 +1675,9 @@ var _memStore = {};
         dateMeta = odDateText(item);
         if (item.proofUrl && item.proofUrl.startsWith('https:')) attachUrl = item.proofUrl;
       } else if (tab === 'devices') {
-        name = item.name || (item.student && item.student.name) || 'Student';
-        regNo = item.regNo || (item.student && item.student.regNo) || '';
+        var owner = item.studentId || {};
+        name = item.name || (item.student && item.student.name) || owner.fullName || 'Student';
+        regNo = item.regNo || (item.student && item.student.regNo) || owner.registerNo || '';
         typeLabel = 'Device Binding';
         extraLabel = item.deviceModel || '';
         bodyText = 'Device registration and verification for attendance authentication.';
@@ -1615,6 +1689,9 @@ var _memStore = {};
         id: id,
         status: status,
         isPending: isPending,
+        isTeam: Boolean(item.isTeam),
+        isResult: status === 'verify',
+        canTick: this.canTick(item),
         statusCls: statusCls,
         statusLabel: statusLabel,
         name: name,
@@ -1634,15 +1711,19 @@ var _memStore = {};
       var isFocused = String(this.activeItemId) === d.id;
 
       var actionsHtml = '';
-      if (d.isPending) {
+      if (d.isTeam) {
+        actionsHtml = '<button type="button" class="appr-btn appr-btn-pri" onclick="event.stopPropagation();finalizeGroupODDraft(\x27' + d.id + '\x27)"><re-icon icon="check" size="14"></re-icon> Authorize &amp; Submit</button>';
+      } else if (d.isResult) {
+        actionsHtml = '<button type="button" class="appr-icon-act ok" title="Check the result (A)" aria-label="Check the result" onclick="event.stopPropagation();ApprovalsInbox.approveItem(\x27' + d.id + '\x27)"><re-icon icon="check" size="14"></re-icon></button>';
+      } else if (d.isPending) {
         actionsHtml = '<button type="button" class="appr-icon-act ok" title="Approve (A)" aria-label="Approve" onclick="event.stopPropagation();ApprovalsInbox.approveItem(\x27' + d.id + '\x27)"><re-icon icon="check" size="14"></re-icon></button>'
                     + '<button type="button" class="appr-icon-act no" title="Reject (R)" aria-label="Reject" onclick="event.stopPropagation();ApprovalsInbox.rejectItem(\x27' + d.id + '\x27)"><re-icon icon="x" size="14"></re-icon></button>';
       }
-      actionsHtml += '<button type="button" class="appr-icon-act eye" title="Open full review" aria-label="Open full review" onclick="event.stopPropagation();ApprovalsInbox.viewItemDetails(\x27' + d.id + '\x27)"><re-icon icon="eye" size="14"></re-icon></button>';
+      if (!d.isTeam) actionsHtml += '<button type="button" class="appr-icon-act eye" title="Open full review" aria-label="Open full review" onclick="event.stopPropagation();ApprovalsInbox.viewItemDetails(\x27' + d.id + '\x27)"><re-icon icon="eye" size="14"></re-icon></button>';
 
       return '<div class="appr-card ' + (isSelected ? 'selected ' : '') + (isFocused ? 'kb-focused' : '') + '" id="appr-card-' + d.id + '" data-id="' + d.id + '" data-index="' + idx + '" onclick="ApprovalsInbox.inspectItem(\x27' + d.id + '\x27, ' + idx + ')">'
         + '<div class="appr-card-cb" onclick="event.stopPropagation()">'
-        + '  <input type="checkbox" class="appr-cb" data-id="' + d.id + '" ' + (isSelected ? 'checked' : '') + ' onchange="ApprovalsInbox.toggleItemSelect(\x27' + d.id + '\x27, this.checked)">'
+        + '  <input type="checkbox" class="appr-cb" data-id="' + d.id + '" ' + (isSelected ? 'checked' : '') + (d.canTick ? '' : ' disabled') + ' onchange="ApprovalsInbox.toggleItemSelect(\x27' + d.id + '\x27, this.checked)">'
         + '</div>'
         + '<div class="appr-card-av">' + escapeHtml(d.initials) + '</div>'
         + '<div class="appr-card-main">'
@@ -1691,11 +1772,15 @@ var _memStore = {};
       var d = this._itemDetails(items[hitIdx], hitIdx);
 
       var actions = '';
-      if (d.isPending) {
+      if (d.isTeam) {
+        actions += '<button type="button" class="appr-btn appr-btn-pri" onclick="finalizeGroupODDraft(\x27' + d.id + '\x27)"><re-icon icon="check" size="14"></re-icon> Authorize &amp; Submit</button>';
+      } else if (d.isResult) {
+        actions += '<button type="button" class="appr-btn appr-btn-pri" onclick="ApprovalsInbox.approveItem(\x27' + d.id + '\x27)"><re-icon icon="check" size="14"></re-icon> Check the result</button>';
+      } else if (d.isPending) {
         actions += '<button type="button" class="appr-btn appr-btn-pri" onclick="ApprovalsInbox.approveItem(\x27' + d.id + '\x27)"><re-icon icon="check" size="14"></re-icon> Approve</button>'
                  + '<button type="button" class="appr-btn appr-btn-danger" onclick="ApprovalsInbox.rejectItem(\x27' + d.id + '\x27)"><re-icon icon="x" size="14"></re-icon> Reject</button>';
       }
-      actions += '<button type="button" class="appr-btn appr-btn-out" onclick="ApprovalsInbox.viewItemDetails(\x27' + d.id + '\x27)"><re-icon icon="eye" size="14"></re-icon> Full Review</button>';
+      if (!d.isTeam) actions += '<button type="button" class="appr-btn appr-btn-out" onclick="ApprovalsInbox.viewItemDetails(\x27' + d.id + '\x27)"><re-icon icon="eye" size="14"></re-icon> Full Review</button>';
 
       insp.innerHTML = '<div class="appr-insp-hd">'
         + '  <div class="appr-card-av">' + escapeHtml(d.initials) + '</div>'
@@ -1728,9 +1813,8 @@ var _memStore = {};
 
     toggleSelectAll: function(isChecked) {
       var self = this;
-      var rawItems = this.data[this.activeTab] || [];
       if (isChecked) {
-        rawItems.forEach(function(i) { if (i._id) self.selectedIds.add(i._id); });
+        (this._filteredItems || []).forEach(function(i) { if (self.canTick(i)) self.selectedIds.add(i._id); });
       } else {
         this.selectedIds.clear();
       }
@@ -1761,7 +1845,7 @@ var _memStore = {};
       if (count > 0) {
         if (bar) bar.style.display = 'flex';
         if (countEl) countEl.textContent = count + ' item(s) selected';
-        if (selectAllCb) selectAllCb.checked = count === (this.data[this.activeTab] || []).length;
+        if (selectAllCb) selectAllCb.checked = count === (this._filteredItems || []).filter(this.canTick, this).length;
       } else {
         if (bar) bar.style.display = 'none';
         if (selectAllCb) selectAllCb.checked = false;
@@ -1774,9 +1858,17 @@ var _memStore = {};
       this.updateBulkActionBar();
     },
 
+    itemById: function(id) {
+      return (this.data[this.activeTab] || []).find(function(i) { return String(i._id) === String(id); }) || {};
+    },
+
     approveItem: function(id) {
       var self = this;
       var tab = this.activeTab;
+      var item = this.itemById(id);
+      if (item.isTeam) { finalizeGroupODDraft(id); return; }
+      if (tab === 'od' && this.statusOf(item) === 'verify') { openODOutcomeVerifyModal(id); return; }
+      if (item._id && this.statusOf(item) !== 'pending') return; // decided already (key A)
       var btn = _clickedBtn('[onclick*="ApprovalsInbox.approveItem"]');
       if (tab === 'leaves') {
         if (typeof openLeaveReviewModal === 'function') {
@@ -1832,6 +1924,8 @@ var _memStore = {};
     rejectItem: function(id) {
       var self = this;
       var tab = this.activeTab;
+      var item = this.itemById(id);
+      if (item._id && !this.canTick(item)) return; // nothing to reject (key R)
       var btn = _clickedBtn('[onclick*="ApprovalsInbox.rejectItem"]');
       if (tab === 'leaves') {
         if (typeof openLeaveReviewModal === 'function') {
@@ -2026,6 +2120,7 @@ var _memStore = {};
             var id3 = card3.getAttribute('data-id');
             var cb = card3.querySelector('.appr-cb');
             if (cb) {
+              if (cb.disabled) return;
               cb.checked = !cb.checked;
               self.toggleItemSelect(id3, cb.checked);
             }
@@ -2493,6 +2588,7 @@ var _memStore = {};
     renderCalendar();
     renderNowAndNextHero();
     renderKpiStrip();
+    window.ApprovalsInbox.loadCounts();
 
     // auto-refresh for Today's Schedule live states
     if (!renderTodaySchedule._timer) {
@@ -3026,11 +3122,31 @@ var _memStore = {};
   }
   var calNav = calendarNavigate;
 
+  // Days off, exams and leave of a whole month for the grid. My Schedule loads its days on its own, with attendance.
+  var calendarMonths = {};
+  function loadCalendarMonth(ym) {
+    var known = calendarMonths[ym];
+    if (known && Date.now() - known.at < 5 * 60000) return;
+    calendarMonths[ym] = { at: Date.now(), days: known ? known.days : {} };
+    api('/api/mxm/published/faculty/month?month=' + ym, { headers: authHeaders() })
+      .then(function(r) { return r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)); })
+      .then(function(res) {
+        res.data.days.forEach(function(d) { calendarMonths[ym].days[d.date] = d; });
+        renderCalendar();
+      })
+      .catch(function(err) {
+        calendarMonths[ym].at = Date.now() - 4 * 60000; // try again in a minute
+        console.warn('[Calendar] The month could not be loaded:', err);
+      });
+  }
+
   function renderCalendar() {
     const monthNames = ['January','February','March','April','May','June',
                         'July','August','September','October','November','December'];
     document.getElementById('calmth').textContent = monthNames[calendarMonth] + ' ' + calendarYear;
 
+    const ym = calendarYear + '-' + String(calendarMonth + 1).padStart(2, '0');
+    loadCalendarMonth(ym);
     const myTimetable = getMyTimetable();
     const firstDayOfMonth  = new Date(calendarYear, calendarMonth, 1).getDay();
     const daysInMonth      = new Date(calendarYear, calendarMonth + 1, 0).getDate();
@@ -3048,7 +3164,7 @@ var _memStore = {};
 
     // Day cells
     for (let day = 1; day <= daysInMonth; day++) {
-      const isoDate  = calendarYear + '-' + String(calendarMonth + 1).padStart(2, '0') + '-' + String(day).padStart(2, '0');
+      const isoDate  = ym + '-' + String(day).padStart(2, '0');
       const dayOfWk  = new Date(isoDate + 'T00:00:00').getDay();
       const isWeekend = dayOfWk === 0 || dayOfWk === 6;
       // Saturday is a working day when the timetable has Sat slots.
@@ -3056,11 +3172,17 @@ var _memStore = {};
       const isToday   = isoDate === todayDateISO;
       const isSelected = isoDate === selectedCalDate && !isToday;
 
-      const dayData = (DB.get('schedule-days') || {})[isoDate];
+      const monthDay = calendarMonths[ym].days[isoDate];
+      const loaded = (DB.get('schedule-days') || {})[isoDate];
+      const dayData = loaded && loaded.dayType ? loaded : (monthDay || loaded);
       const hasSubOut = dayData && (dayData.onLeave || (dayData.slots || []).some(function(s) { return s.status === 'substituted' || s.status === 'leave'; }));
       const hasSubIn  = dayData && (dayData.slots || []).some(function(s) { return s.role === 'substitute'; });
       const isHol     = dayData ? dayData.isHoliday : (dayOfWk === 0);
-      const holTitle  = isHol && dayData && dayData.holidayReason ? (' title="' + escapeHtml(dayData.holidayReason) + '"') : '';
+      const isExam    = Boolean(!isHol && dayData && (dayData.dayType === 'exam' || (dayData.slots || []).some(function(s) { return s.exam; })));
+      const examSlot  = isExam && (dayData.slots || []).find(function(s) { return s.exam && s.exam.title; });
+      const dayName   = isHol ? ((dayData && dayData.holidayReason) || (dayOfWk === 0 ? 'Sunday' : 'Holiday'))
+        : (isExam ? 'Exam: ' + (dayData.calendarComment || (examSlot && examSlot.exam.title) || 'see My Schedule') : (dayData && dayData.onLeave ? 'You are on leave' : ''));
+      const holTitle  = dayName ? (' title="' + escapeHtml(dayName) + '" aria-label="' + day + ', ' + escapeHtml(dayName) + '"') : '';
 
       const classes = ['cday',
         isToday    ? 'today'   : '',
@@ -3069,7 +3191,8 @@ var _memStore = {};
         isWeekend  ? 'wknd'    : '',
         hasSubOut  ? 'has-sub-out' : '',
         hasSubIn   ? 'has-sub-in'  : '',
-        isHol      ? 'has-holiday' : ''
+        isHol && dayOfWk !== 0 ? 'has-holiday' : '',
+        isExam     ? 'has-exam' : ''
       ].filter(Boolean).join(' ');
 
       calHTML += '<div class="' + classes + '"' + holTitle + ' onclick="selectCalendarDate(\'' + isoDate + '\')">' + day + '</div>';
@@ -3786,7 +3909,34 @@ var _memStore = {};
       if (markedTextEl) markedTextEl.textContent = markedToday + '/' + todaySlots.length + ' slots marked';
     }
 
-    if (healthTextEl) healthTextEl.textContent = 'All slots regular & active';
+    if (healthTextEl) healthTextEl.textContent = schedHealthText();
+  }
+
+  /** What is different from the timetable on the days in view: classes given away, taken over, cancelled or on leave. */
+  function schedHealthText() {
+    var p = todayISO().split('-').map(Number);
+    var first = currentSchedTab === 'day'
+      ? new Date(p[0], p[1] - 1, p[2] + dayOffset)
+      : new Date(p[0], p[1] - 1, p[2] - ((new Date(p[0], p[1] - 1, p[2]).getDay() + 6) % 7) + scheduleWeekOffset);
+    var known = DB.get('schedule-days') || {}, n = { covered: 0, duty: 0, cancelled: 0, leave: 0 };
+    for (var i = 0; i < (currentSchedTab === 'day' ? 1 : 6); i++) {
+      var day = known[localISO(new Date(first.getFullYear(), first.getMonth(), first.getDate() + i))];
+      if (!day) return 'Checking the classes…';
+      ((day.isHoliday ? [] : day.slots) || []).forEach(function(s) {
+        if (s.isSpanContinuation) return;
+        if (s.status === 'substituted') n.covered++;
+        else if (s.status === 'cancelled') n.cancelled++;
+        else if (s.status === 'leave') n.leave++;
+        else if (s.role === 'substitute') n.duty++;
+      });
+    }
+    var parts = [
+      n.covered && n.covered + ' covered by a substitute',
+      n.duty && n.duty + (n.duty === 1 ? ' cover duty' : ' cover duties'),
+      n.leave && n.leave + ' on leave',
+      n.cancelled && n.cancelled + ' cancelled'
+    ].filter(Boolean);
+    return parts.length ? parts.join(' · ') : 'All slots regular & active';
   }
   window.updateSchedControlsBar = updateSchedControlsBar;
 
@@ -5635,6 +5785,15 @@ var _memStore = {};
       }
     }
   }
+  // After a load in the background: the class list is built again, but a roll call or a live session that is already open stays
+  function refreshAttendancePage() {
+    var ta = window.TeacherTA;
+    if (ta && ta.current && ta.current !== 'start') {
+      if (ta.ctx) ta.ctx.assignments = getMyAssignments();
+      return;
+    }
+    initAttendancePage();
+  }
   var initAttPage = initAttendancePage;
   window.initAttendancePage = initAttendancePage;
 
@@ -6255,9 +6414,9 @@ var _memStore = {};
                         (student.trackId && l.studentTrackId === student.trackId) ||
                         (student.regNo && l.studentRegNo === student.regNo);
           if (!matchId) return false;
-          if (l.category === 'Leave' || !l.slot || l.slot === 'Full Day') return true;
-          if (l.slot === 'FN' && periodNum <= 4) return true;
-          if (l.slot === 'AN' && periodNum >= 5) return true;
+          if (!l.slot || l.slot === 'Full Day') return true;
+          if (l.slot === 'FN') return periodNum <= (l.fnPeriods || 4);
+          if (l.slot === 'AN') return periodNum > (l.fnPeriods || 4);
           if (Array.isArray(l.periods) && l.periods.includes(periodNum)) return true;
           return false;
         });
@@ -9115,6 +9274,7 @@ var _memStore = {};
       .then(function(res) {
         loadTeacherGroupODQueue();
         loadTeacherODData();
+        window.ApprovalsInbox.loadQueue('od', true).catch(function() {});
         return res;
       });
     }).catch(function(err) {
@@ -9607,7 +9767,7 @@ window.addEventListener('load', function(){
       if (pub.attendance.forceTimetableSlots) {
         var attPg = document.getElementById('pg-att');
         if (attPg && (attPg.classList.contains('active') || attPg.style.display === 'block')) {
-          if (typeof initAttendancePage === 'function') initAttendancePage();
+          refreshAttendancePage();
         }
       }
     }
@@ -9792,21 +9952,20 @@ async function acceptSubRequest(slotId, leaveId) {
         headers: authHeaders(),
         body: JSON.stringify({ leaveId: leaveId })
       });
-      var data = await res.json().catch(function () { return {}; });
-      if (!res.ok) throw new Error(data.error || 'Failed to accept substitution');
+      var data = await answerOrReason(res);
       loadMySubstitutionRequests();
       return data;
     });
   } catch (e) {
-    _dbErr('Unable to accept the substitution right now. Please try again.');
+    _dbErr(e.refused ? e.message : 'Unable to accept the substitution right now. Please try again.');
   }
 }
 window.acceptSubRequest = acceptSubRequest;
 
 async function rejectSubRequest(slotId, leaveId) {
   var btn = _clickedBtn('[onclick*="rejectSubRequest"]');
-  var reason = await showPrompt('Enter reason for declining this substitution:', '', 'Decline Substitution', { placeholder: 'Reason required...' });
-  if (!reason || !String(reason).trim()) return;
+  var reason = await showPrompt('Enter reason for declining this substitution:', '', 'Decline Substitution', { placeholder: 'Reason required...', required: true, requiredMessage: 'Please enter a reason before declining.' });
+  if (!reason) return;
   try {
     await withBtn(btn, { busy: 'Declining…', done: 'Declined' }, async function() {
       var res = await api('/api/substitution/' + encodeURIComponent(slotId) + '/reject', {
@@ -9814,13 +9973,12 @@ async function rejectSubRequest(slotId, leaveId) {
         headers: authHeaders(),
         body: JSON.stringify({ leaveId: leaveId, reason: String(reason).trim() })
       });
-      var data = await res.json().catch(function () { return {}; });
-      if (!res.ok) throw new Error(data.error || 'Failed to reject substitution');
+      var data = await answerOrReason(res);
       loadMySubstitutionRequests();
       return data;
     });
   } catch (e) {
-    _dbErr('Declining the substitution didn’t work. Please try again.');
+    _dbErr(e.refused ? e.message : 'Declining the substitution didn’t work. Please try again.');
   }
 }
 window.rejectSubRequest = rejectSubRequest;
@@ -9908,8 +10066,8 @@ window.approveTeacherLeaveHod = approveTeacherLeaveHod;
 
 async function rejectTeacherLeaveHod(id) {
   var btn = _clickedBtn('[onclick*="rejectTeacherLeaveHod"]');
-  var reason = await showPrompt('Enter reason for rejecting this leave request:', '', 'Reject Leave Request');
-  if (reason === null) return;
+  var reason = await showPrompt('Enter reason for rejecting this leave request:', '', 'Reject Leave Request', { required: true, requiredMessage: 'Please enter a reason before rejecting.' });
+  if (!reason) return;
   withBtn(btn, { busy: 'Rejecting…', done: 'Rejected' }, function() {
     return api('/api/leave/teacher/' + id + '/hod-reject', {
       method: 'PUT',
@@ -10394,6 +10552,23 @@ async function deleteTeacherLeaveDraft(id) {
 window.deleteTeacherLeaveDraft = deleteTeacherLeaveDraft;
 
 var _affectedSlotsSeq = 0;
+/** The answer of the server; a refusal (400 to 499) becomes an error that says why. */
+async function answerOrReason(res) {
+  var data = await res.json().catch(function () { return {}; });
+  if (res.ok && !data.error) return data;
+  throw Object.assign(new Error(data.error || 'Failed'), { refused: Boolean(data.error) && res.status >= 400 && res.status < 500 });
+}
+
+/** The periods of a class that need cover: "2,3" for a double, "Periods 2 and 3" in words. */
+function slotPeriods(slot) {
+  if (Array.isArray(slot.periods) && slot.periods.length) return slot.periods.map(Number);
+  var first = Number(slot.periodNumber) || 1;
+  return Array.from({ length: Math.max(1, Number(slot.span) || 1) }, function (_, i) { return first + i; });
+}
+function periodsInWords(list) {
+  return list.length === 1 ? 'period ' + list[0] : 'periods ' + list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1];
+}
+
 function fetchTeacherAffectedSlots() {
   var fromDate = document.getElementById('tl-from')?.value;
   var toDate = document.getElementById('tl-to')?.value || fromDate;
@@ -10542,14 +10717,25 @@ function openSubstituteFinderModal(slotIdx) {
 
   var subHeader = document.getElementById('fsf-header-sub');
   if (subHeader) {
-    subHeader.textContent = 'Finding available faculty for ' + slot.className + ' (Period ' + slot.periodNumber + ' on ' + slot.date + ')';
+    subHeader.textContent = 'Finding available faculty for ' + slot.className + ' (' + periodsInWords(slotPeriods(slot)) + ' on ' + formatDDMMYYYY(slot.date) + ')';
   }
 
   var dInput = document.getElementById('fsf-date');
   if (dInput) dInput.value = slot.date;
 
   var pInput = document.getElementById('fsf-period');
-  if (pInput) pInput.value = slot.periodNumber;
+  if (pInput) {
+    // A double class or a lab gets its own choice: a substitute must be free in all its periods
+    var periods = slotPeriods(slot);
+    pInput.querySelectorAll('[data-block]').forEach(function (o) { o.remove(); });
+    if (periods.length > 1) {
+      var words = periodsInWords(periods);
+      var opt = new Option(words.charAt(0).toUpperCase() + words.slice(1), periods.join(','));
+      opt.dataset.block = '';
+      pInput.add(opt, 1);
+    }
+    pInput.value = periods.join(',');
+  }
 
   openModal('m-free-slot-finder');
   runFreeSlotSearch();
@@ -10590,7 +10776,7 @@ function runFreeSlotSearch() {
   if (summaryEl) summaryEl.textContent = 'Looking for free teachers…';
   cont.innerHTML = _fsfSkeletonHtml();
 
-  api('/api/leave/substitutes/available?date=' + encodeURIComponent(date) + '&periodNumber=' + encodeURIComponent(period), {
+  api('/api/leave/substitutes/available?date=' + encodeURIComponent(date) + '&periods=' + encodeURIComponent(period), {
     headers: authHeaders()
   })
   .then(function(res) {
@@ -10619,7 +10805,7 @@ function runFreeSlotSearch() {
       return Number(a.workloadToday || 0) - Number(b.workloadToday || 0) || Number(a.covers || 0) - Number(b.covers || 0);
     });
     if (summaryEl) {
-      summaryEl.textContent = teachers.length + (teachers.length === 1 ? ' teacher is' : ' teachers are') + ' free in period ' + period + ' on ' + formatDDMMYYYY(date);
+      summaryEl.textContent = teachers.length + (teachers.length === 1 ? ' teacher is' : ' teachers are') + ' free in ' + periodsInWords(period.split(',')) + ' on ' + formatDDMMYYYY(date);
     }
     if (teachers.length === 0) {
       cont.innerHTML = MusterSubPicker.note('No free teacher matches these filters. Change them, or mark the class as an emergency.');
@@ -10705,13 +10891,11 @@ async function submitTeacherLeaveApplication(isDraft) {
   _currentAffectedSlots
     .filter(function(s) { return !!s.substituteTeacherTrackId; })
     .forEach(function(s) {
-      var pStart = Number(s.periodNumber) || 1;
-      var span = Math.max(1, Number(s.span) || 1);
-      for (var offset = 0; offset < span; offset++) {
+      slotPeriods(s).forEach(function (period) {
         expandedSubs.push({
           date: s.date,
           day: s.day,
-          periodNumber: pStart + offset,
+          periodNumber: period,
           classId: s.classId,
           className: s.className,
           subjectName: s.subjectName,
@@ -10720,7 +10904,7 @@ async function submitTeacherLeaveApplication(isDraft) {
           substituteTeacherName: s.substituteTeacherName,
           substituteTeacherId: s.substituteTeacherId
         });
-      }
+      });
     });
 
   var payload = {
@@ -11461,26 +11645,20 @@ window.HardOverduePrompt = HardOverduePrompt;
       }
     }
 
+    renderApprovalsKpi();
+  }
+
+  /** The number of the inbox; a dash until the server has answered. */
+  function renderApprovalsKpi() {
     var kpiAppr = document.getElementById('kpi-pending-approvals');
-    if (kpiAppr) {
-      var sbTotal = document.getElementById('sn-appr-total-badge');
-      var lBadge = document.getElementById('sn-leave-badge');
-      var oBadge = document.getElementById('sn-od-badge');
-      var tBadge = document.getElementById('sn-tt-verify-badge');
-      var sum = 0;
-      if (sbTotal && sbTotal.style.display !== 'none') {
-        sum = parseInt(sbTotal.textContent, 10) || 0;
-      } else {
-        sum = (lBadge && lBadge.style.display !== 'none' ? parseInt(lBadge.textContent, 10) || 0 : 0)
-            + (oBadge && oBadge.style.display !== 'none' ? parseInt(oBadge.textContent, 10) || 0 : 0)
-            + (tBadge && tBadge.style.display !== 'none' ? parseInt(tBadge.textContent, 10) || 0 : 0);
-      }
-      kpiAppr.textContent = sum;
-      var apprPill = document.getElementById('kpi-appr-pill');
-      if (apprPill) {
-        apprPill.textContent = sum > 0 ? 'Action needed' : 'All caught up';
-        apprPill.className = 'kpi-status-pill ' + (sum > 0 ? 'purple' : 'green');
-      }
+    if (!kpiAppr) return;
+    var sum = window.ApprovalsInbox.total;
+    var known = typeof sum === 'number';
+    kpiAppr.textContent = known ? sum : '–';
+    var apprPill = document.getElementById('kpi-appr-pill');
+    if (apprPill) {
+      apprPill.textContent = !known ? 'Not counted yet' : (sum > 0 ? 'Action needed' : 'All caught up');
+      apprPill.className = 'kpi-status-pill ' + (!known || sum > 0 ? 'purple' : 'green');
     }
   }
   window.renderKpiStrip = renderKpiStrip;

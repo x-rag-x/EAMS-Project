@@ -14,6 +14,8 @@ const { todayIST, nowParts } = require('../utils/institutionTime');
 const { sendError } = require('../utils/sendError');
 const { loadTodayPlan } = require('../services/studentPortal/todayPlan');
 const { getDashboard, getAttendanceSummary, createSelfAbsent, undoSelfAbsent } = require('../services/studentPortal/studentData');
+const { marginOf } = require('../services/studentPortal/attendanceSummary');
+const { standingOf, getAcademicConfig } = require('../services/students/standing');
 const { getTimetable } = require('../services/timetableEffective');
 const { attendanceUpdateLimiter } = require('../utils/rateLimiters');
 const { logAction } = require('../utils/logAction');
@@ -25,7 +27,7 @@ const YEAR_ROMAN = ['I', 'II', 'III', 'IV'];
 const SEM_ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
 
 function parseYearIndex(val) {
-  const s = String(val == null ? '' : val).trim().toUpperCase().replace(/^YEAR\s+/, '');
+  const s = String(val == null ? '' : val).trim().toUpperCase().replace(/^YEAR\s+|\s+YEAR$/g, '');
   if (s === 'IV' || s === '4' || s === '4TH' || s === 'FINAL') return 4;
   if (s === 'III' || s === '3' || s === '3RD' || s === 'THIRD') return 3;
   if (s === 'II' || s === '2' || s === '2ND' || s === 'SECOND') return 2;
@@ -44,7 +46,7 @@ function parseStartYear(student) {
   return null;
 }
 
-function computeFourYearAttendance(student, cls, classAttDocs, adjustments, studentAttDoc, minRequired, studentIdentifiers) {
+function computeFourYearAttendance(student, cls, classAttDocs, adjustments, studentAttDoc, minRequired, studentIdentifiers, standing) {
   const currentYearNum = parseYearIndex(cls && cls.year) || parseYearIndex(student && student.currentYear) || 1;
   const startYear = parseStartYear(student);
   const isLateral = String((student && student.admissionType) || '').toLowerCase().includes('lateral');
@@ -125,6 +127,15 @@ function computeFourYearAttendance(student, cls, classAttDocs, adjustments, stud
       status = finalPct >= minRequired ? 'eligible' : 'below_threshold';
     }
 
+    // The year that is running shows the same number as every other page
+    if (yearIndex === currentYearNum && standing && standing.held) {
+      return {
+        yearIndex, roman, label: `Year ${roman}`, academicYear, semesters, semLabel,
+        held: standing.held, present: standing.present, rawPct: standing.rawPct, adjustmentDelta: standing.correction,
+        finalPct: standing.pct, eligible: !standing.below, status, isCurrent: true
+      };
+    }
+
     return {
       yearIndex,
       roman,
@@ -192,12 +203,7 @@ router.get('/me', authMiddleware, checkMaintenance, validate(S['GET /me']), asyn
 
     // Minimum attendance requirement from settings (supports regulation-specific thresholds)
     const academicCfg = (await getSetting('academic')) || {};
-    let minRequired = academicCfg.minAttendance || 75;
-    const regMinMap = academicCfg.regulationMinAttendance || {};
-    const studentReg = student?.regulation || '';
-    if (studentReg && regMinMap[studentReg] !== undefined) {
-      minRequired = Number(regMinMap[studentReg]);
-    }
+    const { minAttendance: minRequired } = await getAcademicConfig(student);
 
     if (!student) {
       // No Student profile record found — return safe fallback so portal loads
@@ -335,10 +341,10 @@ router.get('/me', authMiddleware, checkMaintenance, validate(S['GET /me']), asyn
     }));
 
     // ── Overall totals
-    const totalPresent = subjects.reduce((n, s) => n + s.present, 0);
-    const totalAbsent = subjects.reduce((n, s) => n + s.absent, 0);
-    const totalClasses = subjects.reduce((n, s) => n + s.total, 0);
-    const rawOverall = totalClasses > 0 ? Math.round((totalPresent / totalClasses) * 100) : 0;
+    const standing = await standingOf(student);
+    const totalPresent = standing.present;
+    const totalClasses = standing.held;
+    const totalAbsent = totalClasses - totalPresent;
 
     // ── Attendance adjustments & stored StudentAttendance fallback
     const [adjustments, studentAttDoc] = await Promise.all([
@@ -350,9 +356,7 @@ router.get('/me', authMiddleware, checkMaintenance, validate(S['GET /me']), asyn
       }).lean(),
       M.StudentAttendance.findOne({ studentTrackId: studentTrackId }).lean()
     ]);
-    const adjustmentDelta = adjustments.reduce((acc, a) => acc + (Number(a.deltaPct) || 0), 0);
-    const overall = Math.min(100, Math.max(0, rawOverall + adjustmentDelta));
-    const academicYears = computeFourYearAttendance(student, cls, classAttDocs, adjustments, studentAttDoc, minRequired, studentIdentifiers);
+    const academicYears = computeFourYearAttendance(student, cls, classAttDocs, adjustments, studentAttDoc, minRequired, studentIdentifiers, standing);
 
     res.json({
       user: {
@@ -371,9 +375,10 @@ router.get('/me', authMiddleware, checkMaintenance, validate(S['GET /me']), asyn
         totalPresent,
         totalAbsent,
         totalClasses,
-        rawOverall,
-        overall,
-        adjustmentDelta,
+        rawOverall: standing.rawPct ?? 0,
+        overall: standing.pct ?? 0,
+        adjustmentDelta: standing.correction,
+        ...marginOf(standing),
         adjustments: adjustments.map(a => ({
           kind: a.kind,
           deltaPct: a.deltaPct,

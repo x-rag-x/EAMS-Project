@@ -304,8 +304,8 @@ router.post('/', authMiddleware, requirePage('manage', 'create', { tab: 'exam' }
   // Auto-mark calendar days with examTrackId (Fix E3, E4)
   await markExamDatesInCalendar(resolvedDates, semester, calculatedYear, title, isFinalized, trackId, {
     deptId: deptId || null,
-    startTime: req.body.startTime,
-    endTime: req.body.endTime
+    startTime: exam.timing?.start,
+    endTime: exam.timing?.end
   });
 
   const adderId = (req.user && (req.user.trackId || req.user._id)) || null;
@@ -439,8 +439,8 @@ router.put('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'exam' }
   } else {
     await markExamDatesInCalendar(effectiveDates, effectiveSem, effectiveYear, effectiveTitle, exam.isFinalized, exam.ExamTrackId, {
       deptId: exam.deptId || null,
-      startTime: req.body.startTime,
-      endTime: req.body.endTime
+      startTime: exam.timing?.start,
+      endTime: exam.timing?.end
     });
   }
 

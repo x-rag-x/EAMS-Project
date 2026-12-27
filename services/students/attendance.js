@@ -1,13 +1,14 @@
 'use strict';
 
 /**
- * The one attendance number (muster-features Students §4): the stored overall percentage that
- * utils/attendanceCalculator writes and reports read. A student with no class held has none (null),
- * never 100.
+ * The stored totals of all years that utils/attendanceCalculator writes: the archive and the Export Hub read them.
+ * What a page shows as the percentage of a student comes from ./standing.js (this year, with corrections).
+ * A student with no class held has none (null), never 100.
  */
 const M = require('../../models');
+const { standingsOf } = require('./standing');
 
-const BANDS = { lt75: { $lt: 75 }, '75to84': { $gte: 75, $lt: 85 }, gte85: { $gte: 85 } };
+const BANDS = { lt75: p => p < 75, '75to84': p => p >= 75 && p < 85, gte85: p => p >= 85 };
 
 const sum = (records, key) => (records || []).reduce((n, r) => n + (r[key] || 0), 0);
 
@@ -26,11 +27,9 @@ async function percentagesByTrackId(trackIds) {
 
 /** Track ids whose percentage falls in the band (`lt75`, `75to84`, `gte85`). */
 async function trackIdsInBand(band) {
-  const rows = await M.StudentAttendance
-    .find({ overallPercentage: BANDS[band], 'records.classesHeld': { $gt: 0 } })
-    .select('studentTrackId')
-    .lean();
-  return rows.map(r => r.studentTrackId);
+  const rows = await M.Student.find().select('trackId').lean();
+  const standings = await standingsOf(rows);
+  return rows.filter(r => { const { pct } = standings.get(String(r._id)); return pct !== null && BANDS[band](pct); }).map(r => r.trackId);
 }
 
-module.exports = { percentageOf, percentagesByTrackId, trackIdsInBand, BANDS };
+module.exports = { percentageOf, percentagesByTrackId, trackIdsInBand };

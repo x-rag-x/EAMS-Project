@@ -34,7 +34,7 @@ test('BUG-088: controller timetable-overview filters pending commits by status p
   const idx = src.indexOf("router.get('/timetable-overview'");
   assert.ok(idx > 0);
   const block = src.slice(idx, idx + 1800);
-  assert.ok(block.includes("status: 'pending_approval'"));
+  assert.ok(block.includes('controllerDesk.pendingCommits('));
   assert.ok(block.includes("status: { $nin: ['withdrawn', 'rejected'] }"));
   assert.ok(!block.includes('committedAt: null'));
 });
@@ -77,10 +77,10 @@ test('BUG-042: Settings links Drive backup schedule to Control and Control warns
   const control = read('public/control.html');
   const dsJs = read('public/js/pages/control.dataSafety.js');
   const sysRoute = read('routes/system.routes.js');
-  assert.ok(settings.includes('id="drive-schedule" disabled'));
-  assert.ok(settings.includes('href="/control#backup"'));
+  assert.ok(!settings.includes('drive-schedule') && !settings.includes('drive-retention'));
+  assert.ok(settings.includes('href="/control/data-safety/backups"'));
   assert.ok(control.includes('id="ds-sched-mail-warn"'));
   assert.ok(control.includes('id="ds-sched-dev-warn"'));
   assert.ok(dsJs.includes("cfg.emailReport !== false && cfg.mailEnabled === false"));
-  assert.ok(sysRoute.includes('mailEnabled, isDev'));
+  assert.ok(sysRoute.includes('mailEnabled, driveUpload, isDev'));
 });

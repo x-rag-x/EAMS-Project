@@ -315,7 +315,7 @@
     else if (activeSaved) { dot = 'ok'; title = 'Saved · ' + c.present + ' present, ' + c.a + ' absent'; sub = 'Students and their advisor can see it now.' + (S.editUntil ? ' You can edit until ' + TA.fmtUntil(S.editUntil) + '.' : ''); }
     else { title = c.u ? c.u + ' student' + (c.u === 1 ? '' : 's') + ' still unmarked' : 'Ready to save · ' + c.present + ' present, ' + c.a + ' absent'; sub = st.canSave ? (isComb && !activeCls ? 'Saves each class normally (' + TA.classesOf(TA.sel).map(function (x) { return x.className; }).join(', ') + ').' : 'Nothing is recorded until you save.') : st.reason; }
     var pct = Math.max(0, Math.min(100, Math.round(S.savePct || 0)));
-    var saveLbl = activeCls ? (activeSaved ? 'Save ' + esc(activeCls.className) + ' changes' : 'Save ' + esc(activeCls.className)) : (activeSaved ? 'Save changes' : 'Save attendance');
+    var saveLbl = 'Hold ' + HOLD_MS / 1000 + ' s to save' + (activeSaved ? ' changes' : (activeCls ? ' ' + esc(activeCls.className) : ''));
     var mode = S.saving ? 'saving' : (S.saveJustSaved ? 'saved' : (S.holdPhase === 'holding' ? 'holding' : 'idle'));
     var existingBtn = document.getElementById('rc-save-btn');
     var canKeepBtn = !S.readOnly && existingBtn && existingBtn.isConnected;
@@ -328,13 +328,13 @@
       var titleEl = host.querySelector('.sbar b');
       if (titleEl) titleEl.textContent = title;
       var subEl = document.getElementById('rc-save-sub');
-      if (subEl && S.holdPhase !== 'holding') subEl.textContent = S.saveErr || sub;
+      if (subEl && S.holdPhase !== 'holding' && !S.holdCancelTimer) subEl.textContent = S.saveErr || sub;
       var doneWrap = document.getElementById('rc-done-slot');
       if (doneWrap) {
         doneWrap.innerHTML = (!S.saving && (activeSaved || activeQueued || S.readOnly)) ? '<button class="bt" type="button" data-ta="done">Done</button>' : '';
       }
       var idleTxt = document.getElementById('rc-save-idle-lbl');
-      if (idleTxt) idleTxt.textContent = saveLbl;
+      if (idleTxt) idleTxt.innerHTML = saveLbl;
       existingBtn.disabled = (!st.canSave || S.saving);
       if (S.saving) existingBtn.setAttribute('aria-busy', 'true');
       else existingBtn.removeAttribute('aria-busy');
@@ -382,7 +382,7 @@
         '</button>' +
       '</div>';
 
-    host.innerHTML = '<div class="sbar' + (S.saving ? ' is-saving' : '') + '"><span class="dot ' + dot + '" aria-hidden="true"></span><div><b>' + esc(title) + '</b><small id="rc-save-sub">' + esc(S.saveErr || sub) + '</small></div><span class="sp">' +
+    host.innerHTML = '<div class="sbar' + (S.saving ? ' is-saving' : '') + '"><span class="dot ' + dot + '" aria-hidden="true"></span><div><b>' + esc(title) + '</b><small id="rc-save-sub" role="status">' + esc(S.saveErr || sub) + '</small></div><span class="sp">' +
       '<span id="rc-done-slot">' + (!S.saving && (activeSaved || activeQueued || S.readOnly) ? '<button class="bt" type="button" data-ta="done">Done</button>' : '') + '</span>' +
       saveBtnHtml + '</span></div>';
 
@@ -390,6 +390,7 @@
   }
 
   var HOLD_MS = 3000;
+  var HOLD_HINT = 'Not saved yet. Keep the button pressed for ' + HOLD_MS / 1000 + ' seconds.';
 
   function setSaveBtnMode(mode) {
     var btn = document.getElementById('rc-save-btn');
@@ -544,15 +545,16 @@
       if (d) d.classList.remove('lit');
     });
     var sub = document.getElementById('rc-save-sub');
-    if (sub) sub.textContent = 'Keep holding for 3 seconds';
+    if (sub) sub.textContent = HOLD_HINT;
     if (S.holdCancelTimer) clearTimeout(S.holdCancelTimer);
     S.holdCancelTimer = setTimeout(function () {
+      if (S) S.holdCancelTimer = null;
       var b2 = document.getElementById('rc-save-btn');
       if (b2) b2.classList.remove('is-recoil');
       if (S && !S.saving && !S.saveJustSaved && S.holdPhase === 'idle' && S.built) {
         bar(L.counts(visibleRows()));
       }
-    }, 1100);
+    }, 3500);
     ensureTraceLoop();
   }
 
@@ -577,7 +579,13 @@
       }
     });
     btn.addEventListener('keyup', function (e) {
-      if (e.key === ' ' || e.key === 'Enter') cancelHoldSave();
+      if (e.key !== ' ' && e.key !== 'Enter') return;
+      e.preventDefault(); // or the browser adds a click, which would save at once
+      cancelHoldSave();
+    });
+    // A screen reader or a switch presses the button without a pointer or a key, and cannot hold it: it saves at once
+    btn.addEventListener('click', function (e) {
+      if (e.detail === 0 && S && S.holdPhase === 'idle' && !btn.disabled) handlers.save();
     });
   }
 

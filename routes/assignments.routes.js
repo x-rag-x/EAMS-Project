@@ -12,8 +12,18 @@ const { logAction } = require('../utils/logAction');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { syncClassSubjectSet } = require('../services/subjectSetService');
 
-router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res) => {
+// The Admin page asks for everyone's allocations. Its admins are stored as teachers, so the role alone says nothing.
+const adminForAll = requirePage('admin', 'view');
+router.get('/', authMiddleware, validate(S['GET /']), (req, res, next) => (req.query.all === 'true' ? adminForAll(req, res, next) : next()), asyncHandler(async (req, res) => {
   const filter = {};
+  if (req.query.all === 'true') {
+    if (req.scope?.type === 'department') {
+      if (!req.scope.deptId) return res.json([]);
+      const [classes, teachers] = await Promise.all([M.Class, M.Teacher].map(Model => Model.find({ deptId: req.scope.deptId }).select('_id').lean()));
+      filter.$or = [{ classId: { $in: classes.map(c => String(c._id)) } }, { teacherId: { $in: teachers.map(t => String(t._id)) } }];
+    }
+    return res.json(await M.Assignment.find(filter).sort({ teacherName: 1 }).lean());
+  }
   if (req.user.role === 'student') {
     if (!req.user.classId && !req.user.class) return res.json([]);
     filter.classId = req.user.classId || req.user.class;

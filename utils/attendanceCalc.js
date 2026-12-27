@@ -59,6 +59,8 @@ function calculateDefaulterBand(pct, condonationBand = [65, 75]) {
  * Avoids Infinity when target >= 100% or remaining is 0.
  * Clamps all percentages to [0, 100].
  * 
+ * `correction` (points, only in the object form) is part of the percentage, so it moves the line the classes have to reach.
+ *
  * @param {Object|number} paramsOrPresent
  * @param {number} [optTotal]
  * @param {number} [optTarget=75]
@@ -70,12 +72,14 @@ function calculateClassesNeeded(paramsOrPresent = {}, optTotal, optTarget = 75, 
   let currentTotal = 0;
   let targetPct = 75;
   let remainingClasses = 30;
+  let correction = 0;
 
   if (typeof paramsOrPresent === 'object' && paramsOrPresent !== null) {
     currentPresent = paramsOrPresent.currentPresent ?? paramsOrPresent.present ?? 0;
     currentTotal = paramsOrPresent.currentTotal ?? paramsOrPresent.total ?? 0;
     targetPct = paramsOrPresent.targetPct ?? 75;
     remainingClasses = paramsOrPresent.remainingClasses ?? 30;
+    correction = Number(paramsOrPresent.correction) || 0;
   } else {
     currentPresent = paramsOrPresent || 0;
     currentTotal = optTotal || 0;
@@ -86,10 +90,12 @@ function calculateClassesNeeded(paramsOrPresent = {}, optTotal, optTarget = 75, 
   const P = Math.max(0, Number(currentPresent) || 0);
   const T = Math.max(0, Number(currentTotal) || 0);
   const clampedTargetPct = Math.min(100, Math.max(1, Number(targetPct) || 75));
-  const target = clampedTargetPct / 100;
+  const line = Math.min(100, Math.max(1, clampedTargetPct - correction));
+  const target = line / 100;
+  const withCorrection = (p, t) => correction ? Math.round(Math.min(100, Math.max(0, calculateAttendancePct(p, t) + correction)) * 10) / 10 : calculateAttendancePct(p, t);
   const rem = Math.max(0, Number(remainingClasses) || 0);
 
-  const currentPct = calculateAttendancePct(P, T);
+  const currentPct = withCorrection(P, T);
   const band = calculateDefaulterBand(currentPct);
 
   // If no classes conducted yet, return clean 0% base with projection based on target
@@ -112,7 +118,7 @@ function calculateClassesNeeded(paramsOrPresent = {}, optTotal, optTarget = 75, 
     let classesNeeded = 0;
     let canReach = false;
 
-    if (clampedTargetPct >= 100) {
+    if (line >= 100) {
       // Reaching 100% when P < T is impossible unless P === T
       canReach = (P === T && rem >= 0);
       classesNeeded = canReach ? 0 : (rem + 1); // Finite number, avoid Infinity
@@ -135,10 +141,10 @@ function calculateClassesNeeded(paramsOrPresent = {}, optTotal, optTarget = 75, 
     }
 
     const projectionPct = rem > 0
-      ? calculateAttendancePct(P + Math.min(classesNeeded, rem), T + rem)
+      ? withCorrection(P + Math.min(classesNeeded, rem), T + rem)
       : currentPct;
 
-    const maxAttainable = calculateAttendancePct(P + rem, T + rem);
+    const maxAttainable = withCorrection(P + rem, T + rem);
     const message = canReach
       ? `Needs to attend ${classesNeeded} of the next ${rem} classes to reach ${clampedTargetPct}%.`
       : `Cannot reach ${clampedTargetPct}% even with 100% attendance in remaining ${rem} classes (Max attainable: ${maxAttainable}%).`;

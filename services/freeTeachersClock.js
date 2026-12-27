@@ -19,6 +19,7 @@ const TTViews = require('../public/js/shared/ttViews.shared');
 const { computeTeacherLoad, getTeacherAllowedLoad } = require('./workload');
 const { getEffective } = require('./timetableEffective');
 const { getSetting } = require('../utils/settingsCache');
+const { covers, forenoonPeriods } = require('../utils/staffLeave');
 const { failClosedDb, isModelStubbed } = require('./freeRoomsClock');
 
 const VALID_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -130,7 +131,7 @@ async function findFreeTeachersByClock(params = {}, deps = {}) {
       deps.loadTeachers
         ? deps.loadTeachers()
         : M.Teacher.find(params.teacherFilter || { status: { $ne: 'Inactive' } })
-            .select('_id trackId fullName deptId employeeNo designation responsibilities')
+            .select('_id trackId fullName deptId employeeNo designation responsibilities workloadOverride')
             .populate('responsibilities', 'workloadPeriodsPerWeek')
             .sort({ fullName: 1 })
             .lean(),
@@ -280,6 +281,7 @@ async function findFreeTeachersByClock(params = {}, deps = {}) {
     policyByDept.set(key, p);
   });
 
+  const forenoon = (leaves || []).length ? await (deps.loadForenoon || forenoonPeriods)() : 0;
   const leaveMap = new Map();
   (leaves || []).forEach(l => {
     if (l.teacherTrackId) leaveMap.set(String(l.teacherTrackId), l);
@@ -342,12 +344,7 @@ async function findFreeTeachersByClock(params = {}, deps = {}) {
       });
     }
 
-    const leaveCoversInterval = (iv) => {
-      if (!tLeave || !iv) return false;
-      if (tLeave.slot === 'FN') return TTTime.overlaps(iv, { startMin: 510, endMin: 750 });
-      if (tLeave.slot === 'AN') return TTTime.overlaps(iv, { startMin: 750, endMin: 990 });
-      return true;
-    };
+    const awayIn = (first, count) => Boolean(tLeave) && Array.from({ length: count }, (_, i) => first + i).some(p => covers(tLeave, p, forenoon));
 
     const periodStatus = {};
     for (let p = 1; p <= 9; p++) {
@@ -356,7 +353,7 @@ async function findFreeTeachersByClock(params = {}, deps = {}) {
         continue;
       }
       const pIv = TTTime.getSlotInterval({ day: dayName, period: p, span: 1, timingSetCode: targetTimingSet }, timingSetsMap[targetTimingSet] || timingSetsMap);
-      if (leaveCoversInterval(pIv)) {
+      if (awayIn(p, 1)) {
         periodStatus[p] = 'leave';
         continue;
       }
@@ -372,7 +369,7 @@ async function findFreeTeachersByClock(params = {}, deps = {}) {
       isFreeForTarget = false;
       targetPeriodStatus = 'holiday';
     } else if (targetInterval) {
-      if (leaveCoversInterval(targetInterval)) {
+      if (awayIn(targetPeriod, span)) {
         isFreeForTarget = false;
         targetPeriodStatus = 'leave';
       } else {
@@ -413,9 +410,9 @@ async function findFreeTeachersByClock(params = {}, deps = {}) {
     const deptPol = (t.deptId && policyByDept.get(String(t.deptId))) || policyByDept.get('__default__') || null;
     let allowedMax = null;
     let minPerWeek = null;
-    if (deptPol) {
+    if (deptPol || Number(t.workloadOverride?.maxPerWeek) > 0) { // a limit of the teacher's own needs no policy
       try {
-        const limits = await getTeacherAllowedLoad(t, deptPol);
+        const limits = await getTeacherAllowedLoad(t, deptPol || []);
         allowedMax = Number.isFinite(limits.allowed) ? limits.allowed : null;
         minPerWeek = Number.isFinite(limits.minPerWeek) ? limits.minPerWeek : null;
       } catch (_) {
@@ -432,6 +429,8 @@ async function findFreeTeachersByClock(params = {}, deps = {}) {
       deptId: t.deptId,
       employeeNo: t.employeeNo,
       workload: wl.workload,
+      theoryHours: wl.theoryHours,
+      labHours: wl.labHours,
       prepLoad: wl.prepLoad,
       totalLoad: wl.totalLoad,
       allowedMax,
@@ -469,6 +468,7 @@ async function findFreeTeachersByClock(params = {}, deps = {}) {
     } : null,
     isHoliday,
     holidayReason,
+    saturdayMode,
     availableCount,
     teachers: resultTeachers
   };

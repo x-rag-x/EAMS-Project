@@ -2,8 +2,8 @@
 /**
  * services/studentPortal/attendanceSummary.js
  * One per-day attendance summary for a student for the current academic year.
- * The four tiles, the streaks and the month-by-month cards are all derived from the SAME `days`
- * array, so the numbers on the Attendance page and the Dashboard can never disagree.
+ * The streaks and the month-by-month cards come from the `days` array. The percentage and its periods come from
+ * services/students/standing.js, which the HOD and Admin pages use too.
  *
  * buildSummary() is pure (no database). loadSummary() gathers the data and calls it.
  *
@@ -15,6 +15,8 @@
  *     OD days are written as P by utils/reconcileAttendance, so they count as present.
  *     Approved-leave days are written as AB (reason 'leave'), so they count as held, not present.
  */
+
+const { judge } = require('../students/standing');
 
 const DAY_MS = 86400000;
 
@@ -69,6 +71,12 @@ function classesNeeded(present, total, min) {
   return Math.max(0, Math.ceil((min * total / 100 - present) / (1 - min / 100) - 1e-9));
 }
 
+/** What a standing leaves room for: periods to miss, or to attend in a row. A correction moves the line to reach. */
+function marginOf(st) {
+  const line = Math.min(100, Math.max(1, st.minimum - st.correction));
+  return st.below ? { canMiss: 0, need: classesNeeded(st.present, st.held, line) } : { canMiss: safeToMiss(st.present, st.held, line), need: 0 };
+}
+
 /**
  * @param {object} input
  * @param {{label:string,start:string,end:string}} input.academicYear  start/end 'YYYY-MM-DD'
@@ -81,6 +89,7 @@ function classesNeeded(present, total, min) {
  * @param {Object<string,{held:number,present:number}>} input.attendance  per date, from ClassAttendance
  * @param {Object<string,{requestId:string,title?:string}>} [input.od]      approved OD per date
  * @param {Object<string,{requestId:string}>} [input.leave]                 approved leave per date
+ * @param {object} [input.standing]  the student's standing; without it the days alone decide (no corrections)
  */
 function buildSummary(input) {
   const ay = input.academicYear;
@@ -148,10 +157,8 @@ function buildSummary(input) {
     if (!monthMap.has(ym)) monthMap.set(ym, { ym, name: MON[Number(input.today.slice(5, 7)) - 1], total: 0, present: 0, classDays: 0 });
   }
 
-  const ok = isEligible(present, total, min);
-  const pct = total > 0 ? present / total * 100 : null;
-  const canMiss = ok ? safeToMiss(present, total, min) : 0;
-  const need = classesNeeded(present, total, min);
+  const st = input.standing || judge({ held: total, present, minimum: min });
+  const { canMiss, need } = marginOf(st);
 
   const months = Array.from(monthMap.values()).sort((x, y) => x.ym.localeCompare(y.ym)).map(mo => ({
     ym: mo.ym, name: mo.name, total: mo.total, present: mo.present, classDays: mo.classDays,
@@ -168,11 +175,12 @@ function buildSummary(input) {
     streaks: { current: cur, best },
     kpis: { odDays, leaveDays },
     tiles: {
-      pct: pct == null ? null : Math.round(pct * 10) / 10,
-      eligible: total > 0 ? ok : null,
-      present, total,
+      pct: st.pct,
+      correction: st.correction,
+      eligible: st.held > 0 ? !st.below : null,
+      present: st.present, total: st.held,
       classDays,
-      absent: total - present,
+      absent: st.held - st.present,
       absentDays,
       canMiss, canMissDays: Math.floor(canMiss / perDay),
       need, needDays: need == null ? null : Math.ceil(need / perDay)
@@ -180,4 +188,4 @@ function buildSummary(input) {
   };
 }
 
-module.exports = { buildSummary, levelFor, isEligible, safeToMiss, classesNeeded, workingWeekdays, parseYmd, ymd };
+module.exports = { buildSummary, levelFor, isEligible, safeToMiss, classesNeeded, marginOf, workingWeekdays, parseYmd, ymd };

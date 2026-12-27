@@ -557,7 +557,7 @@
     }
     const isDev = Boolean(calData?.allowAnyDate || calData?.devSkipWait);
     dlg.hintEl.textContent = isDev ? 'Test mode: any date from today is accepted.' : 'Earliest date is 7 days from today.';
-    selectedDate = calData?.earliestDateKey || new Date().toISOString().slice(0, 10);
+    selectedDate = calData?.earliestDateKey || collegeTime().slice(0, 10);
     const sdParts = selectedDate.split('-').map(Number);
     if (sdParts.length === 3) viewMonth = new Date(sdParts[0], sdParts[1] - 1, 1);
 
@@ -574,7 +574,7 @@
       const daysInMonth = new Date(y, m + 1, 0).getDate();
       const blanks = (new Date(y, m, 1).getDay() + 6) % 7;
       const daysMap = calData?.days || {};
-      const todayKey = new Date().toISOString().slice(0, 10);
+      const todayKey = collegeTime().slice(0, 10);
 
       let cellsHtml = '<i></i>'.repeat(blanks);
       for (let d = 1; d <= daysInMonth; d++) {

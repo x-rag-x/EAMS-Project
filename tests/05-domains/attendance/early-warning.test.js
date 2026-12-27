@@ -82,7 +82,7 @@ describe('Early warning', () => {
 
   it('counts corrections, and says nothing before there are two weeks to compare', async () => {
     await seed();
-    await M.AttendanceAdjustment.collection.insertOne({ studentTrackId: w.students[1].trackId, deltaPct: 10 });
+    await M.AttendanceAdjustment.collection.insertOne({ studentId: w.students[1].user._id, studentTrackId: w.students[1].trackId, deltaPct: 10, appliedAt: new Date() });
     assert.deepEqual(await warning.warnWeek(MONDAY), { classes: 0, students: 0 });
     await M.ClassAttendance.deleteMany({ date: { $lt: new Date('2026-12-07T00:00:00Z') } });
     await M.AttendanceAdjustment.collection.deleteMany({});

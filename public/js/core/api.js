@@ -681,6 +681,11 @@ function decorateData(data, r) {
   }
 }
 
+/** A moment (default: now) on the clock of the college, as date and datetime-local inputs want it: "2026-12-27T10:40". */
+function collegeTime(moment) {
+  return new Date((moment === undefined ? Date.now() : new Date(moment).getTime()) + 330 * 60000).toISOString().slice(0, 16);
+}
+
 function apiCall(method, path, body, options) {
   return api(method, path, body, Object.assign({ throwOnError: true }, options));
 }
@@ -694,12 +699,10 @@ function apiDownload(path, defaultFilename) {
   if (typeof cleanPath === 'string' && !cleanPath.startsWith('/')) {
     cleanPath = '/' + cleanPath;
   }
+  var inTeacherPortal = typeof window !== 'undefined' && window.location && window.location.pathname && (window.MusterRoute ? window.MusterRoute.isTeacherPortal(window.location.pathname) : /(^|\/)teacher(\.html)?$/i.test(window.location.pathname));
   return fetch('/api' + cleanPath, {
     method: 'GET',
-    headers: {
-      'Authorization': tok ? 'Bearer ' + tok : '',
-      'X-Portal': (typeof window !== 'undefined' && window.location && window.location.pathname && (window.MusterRoute ? window.MusterRoute.isTeacherPortal(window.location.pathname) : /(^|\/)teacher(\.html)?$/i.test(window.location.pathname))) ? 'teacher' : ''
-    }
+    headers: Object.assign({ 'Authorization': tok ? 'Bearer ' + tok : '' }, inTeacherPortal ? { 'X-Portal': 'teacher' } : {}) // an empty X-Portal is refused
   }).then(function (r) {
     if (r.status === 401) {
       if (typeof window !== 'undefined' && window.__musterPwChangeRedirecting) {

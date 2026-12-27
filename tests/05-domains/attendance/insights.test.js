@@ -122,8 +122,8 @@ describe('Attendance insights', () => {
 
   describe('students to follow up', () => {
     it('lists a student below the configured minimum, with the classes needed to reach it', async () => {
-      await M.Settings.findOneAndUpdate({ key: 'controller' }, { $set: { value: { defaulterPct: 80 } } }, { upsert: true });
-      invalidateSettingsCache('controller');
+      await M.Settings.findOneAndUpdate({ key: 'academic' }, { $set: { 'value.minAttendance': 80 } }, { upsert: true });
+      invalidateSettingsCache('academic');
       for (let i = 0; i < 4; i++) await day(addDays('2026-12-14', i), [register([1], i === 1 ? 'APPP' : 'PPPP')]);
       const data = await insights(w.anu);
       assert.equal(data.minimum, 80);

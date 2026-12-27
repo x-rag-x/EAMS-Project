@@ -8,6 +8,7 @@ const { validate } = require('../middleware/validate');
 const S = require('../validation/timetableRulebook.schema');
 const ttAccess = require('../services/ttAccess');
 const ttRulebook = require('../services/ttRulebook');
+const { actorRole } = require('../utils/access');
 const timingSetsService = require('../services/timingSets.service');
 const { sendError } = require('../utils/sendError');
 
@@ -25,7 +26,7 @@ function buildActor(req) {
     userId: req.user._id ? String(req.user._id) : '',
     username: req.user.username || req.user.email || req.user.trackId || 'user',
     name: req.user.name || req.user.fullName || req.user.username || 'User',
-    role: req.user.role || 'staff',
+    role: actorRole(req.user) || 'staff',
     ip: req.ip || '',
     sessionId: req.user.sessionId || ''
   };

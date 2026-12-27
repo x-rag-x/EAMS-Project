@@ -24,6 +24,7 @@ const { getClientIp } = require('../utils/clientIp');
 const jwt = require('jsonwebtoken');
 const cfg = require('../config');
 const { getSettings } = require('../utils/settingsCache');
+const { covers, forenoonPeriods } = require('../utils/staffLeave');
 const { todayInInstitutionTz, todayIST, nowParts } = require('../utils/institutionTime');
 const {
   generateBoardApiKey,
@@ -64,6 +65,7 @@ const { findFreeRoomSlotsByClock } = require('../services/freeRoomsClock');
 const ttAccess = require('../services/ttAccess');
 const TTTime = require('../public/js/shared/ttTime.shared');
 const timingSetsService = require('../services/timingSets.service');
+const BoardSignal = require('../public/js/shared/boardSignal.shared');
 
 // ── User Timetable Scratchpad & Clipboard History (Notes, Stash & Win+V) ──
 // Mounted before parameterized /:id routes so PUT/GET /user-scratchpad is never swallowed.
@@ -1887,7 +1889,9 @@ router.get('/section/:classId/substitution-overlay', authMiddleware, validate(S[
   ]);
 
   // Fast map of leaves: teacherId -> list of covered dates, and teacherName -> covered dates
-  const leavesByTeacher = new Map();
+  const leavesByTeacher = new Map(); // -> every leave of the teacher in the range
+  const forenoon = await forenoonPeriods();
+  const addLeave = (key, entry) => leavesByTeacher.set(key, [...(leavesByTeacher.get(key) || []), entry]);
   const leaveSubsMap = new Map(); // key: `${date}_${classId}_${periodNumber}` -> sub
 
   (leaves || []).forEach(l => {
@@ -1902,8 +1906,8 @@ router.get('/section/:classId/substitution-overlay', authMiddleware, validate(S[
       }
     }
 
-    if (l.teacherId) leavesByTeacher.set(String(l.teacherId), { dates: datesCovered, leave: l });
-    if (l.teacherName) leavesByTeacher.set(l.teacherName.toLowerCase().trim(), { dates: datesCovered, leave: l });
+    if (l.teacherId) addLeave(String(l.teacherId), { dates: datesCovered, leave: l });
+    if (l.teacherName) addLeave(l.teacherName.toLowerCase().trim(), { dates: datesCovered, leave: l });
 
     (l.substitutions || []).forEach(sub => {
       if (sub.status === 'cancelled' || sub.status === 'released') return;
@@ -1982,23 +1986,11 @@ router.get('/section/:classId/substitution-overlay', authMiddleware, validate(S[
       const scheduledTeacher = slot.teacher || slot.teacherName || '';
       const scheduledTeacherId = slot.teacherId ? String(slot.teacherId) : null;
 
-      // Check if teacher is on leave for this date
-      let teacherOnLeave = false;
-      let leaveReason = '';
-      if (scheduledTeacherId && leavesByTeacher.has(scheduledTeacherId)) {
-        const lInfo = leavesByTeacher.get(scheduledTeacherId);
-        if (lInfo.dates.has(dStr)) {
-          teacherOnLeave = true;
-          leaveReason = lInfo.leave?.reason || '';
-        }
-      }
-      if (!teacherOnLeave && scheduledTeacher && leavesByTeacher.has(scheduledTeacher.toLowerCase().trim())) {
-        const lInfo = leavesByTeacher.get(scheduledTeacher.toLowerCase().trim());
-        if (lInfo.dates.has(dStr)) {
-          teacherOnLeave = true;
-          leaveReason = lInfo.leave?.reason || '';
-        }
-      }
+      // Check if teacher is on leave in this period of this date (a half-day leave is for its own half only)
+      const leaveNow = [...(leavesByTeacher.get(scheduledTeacherId) || []), ...(leavesByTeacher.get(scheduledTeacher.toLowerCase().trim()) || [])]
+        .find(({ dates, leave }) => dates.has(dStr) && covers(leave, pNum, forenoon));
+      const teacherOnLeave = Boolean(leaveNow);
+      const leaveReason = leaveNow?.leave.reason || '';
 
       let status = 'normal';
       let substituteTeacher = null;
@@ -4582,7 +4574,9 @@ router.get('/facility-logs', validate(S['GET /facility-logs']), asyncHandler(asy
       _id: l._id,
       action: l.action,
       target: l.target,
-      performedBy: l.performedBy,
+      performedBy: l.userName || '',
+      logId: l.logTrackId,
+      ip: l.ip || '',
       role: l.role,
       severity: l.severity,
       time: l.time || l.createdAt,
@@ -6684,14 +6678,13 @@ async function dashboardCockpit(req, res, next) {
     });
 
     // Absent teachers & Uncovered periods count
-    const absentTeacherNames = new Set(teacherLeaves.map(l => (l.teacherName || '').toLowerCase().trim()));
-    const absentTeacherIds = new Set(teacherLeaves.map(l => String(l.teacherId)));
+    // A half-day leave takes the teacher away in its own half only
+    const forenoon = await forenoonPeriods();
+    const awayIn = (leave, period) => covers(leave, Number(period), forenoon);
+    const nameOf = (value) => String(value || '').toLowerCase().trim();
 
-    const absentSlots = todaySlotsAll.filter(s => {
-      const tName = (s.teacher || '').toLowerCase().trim();
-      const tId = s.teacherId ? String(s.teacherId) : '';
-      return absentTeacherNames.has(tName) || absentTeacherIds.has(tId);
-    });
+    const absentSlots = todaySlotsAll.filter(s => teacherLeaves.some(l =>
+      (nameOf(l.teacherName) === nameOf(s.teacher) || (s.teacherId && String(l.teacherId) === String(s.teacherId))) && awayIn(l, s.period)));
 
     const uncoveredSlotsList = [];
     absentSlots.forEach(s => {
@@ -6705,7 +6698,7 @@ async function dashboardCockpit(req, res, next) {
     // Panel 3: Absent-Teacher Coverage Board
     const absentCoverage = teacherLeaves.map(leave => {
       const tName = leave.teacherName;
-      const tSlots = absentSlots.filter(s => (s.teacher || '').toLowerCase().trim() === tName.toLowerCase().trim());
+      const tSlots = absentSlots.filter(s => nameOf(s.teacher) === nameOf(tName) && awayIn(leave, s.period));
 
       const slotDetails = tSlots.map(s => {
         const key = `${s.classId}_${s.period}`;
@@ -6716,7 +6709,7 @@ async function dashboardCockpit(req, res, next) {
         const candidateSubs = teachers
           .filter(t => {
             if (String(t._id) === String(leave.teacherId)) return false;
-            if (absentTeacherIds.has(String(t._id))) return false;
+            if (teacherLeaves.some(l => String(l.teacherId) === String(t._id) && awayIn(l, s.period))) return false;
             // Check if teacher is already booked during this period today
             const isBooked = collegeSlotsToday.some(ts =>
               Number(ts.period) === Number(s.period) &&
@@ -6816,7 +6809,7 @@ async function dashboardCockpit(req, res, next) {
       let boardErrors = [];
 
       if (board) {
-        const lastHb = board.lastHeartbeatAt ? new Date(board.lastHeartbeatAt).getTime() : 0;
+        const lastHb = BoardSignal.lastSignal(board);
         const diffSec = (Date.now() - lastHb) / 1000;
         if (diffSec <= 90) boardStatus = 'online';
         else if (diffSec <= 300) boardStatus = 'degraded';
@@ -6880,14 +6873,16 @@ async function dashboardCockpit(req, res, next) {
     // Panel 6: Live Smart Board Errors Stream
     const smartBoardErrors = [];
     smartBoards.forEach(b => {
-      const lastHb = b.lastHeartbeatAt ? new Date(b.lastHeartbeatAt).getTime() : 0;
+      if (b.status === 'Awaiting') return; // not approved yet, so it cannot be connected
+      const lastHb = BoardSignal.lastSignal(b);
       const diffMin = Math.round((Date.now() - lastHb) / 60000);
-      const isOfflineLong = diffMin > 5;
+      const neverConnected = !lastHb;
+      const isOfflineLong = !neverConnected && diffMin > 5;
 
       const hasTelemetryErrors = b.telemetry?.errors && Array.isArray(b.telemetry.errors) && b.telemetry.errors.length > 0;
       const isDisconnected = b.connectionStatus === 'Disconnected' || b.status === 'Maintenance';
 
-      if (isOfflineLong || hasTelemetryErrors || isDisconnected) {
+      if (neverConnected || isOfflineLong || hasTelemetryErrors || isDisconnected) {
         const assignedRoom = roomMap.get(String(b.roomId)) || { hallNo: b.roomHallNo || 'Unassigned' };
         smartBoardErrors.push({
           boardId: String(b._id),
@@ -6895,8 +6890,8 @@ async function dashboardCockpit(req, res, next) {
           deviceId: b.deviceId,
           roomHallNo: assignedRoom.hallNo,
           roomId: b.roomId,
-          errorCode: hasTelemetryErrors ? b.telemetry.errors[0].code : (isOfflineLong ? 'ERR_HEARTBEAT_TIMEOUT' : 'ERR_DISCONNECTED'),
-          message: hasTelemetryErrors ? b.telemetry.errors[0].message : (isOfflineLong ? `No heartbeat received in ${diffMin} minutes.` : 'Device disconnected from kiosk gateway.'),
+          errorCode: hasTelemetryErrors ? b.telemetry.errors[0].code : (neverConnected ? 'ERR_NEVER_CONNECTED' : (isOfflineLong ? 'ERR_HEARTBEAT_TIMEOUT' : 'ERR_DISCONNECTED')),
+          message: hasTelemetryErrors ? b.telemetry.errors[0].message : (neverConnected ? 'Never connected.' : (isOfflineLong ? `No heartbeat received in ${diffMin} minutes.` : 'Device disconnected from kiosk gateway.')),
           severity: isOfflineLong ? 'critical' : 'warning',
           lastHeartbeat: b.lastHeartbeatAt
         });

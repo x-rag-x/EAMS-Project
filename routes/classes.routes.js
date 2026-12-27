@@ -15,6 +15,7 @@ const { timingSetCodeForYear } = require('../utils/timingSet');
 const { toRomanYear, toRomanSem, syncYearFromClass } = require('../services/batchSemesterSync');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/classes.schema');
+const BoardSignal = require('../public/js/shared/boardSignal.shared');
 
 function normalizeClassName(val) {
   return String(val || '').trim().replace(/\s+/g, ' ');
@@ -75,7 +76,9 @@ router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, r
       .select('_id deviceId boardName roomId status connectionStatus networkStatus lastSeenAt')
       .lean();
     const boardMap = new Map();
-    boards.forEach(function (b) { boardMap.set(String(b.roomId), b); });
+    boards.forEach(function (b) {
+      boardMap.set(String(b.roomId), { ...b, connectionStatus: BoardSignal.state(b) === 'online' ? 'Connected' : 'Disconnected' });
+    });
     classes.forEach(function (cls) {
       if (cls.roomId && typeof cls.roomId === 'object') {
         cls.roomId.board = boardMap.get(String(cls.roomId._id)) || null;

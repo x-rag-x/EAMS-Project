@@ -8,6 +8,7 @@ const { getCoordinator } = require('../utils/departmentCoordinator');
 const { todayInInstitutionTz, todayIST } = require('../utils/institutionTime');
 const { resolveSaturdayWeekday } = require('../utils/timetableResolver');
 const { getSettings } = require('../utils/settingsCache');
+const { covers, forenoonPeriods } = require('../utils/staffLeave');
 const { logAction } = require('../utils/logAction');
 const { sendNotice } = require('./notify/legacy');
 const { calendarForClass } = require('./deptHolidays');
@@ -528,6 +529,48 @@ function calendarDayOf(calDay, dateStr) {
   };
 }
 
+/**
+ * A cover from a leave is for one period, also when that period is part of a double class or a lab. Cuts such a
+ * block into parts with one teacher each, so that everybody sees the periods they really take. A swap or a
+ * cover entered in Manage × Matrix is stored on the first period and stands for the whole block.
+ */
+function splitCoveredBlocks(slots) {
+  const at = new Map(slots.map(s => [Number(s.period), s]));
+  const own = s => `${s.state}|${s.sub?.toTrackId || s.sub?.toName || s.now?.teacher || ''}`;
+  for (const root of slots.slice()) {
+    const span = Math.max(1, Number(root.now?.span || root.base?.span || 1));
+    if (span < 2 || root.isSpanContinuation || ['exam', 'cancelled'].includes(root.state)) continue;
+    const block = Array.from({ length: span }, (_, i) => at.get(Number(root.period) + i)).filter(Boolean);
+    if (!block.some(s => s.state === 'sub')) continue;
+
+    const rootKey = own(root);
+    const parts = [];
+    for (const s of block) {
+      const follows = s !== root && s.state === 'same' && (s.isSpanContinuation || !s.now?.subject);
+      const key = !follows ? own(s) : (root.state === 'sub' && root.sub?.periodOnly ? 'base' : rootKey);
+      const last = parts[parts.length - 1];
+      if (last && last.key === key) last.slots.push(s);
+      else parts.push({ key, slots: [s] });
+    }
+
+    const was = { ...root };
+    for (const { key, slots: part } of parts) {
+      part.forEach((s, i) => {
+        const text = { ...was.base, span: part.length };
+        if (key === 'base') Object.assign(s, { state: 'same', sub: {}, now: text });
+        else if (s !== root && key === rootKey && s.state === 'same') Object.assign(s, { state: was.state, sub: was.sub, now: { ...was.now, span: part.length } });
+        else {
+          const set = Object.fromEntries(Object.entries(s.now || {}).filter(([, v]) => v));
+          s.now = { ...(s.state === 'sub' ? text : {}), ...set, kind: s.state === 'sub' ? was.base?.kind || 'single' : set.kind, span: part.length };
+        }
+        Object.assign(s, {
+          kind: s.now.kind || was.kind, base: text, span: part.length, isSpanContinuation: i > 0, spanRootPeriod: i > 0 ? part[0].period : null
+        });
+      });
+    }
+  }
+}
+
 async function computeComputedDay({ classDoc, dateStr, env, ctx, calDay, examsOnDate, leavesOnDate, existingMxm }) {
   const timingSet = resolveTimingSetForClass(classDoc, ctx.timingSets);
   const { lunchAfter, maxPeriod } = getPeriodCountAndLunch(timingSet, classDoc);
@@ -773,6 +816,8 @@ async function computeComputedDay({ classDoc, dateStr, env, ctx, calDay, examsOn
 
     slots.push(slotObj);
   }
+
+  splitCoveredBlocks(slots);
 
   // Merge consecutive exam periods belonging to the same exam for clean Week View blocks
   let runStartIdx = -1;
@@ -2448,19 +2493,6 @@ function buildFacultyLeaveMap(m, leaves, dates) {
   return out;
 }
 
-function leaveCoversPeriod(leaveInfo, periodNum, lunchAfter) {
-  if (!leaveInfo) return false;
-  const cov = String(leaveInfo.coverage || '').toLowerCase();
-  const sl = String(leaveInfo.slot || '').toLowerCase();
-  if (cov === 'full_day' || sl === 'full day') return true;
-  if (cov === 'fn' || sl === 'fn') return Number(periodNum) <= Number(lunchAfter || 5);
-  if (cov === 'an' || sl === 'an') return Number(periodNum) > Number(lunchAfter || 5);
-  if (cov === 'periods' || sl === 'custom hours') {
-    return Array.isArray(leaveInfo.periods) && leaveInfo.periods.map(Number).includes(Number(periodNum));
-  }
-  return true;
-}
-
 function buildFacultyOverviewSummaries({ teachers, allClasses, visibleDeptIds, ctx, support, mxmMonthDocs, bounds }) {
   const classNameById = new Map((allClasses || []).map(c => [String(c._id), c.name]));
   const calDefaultByDate = new Map();
@@ -2705,6 +2737,7 @@ async function buildFacultyCalendarDays({ teacherDoc, dates, env = 'production',
   }
 
   const leaveMap = buildFacultyLeaveMap(m, leaves, dateList);
+  const forenoon = leaveMap.size ? await forenoonPeriods() : 0;
   const days = [];
 
   for (const dateStr of dateList) {
@@ -2713,8 +2746,8 @@ async function buildFacultyCalendarDays({ teacherDoc, dates, env = 'production',
     const leaveInfo = leaveMap.get(dateStr) || null;
     const teacherOnLeave = Boolean(leaveInfo);
 
-    const { dow, holidayReason, hasDetails, ...college } = calendarDayOf(calDay, dateStr);
-    let { dayType } = college;
+    const { dow, hasDetails, ...college } = calendarDayOf(calDay, dateStr);
+    let { dayType, holidayReason } = college;
     let calendarComment = calDay?.comment || '';
     let saturdayFollows = hasDetails ? calDay.details[0]?.dayOrder || '' : '';
     if (!hasDetails && dow === 6) {
@@ -2723,6 +2756,7 @@ async function buildFacultyCalendarDays({ teacherDoc, dates, env = 'production',
     }
 
     const slots = [];
+    let sawWorkingClass = false;
     let subInCount = 0;
     let subOutCount = 0;
     let cancelledCount = 0;
@@ -2745,6 +2779,7 @@ async function buildFacultyCalendarDays({ teacherDoc, dates, env = 'production',
       });
       if (clsDay.dayType !== 'leave') sawNonLeaveClass = true;
       if (clsDay.dayType === 'exam') sawExamClass = true;
+      else if (clsDay.dayType !== 'leave') sawWorkingClass = true;
       if (clsDay.saturdayFollows && !saturdayFollows) saturdayFollows = clsDay.saturdayFollows;
       if (clsDay.calendarComment && !calendarComment) calendarComment = clsDay.calendarComment;
 
@@ -2770,7 +2805,7 @@ async function buildFacultyCalendarDays({ teacherDoc, dates, env = 'production',
           : (sl.now?.hall || sl.base?.hall || cls.hallNo || '');
 
         const periodLeave = !isSubIn && !isSubOut && sl.state !== 'cancelled' && sl.state !== 'exam'
-          && leaveCoversPeriod(leaveInfo, sl.period, clsDay.lunchAfter);
+          && leaveInfo && covers(leaveInfo, Number(sl.period), forenoon);
 
         let slotState = sl.state || 'same';
         let status = 'scheduled';
@@ -2900,8 +2935,13 @@ async function buildFacultyCalendarDays({ teacherDoc, dates, env = 'production',
     }
 
     if (sawNonLeaveClass && dayType === 'leave') dayType = 'working';
-    if (sawExamClass && dayType === 'working' && slots.length && slots.every(s => s.status === 'exam')) {
+    if (sawExamClass && dayType === 'working' && (!sawWorkingClass || (slots.length && slots.every(s => s.status === 'exam')))) {
       dayType = 'exam';
+    }
+    // The college works, but the department of all the teacher's classes has a day off
+    if (candidateClasses.length && !sawNonLeaveClass && dayType !== 'leave') {
+      dayType = 'leave';
+      holidayReason = calendarComment;
     }
 
     slots.sort((a, b) => {

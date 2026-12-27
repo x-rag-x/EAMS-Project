@@ -61,7 +61,13 @@ describe('v3.11 Controller management', () => {
     const day = getTodayIST(), who = { studentId: priya.user._id, studentTrackId: priya.trackId, studentName: 'Priya Devi', studentRegNo: 'R1', classId: clsA._id, className: clsA.name };
     const session = (n, more) => ({ date: day, classId: String(clsA._id), className: clsA.name, deptCode: 'CSE', periodNumber: n, start: '09:00', end: '09:50', ...more });
     await M.ClassSession.create([session(1, { attendance: { savedAt: new Date() } }), session(2), session(3, { status: 'cancelled' })]);
-    await M.StudentAttendance.create({ studentTrackId: priya.trackId, batch: '2025-2029', departmentCode: 'CSE', classId: String(clsA._id), records: [{ subjectTrackId: 'TR-SUB-1', sem: 3, classesHeld: 10, classesAttended: 6, updatedAt: new Date() }] });
+    // Yesterday, in an academic year that began 30 days ago: 6 of 10 periods
+    const yesterday = new Date(Date.parse(`${day}T00:00:00+05:30`) - 86400000);
+    const began = new Date(Date.parse(`${day}T00:00:00Z`) - 30 * 86400000).toISOString().slice(0, 10), year = Number(began.slice(0, 4));
+    await M.Settings.updateOne({ key: 'academic' }, { $set: { value: { academicYear: `${year}-${year + 1}`, academicYearStart: began.slice(5) } } }, { upsert: true });
+    invalidateSettingsCache('academic');
+    const block = (periodNumbers, status) => ({ periodNumbers, subjectTrackId: 'TR-SUB-1', teacherTrackId: anu.trackId, markedBy: 'Anu Raman', markedAt: new Date(), records: [{ studentTrackId: priya.trackId, status }] });
+    await M.ClassAttendance.create({ batch: '2025-2029', year: 2, sem: 3, departmentCode: 'CSE', classId: String(clsA._id), date: yesterday, periods: [block([1, 2, 3, 4, 5, 6], 'P'), block([7, 8, 9, 10], 'AB')] });
     await M.LeaveRequest.create({ ...who, requestId: 'TR-LV-1', leaveType: 'Casual', fromDate: day, toDate: day, dates: [day], daysCount: 1, reason: 'Family function' });
     const row = async () => (await as(hod, 'get', '/management')).body.data.classes[0];
     const list = async () => { const r = await as(hod, 'get', '/defaulters'); assert.equal(r.status, 200, JSON.stringify(r.body)); return JSON.stringify(r.body).includes('Priya Devi') ? 1 : 0; };

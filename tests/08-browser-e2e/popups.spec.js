@@ -60,6 +60,8 @@ for (const [portal, [who, address]] of Object.entries(PAGES)) {
     await Promise.all(SIZES.map(async ([width, height]) => {
       const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
       const page = await context.newPage();
+      // the teacher page closes its overdue popup when the server says that nothing is overdue, also while it is measured here
+      await page.route('**/api/sessions/today*', (route) => route.fulfill({ status: 404, json: { error: 'Not in this test' } }));
       await signIn(page, seed[who]);
       await page.goto(server.baseUrl + address, { waitUntil: 'load' });
       // the shell appears once the page has checked the session

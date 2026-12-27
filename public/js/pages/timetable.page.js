@@ -6802,8 +6802,8 @@ window.loadSubstitutionOverlayData = async function() {
   const sat = new Date(mon);
   sat.setDate(mon.getDate() + 5);
 
-  const fromStr = mon.toISOString().slice(0, 10);
-  const toStr = sat.toISOString().slice(0, 10);
+  const fromStr = collegeTime(mon).slice(0, 10);
+  const toStr = collegeTime(sat).slice(0, 10);
 
   const monLabel = mon.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
   const satLabel = sat.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -6837,8 +6837,8 @@ window.loadAttendanceOverlayData = async function() {
   const sat = new Date(mon);
   sat.setDate(mon.getDate() + 5);
 
-  const fromStr = mon.toISOString().slice(0, 10);
-  const toStr = sat.toISOString().slice(0, 10);
+  const fromStr = collegeTime(mon).slice(0, 10);
+  const toStr = collegeTime(sat).slice(0, 10);
 
   const monLabel = mon.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
   const satLabel = sat.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });

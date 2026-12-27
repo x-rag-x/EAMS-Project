@@ -6,6 +6,8 @@ const frontendGlobals = {
   // EAMS Core APIs & Auth
   api: 'readonly',
   apiCall: 'readonly',
+  collegeTime: 'readonly',
+  BoardSignal: 'readonly',
   apiDownload: 'readonly',
   getToken: 'readonly',
   TOKEN: 'readonly',

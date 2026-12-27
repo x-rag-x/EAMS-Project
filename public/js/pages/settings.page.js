@@ -351,12 +351,10 @@ function getCardValues(cardKey) {
   } else if (cardKey === 'driveSync') {
     return {
       enabled: document.getElementById('drive-enabled') ? document.getElementById('drive-enabled').checked : false,
-      backupSchedule: document.getElementById('drive-schedule')?.value || 'daily',
       backupFolderId: (document.getElementById('drive-folder-id')?.value || '').trim(),
       evidenceFolderId: (document.getElementById('drive-evidence-folder-id')?.value || '').trim(),
       syncAttendanceReports: document.getElementById('drive-sync-att') ? document.getElementById('drive-sync-att').checked : true,
       syncSystemBackups: document.getElementById('drive-sync-backups') ? document.getElementById('drive-sync-backups').checked : true,
-      retentionDays: parseIntSafe('drive-retention', 30),
       serviceAccountEmail: (document.getElementById('drive-sa-email')?.value || '').trim(),
     };
   } else if (cardKey === 'mailer') {
@@ -729,13 +727,12 @@ function loadAllSettings() {
       // Google Drive Sync
       var drive = data.driveSync || {};
       setChk('drive-enabled', !!drive.enabled);
-      setVal('drive-schedule', drive.backupSchedule || 'daily');
       setVal('drive-folder-id', drive.backupFolderId || '');
       setVal('drive-evidence-folder-id', drive.evidenceFolderId || '');
       setChk('drive-sync-att', drive.syncAttendanceReports !== false);
       setChk('drive-sync-backups', drive.syncSystemBackups !== undefined ? drive.syncSystemBackups !== false : drive.autoBackupSync !== false);
-      setVal('drive-retention', drive.retentionDays !== undefined ? drive.retentionDays : (drive.retainCloudDays !== undefined ? drive.retainCloudDays : 30));
       setVal('drive-sa-email', drive.serviceAccountEmail || '');
+      showBackupPlan(data.backup || {});
 
       // Mail Notifications
       var mail = data.mailer || {};
@@ -793,10 +790,9 @@ function loadAllSettings() {
       setVal('ctrl-deadline', ctrl.attendanceDeadlineMin !== undefined ? ctrl.attendanceDeadlineMin : 10);
       setVal('ctrl-hard-rem', ctrl.hardReminderEveryMin !== undefined ? ctrl.hardReminderEveryMin : 5);
       setVal('ctrl-baseline-drop', ctrl.baselineDropPts !== undefined ? ctrl.baselineDropPts : 5);
-      setVal('ctrl-defaulter-pct', ctrl.defaulterPct !== undefined ? ctrl.defaulterPct : 75);
+      showControllerMinimum();
       var cBand = Array.isArray(ctrl.condonationBandPct) ? ctrl.condonationBandPct : [65, 75];
       setVal('ctrl-cond-min', cBand[0] !== undefined ? cBand[0] : 65);
-      setVal('ctrl-cond-max', cBand[1] !== undefined ? cBand[1] : 75);
 
       var hst = data.hostel || {};
       setVal('hst-qr-rotate', hst.qrRotateSec !== undefined ? hst.qrRotateSec : 15);
@@ -819,6 +815,13 @@ function loadAllSettings() {
     });
 }
 
+/** The Controller card shows the one minimum of the Academic card; it is changed there. */
+function showControllerMinimum() {
+  var minimum = document.getElementById('acad-minatt');
+  setVal('ctrl-defaulter-pct', minimum ? minimum.value : '');
+  setVal('ctrl-cond-max', minimum ? minimum.value : '');
+}
+
 function setVal(id, v) {
   var el = document.getElementById(id);
   if (el && v !== undefined && v !== null) {
@@ -836,6 +839,16 @@ function setChk(id, v) {
 }
 
 // ── Card Element Mapper & Restoration ──
+/** The backup plan is set in Control; this page only shows it. */
+function showBackupPlan(plan) {
+  showBackupPlan.last = plan = plan || showBackupPlan.last || {};
+  var stored = ['drive-enabled', 'drive-sync-backups'].every(function (id) { var el = document.getElementById(id); return !el || el.checked; });
+  var set = function (id, text) { var el = document.getElementById(id); if (el) el.textContent = text; };
+  set('drive-plan-when', plan.scheduleEnabled === false ? 'Off' : 'Every day at ' + (plan.time || '02:00'));
+  set('drive-plan-keep', stored ? 'The last ' + (plan.keepLast || 14) + ' backups' : 'Nothing, because storing is off');
+  set('drive-plan-mail', plan.emailReport === false ? 'Off' : 'On');
+}
+
 function getCardKeyForElement(el) {
   if (!el) return null;
   var id = el.id || '';
@@ -1036,7 +1049,7 @@ function restoreCardValues(cardKey, snapshot) {
     setVal('acad-lowatt', d.lowAttendanceThreshold !== undefined ? d.lowAttendanceThreshold : 65);
     setVal('acad-workdays', d.workingDays !== undefined ? d.workingDays : 6);
     setVal('acad-periods', d.periodsPerDay !== undefined ? d.periodsPerDay : 9);
-    setVal('acad-fn-periods', d.fnPeriods !== undefined ? d.fnPeriods : 5);
+    setVal('acad-fn-periods', d.fnPeriods !== undefined ? d.fnPeriods : 4);
     setVal('acad-sat-mode', d.saturdayMode || 'Mode 1');
     setVal('acad-sat-submode', d.saturdaySubMode || 'alternate');
     if (d.regulationMinAttendance) {
@@ -1057,13 +1070,12 @@ function restoreCardValues(cardKey, snapshot) {
     setVal('adv-errors-count', d.errorsCount !== undefined ? d.errorsCount : 20);
   } else if (cardKey === 'driveSync') {
     setChk('drive-enabled', !!d.enabled);
-    setVal('drive-schedule', d.backupSchedule || 'daily');
     setVal('drive-folder-id', d.backupFolderId || '');
     setVal('drive-evidence-folder-id', d.evidenceFolderId || '');
     setChk('drive-sync-att', d.syncAttendanceReports !== false);
     setChk('drive-sync-backups', d.syncSystemBackups !== undefined ? d.syncSystemBackups !== false : d.autoBackupSync !== false);
-    setVal('drive-retention', d.retentionDays !== undefined ? d.retentionDays : (d.retainCloudDays !== undefined ? d.retainCloudDays : 30));
     setVal('drive-sa-email', d.serviceAccountEmail || '');
+    showBackupPlan();
   } else if (cardKey === 'mailer') {
     setChk('mail-enabled', !!d.enabled);
     setVal('mail-provider', d.provider || 'gmail_api');
@@ -1083,10 +1095,9 @@ function restoreCardValues(cardKey, snapshot) {
     setVal('ctrl-deadline', d.attendanceDeadlineMin !== undefined ? d.attendanceDeadlineMin : 10);
     setVal('ctrl-hard-rem', d.hardReminderEveryMin !== undefined ? d.hardReminderEveryMin : 5);
     setVal('ctrl-baseline-drop', d.baselineDropPts !== undefined ? d.baselineDropPts : 5);
-    setVal('ctrl-defaulter-pct', d.defaulterPct !== undefined ? d.defaulterPct : 75);
+    showControllerMinimum();
     if (Array.isArray(d.condonationBandPct)) {
       setVal('ctrl-cond-min', d.condonationBandPct[0] !== undefined ? d.condonationBandPct[0] : 65);
-      setVal('ctrl-cond-max', d.condonationBandPct[1] !== undefined ? d.condonationBandPct[1] : 75);
     }
   } else if (cardKey === 'studentLeave') {
     setVal('stulv-max-days', d.maxDaysByStudent !== undefined ? d.maxDaysByStudent : 3);
@@ -1225,14 +1236,58 @@ function getChangedCardFields(cardKey, payload) {
   return diff;
 }
 
-function _formatSettingsError(res) {
-  if (res && Array.isArray(res.fields) && res.fields.length) {
-    return res.fields.map(function (f) {
-      var name = String(f.path || '').replace(/^body\.(?:value\.)?/, '');
-      return (name ? name + ': ' : '') + (f.message || 'Invalid value');
-    }).join(' · ');
+function getFieldLabel(target) {
+  if (!target) return '';
+  var formGroup = target.closest('.form-group') || target.closest('.toggle-row');
+  if (formGroup) {
+    var labelEl = formGroup.querySelector('.form-label') || formGroup.querySelector('.toggle-label');
+    if (labelEl) {
+      var clone = labelEl.cloneNode(true);
+      clone.querySelectorAll('.key-label').forEach(function (k) { k.remove(); });
+      var txt = clone.textContent.replace(/\s+/g, ' ').trim();
+      if (txt) return txt;
+    }
   }
-  return (res && res.error) || 'Failed to save settings';
+  return target.id || '';
+}
+
+/** The input of a card that carries this settings key; the key stands in the label. */
+function settingInput(cardKey, key) {
+  return Array.from(document.querySelectorAll('.key-label')).filter(function (k) { return k.textContent.trim() === key; }).map(function (k) {
+    var group = k.closest('.form-group') || k.closest('.toggle-row');
+    return group && group.querySelector('input, select, textarea');
+  }).find(function (el) { return el && getCardKeyForElement(el) === cardKey; });
+}
+
+function clearSettingErrors(cardKey) {
+  document.querySelectorAll('[aria-invalid="true"]').forEach(function (el) {
+    if (getCardKeyForElement(el) === cardKey) window.FieldRules.clearFieldErrors(el.parentNode);
+  });
+}
+
+/** Writes each reason under its field and returns the sentence for the message on top. */
+function _formatSettingsError(res, cardKey) {
+  var problems = (res && (res.fields || res.details)) || [];
+  if (!Array.isArray(problems) || !problems.length) return (res && res.error) || 'Failed to save settings';
+  return problems.map(function (f) {
+    var path = String(f.path || '').replace(/^body\.(?:value\.)?/, '');
+    var input = settingInput(cardKey, path) || settingInput(cardKey, path.split('.').pop());
+    if (!input) return f.message || 'This value is not valid here';
+    window.FieldRules.renderFieldErrors(input.parentNode, [{ path: input.id, message: f.message }]);
+    return getFieldLabel(input) + ': ' + f.message;
+  }).join(' · ');
+}
+
+/** Saves one card. A refusal comes back as a thrown error; its reasons are written under the fields. */
+function putSetting(cardKey, value) {
+  clearSettingErrors(cardKey);
+  return apiCall('PUT', '/settings/' + cardKey, { value: value }).then(function (res) {
+    if (res && res.error) throw Object.assign(new Error(res.error), { data: res });
+    return res;
+  }).catch(function (err) {
+    if (err && err.data && (err.data.fields || err.data.details)) err.message = _formatSettingsError(err.data, cardKey);
+    throw err;
+  });
 }
 
 function commitAutoSave() {
@@ -1252,9 +1307,8 @@ function commitAutoSave() {
     if (!changedPayload || Object.keys(changedPayload).length === 0) {
       return Promise.resolve(true);
     }
-    return apiCall('PUT', '/settings/' + c, { value: changedPayload })
-      .then(function (res) {
-        if (res && res.error) throw new Error(_formatSettingsError(res));
+    return putSetting(c, changedPayload)
+      .then(function () {
         recordBaselineSnapshot(c);
         return true;
       });
@@ -1316,11 +1370,8 @@ function saveCard(cardKey, opts) {
   var changedPayload = getChangedCardFields(cardKey, payload);
   var bodyPayload = (changedPayload && Object.keys(changedPayload).length > 0) ? changedPayload : payload;
   var task = function() {
-    return apiCall('PUT', '/settings/' + cardKey, { value: bodyPayload })
-      .then(function (res) {
-        if (res && res.error) {
-          throw new Error(_formatSettingsError(res));
-        }
+    return putSetting(cardKey, bodyPayload)
+      .then(function () {
         setSettingStatus('saved', 'Saved');
         syncAfterSettingMutation(cardKey, payload);
         try {
@@ -1411,21 +1462,6 @@ function trackDirtyInputs() {
       id === 'reset-admin-pw';
   }
 
-  function getFieldLabel(target) {
-    if (!target) return '';
-    var formGroup = target.closest('.form-group') || target.closest('.toggle-row');
-    if (formGroup) {
-      var labelEl = formGroup.querySelector('.form-label') || formGroup.querySelector('.toggle-label');
-      if (labelEl) {
-        var clone = labelEl.cloneNode(true);
-        clone.querySelectorAll('.key-label').forEach(function (k) { k.remove(); });
-        var txt = clone.textContent.replace(/\s+/g, ' ').trim();
-        if (txt) return txt;
-      }
-    }
-    return target.id || '';
-  }
-
   // Handle immediate changes (toggles, selects, and text blur)
   document.addEventListener('change', function (e) {
     if (!e || !e.target) return;
@@ -1433,6 +1469,7 @@ function trackDirtyInputs() {
     if (!e.target.closest('.mc')) return;
 
     var card = getCardKeyForElement(e.target);
+    if (card === 'driveSync') showBackupPlan();
     if (card) {
       triggerAutoSaveForCard(card, getFieldLabel(e.target));
     }

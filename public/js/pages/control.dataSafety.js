@@ -524,6 +524,8 @@
     setSwitch(emBtn, cfg.emailReport !== false);
     var mailWarn = el('ds-sched-mail-warn');
     if (mailWarn) mailWarn.hidden = !(cfg.emailReport !== false && cfg.mailEnabled === false);
+    var driveWarn = el('ds-sched-drive-warn');
+    if (driveWarn) driveWarn.hidden = !(cfg.scheduleEnabled !== false && cfg.driveUpload === false);
     var devWarn = el('ds-sched-dev-warn');
     if (devWarn) devWarn.hidden = !cfg.isDev;
   }
@@ -1809,11 +1811,8 @@
     S.confirm.action = action;
     S.confirm.scope = action === 'logs' ? 'recent30' : (action === 'attendance' ? 'custom' : 'all');
     if (action === 'attendance' && !S.confirm.from) {
-      var now = new Date();
-      var toStr = now.toISOString().slice(0, 10);
-      var fromD = new Date(now.getTime() - 180 * 86400000);
-      S.confirm.from = fromD.toISOString().slice(0, 10);
-      S.confirm.to = toStr;
+      S.confirm.from = collegeTime(Date.now() - 180 * 86400000).slice(0, 10);
+      S.confirm.to = collegeTime().slice(0, 10);
     }
 
     var cfg = CLEANUP_CONFIG[action] || CLEANUP_CONFIG.attendance;

@@ -1,5 +1,6 @@
 const M = require('../models');
 const { encryptLog } = require('./logCrypto');
+const { actorRole } = require('./access');
 
 async function getNextLogTrackId() {
   try {
@@ -70,14 +71,34 @@ function capLogChanges(raw) {
   return capped;
 }
 
+/**
+ * Callers pass the account role, and a Sudo Admin's account is a teacher's. The actor is the user of the request when the
+ * caller gave it, else the record with this id.
+ */
+async function roleOfActor(role, userId, actor) {
+  if (role !== 'teacher') return role;
+  try {
+    let user = actor && actor.role ? actor : null;
+    if (!user && userId) {
+      user = await M.Teacher.findOne(mongoose.isValidObjectId(userId) ? { _id: userId } : { trackId: String(userId) })
+        .select('role specials pageRights adminFlag designation deptId').lean();
+    }
+    return actorRole(user) === 'Sudo Admin' ? 'Sudo Admin' : role;
+  } catch {
+    return role;
+  }
+}
+
 async function logAction(userId, userName, role, action, details, category, severity, ip, sessionId, opts = {}) {
   try {
+    let actorUser = null;
     if (userId && typeof userId === 'object' && !mongoose.isValidObjectId(userId)) {
       const obj = userId;
       // Support both { user, ... } and { req, ... } or accidental Express req first-arg calls (F8)
       const looksLikeReq = Boolean(obj.headers && (obj.method || obj.originalUrl || obj.url));
       const actor = obj.user || (looksLikeReq ? obj.user : null) || obj.req?.user || null;
       const reqObj = looksLikeReq ? obj : (obj.req || null);
+      actorUser = actor;
       userId = obj.userId || actor?.trackId || actor?._id || obj.trackId || '';
       userName = obj.userName || actor?.name || actor?.fullName || actor?.username || '';
       role = obj.role || actor?.role || '';
@@ -89,6 +110,7 @@ async function logAction(userId, userName, role, action, details, category, seve
       sessionId = obj.sessionId || actor?.sessionId || '';
       opts = obj.opts || (looksLikeReq && typeof arguments[2] === 'object' ? { ...arguments[2], req: obj } : obj);
     }
+    role = await roleOfActor(role, userId, actorUser || opts.req?.user);
     const logTrackId = await getNextLogTrackId();
     const cleanIp = normalizeIp(ip || opts.req?.ip);
     
@@ -163,7 +185,7 @@ async function logAction(userId, userName, role, action, details, category, seve
       if (category === 'settings' || category === 'maintenance') mod = 'settings';
       else if (category === 'manage' || category === 'year') mod = 'manage';
       else if (category === 'security' || category === 'system') mod = 'system';
-      else if (['admin', 'sudo'].includes(role) || opts.actingWithAdminRights) mod = 'admin';
+      else if (['admin', 'sudo', 'Sudo Admin'].includes(role) || opts.actingWithAdminRights) mod = 'admin';
       else if (role === 'teacher') mod = 'teacher';
       else if (role === 'student') mod = 'student';
       else mod = 'system';

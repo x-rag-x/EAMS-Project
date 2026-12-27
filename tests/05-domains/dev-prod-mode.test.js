@@ -64,9 +64,9 @@ describe('Development vs Production mode guarantees', () => {
     assert.match(rl, /rateLimit|NODE_ENV|isDev/);
   });
 
-  it('app.js injects muster-env development meta and guard.js renders the non-localhost Development mode label', () => {
+  it('app.js injects muster-env development meta and guard.js does not render a Development mode pill', () => {
     assert.match(read('app.js'), /<meta name="muster-env" content="development">/);
-    assert.match(read('public/js/core/guard.js'), /Development mode/);
-    assert.match(read('public/js/core/guard.js'), /isLocal/);
+    assert.doesNotMatch(read('public/js/core/guard.js'), /muster-dev-mode-pill/);
+    assert.doesNotMatch(read('public/js/core/guard.js'), /Development mode/);
   });
 });

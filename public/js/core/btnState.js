@@ -118,6 +118,12 @@ async function withBtn(btn, options, task) {
   } catch (err) {
     if (btn.isConnected === false) throw err;
 
+    // The server said no for a reason that another click does not change: the caller shows the reason, the button is itself again
+    if (err && err.refused) {
+      restoreIdle();
+      throw err;
+    }
+
     // Set error state
     if (iconOnly) {
       btn.innerHTML = '<re-icon icon="alert-circle" size="14"></re-icon>';

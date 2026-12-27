@@ -111,9 +111,10 @@ router.post('/backup/cancel/:jobId', authMiddleware, validate(S['POST /backup/ca
 
 // GET /api/system/backup/schedule - Read backup schedule & pre-delete safety configuration
 router.get('/backup/schedule', authMiddleware, validate(S['GET /backup/schedule']), requirePage('control', 'view', { tab: 'backup' }), checkControlPortalGuard, asyncHandler(async (req, res) => {
-  const [cfgRaw, mailerRaw] = await Promise.all([
+  const [cfgRaw, mailerRaw, driveRaw] = await Promise.all([
     getSetting('backup').catch(() => null),
-    getSetting('mailer').catch(() => null)
+    getSetting('mailer').catch(() => null),
+    getSetting('driveSync').catch(() => null)
   ]);
   const cfg = cfgRaw || {
     scheduleEnabled: true,
@@ -122,9 +123,11 @@ router.get('/backup/schedule', authMiddleware, validate(S['GET /backup/schedule'
     backupBeforeDelete: true,
     emailReport: true
   };
-  const mailEnabled = Boolean(mailerRaw && mailerRaw.enabled !== false && mailerRaw.provider !== 'none');
+  const mailEnabled = Boolean(mailerRaw && mailerRaw.enabled !== false && mailerRaw.provider !== 'none' && mailerRaw.notifySudoOnBackup !== false);
   const isDev = process.env.NODE_ENV === 'development';
-  res.json({ ok: true, data: { ...cfg, mailEnabled, isDev } });
+  // The same test as the backup itself makes before it uploads
+  const driveUpload = !driveRaw || (driveRaw.enabled !== false && driveRaw.syncSystemBackups !== false);
+  res.json({ ok: true, data: { ...cfg, mailEnabled, driveUpload, isDev } });
 }));
 
 // PUT /api/system/backup/schedule - Update backup schedule & safety configuration
@@ -294,7 +297,7 @@ router.get('/data-safety/overview', authMiddleware, validate(S['GET /data-safety
 
   const keyConfigured = Boolean(process.env.BACKUP_ENCRYPTION_KEY || process.env.FIELD_ENCRYPTION_KEY || process.env.JWT_SECRET);
   const mailerRaw = await getSetting('mailer').catch(() => null);
-  const mailEnabled = Boolean(mailerRaw && mailerRaw.enabled !== false && mailerRaw.provider !== 'none');
+  const mailEnabled = Boolean(mailerRaw && mailerRaw.enabled !== false && mailerRaw.provider !== 'none' && mailerRaw.notifySudoOnBackup !== false);
   const isDev = process.env.NODE_ENV === 'development';
 
   res.json({

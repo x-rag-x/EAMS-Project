@@ -18,7 +18,7 @@ const removeRoleBody = z.object({
 
 const pageGrantSchema = z.object({
   page: z.string().trim().regex(/^[A-Za-z0-9*_-]{1,32}$/),
-  module: optText(64, 'module').optional(),
+  module: optText(256, 'module').optional(),
   accessRole: optText(32, 'accessRole').optional(),
   scope: z.enum(['institution', 'department', 'all']).optional(),
   deptId: f.objectId.nullable().optional(),
@@ -132,7 +132,7 @@ const rolesSchema = {
     body: z.object({
       teacherId: f.objectId,
       page: z.string().trim().regex(/^[A-Za-z0-9*_-]{1,32}$/),
-      module: optText(64, 'module').optional(),
+      module: optText(256, 'module').optional(),
       scope: z.enum(['institution', 'department']).optional(),
       actions: z.array(z.string().trim().regex(/^[A-Za-z0-9*_-]{1,24}$/)).max(20).optional(),
       tabActions: z.record(z.string().max(32), z.array(z.string().max(24)).max(15)).nullable().optional(),

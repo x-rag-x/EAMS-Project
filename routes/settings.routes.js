@@ -9,7 +9,7 @@ const { authMiddleware, getRoleModel, requirePage, requireRole } = require('../m
 const { validate } = require('../middleware/validate');
 const S = require('../validation/settings.schema');
 const { logAction } = require('../utils/logAction');
-const { isSudoAdmin } = require('../utils/access');
+const { actorRole } = require('../utils/access');
 const { sendError } = require('../utils/sendError');
 const cfg = require('../config');
 const { deleteAuthLimiter, publicSettingsLimiter, settingsVersionLimiter } = require('../utils/rateLimiters');
@@ -18,6 +18,7 @@ const { DEFAULT_SETTINGS_MAP } = require('../config/defaultSettings');
 const { validateSettingDomain, VALID_SETTING_KEYS } = require('../config/settingsSchema');
 const { getSetting, getSettings, invalidateSettingsCache, getSettingsVersion } = require('../utils/settingsCache');
 const { resolveBroadcastMeta } = require('../utils/broadcastCategory');
+const { minimumOf } = require('../services/students/standing');
 const { getStartOfInstitutionDaySync, getEndOfInstitutionDaySync, nowParts, invalidateTimezoneCache } = require('../utils/institutionTime');
 
 function isPlainObject(v) {
@@ -643,9 +644,9 @@ router.get('/teacher-portal', authMiddleware, validate(S['GET /teacher-portal'])
     const pages = settingsMap.pages || DEFAULT_SETTINGS_MAP.pages?.value || {};
     const bcast = settingsMap.broadcast || DEFAULT_SETTINGS_MAP.broadcast?.value || {};
 
-    const minAttendance = Number(ctrl.defaulterPct ?? acad.minAttendance ?? 75);
+    const minAttendance = minimumOf(acad);
     const lowAttendance = Array.isArray(ctrl.condonationBandPct) ? Number(ctrl.condonationBandPct[0]) : Number(acad.lowAttendanceThreshold ?? 65);
-    const condonationBand = Array.isArray(ctrl.condonationBandPct) ? ctrl.condonationBandPct : [lowAttendance, minAttendance];
+    const condonationBand = [lowAttendance, minAttendance];
 
     // Server clock in the institution timezone: the page uses it for 'now', 'overdue' and 'opens at' (never the browser clock)
     const clock = await nowParts();
@@ -774,7 +775,7 @@ router.get('/student-portal', authMiddleware, validate(S['GET /student-portal'])
     const hst = settingsMap.hostel || DEFAULT_SETTINGS_MAP.hostel?.value || {};
     const pg = settingsMap.pages || DEFAULT_SETTINGS_MAP.pages?.value || {};
 
-    const minAttendance = Number(acad.minAttendance ?? 75);
+    const minAttendance = minimumOf(acad);
     const lowAttendance = Number(acad.lowAttendanceThreshold ?? 65);
     const condonationBand = Array.isArray(acad.condonationBandPct) ? acad.condonationBandPct : [65, 75];
 
@@ -993,7 +994,7 @@ router.post('/verify-delete-password', authMiddleware, validate(S['POST /verify-
     await logAction(
       req.user.trackId || req.user._id,
       req.user.name,
-      isSudoAdmin(req.user) ? 'Sudo Admin' : req.user.role,
+      actorRole(req.user),
       'Delete Auth Failed',
       'Wrong delete password attempt',
       'security',
@@ -1039,7 +1040,7 @@ router.post('/reset', authMiddleware, deleteAuthLimiter, validate(S['POST /reset
       previousValue: 'custom',
       newValue: 'default',
       updatedBy: {
-        role: req.user.role,
+        role: actorRole(req.user),
         username: req.user.username,
         name: req.user.name || 'Admin',
         trackId: req.user.trackId || '',
@@ -1051,7 +1052,7 @@ router.post('/reset', authMiddleware, deleteAuthLimiter, validate(S['POST /reset
     await logAction(
       req.user._id,
       req.user.name,
-      isSudoAdmin(req.user) ? 'Sudo Admin' : req.user.role,
+      actorRole(req.user),
       'Settings Reset',
       'All settings restored to factory defaults',
       'settings',
@@ -1201,7 +1202,7 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
         previousValue: auditPrev,
         newValue: auditMerged,
         updatedBy: {
-          role: user?.role || 'admin',
+          role: actorRole(user) || 'admin',
           username: user?.username || 'admin',
           name: user?.name || 'Admin',
           trackId: user?.trackId || '',
@@ -1224,7 +1225,7 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
           previousValue: pVal !== undefined ? pVal : null,
           newValue: nVal !== undefined ? nVal : null,
           updatedBy: {
-            role: user?.role || 'admin',
+            role: actorRole(user) || 'admin',
             username: user?.username || 'admin',
             name: user?.name || 'Admin',
             trackId: user?.trackId || '',
@@ -1317,7 +1318,7 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
     await logAction(
       user?._id,
       user?.name || 'Admin',
-      isSudoAdmin(user) ? 'Sudo Admin' : (user?.role || 'admin'),
+      actorRole(user) || 'admin',
       action,
       details,
       'maintenance',
@@ -1335,7 +1336,7 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
     await logAction(
       user?._id,
       user?.name || 'Admin',
-      isSudoAdmin(user) ? 'Sudo Admin' : (user?.role || 'admin'),
+      actorRole(user) || 'admin',
       'Settings Updated',
       `Setting domain: ${key}`,
       'settings',

@@ -11,13 +11,14 @@ const { controllerAuth } = require('../middleware/hodAuth');
 const { requireCan } = require('../middleware/controllerCapabilities');
 const { controllerNoticeLimiter, studentAccessLimiter, studentResetLimiter } = require('../utils/rateLimiters');
 const { getSettings, getSetting, invalidateSettingsCache } = require('../utils/settingsCache');
-const { isSudoAdmin } = require('../utils/access');
+const { isSudoAdmin, actorRole } = require('../utils/access');
 const { assignRole, endRole } = require('../utils/roleAssign');
 const { logAction } = require('../utils/logAction');
 const { assignClassReps } = require('../services/classReps');
 const rights = require('../services/controllerRights');
 const desk = require('../services/controllerDesk');
 const account = require('../services/accounts/change');
+const { getAcademicConfig } = require('../services/students/standing');
 const S = require('../validation/controllerManage.schema');
 
 const router = express.Router();
@@ -27,14 +28,14 @@ const wholeCollege = req => req.controllerContext.role === 'principal' && !req.s
 const me = req => String(req.user._id);
 
 router.get('/management', ...open('GET /management'), asyncHandler(async (req, res) => {
-  const { controller = {}, academic = {} } = await getSettings(['controller', 'academic']);
-  const data = await desk.board({ codes: codesOf(req), today: getTodayIST(), minimum: Number(controller.defaulterPct ?? academic.minAttendance ?? 75) });
+  const { minAttendance } = await getAcademicConfig();
+  const data = await desk.board({ codes: codesOf(req), today: getTodayIST(), minimum: minAttendance });
   res.json({ ok: true, data: { ...data, view: wholeCollege(req) ? 'departments' : 'classes' } });
 }));
 
 router.get('/management/tools', ...open('GET /management/tools'), asyncHandler(async (req, res) => {
   const pages = Object.keys((req.access && req.access.pages) || {});
-  res.json({ ok: true, data: { numbers: await desk.toolNumbers({ codes: codesOf(req), wholeCollege: wholeCollege(req), today: getTodayIST() }), pages, allPages: isSudoAdmin(req.user) || pages.includes('*') } });
+  res.json({ ok: true, data: { numbers: await desk.toolNumbers({ codes: codesOf(req), wholeCollege: wholeCollege(req), today: getTodayIST(), me: req.user._id }), pages, allPages: isSudoAdmin(req.user) || pages.includes('*') } });
 }));
 
 // ── Class roles ──
@@ -138,7 +139,7 @@ router.put('/rights', ...open('PUT /rights'), controllerNoticeLimiter, asyncHand
     const roleName = rights.ROLES.find(r => r.key === role).label;
     await M.SettingHistory.create({
       card: 'Controller Rights', key: 'controllerRights', field: `${roleName}: ${item.label}`, previousValue: before, newValue: on,
-      updatedBy: { role: req.user.role, username: req.user.username, name: req.user.fullName || req.user.name || 'Admin', trackId: req.user.trackId || '', ip: req.ip || '' }, timestamp: new Date()
+      updatedBy: { role: actorRole(req.user), username: req.user.username, name: req.user.fullName || req.user.name || 'Admin', trackId: req.user.trackId || '', ip: req.ip || '' }, timestamp: new Date()
     });
     await logAction({ req, action: 'Controller Right Changed', details: `${roleName}: ${item.label} turned ${on ? 'on' : 'off'}`, category: 'security', severity: 'warning', module: 'controller', subType: 'role-permission', changes: { before: { [key]: before }, after: { [key]: on } } });
   }

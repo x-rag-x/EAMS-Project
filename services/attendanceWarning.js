@@ -3,57 +3,27 @@
 /**
  * Weekly early warning: students whose attendance is falling and is less than 5 points above the minimum, or under it.
  * The class advisors get one list for the class, and each listed student gets a notice of their own.
- * Same year, minimum and rules as the student's Attendance page, plus corrections, which the Shortage screen counts too.
+ * The percentages are the ones every page shows (services/students/standing.js).
  */
 const M = require('../models');
 const { sendNotice, alreadySent } = require('./notify/legacy');
 const audience = require('./notify/audience');
-const { getAcademicConfig, academicWindow } = require('./studentPortal/studentData');
+const { standingsOf, getAcademicConfig, academicWindow } = require('./students/standing');
 
 const MARGIN = 5;       // points above the minimum
 const DAYS = 14;        // "in the last 2 weeks"
 const NAMES = 15;       // names in one notice; the rest are counted
-const one = n => Math.round(n * 10) / 10;
 const daysBefore = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) - n * 86400000).toISOString().slice(0, 10);
 
 /** Percentages on `today` (yesterday is the last day counted) and two weeks before, for one class. */
-async function fallingInClass(cls, { today, win }) {
-  const cut = daysBefore(today, DAYS);
-  const students = await M.Student.find({ classId: cls._id }).select('trackId registerNo fullName regulation').lean();
-  if (!students.length) return [];
-  const status = { $eq: ['$periods.records.status', 'P'] };
-  const sums = await M.ClassAttendance.aggregate([
-    { $match: { classId: { $in: [String(cls._id), cls.trackId, cls.name].filter(Boolean) },
-      date: { $gte: new Date(`${daysBefore(win.start, 1)}T00:00:00Z`), $lte: new Date(`${today}T23:59:59Z`) } } },
-    { $set: { day: { $dateToString: { date: '$date', format: '%Y-%m-%d', timezone: 'Asia/Kolkata' } } } },
-    { $match: { day: { $gte: win.start, $lt: today } } },
-    { $project: { day: 1, 'periods.periodNumbers': 1, 'periods.records.studentTrackId': 1, 'periods.records.status': 1 } },
-    { $unwind: '$periods' },
-    { $set: { n: { $max: [1, { $size: { $ifNull: ['$periods.periodNumbers', []] } }] }, before: { $lt: ['$day', cut] } } },
-    { $unwind: '$periods.records' },
-    { $group: {
-      _id: '$periods.records.studentTrackId',
-      held: { $sum: '$n' }, present: { $sum: { $cond: [status, '$n', 0] } },
-      heldBefore: { $sum: { $cond: ['$before', '$n', 0] } }, presentBefore: { $sum: { $cond: [{ $and: ['$before', status] }, '$n', 0] } }
-    } }
-  ]);
-  if (!sums.length) return [];
-  const byRef = new Map(sums.map(s => [s._id, s]));
-  const corrections = new Map((await M.AttendanceAdjustment.aggregate([
-    { $match: { studentTrackId: { $in: students.map(s => s.trackId).filter(Boolean) } } },
-    { $group: { _id: '$studentTrackId', delta: { $sum: '$deltaPct' } } }
-  ])).map(c => [c._id, c.delta]));
-
+async function fallingInClass(cls, { today }) {
+  const students = await M.Student.find({ classId: cls._id }).select('registerNo fullName').lean();
+  const [now, before] = await Promise.all([standingsOf(students, { today }), standingsOf(students, { today: daysBefore(today, DAYS) })]);
   const out = [];
   for (const s of students) {
-    // A record names the student by track id, register number or id
-    const mine = [s.trackId, s.registerNo, String(s._id)].filter(Boolean).map(ref => byRef.get(ref)).filter(Boolean);
-    const add = key => mine.reduce((n, row) => n + row[key], 0);
-    if (!add('heldBefore') || add('held') === add('heldBefore')) continue; // nothing to compare with
-    const pct = (present, held) => one(Math.min(100, Math.max(0, present / held * 100 + (corrections.get(s.trackId) || 0))));
-    const now = pct(add('present'), add('held')), before = pct(add('presentBefore'), add('heldBefore'));
-    const { minAttendance: minimum } = await getAcademicConfig(s);
-    if (now < before && now < minimum + MARGIN) out.push({ id: s._id, name: s.fullName, registerNo: s.registerNo || '', now, before, minimum });
+    const n = now.get(String(s._id)), b = before.get(String(s._id));
+    if (!b.held || n.held === b.held) continue; // nothing to compare with
+    if (n.pct < b.pct && n.pct < n.minimum + MARGIN) out.push({ id: s._id, name: s.fullName, registerNo: s.registerNo || '', now: n.pct, before: b.pct, minimum: n.minimum });
   }
   return out.sort((a, b) => a.now - b.now);
 }
@@ -77,7 +47,7 @@ async function warnWeek(monday) {
   for (const cls of classes) {
     const key = `att-week:${monday}:${cls._id}`;
     if (await alreadySent(key)) continue;
-    const list = await fallingInClass(cls, { today: monday, win });
+    const list = await fallingInClass(cls, { today: monday });
     if (!list.length) continue;
     // Students first: the advisor's notice marks the class as done, so a stop in between is finished on the next run
     for (const s of list) {

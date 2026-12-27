@@ -49,6 +49,10 @@
    "onclick": "nav('teachers')"
   },
   {
+   "data-page": "reports",
+   "onclick": "nav('reports')"
+  },
+  {
    "data-page": "roles",
    "onclick": "nav('roles')"
   },

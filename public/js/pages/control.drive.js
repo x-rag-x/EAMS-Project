@@ -3,9 +3,11 @@
 /**
  * public/js/pages/control.drive.js
  * Sudo Admin in-app Google Drive & Storage Manager for Control Portal.
- * Includes Google OAuth2 sign-in/relink, account switching, Same vs Separate
- * account mode (Drive & Gmail), optional DB-encrypted OAuth credentials,
- * quota inspection, folder assignments, and Drive Explorer.
+ * Redesigned layout matching the Control Drive & Storage design mockup:
+ * quota breakdown hero, 4-card "Where Muster saves" row, Drive Explorer
+ * (Files / Trash, search, upload, create, rename, move, download, restore,
+ * delete), and Google accounts sidebar (Same vs Separate, sender toggle,
+ * OAuth App setup modal).
  */
 (function () {
   var API = '/api/drive';
@@ -27,11 +29,11 @@
       window.history.replaceState({}, '', window.location.pathname + (_nextQs ? '?' + _nextQs : '') + window.location.hash);
     }
   } catch (_) { /* ignore */ }
+
   var state = {
     initialized: false,
     authStatus: null,
     credTarget: 'app',
-    setupTouched: false,
     folderId: 'root',
     folderName: 'My Drive',
     breadcrumbs: [{ id: 'root', name: 'My Drive' }],
@@ -39,14 +41,33 @@
     trashedOnly: false,
     nextPageToken: null,
     items: [],
-    assignments: []
+    assignments: [],
+    activeAssignment: null
+  };
+
+  var DRIVE_OFF_MSG = 'Google Drive Sync is turned off in Settings › Google Drive Sync. Enable it to connect and manage Drive files.';
+
+  var ROLE_TO_FIELD = {
+    backup: 'backupFolderId',
+    bulk: 'bulkFolderId',
+    archive: 'archiveFolderId',
+    evidence: 'evidenceFolderId'
+  };
+
+  var ROLE_TITLE = {
+    backup: 'Database backups',
+    bulk: 'Bulk import and restore',
+    archive: 'Archive vault',
+    evidence: 'Evidence and shared drive'
   };
 
   function el(id) {
     return document.getElementById(id);
   }
 
-  var DRIVE_OFF_MSG = 'Google Drive Sync is turned off in Settings › Google Drive Sync. Enable it to connect and manage Drive files.';
+  function clearNode(node) {
+    while (node && node.firstChild) node.removeChild(node.firstChild);
+  }
 
   function say(msg, type, opts) {
     if (typeof dbToast === 'function') {
@@ -74,14 +95,36 @@
 
   function fmtBytes(bytes) {
     var n = Number(bytes || 0);
-    if (!n) return '0 B';
+    if (!n || n < 0) return '0 B';
     var units = ['B', 'KB', 'MB', 'GB', 'TB'];
     var i = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
     var val = n / Math.pow(1024, i);
-    return (i === 0 ? val : val.toFixed(val >= 10 ? 1 : 2)) + ' ' + units[i];
+    if (i === 0) return Math.round(val) + ' B';
+    var fixed = val >= 100 ? val.toFixed(0) : (val >= 10 ? val.toFixed(1) : val.toFixed(1));
+    return fixed.replace(/\.0$/, '') + ' ' + units[i];
   }
 
-  function fmtDate(iso) {
+  function fmtBytesGB(bytes) {
+    var n = Number(bytes || 0);
+    if (!n || n < 0) return '0 B';
+    if (n >= 1024 * 1024 * 1024) {
+      var gb = n / (1024 * 1024 * 1024);
+      var out = gb >= 100 ? gb.toFixed(0) : gb.toFixed(1);
+      return out.replace(/\.0$/, '') + ' GB';
+    }
+    return fmtBytes(n);
+  }
+
+  function fmtShortDate(iso) {
+    if (!iso) return '—';
+    try {
+      return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+    } catch (_) {
+      return '—';
+    }
+  }
+
+  function fmtDateFull(iso) {
     if (!iso) return '—';
     try {
       return new Date(iso).toLocaleString('en-IN', {
@@ -93,18 +136,17 @@
     }
   }
 
-  function makeIcon(name, size) {
-    var ic = document.createElement('re-icon');
-    ic.setAttribute('icon', name);
-    if (size) ic.setAttribute('size', String(size));
-    return ic;
+  function safeViewUrl(url) {
+    if (typeof safeHref === 'function') return safeHref(url);
+    var s = String(url || '').trim();
+    return /^https:\/\//i.test(s) ? s : '#';
   }
 
   function makeGoogleLogo() {
     var ns = 'http://www.w3.org/2000/svg';
     var svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('width', '16');
-    svg.setAttribute('height', '16');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('aria-hidden', 'true');
     var paths = [
@@ -122,7 +164,7 @@
     return svg;
   }
 
-  function makeGoogleBtn(label, target, btnRefCb) {
+  function makeGoogleBtn(label, target) {
     var btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'drv-google-btn';
@@ -133,72 +175,27 @@
     btn.addEventListener('click', function () {
       startGoogleSignIn(target, btn);
     });
-    if (typeof btnRefCb === 'function') btnRefCb(btn);
     return btn;
   }
 
-  function clearNode(node) {
-    while (node && node.firstChild) node.removeChild(node.firstChild);
+  function statePillInfo(svcState) {
+    if (svcState === 'connected') return { label: 'Connected', cls: '' };
+    if (svcState === 'expired') return { label: 'Expired', cls: 'is-bad' };
+    if (svcState === 'scope_missing') return { label: 'Needs access', cls: 'is-warn' };
+    if (svcState === 'disconnected') return { label: 'Disconnected', cls: 'is-warn' };
+    if (svcState === 'error') return { label: 'Unreachable', cls: 'is-warn' };
+    return { label: 'Not linked', cls: 'is-bad' };
   }
 
-  function safeHttpsUrl(url) {
-    var s = String(url || '').trim();
-    return /^https:\/\//i.test(s) ? s : '';
+  function setHeaderPill(text, tone) {
+    var pill = el('drv-account-pill');
+    var txt = el('drv-account-pill-txt');
+    if (!pill || !txt) return;
+    pill.className = 'drv-status-badge' + (tone ? ' ' + tone : '');
+    txt.textContent = text;
   }
 
-  function initialsOf(email, name) {
-    var base = String(name || email || 'G').trim();
-    var parts = base.replace(/@.*/, '').split(/[\s._-]+/).filter(Boolean);
-    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-    return base.slice(0, 1).toUpperCase() || 'G';
-  }
-
-  function stateMeta(svcState) {
-    if (svcState === 'connected') return { label: 'Connected', pillCls: 'ok', cardCls: 'is-ok', dotCls: 'ok' };
-    if (svcState === 'expired') return { label: 'Expired / Relink', pillCls: 'bad', cardCls: 'is-bad', dotCls: 'bad' };
-    if (svcState === 'scope_missing') return { label: 'Needs permission', pillCls: 'warn', cardCls: 'is-warn', dotCls: 'warn' };
-    if (svcState === 'disconnected') return { label: 'Disconnected', pillCls: 'warn', cardCls: 'is-warn', dotCls: 'warn' };
-    if (svcState === 'error') return { label: 'Unreachable', pillCls: 'warn', cardCls: 'is-warn', dotCls: 'warn' };
-    return { label: 'Not configured', pillCls: 'bad', cardCls: 'is-bad', dotCls: 'bad' };
-  }
-
-  function sourceLabel(src) {
-    if (src === 'db') return 'Linked in Muster';
-    if (src === 'env') return '.env credentials';
-    return 'Not linked';
-  }
-
-  function renderAuthSkeleton() {
-    var grid = el('drv-auth-grid');
-    if (!grid) return;
-    grid.setAttribute('aria-busy', 'true');
-    clearNode(grid);
-    var sk = document.createElement('div');
-    sk.className = 'drv-acct-card drv-acct-skel';
-    sk.setAttribute('aria-hidden', 'true');
-    var av = document.createElement('span');
-    av.className = 'ui-skeleton';
-    av.style.cssText = 'width:42px;height:42px;border-radius:999px;flex:none;';
-    var copy = document.createElement('div');
-    copy.style.cssText = 'flex:1;display:flex;flex-direction:column;gap:8px;';
-    var l1 = document.createElement('span');
-    l1.className = 'ui-skeleton';
-    l1.style.cssText = 'width:36%;height:14px;border-radius:5px;';
-    var l2 = document.createElement('span');
-    l2.className = 'ui-skeleton';
-    l2.style.cssText = 'width:58%;height:12px;border-radius:5px;';
-    copy.appendChild(l1);
-    copy.appendChild(l2);
-    var b = document.createElement('span');
-    b.className = 'ui-skeleton';
-    b.style.cssText = 'width:152px;height:36px;border-radius:10px;flex:none;';
-    sk.appendChild(av);
-    sk.appendChild(copy);
-    sk.appendChild(b);
-    grid.appendChild(sk);
-  }
-
-  // ── Lightweight Accessible Input / Confirm Modal (zero innerHTML) ──
+  // ── Lightweight Prompt / Confirm Modal (zero innerHTML) ──
   function ensureModal() {
     var existing = el('drv-action-modal');
     if (existing) return existing;
@@ -242,14 +239,14 @@
     foot.className = 'modal-ft';
     var cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
-    cancelBtn.className = 'btn btn-out';
+    cancelBtn.className = 'drv-btn sm lt';
     cancelBtn.textContent = 'Cancel';
     cancelBtn.addEventListener('click', function () { closeModal(overlay); });
 
     var okBtn = document.createElement('button');
     okBtn.id = 'drv-modal-ok';
     okBtn.type = 'button';
-    okBtn.className = 'btn btn-pri';
+    okBtn.className = 'drv-btn sm pri';
     okBtn.textContent = 'Save';
 
     foot.appendChild(cancelBtn);
@@ -277,7 +274,7 @@
 
     var oldOk = el('drv-modal-ok');
     var newOk = oldOk.cloneNode(true);
-    newOk.className = opts.danger ? 'btn btn-danger' : 'btn btn-pri';
+    newOk.className = opts.danger ? 'drv-btn sm dg' : 'drv-btn sm pri';
     newOk.textContent = opts.okLabel || 'Confirm';
     oldOk.parentNode.replaceChild(newOk, oldOk);
 
@@ -294,8 +291,8 @@
         onDone: function () { closeModal(overlay); }
       }, function () {
         return Promise.resolve(opts.onConfirm(val));
-      }).catch(function (_dbErr) {
-        toastDriveErr('We couldn’t complete that Drive action just now', _dbErr);
+      }).catch(function (err) {
+        toastDriveErr('We couldn’t complete that Drive action just now', err);
       });
     });
 
@@ -305,14 +302,7 @@
     }
   }
 
-  // ── Google OAuth Actions ──
-  function setSetupOpen(open) {
-    var body = el('drv-setup-body');
-    var toggle = el('drv-setup-toggle');
-    if (body) body.hidden = !open;
-    if (toggle) toggle.setAttribute('aria-expanded', String(Boolean(open)));
-  }
-
+  // ── OAuth Setup Modal & Credential Controls ──
   function syncCredInputs() {
     var st = state.authStatus;
     if (!st) return;
@@ -320,6 +310,8 @@
     var clearBtn = el('drv-cred-clear-btn');
     var secretInput = el('drv-oauth-client-secret');
     var idInput = el('drv-oauth-client-id');
+    var senderInput = el('drv-sender-email-input');
+    var useLinkedBtn = el('drv-sender-use-linked-btn');
 
     var target = st.mode === 'separate' ? state.credTarget : 'app';
     var hasOverride = false;
@@ -339,26 +331,42 @@
     if (idInput && idInput !== document.activeElement) {
       idInput.value = '';
       idInput.placeholder = idHint
-        ? ('Saved: ' + idHint + ' (paste new ID to replace)')
-        : '1234567890-xxxx.apps.googleusercontent.com';
+        ? ('Saved: ' + idHint + ' (replace)')
+        : '1234…apps.googleusercontent.com';
     }
     if (secretInput) {
       secretInput.value = '';
       secretInput.placeholder = hasOverride
-        ? 'Saved securely (leave blank to keep)'
-        : 'Enter client secret (stored encrypted)';
+        ? 'Saved (leave blank to keep)'
+        : 'Client secret (encrypted)';
     }
     if (clearBtn) clearBtn.hidden = !hasOverride;
     if (hintEl) {
-      var label = target === 'drive' ? 'Drive OAuth client' : (target === 'gmail' ? 'Gmail OAuth client' : 'Shared OAuth App');
+      var label = target === 'drive' ? 'Drive OAuth client' : (target === 'gmail' ? 'Gmail OAuth client' : 'Shared OAuth app');
       hintEl.textContent = hasOverride
-        ? (label + ' is overridden in MongoDB (AES-256-GCM encrypted).')
-        : (label + ' uses .env when blank.');
+        ? (label + ' uses encrypted keys stored in MongoDB.')
+        : (label + ' uses keys from .env when blank.');
     }
 
-    document.querySelectorAll('[data-cred-target]').forEach(function (b) {
+    document.querySelectorAll('#drv-oauth-modal [data-cred-target]').forEach(function (b) {
       b.classList.toggle('act', b.getAttribute('data-cred-target') === target);
     });
+
+    if (senderInput && senderInput !== document.activeElement) {
+      senderInput.value = st.mailerSenderEmail || '';
+    }
+    var linkedEmail = (st.gmail && st.gmail.email) || (st.drive && st.drive.email) || '';
+    if (useLinkedBtn) {
+      var showUse = Boolean(linkedEmail && linkedEmail.toLowerCase() !== String(st.mailerSenderEmail || '').toLowerCase());
+      useLinkedBtn.hidden = !showUse;
+      if (showUse) useLinkedBtn.textContent = 'Use linked';
+    }
+  }
+
+  function openOAuthModal() {
+    syncCredInputs();
+    var modal = el('drv-oauth-modal');
+    if (modal) openModal(modal);
   }
 
   async function startGoogleSignIn(target, btn) {
@@ -377,7 +385,7 @@
         window.location.assign(authUrl);
       } catch (err) {
         if (err && ((err.data && err.data.code === 'OAUTH_CLIENT_MISSING') || err.code === 'OAUTH_CLIENT_MISSING')) {
-          setSetupOpen(true);
+          openOAuthModal();
           var idInput = el('drv-oauth-client-id');
           if (idInput) setTimeout(function () { idInput.focus(); }, 60);
         }
@@ -387,7 +395,7 @@
 
     try {
       if (btn) {
-        await withBtn(btn, { busy: 'Opening Google…', done: 'Redirecting…', doneMs: 1200 }, runner);
+        await withBtn(btn, { busy: 'Opening…', done: 'Redirecting…', doneMs: 1200 }, runner);
       } else {
         await runner();
       }
@@ -408,7 +416,7 @@
       state.authStatus = res && res.data ? res.data : state.authStatus;
       if (mode === 'same') state.credTarget = 'app';
       renderAuthSection();
-      say(mode === 'same' ? 'Using one Google account for both Drive & Mail.' : 'Drive and Mail can now use separate Google accounts.', 'success');
+      say(mode === 'same' ? 'Using one Google account for both Drive and Gmail.' : 'Drive and Gmail can now use separate Google accounts.', 'success');
       if (state.authStatus && state.authStatus.drive && state.authStatus.drive.connected) {
         loadStorage();
         loadAssignments();
@@ -427,7 +435,7 @@
   function confirmDisconnect(target, label) {
     openPromptModal({
       title: 'Disconnect ' + label + '?',
-      desc: 'This clears the linked Google token for ' + label + ' and revokes access with Google. You can sign in again with the same or a different account anytime.',
+      desc: 'This clears the linked Google token for ' + label + ' and revokes access with Google. You can reconnect anytime.',
       hideInput: true,
       danger: true,
       okLabel: 'Disconnect',
@@ -483,188 +491,97 @@
     }
   }
 
-  function buildAvatar(svc) {
-    var av = document.createElement('div');
-    av.className = 'drv-acct-avatar';
-    var pic = safeHttpsUrl(svc && svc.photoLink);
-    if (pic) {
-      var img = document.createElement('img');
-      img.src = pic;
-      img.alt = '';
-      img.referrerPolicy = 'no-referrer';
-      img.addEventListener('error', function () {
-        clearNode(av);
-        av.textContent = initialsOf(svc.email, svc.displayName);
-      });
-      av.appendChild(img);
-    } else {
-      av.textContent = initialsOf(svc && svc.email, svc && svc.displayName);
-    }
-    return av;
-  }
-
-  function buildSenderRow(linkedEmail, st) {
-    var wrap = document.createElement('div');
-    wrap.className = 'drv-sender-row';
-
-    var fld = document.createElement('div');
-    fld.style.cssText = 'flex:1;min-width:210px;';
-    var lbl = document.createElement('label');
-    lbl.className = 'drv-field-lbl';
-    var inputId = 'drv-sender-email-input';
-    lbl.setAttribute('for', inputId);
-    lbl.textContent = 'Mail Notifications Sender (From) Email';
-    var inp = document.createElement('input');
-    inp.id = inputId;
-    inp.type = 'email';
-    inp.className = 'form-input drv-input';
-    inp.placeholder = linkedEmail || 'notifications@institution.edu';
-    inp.value = st.mailerSenderEmail || '';
-    fld.appendChild(lbl);
-    fld.appendChild(inp);
-
-    var saveBtn = document.createElement('button');
-    saveBtn.type = 'button';
-    saveBtn.className = 'btn btn-out drv-btn-sm';
-    saveBtn.textContent = 'Update email';
-    saveBtn.addEventListener('click', function () { saveSenderEmail(inp.value, saveBtn); });
-
-    wrap.appendChild(fld);
-    if (linkedEmail && linkedEmail.toLowerCase() !== String(st.mailerSenderEmail || '').toLowerCase()) {
-      var useLinkedBtn = document.createElement('button');
-      useLinkedBtn.type = 'button';
-      useLinkedBtn.className = 'btn btn-out drv-btn-sm';
-      useLinkedBtn.textContent = 'Use ' + linkedEmail;
-      useLinkedBtn.addEventListener('click', function () {
-        inp.value = linkedEmail;
-        saveSenderEmail(linkedEmail, useLinkedBtn);
-      });
-      wrap.appendChild(useLinkedBtn);
-    }
-    wrap.appendChild(saveBtn);
-    return wrap;
-  }
-
-  function buildServiceChip(label, svc) {
-    var m = stateMeta(svc && svc.state);
-    var chip = document.createElement('span');
-    chip.className = 'drv-svc-chip';
-    var dot = document.createElement('span');
-    dot.className = 'drv-svc-dot ' + m.dotCls;
-    chip.appendChild(dot);
-    chip.appendChild(document.createTextNode(label + ' · ' + m.label));
-    return chip;
-  }
-
-  function buildAccountCard(opts) {
+  function buildAccountBlock(opts) {
     var svc = opts.svc || {};
-    var secondary = opts.secondarySvc || null;
-    var meta = stateMeta(opts.overallState || svc.state);
+    var pillMeta = statePillInfo(svc.state);
+    var block = document.createElement('div');
+    block.className = 'drv-acct-item';
 
-    var card = document.createElement('div');
-    card.className = 'drv-acct-card ' + meta.cardCls;
-
-    var top = document.createElement('div');
-    top.className = 'drv-acct-top';
-    top.appendChild(buildAvatar(svc));
-
-    var info = document.createElement('div');
-    info.className = 'drv-acct-info';
-
-    var titleRow = document.createElement('div');
-    titleRow.className = 'drv-acct-title-row';
-    var titleEl = document.createElement('span');
-    titleEl.className = 'drv-acct-title';
-    titleEl.textContent = opts.title;
-    var statusPill = document.createElement('span');
-    statusPill.className = 'drv-status-pill ' + meta.pillCls;
-    statusPill.textContent = meta.label;
-    var srcPill = document.createElement('span');
-    srcPill.className = 'drv-status-pill src';
-    srcPill.textContent = sourceLabel(svc.source);
-    titleRow.appendChild(titleEl);
-    titleRow.appendChild(statusPill);
-    titleRow.appendChild(srcPill);
+    var hd = document.createElement('div');
+    hd.className = 'drv-acct-item-hd';
+    var nameEl = document.createElement('b');
+    nameEl.textContent = opts.title;
+    var pill = document.createElement('span');
+    pill.className = 'drv-pill' + (pillMeta.cls ? ' ' + pillMeta.cls : '');
+    pill.textContent = pillMeta.label;
+    hd.appendChild(nameEl);
+    hd.appendChild(pill);
 
     var emailEl = document.createElement('div');
-    emailEl.className = 'drv-acct-email';
-    emailEl.textContent = svc.email || (svc.connected ? 'Google Account Connected' : 'No Google account linked');
+    emailEl.className = 'drv-acct-email' + (svc.email ? '' : ' is-empty');
+    emailEl.textContent = svc.email || (svc.connected ? 'Google account connected' : 'No Google account linked');
 
     var subEl = document.createElement('div');
     subEl.className = 'drv-acct-sub';
-    if (opts.errorText) {
-      subEl.textContent = opts.errorText;
-    } else if (svc.linkedAt) {
-      subEl.textContent = opts.subtitle + ' · Linked ' + fmtDate(svc.linkedAt);
-    } else {
-      subEl.textContent = opts.subtitle;
-    }
-
-    info.appendChild(titleRow);
-    info.appendChild(emailEl);
-    info.appendChild(subEl);
-    top.appendChild(info);
+    subEl.textContent = (!svc.connected && svc.error) ? svc.error : opts.subtitle;
 
     var actions = document.createElement('div');
     actions.className = 'drv-acct-actions';
 
-    var needsAuth = opts.overallState ? (opts.overallState !== 'connected') : !svc.connected;
-    var primaryLabel = needsAuth
-      ? (svc.state === 'expired' ? 'Relink with Google' : 'Sign in with Google')
-      : 'Change account';
-    actions.appendChild(makeGoogleBtn(primaryLabel, opts.target));
+    if (svc.connected) {
+      var switchBtn = document.createElement('button');
+      switchBtn.type = 'button';
+      switchBtn.className = 'drv-btn sm lt';
+      switchBtn.textContent = 'Switch account';
+      switchBtn.addEventListener('click', function () { startGoogleSignIn(opts.target, switchBtn); });
+      actions.appendChild(switchBtn);
 
-    if (!needsAuth) {
-      var relinkBtn = document.createElement('button');
-      relinkBtn.type = 'button';
-      relinkBtn.className = 'btn btn-out drv-btn-sm';
-      relinkBtn.textContent = 'Relink';
-      relinkBtn.addEventListener('click', function () { startGoogleSignIn(opts.target, relinkBtn); });
-      actions.appendChild(relinkBtn);
+      var discBtn = document.createElement('button');
+      discBtn.type = 'button';
+      discBtn.className = 'drv-btn sm lt is-danger-hover';
+      discBtn.textContent = 'Disconnect';
+      discBtn.addEventListener('click', function () { confirmDisconnect(opts.target, opts.disconnectLabel); });
+      actions.appendChild(discBtn);
+    } else {
+      var signLabel = svc.state === 'expired' ? 'Relink with Google' : 'Sign in with Google';
+      actions.appendChild(makeGoogleBtn(signLabel, opts.target));
     }
 
     if (svc.hasEnvCredentials && (svc.source === 'db' || svc.disconnected)) {
       var envBtn = document.createElement('button');
       envBtn.type = 'button';
-      envBtn.className = 'btn btn-out drv-btn-sm';
+      envBtn.className = 'drv-btn sm lt';
       envBtn.textContent = 'Use .env';
       envBtn.addEventListener('click', function () { revertToEnv(opts.target, envBtn); });
       actions.appendChild(envBtn);
     }
 
-    if (svc.source === 'db' || svc.connected) {
-      var discBtn = document.createElement('button');
-      discBtn.type = 'button';
-      discBtn.className = 'btn btn-out drv-btn-sm drv-btn-danger-txt';
-      discBtn.textContent = 'Disconnect';
-      discBtn.addEventListener('click', function () { confirmDisconnect(opts.target, opts.title); });
-      actions.appendChild(discBtn);
+    block.appendChild(hd);
+    block.appendChild(emailEl);
+    block.appendChild(subEl);
+    block.appendChild(actions);
+    return block;
+  }
+
+  function renderAuthSkeleton() {
+    var grid = el('drv-auth-grid');
+    if (!grid) return;
+    grid.setAttribute('aria-busy', 'true');
+    clearNode(grid);
+    for (var i = 0; i < 2; i++) {
+      var sk = document.createElement('div');
+      sk.className = 'drv-acct-item';
+      sk.setAttribute('aria-hidden', 'true');
+      var l1 = document.createElement('span');
+      l1.className = 'ui-skeleton';
+      l1.style.cssText = 'width:42%;height:14px;border-radius:5px;';
+      var l2 = document.createElement('span');
+      l2.className = 'ui-skeleton';
+      l2.style.cssText = 'width:74%;height:13px;border-radius:5px;margin-top:8px;';
+      var l3 = document.createElement('span');
+      l3.className = 'ui-skeleton';
+      l3.style.cssText = 'width:56%;height:11px;border-radius:5px;margin-top:6px;';
+      sk.appendChild(l1);
+      sk.appendChild(l2);
+      sk.appendChild(l3);
+      grid.appendChild(sk);
     }
-
-    card.appendChild(top);
-
-    if (secondary) {
-      var svcRow = document.createElement('div');
-      svcRow.className = 'drv-svc-row';
-      svcRow.appendChild(buildServiceChip('Google Drive', svc));
-      svcRow.appendChild(buildServiceChip('Gmail Mail', secondary));
-      card.appendChild(svcRow);
-    }
-
-    if (opts.showSenderEditor) {
-      var linkedEmail = (opts.senderEmailSource && opts.senderEmailSource.email) || '';
-      card.appendChild(buildSenderRow(linkedEmail, state.authStatus));
-    }
-
-    card.appendChild(actions);
-    return card;
   }
 
   function renderAuthSection() {
     var st = state.authStatus;
     var grid = el('drv-auth-grid');
     var banner = el('drv-auth-banner');
-    var pill = el('drv-account-pill');
     if (!st || !grid) return;
 
     grid.removeAttribute('aria-busy');
@@ -682,96 +599,71 @@
       sepBtn.setAttribute('aria-pressed', String(!isSame));
     }
 
-    grid.classList.toggle('is-separate', !isSame);
-
     var scopeRow = el('drv-cred-scope-row');
     if (scopeRow) scopeRow.hidden = isSame;
 
     var redirectEl = el('drv-redirect-uri');
     if (redirectEl) redirectEl.textContent = st.redirectUri || '—';
 
-    var setupBadge = el('drv-setup-badge');
-    if (setupBadge) {
+    var summaryEl = el('drv-oauth-summary');
+    if (summaryEl) {
       if (st.oauthApp && st.oauthApp.configured) {
-        setupBadge.textContent = st.oauthApp.hasDbOverride ? 'DB override active' : 'Ready (.env)';
-        setupBadge.classList.remove('is-missing');
+        summaryEl.textContent = st.oauthApp.hasDbOverride ? 'Using custom keys in DB' : 'Using keys from .env';
       } else {
-        setupBadge.textContent = 'Client ID needed';
-        setupBadge.classList.add('is-missing');
+        summaryEl.textContent = 'Client ID needed';
       }
     }
-    if (!state.setupTouched && st.oauthApp && !st.oauthApp.configured) {
-      setSetupOpen(true);
-    }
+
     syncCredInputs();
 
     // Update top header pill
-    if (pill) {
-      if (!st.driveSyncEnabled) {
-        pill.textContent = 'Drive Sync Off (Settings)';
-        pill.style.background = '#fffbeb';
-        pill.style.borderColor = '#fde68a';
-        pill.style.color = '#92400e';
-      } else if (st.drive.connected && st.gmail.connected) {
-        pill.textContent = st.drive.email ? ('Connected · ' + st.drive.email) : 'Drive & Mail Connected';
-        pill.style.background = 'var(--gLt)';
-        pill.style.borderColor = 'var(--gLr)';
-        pill.style.color = 'var(--gD)';
-      } else if (st.drive.connected) {
-        pill.textContent = 'Drive Connected · Mail needs link';
-        pill.style.background = '#fffbeb';
-        pill.style.borderColor = '#fde68a';
-        pill.style.color = '#92400e';
-      } else {
-        pill.textContent = st.drive.state === 'expired' ? 'Google Sign-in Expired' : 'Google Not Connected';
-        pill.style.background = '#fef2f2';
-        pill.style.borderColor = '#fecaca';
-        pill.style.color = '#b91c1c';
-      }
+    if (!st.driveSyncEnabled) {
+      setHeaderPill('Drive Sync off', 'is-warn');
+    } else if (st.drive.connected && st.gmail.connected) {
+      setHeaderPill('Google connected', '');
+    } else if (st.drive.connected) {
+      setHeaderPill('Drive connected · Gmail pending', 'is-warn');
+    } else if (st.drive.state === 'expired') {
+      setHeaderPill('Google sign-in expired', 'is-bad');
+    } else {
+      setHeaderPill('Google not connected', 'is-bad');
     }
 
-    // Banner when action is needed
+    // Banner only when attention is needed
     if (banner) {
       clearNode(banner);
       var needsBanner = !st.driveSyncEnabled || !st.drive.connected || !st.gmail.connected;
       banner.hidden = !needsBanner;
       if (needsBanner) {
-        var isWarnOnly = !st.driveSyncEnabled || (st.drive.connected && !st.gmail.connected);
-        banner.className = 'drv-auth-banner' + (isWarnOnly ? ' is-warn' : '');
-
-        var left = document.createElement('div');
-        left.style.cssText = 'flex:1;min-width:220px;';
+        var warnOnly = !st.driveSyncEnabled || (st.drive.connected && !st.gmail.connected);
+        banner.className = 'drv-auth-banner' + (warnOnly ? ' is-warn' : '');
         var bTitle = document.createElement('div');
         bTitle.className = 'drv-auth-banner-title';
         var bDesc = document.createElement('div');
-        bDesc.className = 'drv-auth-banner-desc';
         var missingList = [];
-        var bannerTarget = isSame ? 'both' : (!st.drive.connected ? 'drive' : 'gmail');
 
         if (!st.driveSyncEnabled) {
-          bTitle.textContent = 'Google Drive Sync is turned off in Settings';
+          bTitle.textContent = 'Google Drive Sync is off';
           bDesc.textContent = DRIVE_OFF_MSG;
         } else if (!st.drive.connected && !st.gmail.connected) {
-          var anyExpired = st.drive.state === 'expired' || st.gmail.state === 'expired';
-          bTitle.textContent = anyExpired ? 'Google access expired or was revoked' : 'Google Drive & Mail are not linked yet';
+          var anyExp = st.drive.state === 'expired' || st.gmail.state === 'expired';
+          bTitle.textContent = anyExp ? 'Google access expired' : 'Google accounts not linked';
           bDesc.textContent = isSame
-            ? 'Sign in with Google once to connect both Drive storage and Gmail notifications (or switch to Separate accounts).'
-            : 'Sign in with Google on each card below to link Drive and Gmail independently.';
+            ? 'Sign in once below to link Drive and Gmail.'
+            : 'Link Drive and Gmail individually below.';
           missingList = [].concat(st.drive.missingEnv || [], st.gmail.missingEnv || []);
         } else if (!st.drive.connected) {
-          bTitle.textContent = st.drive.state === 'expired' ? 'Google Drive sign-in expired' : 'Google Drive is not connected';
+          bTitle.textContent = st.drive.state === 'expired' ? 'Drive sign-in expired' : 'Drive is not connected';
           bDesc.textContent = st.drive.error || 'Sign in with Google to reconnect Drive storage.';
           missingList = st.drive.missingEnv || [];
-          bannerTarget = isSame ? 'both' : 'drive';
         } else {
-          bTitle.textContent = st.gmail.state === 'expired' ? 'Gmail sign-in expired' : 'Gmail needs linking for outgoing emails';
-          bDesc.textContent = st.gmail.error || 'Sign in with Google to enable password codes, backups, and security alert emails.';
+          bTitle.textContent = st.gmail.state === 'expired' ? 'Gmail sign-in expired' : 'Gmail needs linking';
+          bDesc.textContent = st.gmail.error || 'Sign in with Google to send notification mail.';
           missingList = st.gmail.missingEnv || [];
-          bannerTarget = isSame ? 'both' : 'gmail';
         }
 
-        left.appendChild(bTitle);
-        left.appendChild(bDesc);
+        banner.appendChild(bTitle);
+        banner.appendChild(bDesc);
         if (missingList.length && st.driveSyncEnabled) {
           var chips = document.createElement('div');
           chips.className = 'drv-env-chips';
@@ -781,67 +673,72 @@
             ch.textContent = k;
             chips.appendChild(ch);
           });
-          left.appendChild(chips);
-        }
-        banner.appendChild(left);
-
-        if (st.driveSyncEnabled) {
-          banner.appendChild(makeGoogleBtn(isSame ? 'Sign in with Google' : (bannerTarget === 'drive' ? 'Connect Drive' : 'Connect Gmail'), bannerTarget));
+          banner.appendChild(chips);
         }
       }
     }
 
-    if (isSame) {
-      var overall = (st.drive.connected && st.gmail.connected)
-        ? 'connected'
-        : (st.drive.state === 'expired' || st.gmail.state === 'expired'
-          ? 'expired'
-          : (st.drive.connected && st.gmail.state === 'scope_missing'
-            ? 'scope_missing'
-            : (st.drive.state === 'disconnected' ? 'disconnected' : (st.drive.connected ? st.gmail.state : st.drive.state))));
-      var errTxt = overall === 'connected' ? '' : (st.drive.error || st.gmail.error || '');
-      grid.appendChild(buildAccountCard({
-        title: 'Shared Google Account (Drive & Mail)',
-        subtitle: 'Powers Drive Storage, Backups, Archive Vault, Evidence & Gmail notifications',
-        svc: st.drive,
-        secondarySvc: st.gmail,
-        overallState: overall,
-        target: 'both',
-        errorText: errTxt,
-        showSenderEditor: true,
-        senderEmailSource: st.gmail.email ? st.gmail : st.drive
-      }));
-    } else {
-      grid.appendChild(buildAccountCard({
-        title: 'Google Drive (Storage)',
-        subtitle: 'Backups, Bulk Imports, Archive Vault & OD Evidence files',
-        svc: st.drive,
-        target: 'drive',
-        errorText: st.drive.connected ? '' : (st.drive.error || '')
-      }));
-      grid.appendChild(buildAccountCard({
-        title: 'Google Mail (Gmail)',
-        subtitle: 'Welcome logins, password codes, backup & export alerts',
-        svc: st.gmail,
-        target: 'gmail',
-        errorText: st.gmail.connected ? '' : (st.gmail.error || ''),
-        showSenderEditor: true,
-        senderEmailSource: st.gmail
-      }));
+    // Always show both Drive & Gmail blocks cleanly stacked (matching redesign mockup)
+    var driveTarget = isSame ? 'both' : 'drive';
+    var gmailTarget = isSame ? 'both' : 'gmail';
+    var driveDiscLbl = isSame ? 'Drive & Gmail' : 'Google Drive';
+    var gmailDiscLbl = isSame ? 'Drive & Gmail' : 'Gmail';
+
+    grid.appendChild(buildAccountBlock({
+      title: 'Drive',
+      subtitle: 'Stores backups, imports and evidence',
+      svc: st.drive,
+      target: driveTarget,
+      disconnectLabel: driveDiscLbl
+    }));
+    grid.appendChild(buildAccountBlock({
+      title: 'Gmail',
+      subtitle: 'Sends notification mail',
+      svc: st.gmail,
+      target: gmailTarget,
+      disconnectLabel: gmailDiscLbl
+    }));
+  }
+
+  // ── Storage Quota Hero Card ──
+  function setQuotaBars(drivePct, trashPct, otherPct, freePct) {
+    var segs = [
+      ['drv-seg-drive', drivePct],
+      ['drv-seg-trash', trashPct],
+      ['drv-seg-other', otherPct],
+      ['drv-seg-free', freePct]
+    ];
+    segs.forEach(function (pair) {
+      var node = el(pair[0]);
+      if (!node) return;
+      var pct = Number(pair[1] || 0);
+      node.hidden = pct <= 0;
+      node.style.width = (pct > 0 ? pct : 0) + '%';
+    });
+  }
+
+  function renderDisconnectedQuota(reason) {
+    var freeEl = el('drv-quota-free');
+    if (freeEl) {
+      freeEl.textContent = (state.authStatus && !state.authStatus.driveSyncEnabled) ? 'Drive Sync off' : 'Not connected';
+      freeEl.classList.add('is-muted');
     }
+    if (el('drv-quota-used-note')) {
+      el('drv-quota-used-note').textContent = reason || 'Connect Google to inspect Drive storage';
+    }
+    setQuotaBars(0, 0, 0, 100);
+    if (el('drv-leg-drive')) el('drv-leg-drive').textContent = '—';
+    if (el('drv-leg-trash')) el('drv-leg-trash').textContent = '—';
+    if (el('drv-leg-other')) el('drv-leg-other').textContent = '—';
+    if (el('drv-leg-free')) el('drv-leg-free').textContent = '—';
   }
 
   function renderDisconnectedDependentPanels() {
     var st = state.authStatus;
-    var reason = (st && st.drive && st.drive.error) || 'Sign in with Google above to view storage quota and files.';
+    var reason = (st && st.drive && st.drive.error) || 'Sign in with Google on the right to view storage space and browse files.';
     var target = (st && st.mode === 'separate') ? 'drive' : 'both';
 
-    if (el('drv-stat-used')) el('drv-stat-used').textContent = '—';
-    if (el('drv-stat-drive')) el('drv-stat-drive').textContent = '—';
-    if (el('drv-stat-trash')) el('drv-stat-trash').textContent = '—';
-    if (el('drv-stat-free')) el('drv-stat-free').textContent = '—';
-    if (el('drv-quota-label')) el('drv-quota-label').textContent = reason;
-    if (el('drv-quota-bar')) el('drv-quota-bar').style.width = '0%';
+    renderDisconnectedQuota(reason);
 
     var filesList = el('drv-files-list');
     if (filesList) {
@@ -849,9 +746,7 @@
       clearNode(filesList);
       var box = document.createElement('div');
       box.className = 'drv-empty-connect';
-      box.appendChild(makeIcon('cloud-off', 26));
       var t = document.createElement('strong');
-      t.style.color = 'var(--td)';
       t.textContent = (st && st.drive && st.drive.state === 'expired')
         ? 'Google Drive sign-in expired'
         : (st && !st.driveSyncEnabled ? 'Google Drive Sync is turned off' : 'Google Drive is not connected');
@@ -865,7 +760,7 @@
       filesList.appendChild(box);
     }
     var moreWrap = el('drv-load-more-wrap');
-    if (moreWrap) moreWrap.style.display = 'none';
+    if (moreWrap) moreWrap.hidden = true;
   }
 
   async function loadAuthStatus(force) {
@@ -876,75 +771,83 @@
       state.authStatus = (res && res.data) || null;
       renderAuthSection();
       return state.authStatus;
-    } catch (err) {
+    } catch (_) {
       var grid = el('drv-auth-grid');
       if (grid) {
         grid.removeAttribute('aria-busy');
         clearNode(grid);
         var eBox = document.createElement('div');
-        eBox.className = 'drv-empty-connect';
-        eBox.textContent = 'Could not check Google account status right now.';
+        eBox.className = 'drv-acct-item';
+        var sub = document.createElement('div');
+        sub.className = 'drv-acct-sub';
+        sub.textContent = 'Could not check Google account status right now.';
+        eBox.appendChild(sub);
         grid.appendChild(eBox);
       }
       return null;
     }
   }
 
-  // ── Storage Overview ──
   async function loadStorage() {
-    var pill = el('drv-account-pill');
     try {
       var res = await apiCall('GET', API + '/storage', null, { cache: false });
       var d = res && res.data ? res.data : {};
       if (!d.connected) {
-        el('drv-stat-used').textContent = '—';
-        el('drv-stat-drive').textContent = '—';
-        el('drv-stat-trash').textContent = '—';
-        el('drv-stat-free').textContent = '—';
-        el('drv-quota-label').textContent = d.error || 'Not connected';
-        el('drv-quota-bar').style.width = '0%';
+        renderDisconnectedQuota(d.error || 'Google Drive is not connected.');
         return;
       }
 
-      var userLabel = (d.user && (d.user.emailAddress || d.user.displayName)) || 'Google Drive Connected';
-      if (pill && (!state.authStatus || state.authStatus.gmail.connected)) {
-        pill.textContent = 'Connected · ' + userLabel;
-        pill.style.background = 'var(--gLt)';
-        pill.style.borderColor = 'var(--gLr)';
-        pill.style.color = 'var(--gD)';
-      }
-
       var q = d.quota || {};
-      el('drv-stat-used').textContent = fmtBytes(q.usage);
-      el('drv-stat-drive').textContent = fmtBytes(q.usageInDrive);
-      el('drv-stat-trash').textContent = fmtBytes(q.usageInDriveTrash);
-      el('drv-stat-free').textContent = q.free !== null && q.free !== undefined ? fmtBytes(q.free) : 'Unlimited';
+      var limit = Number(q.limit || 0);
+      var usage = Number(q.usage || 0);
+      var inDrive = Number(q.usageInDrive || 0);
+      var inTrash = Number(q.usageInDriveTrash || 0);
 
-      if (q.limit > 0) {
-        el('drv-quota-label').textContent = fmtBytes(q.usage) + ' of ' + fmtBytes(q.limit) + ' (' + q.usedPct + '%)';
-        var bar = el('drv-quota-bar');
-        bar.style.width = Math.min(100, q.usedPct || 0) + '%';
-        bar.style.background = q.usedPct >= 90
-          ? 'linear-gradient(90deg,#dc2626,#ef4444)'
-          : (q.usedPct >= 75 ? 'linear-gradient(90deg,#d97706,#f59e0b)' : 'linear-gradient(90deg,#15803d,#22c55e)');
+      var driveBytes;
+      var trashBytes;
+      var otherBytes;
+      if (inDrive + inTrash <= usage) {
+        driveBytes = inDrive;
+        trashBytes = inTrash;
+        otherBytes = Math.max(0, usage - inDrive - inTrash);
       } else {
-        el('drv-quota-label').textContent = fmtBytes(q.usage) + ' used (Unlimited quota)';
-        el('drv-quota-bar').style.width = '15%';
+        trashBytes = Math.min(inTrash, usage);
+        driveBytes = Math.max(0, Math.min(inDrive, usage) - trashBytes);
+        otherBytes = Math.max(0, usage - driveBytes - trashBytes);
       }
-    } catch (_) {
-      // Quietly reflect in quota label; top auth card already surfaces sign-in state
-      if (el('drv-quota-label')) el('drv-quota-label').textContent = isDriveDisabledErr(_) ? DRIVE_OFF_MSG : 'Drive storage unavailable.';
+
+      var freeEl = el('drv-quota-free');
+      if (freeEl) {
+        freeEl.classList.remove('is-muted');
+        freeEl.textContent = (q.free !== null && q.free !== undefined) ? (fmtBytesGB(q.free) + ' free') : 'Unlimited free';
+      }
+      if (el('drv-quota-used-note')) {
+        el('drv-quota-used-note').textContent = limit > 0
+          ? (fmtBytesGB(usage) + ' of ' + fmtBytesGB(limit) + ' used')
+          : (fmtBytesGB(usage) + ' used · Unlimited quota');
+      }
+
+      if (el('drv-leg-drive')) el('drv-leg-drive').textContent = fmtBytesGB(driveBytes);
+      if (el('drv-leg-trash')) el('drv-leg-trash').textContent = fmtBytesGB(trashBytes);
+      if (el('drv-leg-other')) el('drv-leg-other').textContent = fmtBytesGB(otherBytes);
+      if (el('drv-leg-free')) el('drv-leg-free').textContent = (q.free !== null && q.free !== undefined) ? fmtBytesGB(q.free) : 'Unlimited';
+
+      if (limit > 0) {
+        var drivePct = (driveBytes / limit) * 100;
+        var trashPct = (trashBytes / limit) * 100;
+        var otherPct = (otherBytes / limit) * 100;
+        var freePct = Math.max(0, 100 - drivePct - trashPct - otherPct);
+        setQuotaBars(drivePct, trashPct, otherPct, freePct);
+      } else {
+        var total = Math.max(1, usage);
+        setQuotaBars((driveBytes / total) * 25, (trashBytes / total) * 25, (otherBytes / total) * 25, 75);
+      }
+    } catch (err) {
+      renderDisconnectedQuota(isDriveDisabledErr(err) ? DRIVE_OFF_MSG : 'Drive storage unavailable.');
     }
   }
 
-  // ── App Folder Assignments ──
-  var ROLE_TO_FIELD = {
-    backup: 'backupFolderId',
-    bulk: 'bulkFolderId',
-    archive: 'archiveFolderId',
-    evidence: 'evidenceFolderId'
-  };
-
+  // ── Where Muster saves (Folder Assignments) ──
   async function saveAssignment(role, folderId) {
     var field = ROLE_TO_FIELD[role];
     if (!field) return;
@@ -955,6 +858,34 @@
     renderAssignments();
   }
 
+  function openChangeModal(a) {
+    state.activeAssignment = a;
+    var driveConnected = Boolean(state.authStatus && state.authStatus.drive && state.authStatus.drive.connected);
+
+    el('drv-change-title').textContent = ROLE_TITLE[a.role] || a.label;
+    el('drv-change-sub').textContent = 'Assign which Google Drive folder Muster uses';
+    el('drv-change-env').textContent = a.envKey + (a.effectiveId ? (' → ' + a.effectiveId) : ' (not set)');
+    el('drv-change-input').value = a.dbValue || a.effectiveId || '';
+
+    var openBtn = el('drv-change-open-btn');
+    if (openBtn) {
+      openBtn.hidden = !(a.effectiveId && driveConnected);
+      openBtn.textContent = 'Open in Explorer';
+    }
+
+    var useCurBtn = el('drv-change-use-cur-btn');
+    if (useCurBtn) {
+      var canUse = driveConnected && state.folderId && state.folderId !== 'root';
+      useCurBtn.hidden = !canUse;
+      if (canUse) useCurBtn.textContent = 'Use "' + state.folderName + '"';
+    }
+
+    var revertBtn = el('drv-change-revert-btn');
+    if (revertBtn) revertBtn.hidden = !a.dbValue;
+
+    openModal(el('drv-change-modal'));
+  }
+
   function renderAssignments() {
     var wrap = el('drv-assignments-list');
     if (!wrap) return;
@@ -963,8 +894,8 @@
 
     if (!state.assignments.length) {
       var empty = document.createElement('div');
-      empty.style.cssText = 'color:var(--tmu);font-size:13px;';
-      empty.textContent = 'No assignments found.';
+      empty.style.cssText = 'color:var(--drv-mut);font-size:13px;';
+      empty.textContent = 'No folder assignments found.';
       wrap.appendChild(empty);
       return;
     }
@@ -973,126 +904,61 @@
 
     state.assignments.forEach(function (a) {
       var card = document.createElement('div');
-      card.style.cssText = 'border:1px solid var(--br);border-radius:12px;padding:12px 14px;background:#fafcfb;display:flex;flex-direction:column;gap:8px;';
+      card.className = 'drv-save-card';
 
-      var top = document.createElement('div');
-      top.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;';
-      var lbl = document.createElement('div');
-      lbl.style.cssText = 'font-weight:700;font-size:13px;color:var(--td);';
-      lbl.textContent = a.label;
+      var title = document.createElement('div');
+      title.className = 'drv-save-title';
+      title.textContent = ROLE_TITLE[a.role] || a.label;
 
-      var badge = document.createElement('span');
-      badge.style.cssText = 'font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:999px;';
-      if (a.source === 'db') {
-        badge.textContent = 'DB Override';
-        badge.style.background = '#dcfce7';
-        badge.style.color = '#166534';
-      } else if (a.source === 'env') {
-        badge.textContent = '.env Fallback';
-        badge.style.background = '#e0f2fe';
-        badge.style.color = '#075985';
-      } else {
-        badge.textContent = 'Unset';
-        badge.style.background = '#fef3c7';
-        badge.style.color = '#92400e';
-      }
-      top.appendChild(lbl);
-      top.appendChild(badge);
+      var pathText = a.folderName
+        ? ('Muster / ' + a.folderName)
+        : (a.effectiveId ? a.effectiveId : 'Not assigned');
+      var canOpen = Boolean(a.effectiveId && driveConnected);
 
-      var envLine = document.createElement('div');
-      envLine.style.cssText = 'font-size:11px;color:var(--tmu);font-family:"JetBrains Mono",monospace;';
-      envLine.textContent = a.envKey + ' -> ' + (a.effectiveId || '(none)');
-
-      var folderLine = document.createElement('div');
-      folderLine.style.cssText = 'font-size:12px;color:' + (a.accessible ? '#15803d' : '#64748b') + ';display:flex;align-items:center;gap:6px;';
-      folderLine.appendChild(makeIcon('folder', 13));
-      var fSpan = document.createElement('span');
-      if (a.folderName) {
-        fSpan.textContent = a.folderName + (a.accessible ? '' : ' (trashed)');
-      } else if (!driveConnected && a.effectiveId) {
-        fSpan.textContent = 'Connect Google Drive above to verify folder';
-      } else {
-        fSpan.textContent = a.effectiveId ? 'Folder not accessible' : 'No folder assigned';
-      }
-      folderLine.appendChild(fSpan);
-
-      var actions = document.createElement('div');
-      actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:2px;';
-
-      if (a.effectiveId && driveConnected) {
-        var openBtn = document.createElement('button');
-        openBtn.type = 'button';
-        openBtn.className = 'btn btn-out';
-        openBtn.style.cssText = 'padding:4px 10px;font-size:11.5px;';
-        openBtn.textContent = 'Open';
-        openBtn.addEventListener('click', function () {
-          state.trashedOnly = false;
+      var pathBtn = document.createElement(canOpen ? 'button' : 'div');
+      pathBtn.className = 'drv-save-path' + (canOpen ? '' : ' is-static');
+      if (canOpen) {
+        pathBtn.type = 'button';
+        pathBtn.title = 'Open ' + (a.folderName || a.effectiveId) + ' in Explorer';
+        pathBtn.addEventListener('click', function () {
+          setTrashMode(false);
           state.q = '';
+          if (el('drv-search-input')) el('drv-search-input').value = '';
+          if (el('drv-search-clear-btn')) el('drv-search-clear-btn').hidden = true;
           loadFolder(a.effectiveId);
         });
-        actions.appendChild(openBtn);
+      } else {
+        pathBtn.title = a.effectiveId || 'No folder assigned';
+      }
+      pathBtn.textContent = pathText;
+
+      var ft = document.createElement('div');
+      ft.className = 'drv-save-ft';
+
+      var badge = document.createElement('span');
+      if (a.source === 'db') {
+        badge.className = 'drv-pill' + (a.folderName && !a.accessible ? ' is-warn' : '');
+        badge.textContent = a.folderName && !a.accessible ? 'Trashed' : 'Set here';
+      } else if (a.source === 'env') {
+        badge.className = 'drv-pill' + (a.folderName && !a.accessible ? ' is-warn' : '');
+        badge.textContent = a.folderName && !a.accessible ? 'Trashed' : 'From .env';
+      } else {
+        badge.className = 'drv-pill is-warn';
+        badge.textContent = 'Not set';
       }
 
-      if (driveConnected) {
-        var useCurBtn = document.createElement('button');
-        useCurBtn.type = 'button';
-        useCurBtn.className = 'btn btn-out';
-        useCurBtn.style.cssText = 'padding:4px 10px;font-size:11.5px;';
-        useCurBtn.textContent = 'Use Current';
-        useCurBtn.addEventListener('click', function () {
-          if (!state.folderId || state.folderId === 'root') {
-            say('Open a specific folder first before assigning it.', 'warning');
-            return;
-          }
-          openPromptModal({
-            title: 'Assign Current Folder',
-            desc: 'Assign "' + state.folderName + '" (' + state.folderId + ') as ' + a.label + '?',
-            hideInput: true,
-            okLabel: 'Assign Folder',
-            onConfirm: function () { return saveAssignment(a.role, state.folderId); }
-          });
-        });
-        actions.appendChild(useCurBtn);
-      }
+      var changeBtn = document.createElement('button');
+      changeBtn.type = 'button';
+      changeBtn.className = 'drv-btn sm lt';
+      changeBtn.textContent = 'Change';
+      changeBtn.addEventListener('click', function () { openChangeModal(a); });
 
-      var editBtn = document.createElement('button');
-      editBtn.type = 'button';
-      editBtn.className = 'btn btn-out';
-      editBtn.style.cssText = 'padding:4px 10px;font-size:11.5px;';
-      editBtn.textContent = 'Edit ID';
-      editBtn.addEventListener('click', function () {
-        openPromptModal({
-          title: 'Edit ' + a.label + ' Folder ID',
-          desc: 'Env key: ' + a.envKey + '. Leave blank and save to revert to .env fallback.',
-          value: a.dbValue || a.effectiveId || '',
-          placeholder: 'Paste Google Drive Folder ID…',
-          allowEmpty: true,
-          okLabel: 'Save Assignment',
-          onConfirm: function (val) { return saveAssignment(a.role, val); }
-        });
-      });
-      actions.appendChild(editBtn);
+      ft.appendChild(badge);
+      ft.appendChild(changeBtn);
 
-      if (a.dbValue) {
-        var clearBtn = document.createElement('button');
-        clearBtn.type = 'button';
-        clearBtn.className = 'btn btn-out';
-        clearBtn.style.cssText = 'padding:4px 10px;font-size:11.5px;color:#b45309;';
-        clearBtn.textContent = 'Revert .env';
-        clearBtn.addEventListener('click', function () {
-          withBtn(clearBtn, { busy: 'Reverting…', done: 'Reverted' }, function () {
-            return saveAssignment(a.role, '');
-          }).catch(function (_dbErr) {
-            toastDriveErr('Couldn’t update the folder assignment', _dbErr);
-          });
-        });
-        actions.appendChild(clearBtn);
-      }
-
-      card.appendChild(top);
-      card.appendChild(envLine);
-      card.appendChild(folderLine);
-      card.appendChild(actions);
+      card.appendChild(title);
+      card.appendChild(pathBtn);
+      card.appendChild(ft);
       wrap.appendChild(card);
     });
   }
@@ -1106,12 +972,30 @@
       var wrap = el('drv-assignments-list');
       if (wrap) {
         wrap.removeAttribute('aria-busy');
-        wrap.textContent = 'Failed to load folder assignments.';
+        clearNode(wrap);
+        var msg = document.createElement('div');
+        msg.style.cssText = 'color:var(--drv-mut);font-size:13px;';
+        msg.textContent = 'Failed to load folder assignments.';
+        wrap.appendChild(msg);
       }
     }
   }
 
   // ── Drive Explorer ──
+  function setTrashMode(enabled) {
+    state.trashedOnly = Boolean(enabled);
+    var filesTab = el('drv-tab-files');
+    var trashTab = el('drv-tab-trash');
+    if (filesTab) {
+      filesTab.classList.toggle('act', !state.trashedOnly);
+      filesTab.setAttribute('aria-pressed', String(!state.trashedOnly));
+    }
+    if (trashTab) {
+      trashTab.classList.toggle('act', state.trashedOnly);
+      trashTab.setAttribute('aria-pressed', String(state.trashedOnly));
+    }
+  }
+
   function renderBreadcrumbs() {
     var wrap = el('drv-breadcrumbs');
     if (!wrap) return;
@@ -1119,7 +1003,7 @@
 
     if (state.trashedOnly) {
       var t = document.createElement('span');
-      t.style.cssText = 'font-weight:700;color:#b91c1c;';
+      t.className = 'drv-crumb-trash';
       t.textContent = 'Drive Trash';
       wrap.appendChild(t);
       return;
@@ -1127,8 +1011,7 @@
 
     if (state.q) {
       var s = document.createElement('span');
-      s.style.cssText = 'font-weight:600;color:var(--td);';
-      s.textContent = 'Search results for "' + state.q + '"';
+      s.textContent = 'Search: "' + state.q + '"';
       wrap.appendChild(s);
       return;
     }
@@ -1136,14 +1019,14 @@
     state.breadcrumbs.forEach(function (crumb, idx) {
       if (idx > 0) {
         var sep = document.createElement('span');
-        sep.style.color = 'var(--tmu)';
+        sep.className = 'drv-crumb-sep';
         sep.textContent = '/';
         wrap.appendChild(sep);
       }
+      var isLast = idx === state.breadcrumbs.length - 1;
       var btn = document.createElement('button');
       btn.type = 'button';
-      btn.style.cssText = 'background:none;border:none;padding:2px 6px;border-radius:6px;cursor:pointer;font-size:12.5px;' +
-        (idx === state.breadcrumbs.length - 1 ? 'font-weight:700;color:var(--td);' : 'color:var(--gD);font-weight:600;');
+      btn.className = 'drv-crumb-btn' + (isLast ? ' is-current' : '');
       btn.textContent = crumb.name;
       btn.addEventListener('click', function () { loadFolder(crumb.id); });
       wrap.appendChild(btn);
@@ -1152,86 +1035,103 @@
 
   function buildItemRow(item) {
     var row = document.createElement('div');
-    row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--br);border-radius:10px;background:#fff;flex-wrap:wrap;';
+    row.className = 'drv-file-row';
 
-    var left = document.createElement('div');
-    left.style.cssText = 'display:flex;align-items:center;gap:10px;min-width:220px;flex:1;';
+    var nameCell = document.createElement('div');
+    nameCell.className = 'drv-file-name-cell';
 
-    var icWrap = document.createElement('span');
-    icWrap.style.cssText = 'width:32px;height:32px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;' +
-      (item.isFolder ? 'background:#fef3c7;color:#b45309;' : 'background:#eff6ff;color:#1d4ed8;');
-    icWrap.appendChild(makeIcon(item.isFolder ? 'folder' : 'file-text', 16));
+    var glyph = document.createElement('i');
+    glyph.className = 'drv-item-glyph ' + (item.isFolder ? 'is-folder' : 'is-file');
+    glyph.setAttribute('aria-hidden', 'true');
 
-    var info = document.createElement('div');
-    info.style.cssText = 'min-width:0;';
-
-    var nameEl = document.createElement(item.isFolder && !state.trashedOnly ? 'button' : 'div');
+    var nameEl;
     if (item.isFolder && !state.trashedOnly) {
+      nameEl = document.createElement('button');
       nameEl.type = 'button';
-      nameEl.style.cssText = 'background:none;border:none;padding:0;text-align:left;cursor:pointer;font-weight:600;font-size:13px;color:var(--td);';
+      nameEl.className = 'drv-item-name is-folder';
       nameEl.addEventListener('click', function () {
         state.q = '';
+        if (el('drv-search-input')) el('drv-search-input').value = '';
+        if (el('drv-search-clear-btn')) el('drv-search-clear-btn').hidden = true;
         loadFolder(item.id);
       });
+    } else if (!item.isFolder && item.webViewLink && !state.trashedOnly) {
+      nameEl = document.createElement('a');
+      nameEl.className = 'drv-item-name';
+      nameEl.href = safeViewUrl(item.webViewLink);
+      nameEl.target = '_blank';
+      nameEl.rel = 'noopener noreferrer';
     } else {
-      nameEl.style.cssText = 'font-weight:600;font-size:13px;color:var(--td);word-break:break-word;';
+      nameEl = document.createElement('span');
+      nameEl.className = 'drv-item-name';
     }
     nameEl.textContent = item.name;
+    nameEl.title = item.name + ' • Modified ' + fmtDateFull(item.modifiedTime) + ' • ID: ' + item.id;
 
-    var meta = document.createElement('div');
-    meta.style.cssText = 'font-size:11.5px;color:var(--tmu);';
-    meta.textContent = (item.isFolder ? 'Folder' : fmtBytes(item.size)) + ' • Modified ' + fmtDate(item.modifiedTime) + ' • ID: ' + item.id;
+    nameCell.appendChild(glyph);
+    nameCell.appendChild(nameEl);
 
-    info.appendChild(nameEl);
-    info.appendChild(meta);
-    left.appendChild(icWrap);
-    left.appendChild(info);
+    var dateCell = document.createElement('span');
+    dateCell.className = 'drv-file-meta';
+    dateCell.textContent = fmtShortDate(item.modifiedTime);
+    dateCell.title = fmtDateFull(item.modifiedTime);
 
-    var right = document.createElement('div');
-    right.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;';
+    var sizeCell = document.createElement('span');
+    sizeCell.className = 'drv-file-meta';
+    sizeCell.textContent = item.isFolder ? 'Folder' : fmtBytes(item.size);
 
-    function addBtn(label, iconName, onClick, isDanger) {
+    var acts = document.createElement('span');
+    acts.className = 'drv-file-actions';
+
+    function addAct(label, iconName, cls, onClick) {
       var b = document.createElement('button');
       b.type = 'button';
-      b.className = isDanger ? 'btn btn-danger' : 'btn btn-out';
-      b.style.cssText = 'padding:5px 10px;font-size:11.5px;display:inline-flex;align-items:center;gap:4px;';
-      b.appendChild(makeIcon(iconName, 13));
-      b.appendChild(document.createTextNode(label));
+      b.className = 'drv-row-act' + (cls ? ' ' + cls : '');
+      b.setAttribute('aria-label', label);
+      b.setAttribute('data-tip', label);
+      var ic = document.createElement('re-icon');
+      ic.setAttribute('icon', iconName);
+      ic.setAttribute('size', '15');
+      ic.setAttribute('aria-hidden', 'true');
+      b.appendChild(ic);
       b.addEventListener('click', onClick);
-      right.appendChild(b);
+      acts.appendChild(b);
     }
 
     if (state.trashedOnly) {
-      addBtn('Restore', 'refresh', function () {
-        withBtn(this, { busy: 'Restoring…', done: 'Restored' }, function () {
-          return apiCall('PATCH', API + '/items/' + encodeURIComponent(item.id) + '/trash', { trashed: false }).then(function (res) {
-            refreshExplorerAndStorage();
-            return res;
-          });
-        }).catch(function (_dbErr) {
-          toastDriveErr('Couldn’t restore the Drive item', _dbErr);
+      addAct('Restore', 'refresh', '', function () {
+        var btn = this;
+        btn.disabled = true;
+        btn.setAttribute('data-tip', 'Restoring…');
+        apiCall('PATCH', API + '/items/' + encodeURIComponent(item.id) + '/trash', { trashed: false }).then(function () {
+          say('Restored ' + item.name, 'success');
+          refreshExplorerAndStorage();
+        }).catch(function (err) {
+          btn.disabled = false;
+          btn.setAttribute('data-tip', 'Restore');
+          toastDriveErr('Couldn’t restore the Drive item', err);
         });
       });
-      addBtn('Delete Forever', 'trash2', function () {
+      addAct('Delete forever', 'trash2', 'is-danger', function () {
         openPromptModal({
           title: 'Permanently Delete Item',
           desc: ['Permanently delete "', item.name, '"? This cannot be undone.'].join(''),
           hideInput: true,
           danger: true,
-          okLabel: 'Delete Forever',
+          okLabel: 'Delete forever',
           onConfirm: async function () {
             await apiCall('DELETE', API + '/items/' + encodeURIComponent(item.id));
             refreshExplorerAndStorage();
           }
         });
-      }, true);
+      });
     } else {
       if (!item.isFolder) {
-        addBtn('Download', 'download', function () { downloadDriveItem(item, this); });
+        addAct('Download', 'download', '', function () { downloadDriveItem(item, this); });
       }
-      addBtn('Rename', 'edit', function () {
+      addAct('Rename', 'edit', '', function () {
         openPromptModal({
-          title: 'Rename ' + (item.isFolder ? 'Folder' : 'File'),
+          title: 'Rename ' + (item.isFolder ? 'folder' : 'file'),
           desc: ['Enter a new name for "', item.name, '".'].join(''),
           value: item.name,
           okLabel: 'Rename',
@@ -1242,31 +1142,20 @@
           }
         });
       });
-      addBtn('Move', 'arrow-right', function () {
+      addAct('Move', 'arrow-right', '', function () {
         openPromptModal({
           title: ['Move "', item.name, '"'].join(''),
-          desc: 'Enter destination Google Drive Folder ID (or "root" for My Drive).',
+          desc: 'Enter destination Google Drive folder ID (or "root" for My Drive).',
           value: 'root',
-          placeholder: 'Destination Folder ID or root',
-          okLabel: 'Move Item',
+          placeholder: 'Destination folder ID or root',
+          okLabel: 'Move item',
           onConfirm: async function (targetParentId) {
             await apiCall('PATCH', API + '/items/' + encodeURIComponent(item.id) + '/move', { targetParentId: targetParentId });
             loadFolder(state.folderId);
           }
         });
       });
-
-      var ext = document.createElement('a');
-      ext.href = (typeof safeHref === 'function' ? safeHref(item.webViewLink) : '#');
-      ext.target = '_blank';
-      ext.rel = 'noopener noreferrer';
-      ext.className = 'btn btn-out';
-      ext.style.cssText = 'padding:5px 10px;font-size:11.5px;text-decoration:none;display:inline-flex;align-items:center;gap:4px;';
-      ext.appendChild(makeIcon('external-link', 13));
-      ext.appendChild(document.createTextNode('Drive'));
-      right.appendChild(ext);
-
-      addBtn('Trash', 'trash2', function () {
+      addAct('Trash', 'trash2', 'is-muted', function () {
         openPromptModal({
           title: 'Move to Trash',
           desc: ['Move "', item.name, '" to Google Drive Trash?'].join(''),
@@ -1278,12 +1167,35 @@
             refreshExplorerAndStorage();
           }
         });
-      }, true);
+      });
     }
 
-    row.appendChild(left);
-    row.appendChild(right);
+    row.appendChild(nameCell);
+    row.appendChild(dateCell);
+    row.appendChild(sizeCell);
+    row.appendChild(acts);
     return row;
+  }
+
+  function renderFilesSkeleton() {
+    var list = el('drv-files-list');
+    if (!list) return;
+    list.setAttribute('aria-busy', 'true');
+    clearNode(list);
+    for (var i = 0; i < 5; i++) {
+      var row = document.createElement('div');
+      row.className = 'drv-file-row drv-file-skel';
+      row.setAttribute('aria-hidden', 'true');
+      var g = document.createElement('span');
+      g.className = 'ui-skeleton';
+      g.style.cssText = i < 3 ? 'width:22px;height:17px;border-radius:5px;' : 'width:20px;height:24px;border-radius:5px;';
+      var l = document.createElement('span');
+      l.className = 'ui-skeleton';
+      l.style.cssText = 'width:' + (34 + (i * 9) % 30) + '%;height:14px;border-radius:6px;';
+      row.appendChild(g);
+      row.appendChild(l);
+      list.appendChild(row);
+    }
   }
 
   function renderFiles(append) {
@@ -1294,26 +1206,22 @@
 
     if (!state.items.length) {
       var empty = document.createElement('div');
-      empty.style.cssText = 'color:var(--tmu);font-size:13px;text-align:center;padding:24px 0;';
-      empty.textContent = state.trashedOnly ? 'Trash is empty.' : 'This folder is empty.';
+      empty.className = 'drv-empty-connect';
+      empty.textContent = state.trashedOnly ? 'Trash is empty.' : (state.q ? 'No matching files or folders.' : 'This folder is empty.');
       list.appendChild(empty);
     } else if (!append) {
       state.items.forEach(function (it) { list.appendChild(buildItemRow(it)); });
     }
 
     var moreWrap = el('drv-load-more-wrap');
-    if (moreWrap) moreWrap.style.display = state.nextPageToken ? 'block' : 'none';
+    if (moreWrap) moreWrap.hidden = !state.nextPageToken;
   }
 
   async function loadFolder(folderId, pageToken) {
     var append = Boolean(pageToken);
     if (!append) {
       state.folderId = folderId || 'root';
-      var list = el('drv-files-list');
-      if (list) {
-        list.setAttribute('aria-busy', 'true');
-        list.innerHTML = window.MusterSkeleton ? window.MusterSkeleton.list(5) : 'Loading…';
-      }
+      renderFilesSkeleton();
     }
 
     var params = new URLSearchParams();
@@ -1339,28 +1247,29 @@
         var listEl = el('drv-files-list');
         newItems.forEach(function (it) { listEl.appendChild(buildItemRow(it)); });
         var moreWrap = el('drv-load-more-wrap');
-        if (moreWrap) moreWrap.style.display = state.nextPageToken ? 'block' : 'none';
+        if (moreWrap) moreWrap.hidden = !state.nextPageToken;
       } else {
         state.items = newItems;
         renderBreadcrumbs();
         renderFiles(false);
       }
-    } catch (_) {
+    } catch (err) {
       renderDisconnectedDependentPanels();
-      if (isDriveDisabledErr(_)) {
-        toastDriveErr('', _);
-      }
+      if (isDriveDisabledErr(err)) toastDriveErr('', err);
     }
   }
 
   function downloadDriveItem(item, btn) {
-    withBtn(btn, { busy: 'Downloading…', done: 'Downloaded' }, async function () {
-      var res = await fetch(API + '/items/' + encodeURIComponent(item.id) + '/download', {
-        headers: { Authorization: 'Bearer ' + getToken() }
-      });
+    if (btn) {
+      btn.disabled = true;
+      btn.setAttribute('data-tip', 'Downloading…');
+    }
+    fetch(API + '/items/' + encodeURIComponent(item.id) + '/download', {
+      headers: { Authorization: 'Bearer ' + getToken() }
+    }).then(async function (res) {
       if (!res.ok) {
         var errPayload = null;
-        try { errPayload = await res.json(); } catch (_) {}
+        try { errPayload = await res.json(); } catch (_) { /* ignore */ }
         var dlErr = new Error((errPayload && errPayload.error) || ('Download failed (' + res.status + ')'));
         dlErr.status = res.status;
         dlErr.data = errPayload;
@@ -1375,8 +1284,12 @@
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-    }).catch(function (_dbErr) {
-      toastDriveErr('Couldn’t download the file', _dbErr);
+      if (btn) btn.setAttribute('data-tip', 'Download');
+    }).catch(function (err) {
+      if (btn) btn.setAttribute('data-tip', 'Download');
+      toastDriveErr('Couldn’t download the file', err);
+    }).finally(function () {
+      if (btn) btn.disabled = false;
     });
   }
 
@@ -1398,9 +1311,10 @@
         upErr.data = payload;
         throw upErr;
       }
+      say('Uploaded ' + file.name, 'success');
       refreshExplorerAndStorage();
-    } catch (_) {
-      toastDriveErr('Couldn’t upload the file', _);
+    } catch (err) {
+      toastDriveErr('Couldn’t upload the file', err);
     }
   }
 
@@ -1413,23 +1327,7 @@
     try {
       var ret = _capturedOAuthReturn;
       _capturedOAuthReturn = null;
-      if (!ret) {
-        var params = new URLSearchParams(window.location.search || '');
-        var oauth = params.get('oauth');
-        if (!oauth) return;
-        ret = {
-          oauth: oauth,
-          target: params.get('target') || 'both',
-          email: params.get('email') || '',
-          reason: params.get('reason') || ''
-        };
-        params.delete('oauth');
-        params.delete('target');
-        params.delete('email');
-        params.delete('reason');
-        var nextQs = params.toString();
-        window.history.replaceState({}, '', window.location.pathname + (nextQs ? '?' + nextQs : '') + window.location.hash);
-      }
+      if (!ret) return;
       var label = ret.target === 'both' ? 'Drive & Gmail' : (ret.target === 'gmail' ? 'Gmail' : 'Google Drive');
       if (ret.oauth === 'connected') {
         say('Linked ' + (ret.email || 'Google account') + ' for ' + label + '.', 'success');
@@ -1443,19 +1341,52 @@
     if (state.initialized) return;
     state.initialized = true;
 
+    var refreshBtn = el('drv-refresh-btn');
+    if (refreshBtn) {
+      refreshBtn.addEventListener('click', function () {
+        withBtn(refreshBtn, { busy: 'Refreshing…', done: 'Updated', doneMs: 700 }, function () {
+          return window.driveMgr.refreshAll(true);
+        }).catch(function () { /* surfaced inside refreshAll */ });
+      });
+    }
+
     var sameBtn = el('drv-mode-same');
     var sepBtn = el('drv-mode-separate');
     if (sameBtn) sameBtn.addEventListener('click', function () { switchAccountMode('same'); });
     if (sepBtn) sepBtn.addEventListener('click', function () { switchAccountMode('separate'); });
 
-    var setupToggle = el('drv-setup-toggle');
-    if (setupToggle) {
-      setupToggle.addEventListener('click', function () {
-        state.setupTouched = true;
-        var body = el('drv-setup-body');
-        setSetupOpen(body ? body.hidden : false);
+    var filesTab = el('drv-tab-files');
+    var trashTab = el('drv-tab-trash');
+    if (filesTab) {
+      filesTab.addEventListener('click', function () {
+        if (!state.trashedOnly) return;
+        setTrashMode(false);
+        state.q = '';
+        loadFolder(state.folderId);
       });
     }
+    if (trashTab) {
+      trashTab.addEventListener('click', function () {
+        if (state.trashedOnly) return;
+        setTrashMode(true);
+        state.q = '';
+        loadFolder(state.folderId);
+      });
+    }
+
+    var newFolderBtn = el('drv-new-folder-btn');
+    if (newFolderBtn) {
+      newFolderBtn.addEventListener('click', function () {
+        window.driveMgr.openCreateFolderModal();
+      });
+    }
+
+    var setupOpenBtn = el('drv-setup-open-btn');
+    if (setupOpenBtn) setupOpenBtn.addEventListener('click', openOAuthModal);
+    var oauthClose = el('drv-oauth-modal-close');
+    if (oauthClose) oauthClose.addEventListener('click', function () { closeModal(el('drv-oauth-modal')); });
+    var oauthCancel = el('drv-oauth-modal-cancel');
+    if (oauthCancel) oauthCancel.addEventListener('click', function () { closeModal(el('drv-oauth-modal')); });
 
     var copyBtn = el('drv-copy-redirect-btn');
     if (copyBtn) {
@@ -1474,7 +1405,7 @@
       });
     }
 
-    document.querySelectorAll('[data-cred-target]').forEach(function (btn) {
+    document.querySelectorAll('#drv-oauth-modal [data-cred-target]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         state.credTarget = btn.getAttribute('data-cred-target') || 'app';
         syncCredInputs();
@@ -1500,7 +1431,7 @@
           state.authStatus = res && res.data ? res.data : state.authStatus;
           renderAuthSection();
         }).then(function () {
-          say('OAuth App credentials saved securely.', 'success');
+          say('OAuth app credentials saved securely.', 'success');
         }).catch(function (err) {
           var msg = (err && err.data && err.data.error) || (err && err.message) || 'Could not save OAuth credentials.';
           say(msg, 'error');
@@ -1524,21 +1455,109 @@
       });
     }
 
+    var senderSaveBtn = el('drv-sender-save-btn');
+    if (senderSaveBtn) {
+      senderSaveBtn.addEventListener('click', function () {
+        var val = (el('drv-sender-email-input') && el('drv-sender-email-input').value) || '';
+        saveSenderEmail(val, senderSaveBtn);
+      });
+    }
+
+    var senderUseLinked = el('drv-sender-use-linked-btn');
+    if (senderUseLinked) {
+      senderUseLinked.addEventListener('click', function () {
+        var st = state.authStatus;
+        var linked = (st && st.gmail && st.gmail.email) || (st && st.drive && st.drive.email) || '';
+        if (!linked) return;
+        if (el('drv-sender-email-input')) el('drv-sender-email-input').value = linked;
+        saveSenderEmail(linked, senderUseLinked);
+      });
+    }
+
+    // Change folder modal bindings
+    var chgClose = el('drv-change-close');
+    if (chgClose) chgClose.addEventListener('click', function () { closeModal(el('drv-change-modal')); });
+    var chgCancel = el('drv-change-cancel');
+    if (chgCancel) chgCancel.addEventListener('click', function () { closeModal(el('drv-change-modal')); });
+
+    var chgOpenBtn = el('drv-change-open-btn');
+    if (chgOpenBtn) {
+      chgOpenBtn.addEventListener('click', function () {
+        var a = state.activeAssignment;
+        if (!a || !a.effectiveId) return;
+        closeModal(el('drv-change-modal'));
+        setTrashMode(false);
+        state.q = '';
+        loadFolder(a.effectiveId);
+      });
+    }
+
+    var chgUseCurBtn = el('drv-change-use-cur-btn');
+    if (chgUseCurBtn) {
+      chgUseCurBtn.addEventListener('click', function () {
+        if (!state.folderId || state.folderId === 'root') return;
+        if (el('drv-change-input')) el('drv-change-input').value = state.folderId;
+      });
+    }
+
+    var chgRevertBtn = el('drv-change-revert-btn');
+    if (chgRevertBtn) {
+      chgRevertBtn.addEventListener('click', function () {
+        var a = state.activeAssignment;
+        if (!a) return;
+        withBtn(chgRevertBtn, {
+          busy: 'Reverting…',
+          done: 'Reverted',
+          onDone: function () { closeModal(el('drv-change-modal')); }
+        }, function () {
+          return saveAssignment(a.role, '');
+        }).catch(function (err) {
+          toastDriveErr('Couldn’t revert folder assignment', err);
+        });
+      });
+    }
+
+    var chgSaveBtn = el('drv-change-save-btn');
+    if (chgSaveBtn) {
+      chgSaveBtn.addEventListener('click', function () {
+        var a = state.activeAssignment;
+        if (!a) return;
+        var val = (el('drv-change-input') && el('drv-change-input').value.trim()) || '';
+        withBtn(chgSaveBtn, {
+          busy: 'Saving…',
+          done: 'Saved',
+          onDone: function () { closeModal(el('drv-change-modal')); }
+        }, function () {
+          return saveAssignment(a.role, val);
+        }).then(function () {
+          say('Folder assignment saved.', 'success');
+        }).catch(function (err) {
+          toastDriveErr('Couldn’t save folder assignment', err);
+        });
+      });
+    }
+
+    // Explorer search, upload, load more
     var searchInput = el('drv-search-input');
-    var searchBtn = el('drv-search-btn');
     var clearBtn = el('drv-search-clear-btn');
     var uploadInput = el('drv-upload-input');
     var moreBtn = el('drv-load-more-btn');
 
     function runSearch() {
-      state.trashedOnly = false;
+      setTrashMode(false);
       state.q = (searchInput && searchInput.value.trim()) || '';
-      if (clearBtn) clearBtn.style.display = state.q ? 'inline-flex' : 'none';
+      if (clearBtn) clearBtn.hidden = !state.q;
       loadFolder(state.folderId);
     }
 
-    if (searchBtn) searchBtn.addEventListener('click', runSearch);
     if (searchInput) {
+      searchInput.addEventListener('input', function () {
+        if (clearBtn) clearBtn.hidden = !searchInput.value.trim();
+        if (!searchInput.value.trim() && state.q) {
+          state.q = '';
+          loadFolder(state.folderId);
+        }
+      });
       searchInput.addEventListener('keydown', function (e) {
         if (e.key === 'Enter') runSearch();
       });
@@ -1547,7 +1566,7 @@
       clearBtn.addEventListener('click', function () {
         if (searchInput) searchInput.value = '';
         state.q = '';
-        clearBtn.style.display = 'none';
+        clearBtn.hidden = true;
         loadFolder(state.folderId);
       });
     }
@@ -1574,19 +1593,15 @@
     refreshAll: async function (forceProbe) {
       var st = await loadAuthStatus(Boolean(forceProbe));
       if (st && st.driveSyncEnabled && st.drive && st.drive.connected) {
-        loadStorage();
-        loadAssignments();
-        loadFolder(state.folderId);
+        await Promise.all([loadStorage(), loadAssignments(), loadFolder(state.folderId)]);
       } else {
-        loadAssignments();
+        await loadAssignments();
         renderDisconnectedDependentPanels();
       }
     },
     toggleTrashView: function () {
-      state.trashedOnly = !state.trashedOnly;
+      setTrashMode(!state.trashedOnly);
       state.q = '';
-      var btn = el('drv-trash-toggle-btn');
-      if (btn) btn.textContent = state.trashedOnly ? 'Back to Drive' : 'View Trash';
       loadFolder(state.folderId);
     },
     openCreateFolderModal: function () {
@@ -1595,10 +1610,10 @@
         return;
       }
       openPromptModal({
-        title: 'Create New Folder',
+        title: 'Create new folder',
         desc: 'Create a new folder inside "' + state.folderName + '".',
         placeholder: 'Folder name…',
-        okLabel: 'Create Folder',
+        okLabel: 'Create folder',
         onConfirm: async function (name) {
           await apiCall('POST', API + '/folders', { name: name, parentId: state.folderId || 'root' });
           loadFolder(state.folderId);

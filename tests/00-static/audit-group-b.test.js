@@ -97,7 +97,7 @@ describe('Audit 3.12 · Group B Regression Checks', () => {
 
   it('BUG-070: settings.page.js formats server fields[] errors instead of discarding them', () => {
     const s = read('public/js/pages/settings.page.js');
-    assert.match(s, /function _formatSettingsError\(res\)/);
+    assert.match(s, /function _formatSettingsError\(res, cardKey\)/);
   });
 
   it('BUG-058: popup.js keeps required prompt open on empty submit and controller passes required', () => {

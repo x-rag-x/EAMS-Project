@@ -606,6 +606,204 @@
     hidden: 'Hidden'
   };
 
+  var PA_NON_SUDO_DELEGABLE = ['admin', 'manage', 'export', 'timetable'];
+
+  var PA_ACTION_LABELS = {
+    view: 'View',
+    create: 'Create',
+    edit: 'Edit',
+    delete: 'Delete',
+    export: 'Export',
+    download: 'Download',
+    assign: 'Assign',
+    change: 'Change',
+    approve: 'Approve',
+    publish: 'Publish'
+  };
+
+  var PA_GRANTABLE_PAGES = [
+    {
+      key: 'admin',
+      name: 'Admin Dashboard',
+      route: '/admin',
+      category: 'management',
+      desc: 'Departments, structure, students, faculty, roles, reports, logs, trust & grievances.',
+      tabs: [
+        ['dash', 'Dashboard'],
+        ['depts', 'Departments'],
+        ['struct', 'Structure'],
+        ['students', 'Students'],
+        ['teachers', 'Teachers'],
+        ['roles', 'Roles & Access'],
+        ['reports', 'Reports'],
+        ['logs', 'Logs'],
+        ['trust', 'Trust & Devices'],
+        ['grievance', 'Grievances']
+      ],
+      actions: ['view', 'create', 'edit', 'delete', 'assign', 'export']
+    },
+    {
+      key: 'manage',
+      name: 'Manage Portal',
+      route: '/manage',
+      category: 'management',
+      desc: 'Overview, college calendar days, exams, subjects manager & academic years.',
+      tabs: [
+        ['overview', 'Overview'],
+        ['calendar', 'College Days'],
+        ['exam', 'Exam Schedule'],
+        ['subjects', 'Subjects Manager'],
+        ['years', 'Academic Years']
+      ],
+      actions: ['view', 'create', 'edit', 'export', 'change', 'publish']
+    },
+    {
+      key: 'control',
+      name: 'Control Panel',
+      route: '/control',
+      category: 'system',
+      desc: 'System overview, user grid, broadcasts, backups, recycle bin, archive & data health.',
+      tabs: [
+        ['overview', 'Overview'],
+        ['usergrid', 'User Grid'],
+        ['broadcasts', 'Broadcasts'],
+        ['data-safety', 'Data Safety'],
+        ['data', 'Data'],
+        ['backup', 'Backup'],
+        ['drive', 'Drive Sync'],
+        ['undo', 'Undo'],
+        ['maintenance', 'Maintenance'],
+        ['recycle-bin', 'Recycle Bin'],
+        ['archive', 'Archive'],
+        ['data-health', 'Data Health']
+      ],
+      actions: ['view', 'create', 'edit', 'delete', 'export', 'change']
+    },
+    {
+      key: 'bulk',
+      name: 'Bulk Upload',
+      route: '/bulk',
+      category: 'operations',
+      desc: 'Batch import departments, teachers, classes, subjects, students & restore.',
+      tabs: [
+        ['dept', 'Departments'],
+        ['teacher', 'Teachers'],
+        ['class', 'Classes'],
+        ['subject', 'Subjects'],
+        ['student', 'Students'],
+        ['restore', 'Restore']
+      ],
+      actions: ['view', 'create', 'approve']
+    },
+    {
+      key: 'export',
+      name: 'Export Center',
+      route: '/export',
+      category: 'operations',
+      desc: 'Generate and download student, class, teacher, dept, timetable & scheduled exports.',
+      tabs: [
+        ['dash', 'Dashboard'],
+        ['student', 'Students'],
+        ['class', 'Classes'],
+        ['subject', 'Subjects'],
+        ['teacher', 'Teachers'],
+        ['dept', 'Departments'],
+        ['bulk', 'Bulk'],
+        ['tt', 'Timetable'],
+        ['scheduled', 'Scheduled'],
+        ['templates', 'Templates'],
+        ['history', 'History'],
+        ['authorize', 'Authorize']
+      ],
+      actions: ['view', 'create', 'export', 'download']
+    },
+    {
+      key: 'logs',
+      name: 'Activity Logs',
+      route: '/logs',
+      category: 'system',
+      desc: 'Audit overview, security, system, auth, user, attendance, export & error logs.',
+      tabs: [
+        ['overview', 'Overview'],
+        ['security', 'Security'],
+        ['system', 'System'],
+        ['auth', 'Auth'],
+        ['user', 'User'],
+        ['attendance', 'Attendance'],
+        ['export', 'Export'],
+        ['error', 'Error']
+      ],
+      actions: ['view', 'edit', 'export']
+    },
+    {
+      key: 'rooms',
+      name: 'Room & Board Manager',
+      route: '/rooms',
+      category: 'operations',
+      desc: 'Hall explorer, smart boards, maintenance & room audit.',
+      tabs: [
+        ['explorer', 'Explorer'],
+        ['boards', 'Smart Boards'],
+        ['maintenance', 'Maintenance'],
+        ['audit', 'Audit']
+      ],
+      actions: ['view', 'create', 'edit', 'export', 'change', 'publish']
+    },
+    {
+      key: 'settings',
+      name: 'System Settings',
+      route: '/settings',
+      category: 'system',
+      desc: 'Institution, pages, attendance, models, academic, security, broadcast & trust settings.',
+      tabs: [
+        ['institution', 'Institution'],
+        ['pages', 'Pages'],
+        ['attendance', 'Attendance'],
+        ['models', 'Models'],
+        ['academic', 'Academic'],
+        ['security', 'Security'],
+        ['broadcast', 'Broadcast'],
+        ['history', 'History'],
+        ['advanced', 'Advanced'],
+        ['trust', 'Trust & Devices']
+      ],
+      actions: ['view', 'create', 'edit', 'change', 'publish']
+    },
+    {
+      key: 'timetable',
+      name: 'Timetable Manager',
+      route: '/timetable',
+      category: 'academic',
+      desc: 'Workspaces, grid, editor, workload, faculty, free hours, rooms, approvals & rulebook.',
+      tabs: [
+        ['dashboard', 'Dashboard'],
+        ['production', 'Production'],
+        ['grid', 'Grid'],
+        ['editor', 'Editor'],
+        ['workload', 'Workload'],
+        ['faculty', 'Faculty'],
+        ['free', 'Free Slots'],
+        ['rooms', 'Rooms'],
+        ['exports', 'Exports'],
+        ['approvals', 'Approvals'],
+        ['subjects', 'Subjects'],
+        ['history', 'History'],
+        ['attendance', 'Attendance'],
+        ['rulebook', 'Rulebook']
+      ],
+      actions: ['view', 'create', 'edit', 'delete', 'export', 'change', 'approve', 'publish']
+    }
+  ];
+
+  var _pamModalState = {
+    mode: 'create',
+    editGrantId: '',
+    editTeacherId: '',
+    editPageKey: '',
+    expanded: {},
+    pages: {}
+  };
+
   function paFormatDate(val) {
     if (!val) return '';
     try {
@@ -784,14 +982,18 @@
 
   function paManageNote(p, u) {
     if (u.isFullAdmin) return '<span class="pa-full-badge">Full Access</span>';
-    if (p.key === 'manage' && u.canEditManage) {
-      var revokeId = String(u.grantId || u.teacherId || u.userId || '');
+    var canEdit = Boolean(u.canEditGrant || (p.key === 'manage' && u.canEditManage));
+    var canRevoke = Boolean(u.canRevokeGrant || (p.key === 'manage' && u.canRevokeManage));
+    if (canEdit) {
+      var grantId = String(u.grantId || '');
       var teacherId = String(u.teacherId || u.userId || '');
+      var revokeId = grantId || teacherId;
       var safeName = escapeHtml(u.name || 'User');
+      var editLbl = p.key === 'manage' && !grantId ? 'Edit Modules' : 'Edit Access';
       return '<div class="pa-right-btns">' +
-        '<button type="button" class="btn-out btn-xs pa-edit-btn" data-teacher-id="' + escapeHtml(teacherId) + '">Edit Modules</button>' +
-        (u.canRevokeManage
-          ? '<button type="button" class="btn-out btn-xs pa-btn-revoke pa-revoke-btn" data-revoke-id="' + escapeHtml(revokeId) + '" data-admin-name="' + safeName + '"><re-icon icon="trash2" size="12"></re-icon> Revoke</button>'
+        '<button type="button" class="btn-out btn-xs pa-edit-btn" data-teacher-id="' + escapeHtml(teacherId) + '" data-page-key="' + escapeHtml(p.key) + '" data-grant-id="' + escapeHtml(grantId) + '">' + editLbl + '</button>' +
+        (canRevoke
+          ? '<button type="button" class="btn-out btn-xs pa-btn-revoke pa-revoke-btn" data-revoke-id="' + escapeHtml(revokeId) + '" data-teacher-id="' + escapeHtml(teacherId) + '" data-admin-name="' + safeName + '"><re-icon icon="trash2" size="12"></re-icon> Revoke</button>'
           : '') +
       '</div>';
     }
@@ -985,8 +1187,8 @@
             '</div>' +
             '<div class="pa-page-hd-right">' +
               '<span class="pa-count-pill">' + escapeHtml(countLabel) + '</span>' +
-              (p.key === 'manage'
-                ? '<button type="button" class="btn-pri btn-xs" data-pa-add-manage="1"><re-icon icon="plus" size="12"></re-icon> Add Admin</button>'
+              ((p.kind === 'grant' && (isCurrentUserSudo() || PA_NON_SUDO_DELEGABLE.indexOf(p.key) !== -1))
+                ? '<button type="button" class="btn-pri btn-xs" data-pa-add-page="' + escapeHtml(p.key) + '"><re-icon icon="plus" size="12"></re-icon> Give access</button>'
                 : '') +
               '<button type="button" class="pa-toggle-btn" data-pa-toggle-page="' + escapeHtml(p.key) + '" aria-expanded="' + (!isCollapsed ? 'true' : 'false') + '">' +
                 (isCollapsed ? 'Expand' : 'Collapse') +
@@ -1024,8 +1226,8 @@
                 '<span class="pa-count-pill">' + escapeHtml(countLabel) + '</span>' +
               '</div>' +
               '<div class="pa-page-hd-right">' +
-                (p.key === 'manage'
-                  ? '<button type="button" class="btn-pri btn-xs" data-pa-add-manage="1"><re-icon icon="plus" size="12"></re-icon> Add Admin</button>'
+                ((p.kind === 'grant' && (isCurrentUserSudo() || PA_NON_SUDO_DELEGABLE.indexOf(p.key) !== -1))
+                  ? '<button type="button" class="btn-pri btn-xs" data-pa-add-page="' + escapeHtml(p.key) + '"><re-icon icon="plus" size="12"></re-icon> Give access</button>'
                   : '') +
                 '<button type="button" class="pa-toggle-btn" data-pa-toggle-page="' + escapeHtml(p.key) + '" aria-expanded="' + (!isCollapsed ? 'true' : 'false') + '">' +
                   (isCollapsed ? 'Expand' : 'Collapse') +
@@ -1278,36 +1480,279 @@
     }
   }
 
-  function openPortalAdminModal(teacherId) {
+  function pamFormatLocalDateTime(val) {
+    if (!val) return '';
+    try {
+      var d = val instanceof Date ? val : new Date(val);
+      if (isNaN(d.getTime())) return '';
+      if (typeof collegeTime === 'function') return collegeTime(d);
+      var pad = function (n) { return String(n).padStart(2, '0'); };
+      return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function pamGetPageDef(pageKey) {
+    for (var i = 0; i < PA_GRANTABLE_PAGES.length; i++) {
+      if (PA_GRANTABLE_PAGES[i].key === pageKey) return PA_GRANTABLE_PAGES[i];
+    }
+    return null;
+  }
+
+  function pamIsPageAllowedForCaller(pageKey) {
+    return isCurrentUserSudo() || PA_NON_SUDO_DELEGABLE.indexOf(pageKey) !== -1;
+  }
+
+  function pamFindGrantUser(pageKey, teacherId, grantId) {
+    var pageObj = _paState.pages.find(function (p) { return p.key === pageKey; });
+    if (!pageObj || !Array.isArray(pageObj.users)) return null;
+    if (grantId) {
+      var byGrant = pageObj.users.find(function (u) {
+        return String(u.grantId || '') === String(grantId) && (!teacherId || String(u.teacherId || u.userId) === String(teacherId));
+      });
+      if (byGrant) return byGrant;
+    }
+    return pageObj.users.find(function (u) {
+      return String(u.teacherId || u.userId) === String(teacherId);
+    }) || null;
+  }
+
+  function pamInitPageState(def, selected, existing) {
+    var allTabKeys = def.tabs.map(function (t) { return t[0]; });
+    var tabs = allTabKeys.slice();
+    var actions = def.actions.slice();
+    if (existing) {
+      if (Array.isArray(existing.allowedTabs) && existing.allowedTabs.length) {
+        var norm = existing.allowedTabs.filter(function (tb) { return tb === '*' || allTabKeys.indexOf(tb) !== -1; });
+        if (norm.indexOf('*') !== -1) tabs = allTabKeys.slice();
+        else if (norm.length) tabs = norm;
+      }
+      if (Array.isArray(existing.actions) && existing.actions.length) {
+        actions = existing.actions.filter(function (a) { return def.actions.indexOf(a) !== -1; });
+        if (actions.indexOf('view') === -1) actions.unshift('view');
+      }
+    }
+    return {
+      selected: Boolean(selected),
+      tabs: tabs,
+      actions: actions
+    };
+  }
+
+  function pamSerializeModule(def, tabKeys) {
+    var allCount = def.tabs.length;
+    if (!allCount || tabKeys.length >= allCount) return '*';
+    return tabKeys.map(function (t) { return '+' + t; }).join(',');
+  }
+
+  function pamUpdateSummary() {
+    var selCount = 0;
+    var tabCount = 0;
+    var list = _pamModalState.mode === 'edit' && _pamModalState.editPageKey
+      ? PA_GRANTABLE_PAGES.filter(function (p) { return p.key === _pamModalState.editPageKey; })
+      : PA_GRANTABLE_PAGES;
+    list.forEach(function (def) {
+      var st = _pamModalState.pages[def.key];
+      if (st && st.selected) {
+        selCount++;
+        tabCount += st.tabs.length;
+      }
+    });
+    var badge = document.getElementById('pam-selected-count');
+    if (badge) badge.textContent = selCount + ' selected';
+    var ft = document.getElementById('pam-ft-summary');
+    if (ft) {
+      ft.textContent = selCount
+        ? (selCount + (selCount === 1 ? ' page' : ' pages') + ' · ' + tabCount + (tabCount === 1 ? ' tab' : ' tabs'))
+        : 'Select at least one page';
+    }
+    var saveLbl = document.getElementById('pam-save-lbl');
+    if (saveLbl) {
+      saveLbl.textContent = _pamModalState.mode === 'edit'
+        ? 'Save access'
+        : (selCount > 1 ? 'Give access (' + selCount + ' pages)' : 'Give access');
+    }
+  }
+
+  function pamRenderPagesList() {
+    var wrap = document.getElementById('pam-pages-list');
+    if (!wrap) return;
+    var isEdit = _pamModalState.mode === 'edit';
+    var defs = isEdit && _pamModalState.editPageKey
+      ? PA_GRANTABLE_PAGES.filter(function (p) { return p.key === _pamModalState.editPageKey; })
+      : PA_GRANTABLE_PAGES;
+
+    wrap.innerHTML = defs.map(function (def) {
+      var st = _pamModalState.pages[def.key] || pamInitPageState(def, false, null);
+      var allowed = pamIsPageAllowedForCaller(def.key);
+      var locked = !allowed && !isEdit;
+      var expanded = Boolean(_pamModalState.expanded[def.key]);
+      var icon = PA_PAGE_ICONS[def.key] || 'layers';
+      var totalTabs = def.tabs.length;
+      var tabSummary = st.tabs.length >= totalTabs ? ('All tabs (' + totalTabs + ')') : (st.tabs.length + '/' + totalTabs + ' tabs');
+      var actSummary = st.actions.length >= def.actions.length ? 'All actions' : (st.actions.length + '/' + def.actions.length + ' actions');
+      var cardCls = 'pam-page-card' + (st.selected ? ' is-selected' : '') + (expanded ? ' is-expanded' : '') + (locked ? ' is-locked' : '');
+
+      var tabChips = def.tabs.map(function (pair) {
+        var tKey = pair[0];
+        var tLbl = pair[1];
+        var checked = st.tabs.indexOf(tKey) !== -1;
+        return '<label class="pa-mod-chip' + (checked ? ' is-checked' : '') + '" title="' + escapeHtml(tKey) + '">' +
+          '<input type="checkbox" data-pam-tab="' + escapeHtml(def.key) + '" value="' + escapeHtml(tKey) + '"' + (checked ? ' checked' : '') + (locked ? ' disabled' : '') + '>' +
+          '<span>' + escapeHtml(tLbl) + '</span>' +
+        '</label>';
+      }).join('');
+
+      var actChips = def.actions.map(function (act) {
+        var isView = act === 'view';
+        var checked = isView || st.actions.indexOf(act) !== -1;
+        var aLbl = PA_ACTION_LABELS[act] || act;
+        return '<label class="pa-mod-chip' + (checked ? ' is-checked' : '') + (isView ? ' is-always' : '') + '" title="' + escapeHtml(act) + '">' +
+          '<input type="checkbox" data-pam-act="' + escapeHtml(def.key) + '" value="' + escapeHtml(act) + '"' + (checked ? ' checked' : '') + ((isView || locked) ? ' disabled' : '') + '>' +
+          '<span>' + escapeHtml(isView ? 'View (always)' : aLbl) + '</span>' +
+        '</label>';
+      }).join('');
+
+      return '<div class="' + cardCls + '" data-pam-page-card="' + escapeHtml(def.key) + '">' +
+        '<div class="pam-page-head" data-pam-toggle-expand="' + escapeHtml(def.key) + '">' +
+          '<input type="checkbox" class="pam-page-chk" data-pam-page-chk="' + escapeHtml(def.key) + '"' +
+            (st.selected ? ' checked' : '') + ((locked || isEdit) ? ' disabled' : '') + ' aria-label="Select ' + escapeHtml(def.name) + '">' +
+          '<div class="pam-page-ic" aria-hidden="true"><re-icon icon="' + escapeHtml(icon) + '" size="16"></re-icon></div>' +
+          '<div class="pam-page-info">' +
+            '<div class="pam-page-title-row">' +
+              '<span class="pam-page-name">' + escapeHtml(def.name) + '</span>' +
+              '<span class="pa-route-pill">' + escapeHtml(def.route) + '</span>' +
+              '<span class="pa-cat-pill">' + escapeHtml(def.category) + '</span>' +
+              (locked ? '<span class="pam-sudo-pill">Sudo only</span>' : '') +
+            '</div>' +
+            '<div class="pam-page-desc">' + escapeHtml(def.desc) + '</div>' +
+          '</div>' +
+          '<div class="pam-page-right">' +
+            '<span class="pam-summary-pill">' + escapeHtml(tabSummary + ' · ' + actSummary) + '</span>' +
+            '<button type="button" class="pam-expand-btn" data-pam-expand-btn="' + escapeHtml(def.key) + '" aria-label="Toggle ' + escapeHtml(def.name) + ' details" aria-expanded="' + (expanded ? 'true' : 'false') + '">' +
+              '<re-icon icon="chevron-down" size="14"></re-icon>' +
+            '</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="pam-page-detail">' +
+          '<div class="pam-detail-group">' +
+            '<div class="pam-detail-head">' +
+              '<span class="pam-detail-lbl">Allowed tabs <code>module</code></span>' +
+              (locked ? '' : '<div class="pop-quick">' +
+                '<button type="button" data-pam-tabs-all="' + escapeHtml(def.key) + '">All tabs</button>' +
+                '<button type="button" data-pam-tabs-none="' + escapeHtml(def.key) + '">Clear</button>' +
+              '</div>') +
+            '</div>' +
+            '<div class="pam-detail-chip-row">' + tabChips + '</div>' +
+          '</div>' +
+          '<div class="pam-detail-group">' +
+            '<div class="pam-detail-head">' +
+              '<span class="pam-detail-lbl">Allowed actions <code>actions</code></span>' +
+              (locked ? '' : '<div class="pop-quick">' +
+                '<button type="button" data-pam-acts-all="' + escapeHtml(def.key) + '">All actions</button>' +
+                '<button type="button" data-pam-acts-view="' + escapeHtml(def.key) + '">View only</button>' +
+              '</div>') +
+            '</div>' +
+            '<div class="pam-detail-chip-row">' + actChips + '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    pamUpdateSummary();
+  }
+
+  function pamSetDatePreset(days) {
+    var toEl = document.getElementById('pam-valid-to');
+    if (!toEl) return;
+    if (!days) {
+      if (!isCurrentUserSudo()) {
+        if (typeof dbToast === 'function') dbToast('Super Admins must set an expiry date (max 90 days).', 'warn');
+        return;
+      }
+      toEl.value = '';
+      return;
+    }
+    var target = new Date(Date.now() + Number(days) * 24 * 60 * 60 * 1000);
+    toEl.value = pamFormatLocalDateTime(target);
+  }
+
+  function openPortalAdminModal(teacherId, presetPageKey, grantId) {
     initPortalAdminsBindings();
-    var existing = teacherId ? _portalAdminsCache.find(function (a) { return String(a.teacherId) === String(teacherId); }) : null;
-    var isEdit = Boolean(existing);
+    var isSudo = isCurrentUserSudo();
+    var existing = (teacherId && presetPageKey)
+      ? pamFindGrantUser(presetPageKey, teacherId, grantId)
+      : (teacherId ? pamFindGrantUser('manage', teacherId, grantId) : null);
+    var isEdit = Boolean(teacherId && existing && existing.grantId);
+    var editPageKey = isEdit ? String(presetPageKey || 'manage') : '';
+
+    _pamModalState = {
+      mode: isEdit ? 'edit' : 'create',
+      editGrantId: isEdit ? String(existing.grantId || '') : '',
+      editTeacherId: isEdit ? String(existing.teacherId || teacherId || '') : '',
+      editPageKey: editPageKey,
+      expanded: {},
+      pages: {}
+    };
+
+    PA_GRANTABLE_PAGES.forEach(function (def) {
+      var isPre = isEdit ? (def.key === editPageKey) : (Boolean(presetPageKey) && def.key === presetPageKey && pamIsPageAllowedForCaller(def.key));
+      _pamModalState.pages[def.key] = pamInitPageState(def, isPre, isEdit && def.key === editPageKey ? existing : null);
+      if (isPre) _pamModalState.expanded[def.key] = true;
+    });
 
     var titleEl = document.getElementById('pam-title');
     var subEl = document.getElementById('pam-sub');
-    var saveLbl = document.getElementById('pam-save-lbl');
     var selWrap = document.getElementById('pam-teacher-sel-wrap');
     var grantInp = document.getElementById('pam-grant-id');
+    var pageInp = document.getElementById('pam-edit-page');
     var revokeBtn = document.getElementById('pam-revoke-btn');
+    var quickWrap = document.getElementById('pam-pages-quick-actions');
+    var nonSudoNote = document.getElementById('pam-non-sudo-note');
+    var scopeSel = document.getElementById('pam-scope-select');
+    var scopeInstOpt = document.getElementById('pam-scope-inst-opt');
+    var validFromEl = document.getElementById('pam-valid-from');
+    var validToEl = document.getElementById('pam-valid-to');
+    var validToReq = document.getElementById('pam-valid-to-req');
+    var permBtn = document.getElementById('pam-perm-btn');
+    var reasonEl = document.getElementById('pam-reason');
 
-    if (grantInp) grantInp.value = isEdit ? String(existing._id || existing.grantId || existing.teacherId || '') : '';
-    if (titleEl) titleEl.textContent = isEdit ? 'Change access to Manage' : 'Give access to Manage';
+    if (grantInp) grantInp.value = _pamModalState.editGrantId;
+    if (pageInp) pageInp.value = _pamModalState.editPageKey;
+    var editDef = editPageKey ? pamGetPageDef(editPageKey) : null;
+    if (titleEl) titleEl.textContent = isEdit ? ('Edit access: ' + (editDef ? editDef.name : editPageKey)) : 'Give page access';
     if (subEl) subEl.textContent = isEdit
-      ? 'Choose the parts of Manage this teacher may use.'
-      : 'Choose a teacher and the parts of Manage they may use.';
-    if (saveLbl) saveLbl.textContent = isEdit ? 'Save access' : 'Give access';
+      ? 'Update tabs, actions, expiry, and audit note for this pageRights grant.'
+      : 'Choose a teacher, select pages, and configure detailed tabs, actions, scope, and validity.';
     if (selWrap) selWrap.style.display = isEdit ? 'none' : '';
+    if (quickWrap) quickWrap.style.display = isEdit ? 'none' : '';
+    if (nonSudoNote) nonSudoNote.style.display = (!isSudo && !isEdit) ? '' : 'none';
     if (revokeBtn) revokeBtn.style.display = (isEdit && !existing.isFullAdmin) ? '' : 'none';
 
-    var activePerms = isEdit && Array.isArray(existing.permissions) ? existing.permissions : ['calendar', 'exam', 'attendance', 'subjects', 'years'];
-    document.querySelectorAll('#pam-perms-wrap input[type="checkbox"]').forEach(function (cb) {
-      cb.checked = isEdit ? activePerms.includes(cb.value) : true;
-    });
-    syncPortalAdminChipStyles();
+    if (scopeInstOpt) scopeInstOpt.disabled = !isSudo;
+    if (scopeSel) {
+      scopeSel.value = isEdit && existing.scope === 'institution' && isSudo ? 'institution' : 'department';
+      scopeSel.disabled = isEdit || !isSudo;
+    }
+    if (validFromEl) {
+      validFromEl.value = isEdit && existing.validFrom ? pamFormatLocalDateTime(existing.validFrom) : '';
+      validFromEl.disabled = isEdit;
+    }
+    if (validToEl) {
+      validToEl.value = isEdit && existing.validTo
+        ? pamFormatLocalDateTime(existing.validTo)
+        : (isSudo ? '' : pamFormatLocalDateTime(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)));
+    }
+    if (validToReq) validToReq.style.display = isSudo ? 'none' : '';
+    if (permBtn) permBtn.style.display = isSudo ? '' : 'none';
+    if (reasonEl) reasonEl.value = '';
+
+    pamRenderPagesList();
 
     if (isEdit) {
       setPortalAdminPreview({
-        teacherId: existing.teacherId,
+        teacherId: existing.teacherId || teacherId,
         name: existing.name,
         username: existing.username,
         department: existing.department,
@@ -1321,7 +1766,7 @@
     if (typeof openModal === 'function') openModal('modal-portal-admin');
     else {
       var m = document.getElementById('modal-portal-admin');
-      if (m) { openModal(m); }
+      if (m) openModal(m);
     }
   }
 
@@ -1329,67 +1774,154 @@
     if (typeof closeModal === 'function') closeModal('modal-portal-admin');
     else {
       var m = document.getElementById('modal-portal-admin');
-      if (m) { closeModal(m); }
+      if (m) closeModal(m);
     }
   }
 
   function savePortalAdmin() {
+    var isSudo = isCurrentUserSudo();
     var teacherIdEl = document.getElementById('pam-teacher-id');
-    var teacherId = teacherIdEl ? teacherIdEl.value.trim() : '';
+    var teacherId = (teacherIdEl ? teacherIdEl.value.trim() : '') || _pamModalState.editTeacherId;
     if (!teacherId) {
       if (typeof dbToast === 'function') dbToast('Please select a faculty member from the list', 'warn');
       return;
     }
-    var perms = [];
-    document.querySelectorAll('#pam-perms-wrap input[type="checkbox"]').forEach(function (cb) {
-      if (cb.checked) perms.push(cb.value);
-    });
-    if (!perms.length) {
-      if (typeof dbToast === 'function') dbToast('Please select at least one Manage portal module', 'warn');
+
+    var scopeSel = document.getElementById('pam-scope-select');
+    var validFromEl = document.getElementById('pam-valid-from');
+    var validToEl = document.getElementById('pam-valid-to');
+    var reasonEl = document.getElementById('pam-reason');
+    var scope = isSudo && scopeSel ? (scopeSel.value === 'institution' ? 'institution' : 'department') : 'department';
+    var validFromRaw = validFromEl ? validFromEl.value.trim() : '';
+    var validToRaw = validToEl ? validToEl.value.trim() : '';
+    var reason = reasonEl ? reasonEl.value.trim() : '';
+
+    if (!isSudo && !validToRaw) {
+      if (typeof dbToast === 'function') dbToast('Please set an expiry date (valid until, max 90 days).', 'warn');
       return;
     }
 
     var saveBtn = document.getElementById('pam-save-btn');
-    var isEdit = Boolean(document.getElementById('pam-grant-id') && document.getElementById('pam-grant-id').value);
+    var isEdit = _pamModalState.mode === 'edit' && Boolean(_pamModalState.editGrantId);
 
-    withBtn(saveBtn, {
-      busy: isEdit ? 'Updating Modules…' : 'Granting Access…',
-      done: isEdit ? 'Modules Updated' : 'Access Granted'
-    }, function() {
-      return apiCall('/api/manage-admins', {
-        method: 'POST',
-        body: { teacherId: teacherId, permissions: perms }
-      })
-        .then(function () {
+    if (isEdit) {
+      var editDef = pamGetPageDef(_pamModalState.editPageKey);
+      var editSt = _pamModalState.pages[_pamModalState.editPageKey];
+      if (!editDef || !editSt || !editSt.tabs.length) {
+        if (typeof dbToast === 'function') dbToast('Select at least one allowed tab.', 'warn');
+        return;
+      }
+      var patchBody = {
+        tabs: editSt.tabs.slice(),
+        actions: editSt.actions.length ? editSt.actions.slice() : ['view'],
+        validTo: validToRaw ? new Date(validToRaw).toISOString() : null
+      };
+      if (reason) patchBody.reason = reason;
+      withBtn(saveBtn, {
+        busy: 'Saving Access…',
+        done: 'Access Saved'
+      }, function () {
+        return apiCall('/api/roles/grants/' + encodeURIComponent(teacherId) + '/' + encodeURIComponent(_pamModalState.editGrantId), {
+          method: 'PATCH',
+          body: patchBody
+        }).then(function () {
           closePortalAdminModal();
           loadExecutivePortalAdmins();
         });
-    }).catch(function (_dbErr) {
-      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t save portal access', 'error', _dbErr);
-    });
+      }).catch(function (err) {
+        if (typeof window.dbToast === 'function') window.dbToast('Couldn’t update page access', 'error', err);
+      });
+      return;
+    }
+
+    var chosen = [];
+    for (var i = 0; i < PA_GRANTABLE_PAGES.length; i++) {
+      var def = PA_GRANTABLE_PAGES[i];
+      var st = _pamModalState.pages[def.key];
+      if (!st || !st.selected) continue;
+      if (!st.tabs.length) {
+        _pamModalState.expanded[def.key] = true;
+        pamRenderPagesList();
+        if (typeof dbToast === 'function') dbToast('Select at least one tab for ' + def.name + '.', 'warn');
+        return;
+      }
+      chosen.push({ def: def, st: st });
+    }
+    if (!chosen.length) {
+      if (typeof dbToast === 'function') dbToast('Select at least one page to grant access.', 'warn');
+      return;
+    }
+
+    var saved = [];
+    var failed = null;
+    withBtn(saveBtn, {
+      busy: chosen.length > 1 ? ('Granting ' + chosen.length + ' Pages…') : 'Granting Access…',
+      done: 'Access Granted'
+    }, function () {
+      var chain = Promise.resolve();
+      chosen.forEach(function (item) {
+        chain = chain.then(function () {
+          if (failed) return;
+          var body = {
+            teacherId: teacherId,
+            page: item.def.key,
+            module: pamSerializeModule(item.def, item.st.tabs),
+            scope: scope,
+            actions: item.st.actions.length ? item.st.actions.slice() : ['view'],
+            validFrom: validFromRaw ? new Date(validFromRaw).toISOString() : null,
+            validTo: validToRaw ? new Date(validToRaw).toISOString() : null
+          };
+          if (reason) body.reason = reason;
+          return apiCall('/api/roles/grants', {
+            method: 'POST',
+            body: body
+          }).then(function () {
+            saved.push(item.def.name);
+          }).catch(function (err) {
+            failed = { page: item.def.name, err: err };
+          });
+        });
+      });
+      return chain.then(function () {
+        if (failed) {
+          if (saved.length) loadExecutivePortalAdmins();
+          var msg = saved.length
+            ? ('Granted ' + saved.join(', ') + ', but failed on ' + failed.page)
+            : ('Couldn’t grant access to ' + failed.page);
+          if (typeof window.dbToast === 'function') window.dbToast(msg, 'error', failed.err);
+          throw failed.err;
+        }
+        closePortalAdminModal();
+        loadExecutivePortalAdmins();
+      });
+    }).catch(function () {});
   }
 
-  async function revokePortalAdminDirect(id, name) {
+  async function revokePortalAdminDirect(id, name, teacherId) {
     if (!id) return;
     var btn = (typeof event !== 'undefined' && event && event.target && event.target.closest)
       ? event.target.closest('button')
       : document.querySelector('[onclick*="revokePortalAdminDirect"]');
     var ok = typeof showConfirm === 'function'
-      ? await showConfirm('Remove Manage portal access for ' + (name || 'this user') + '?', 'Revoke Portal Access', null, null, { danger: true, confirmText: 'Revoke Access' })
+      ? await showConfirm('Remove this page access grant for ' + (name || 'this user') + '?', 'Revoke Page Access', null, null, { danger: true, confirmText: 'Revoke Access' })
       : false;
     if (!ok) return;
+
+    var url = (teacherId && id && teacherId !== id)
+      ? ('/api/roles/grants/' + encodeURIComponent(teacherId) + '/' + encodeURIComponent(id))
+      : ('/api/manage-admins/' + encodeURIComponent(id));
 
     withBtn(btn, {
       busy: 'Revoking Access…',
       done: 'Access Revoked'
-    }, function() {
-      return apiCall('/api/manage-admins/' + encodeURIComponent(id), { method: 'DELETE' })
+    }, function () {
+      return apiCall(url, { method: 'DELETE' })
         .then(function () {
           closePortalAdminModal();
           loadExecutivePortalAdmins();
         });
-    }).catch(function (_dbErr) {
-      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t revoke portal access', 'error', _dbErr);
+    }).catch(function (err) {
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t revoke page access', 'error', err);
     });
   }
 
@@ -1407,13 +1939,14 @@
     var addBtn = document.getElementById('pa-add-admin-btn');
     var listEl = document.getElementById('exec-portal-admins-list');
     var teacherSel = document.getElementById('pam-teacher-select');
-    var permsWrap = document.getElementById('pam-perms-wrap');
+    var pagesList = document.getElementById('pam-pages-list');
     var allBtn = document.getElementById('pam-mods-all-btn');
     var clrBtn = document.getElementById('pam-mods-clear-btn');
     var saveBtn = document.getElementById('pam-save-btn');
     var cancelBtn = document.getElementById('pam-cancel-btn');
     var closeBtn = document.getElementById('pam-close-btn');
     var revokeBtn = document.getElementById('pam-revoke-btn');
+    var modalEl = document.getElementById('modal-portal-admin');
 
     if (!listEl && !addBtn) return;
     _pamEventsBound = true;
@@ -1455,7 +1988,7 @@
       });
     }
     if (refreshBtn) refreshBtn.addEventListener('click', loadExecutivePortalAdmins);
-    if (addBtn) addBtn.addEventListener('click', function () { openPortalAdminModal(null); });
+    if (addBtn) addBtn.addEventListener('click', function () { openPortalAdminModal(null, null, null); });
     if (teacherSel) teacherSel.addEventListener('change', onPortalAdminTeacherSelect);
     if (saveBtn) saveBtn.addEventListener('click', savePortalAdmin);
     if (cancelBtn) cancelBtn.addEventListener('click', closePortalAdminModal);
@@ -1464,23 +1997,115 @@
       revokeBtn.addEventListener('click', function () {
         var gEl = document.getElementById('pam-grant-id');
         var nEl = document.getElementById('pam-prev-name');
-        revokePortalAdminDirect(gEl ? gEl.value : '', nEl ? nEl.textContent : 'this user');
+        revokePortalAdminDirect(gEl ? gEl.value : '', nEl ? nEl.textContent : 'this user', _pamModalState.editTeacherId);
+      });
+    }
+    if (modalEl) {
+      modalEl.addEventListener('click', function (e) {
+        var presetBtn = e.target && e.target.closest ? e.target.closest('[data-pam-days]') : null;
+        if (presetBtn) {
+          pamSetDatePreset(Number(presetBtn.getAttribute('data-pam-days') || 0));
+        }
       });
     }
     if (allBtn) {
       allBtn.addEventListener('click', function () {
-        document.querySelectorAll('#pam-perms-wrap input[type="checkbox"]').forEach(function (cb) { cb.checked = true; });
-        syncPortalAdminChipStyles();
+        PA_GRANTABLE_PAGES.forEach(function (def) {
+          if (!pamIsPageAllowedForCaller(def.key)) return;
+          if (!_pamModalState.pages[def.key]) _pamModalState.pages[def.key] = pamInitPageState(def, true, null);
+          _pamModalState.pages[def.key].selected = true;
+        });
+        pamRenderPagesList();
       });
     }
     if (clrBtn) {
       clrBtn.addEventListener('click', function () {
-        document.querySelectorAll('#pam-perms-wrap input[type="checkbox"]').forEach(function (cb) { cb.checked = false; });
-        syncPortalAdminChipStyles();
+        PA_GRANTABLE_PAGES.forEach(function (def) {
+          if (_pamModalState.pages[def.key]) _pamModalState.pages[def.key].selected = false;
+        });
+        pamRenderPagesList();
       });
     }
-    if (permsWrap) {
-      permsWrap.addEventListener('change', syncPortalAdminChipStyles);
+    if (pagesList) {
+      pagesList.addEventListener('click', function (e) {
+        var target = e.target;
+        if (!target || !target.closest) return;
+        if (target.closest('[data-pam-page-chk]')) return;
+        var allTabsBtn = target.closest('[data-pam-tabs-all]');
+        if (allTabsBtn) {
+          var k1 = allTabsBtn.getAttribute('data-pam-tabs-all');
+          var d1 = pamGetPageDef(k1);
+          if (d1 && _pamModalState.pages[k1]) {
+            _pamModalState.pages[k1].tabs = d1.tabs.map(function (p) { return p[0]; });
+            pamRenderPagesList();
+          }
+          return;
+        }
+        var noneTabsBtn = target.closest('[data-pam-tabs-none]');
+        if (noneTabsBtn) {
+          var k2 = noneTabsBtn.getAttribute('data-pam-tabs-none');
+          if (_pamModalState.pages[k2]) {
+            _pamModalState.pages[k2].tabs = [];
+            pamRenderPagesList();
+          }
+          return;
+        }
+        var allActsBtn = target.closest('[data-pam-acts-all]');
+        if (allActsBtn) {
+          var k3 = allActsBtn.getAttribute('data-pam-acts-all');
+          var d3 = pamGetPageDef(k3);
+          if (d3 && _pamModalState.pages[k3]) {
+            _pamModalState.pages[k3].actions = d3.actions.slice();
+            pamRenderPagesList();
+          }
+          return;
+        }
+        var viewActsBtn = target.closest('[data-pam-acts-view]');
+        if (viewActsBtn) {
+          var k4 = viewActsBtn.getAttribute('data-pam-acts-view');
+          if (_pamModalState.pages[k4]) {
+            _pamModalState.pages[k4].actions = ['view'];
+            pamRenderPagesList();
+          }
+          return;
+        }
+        var head = target.closest('[data-pam-toggle-expand]');
+        if (head) {
+          var k5 = head.getAttribute('data-pam-toggle-expand');
+          if (_pamModalState.expanded[k5]) delete _pamModalState.expanded[k5];
+          else _pamModalState.expanded[k5] = true;
+          pamRenderPagesList();
+        }
+      });
+      pagesList.addEventListener('change', function (e) {
+        var el = e.target;
+        if (!el) return;
+        var pChk = el.getAttribute('data-pam-page-chk');
+        if (pChk && _pamModalState.pages[pChk]) {
+          _pamModalState.pages[pChk].selected = Boolean(el.checked);
+          if (el.checked) _pamModalState.expanded[pChk] = true;
+          pamRenderPagesList();
+          return;
+        }
+        var tPage = el.getAttribute('data-pam-tab');
+        if (tPage && _pamModalState.pages[tPage]) {
+          var tabs = _pamModalState.pages[tPage].tabs;
+          var idx = tabs.indexOf(el.value);
+          if (el.checked && idx === -1) tabs.push(el.value);
+          else if (!el.checked && idx !== -1) tabs.splice(idx, 1);
+          pamRenderPagesList();
+          return;
+        }
+        var aPage = el.getAttribute('data-pam-act');
+        if (aPage && _pamModalState.pages[aPage] && el.value !== 'view') {
+          var acts = _pamModalState.pages[aPage].actions;
+          var aIdx = acts.indexOf(el.value);
+          if (el.checked && aIdx === -1) acts.push(el.value);
+          else if (!el.checked && aIdx !== -1) acts.splice(aIdx, 1);
+          if (acts.indexOf('view') === -1) acts.unshift('view');
+          pamRenderPagesList();
+        }
+      });
     }
     if (listEl) {
       listEl.addEventListener('click', function (e) {
@@ -1500,14 +2125,23 @@
           renderPortalAdminsList();
           return;
         }
+        var addPageBtn = e.target && e.target.closest ? e.target.closest('[data-pa-add-page]') : null;
+        if (addPageBtn) {
+          openPortalAdminModal(null, addPageBtn.getAttribute('data-pa-add-page'), null);
+          return;
+        }
         var addManageBtn = e.target && e.target.closest ? e.target.closest('[data-pa-add-manage]') : null;
         if (addManageBtn) {
-          openPortalAdminModal(null);
+          openPortalAdminModal(null, 'manage', null);
           return;
         }
         var editBtn = e.target && e.target.closest ? e.target.closest('.pa-edit-btn') : null;
         if (editBtn) {
-          openPortalAdminModal(editBtn.getAttribute('data-teacher-id'));
+          openPortalAdminModal(
+            editBtn.getAttribute('data-teacher-id'),
+            editBtn.getAttribute('data-page-key') || 'manage',
+            editBtn.getAttribute('data-grant-id') || ''
+          );
           return;
         }
         var openBtn = e.target && e.target.closest ? e.target.closest('.pa-open-btn') : null;
@@ -1517,7 +2151,11 @@
         }
         var revBtn = e.target && e.target.closest ? e.target.closest('.pa-revoke-btn') : null;
         if (revBtn) {
-          revokePortalAdminDirect(revBtn.getAttribute('data-revoke-id'), revBtn.getAttribute('data-admin-name'));
+          revokePortalAdminDirect(
+            revBtn.getAttribute('data-revoke-id'),
+            revBtn.getAttribute('data-admin-name'),
+            revBtn.getAttribute('data-teacher-id')
+          );
         }
       });
     }
@@ -3530,7 +4168,7 @@
     var btn = (typeof event !== 'undefined' && event && event.target && event.target.closest)
       ? event.target.closest('button')
       : document.querySelector('[onclick*="hodDenyAccessRequest(\'' + requestId + '\')"]');
-    var reason = await showPrompt('Enter reason for denying access request ' + requestId + ':', '', 'HOD Denial Reason', { confirmText: 'Deny Request' });
+    var reason = await showPrompt('Enter reason for denying access request ' + requestId + ':', '', 'HOD Denial Reason', { confirmText: 'Deny Request', required: true, requiredMessage: 'Please enter a reason before denying.' });
     if (!reason || !reason.trim()) return;
     return withBtn(btn, { busy: 'Rejecting…', done: 'Rejected' }, function () {
       return apiCall('/api/access-requests/' + requestId + '/hod-deny', {
@@ -3575,7 +4213,7 @@
     var toInput = document.getElementById('mac-valid-to');
     if (toInput) {
       var toDate = g0.validTo ? new Date(g0.validTo) : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-      toInput.value = toDate.toISOString().slice(0, 16);
+      toInput.value = collegeTime(toDate);
     }
 
     var actions = g0.actions || ['view'];
@@ -3677,7 +4315,7 @@
     var btn = (typeof event !== 'undefined' && event && event.target && event.target.closest)
       ? event.target.closest('button')
       : document.querySelector('[onclick*="denyAccessRequest(\'' + requestId + '\')"]');
-    var reason = await showPrompt('Enter business reason for denying access request ' + requestId + ':', '', 'Deny Access Request');
+    var reason = await showPrompt('Enter business reason for denying access request ' + requestId + ':', '', 'Deny Access Request', { required: true, requiredMessage: 'Please enter a reason before denying.' });
     if (!reason || !reason.trim()) return;
 
     return withBtn(btn, { busy: 'Denying…', done: 'Denied' }, function () {
@@ -3830,7 +4468,7 @@
     var toInput = document.getElementById('mdg-valid-to');
     if (!toInput) return;
     var toDate = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
-    toInput.value = toDate.toISOString().slice(0, 16);
+    toInput.value = collegeTime(toDate);
   }
 
   function submitGrantOrRequest(e) {

@@ -286,6 +286,7 @@ function computeTeacherLoad(teacherId, slots = [], options = {}) {
 
   // Calculate workload and register what each day holds
   let workload = 0;
+  let labHours = 0; // the part of the workload that is taught in a laboratory
   const dayIntervals = { Mon: [], Tue: [], Wed: [], Thu: [], Fri: [], Sat: [] };
   for (const session of uniqueSessions.values()) {
     const isSat = session.day === 'Sat';
@@ -295,6 +296,7 @@ function computeTeacherLoad(teacherId, slots = [], options = {}) {
       // not counted
     } else {
       workload += session.span;
+      if (session.part === 'lab' || session.kind === 'lab') labHours += session.span;
       perDayCounts[session.day] = (perDayCounts[session.day] || 0) + session.span;
       if (isSat) saturdayLoad += session.span;
       if (dayIntervals[session.day] && session.clock) {
@@ -347,6 +349,8 @@ function computeTeacherLoad(teacherId, slots = [], options = {}) {
 
   return {
     workload,
+    theoryHours: workload - labHours,
+    labHours,
     prepLoad,
     totalLoad,
     saturdayLoad,

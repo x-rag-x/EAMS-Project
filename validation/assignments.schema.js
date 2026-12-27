@@ -31,6 +31,7 @@ module.exports = {
       subjectId: f.ref.optional(),
       teacherId: f.ref.optional(),
       classId: f.ref.optional(),
+      all: z.enum(['true', 'false']).optional(), // every allocation: only with rights on the Admin page
       _t: optCacheBuster
     }).strict()
   },

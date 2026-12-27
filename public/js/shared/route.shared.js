@@ -66,11 +66,13 @@
     admin: {
       file: 'admin.html',
       wired: true,
-      tabs: 'dashboard:dash department:depts class:struct student:students teacher:teachers access:roles trust:trust grievance:grievance notifications:notifications profile:profile logs:logs',
+      tabs: 'dashboard:dash department:depts class:struct student:students teacher:teachers attendance:reports access:roles trust:trust grievance:grievance notifications:notifications profile:profile logs:logs',
       subs: {
+        attendance: 'students:students departments:departments',
         access: 'departments:departments wardens:wardens institution:institution requests:requests portal-admins:portal-admins',
         trust: 'settings:settings students:students windows:windows queues:queues history:history'
       },
+      moved: { reports: 'attendance' }, // the old Analytics & Reports page, removed in 3.13
       pops: 'add-dept:m-add-dept edit-dept:m-edit-dept:department add-class:m-add-class-quick class-detail:m-cls-detail:class ' +
         'assign-advisor:m-assign-advisor:class assign-reps:m-assign-representatives:class subject-detail:m-subj-unified:subject ' +
         'add-class-subject:m-add-subj-ctx:class assign-subject:m-asgn-subj:class add-student:m-add-student edit-student:m-stu-edit:student ' +
@@ -166,8 +168,8 @@
       wired: true,
       legacy: 'hash',
       tabs: 'dashboard:dashboard attendance:attendance requests:requests timetable:timetable reports:rep-att notifications:notifications profile:profile',
-      alias: { 'rep-att': 'reports' },
       subs: { requests: 'leave:leave od:od' },
+      moved: { 'rep-att': 'reports' }, // the address in older notices and in the menu
       alias: { leave: 'requests/leave', od: 'requests/od' },
       pops: 'change-password:m-chpw login-activity:m-activity od-outcome:modal-od-outcome:od ' +
         'replace-device:modal-replacement-request self-absent:m-self-absent',

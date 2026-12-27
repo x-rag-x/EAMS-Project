@@ -377,15 +377,18 @@
     if (global.CtrlSkeleton && typeof global.CtrlSkeleton.tableRows === 'function') {
       global.CtrlSkeleton.tableRows('exam-elig-tbody', 7, 6);
     }
-    var cutoff = document.getElementById('elig-cutoff-input')?.value || 75;
+    var cutoffEl = document.getElementById('elig-cutoff-input');
+    var cutoff = (cutoffEl && cutoffEl.value) || ''; // empty: the minimum of each student's regulation
     var band = document.getElementById('elig-band-filter')?.value || 'all';
     var search = (document.getElementById('elig-search-input')?.value || '').trim();
-    var qs = ['cutoff=' + encodeURIComponent(cutoff), 'band=' + encodeURIComponent(band), '_t=' + Date.now()];
+    var qs = ['band=' + encodeURIComponent(band), '_t=' + Date.now()];
+    if (cutoff) qs.push('cutoff=' + encodeURIComponent(cutoff));
     if (search) qs.push('search=' + encodeURIComponent(search));
 
     httpReq('/api/controller/exam-eligibility?' + qs.join('&'))
       .then(function (data) {
         var sum = (data && data.summary) || {};
+        if (cutoffEl && data && data.cutoff) cutoffEl.placeholder = data.cutoff;
         var setTxt = function (id, val) { var el = document.getElementById(id); if (el) el.textContent = val; };
         setTxt('elig-kpi-eligible', sum.eligibleCount != null ? sum.eligibleCount : '0');
         setTxt('elig-kpi-condonation', sum.condonationCount != null ? sum.condonationCount : '0');
@@ -670,9 +673,9 @@
 
   function staffLimits(t) {
     var own = t.workloadOverride || {};
-    var pol = t.policyWorkload || {};
-    var pickNum = function (k) { return own[k] != null ? own[k] : pol[k]; };
-    return { min: pickNum('minPerWeek'), max: pickNum('maxPerWeek'), day: pickNum('maxPerDay') };
+    var week = t.weekLimits || {};
+    var pick = function (a, b) { return a != null ? a : b; };
+    return { min: pick(own.minPerWeek, week.min), max: pick(own.maxPerWeek, week.max), day: pick(own.maxPerDay, (t.policyWorkload || {}).maxPerDay) };
   }
 
   // "16 of 24 hours", marked when outside the teacher's weekly limits.
@@ -680,6 +683,7 @@
     if (t.weeklyHours == null) return { text: '—', note: '', tone: '' };
     var lim = staffLimits(t);
     var hours = Number(t.weeklyHours);
+    if (!(Number(lim.max) > 0)) return { text: hours + ' hours', note: 'No policy', tone: '' };
     var over = hours > Number(lim.max);
     var under = hours < Number(lim.min);
     return { text: hours + ' of ' + Number(lim.max) + ' hours', note: over ? 'Over the limit' : under ? 'Below ' + Number(lim.min) + ' hours' : '', tone: over ? 'is-bad' : under ? 'is-low' : '' };

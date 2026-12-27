@@ -12,6 +12,7 @@ const S = require('../validation/repShare.schema');
 const { isSudoAdmin } = require('../utils/access');
 const { verifyTeacherAssignment } = require('../utils/assignmentAuth');
 const { logAction } = require('../utils/logAction');
+const { covers, forenoonPeriods } = require('../utils/staffLeave');
 const { checkAttendanceMarkGuard, checkRepShareGuard } = require('../middleware/portalGuard');
 const { attendanceMarkIpLimiter, repShareRequestLimiter, repShareSubmitLimiter, attendanceUpdateLimiter } = require('../utils/rateLimiters');
 const { sendError } = require('../utils/sendError');
@@ -435,22 +436,19 @@ router.get('/draft/:sessionId', validate(S['GET /draft/:sessionId']), async (req
       return res.status(403).json({ error: 'Only the assigning teacher can review drafts' });
     }
 
-    const [roster, locks, leaves] = await Promise.all([
+    const [roster, locks, leaves, forenoon] = await Promise.all([
       loadRoster(session), loadLocks(session),
-      M.LeaveRequest.find({ classId: session.classId, dates: session.date, status: 'Approved' }).lean().catch(() => [])
+      M.LeaveRequest.find({ classId: session.classId, dates: session.date, status: 'Approved' }).lean().catch(() => []),
+      forenoonPeriods()
     ]);
     const marks = new Map();
     (session.records && session.records.length ? session.records : (session.draft || [])).forEach(r => marks.set(r.studentTrackId, r));
-    const covers = (l) => {
-      const periods = session.periodNumbers && session.periodNumbers.length ? session.periodNumbers : [session.periodNumber];
-      if (l.leaveType === 'Self-Declared Absence') return Array.isArray(l.periods) && l.periods.some(p => periods.includes(Number(p)));
-      if (!l.slot || l.slot === 'Full Day' || l.coverage === 'full_day') return true;
-      if (l.slot === 'FN') return periods.some(p => p <= 4);
-      if (l.slot === 'AN') return periods.some(p => p >= 5);
-      return Array.isArray(l.periods) && l.periods.some(p => periods.includes(Number(p)));
-    };
+    const taught = (session.periodNumbers && session.periodNumbers.length ? session.periodNumbers : [session.periodNumber]).map(Number);
+    const isAway = (l) => l.leaveType === 'Self-Declared Absence'
+      ? Array.isArray(l.periods) && l.periods.some(p => taught.includes(Number(p)))
+      : taught.some(p => covers(l, p, forenoon));
     const away = new Map();
-    (leaves || []).filter(covers).forEach(l => away.set(l.studentTrackId, l));
+    (leaves || []).filter(isAway).forEach(l => away.set(l.studentTrackId, l));
 
     const flags = [];
     roster.forEach(s => {

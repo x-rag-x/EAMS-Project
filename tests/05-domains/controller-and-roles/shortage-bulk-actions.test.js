@@ -6,14 +6,19 @@ const assert = require('node:assert/strict');
 const request = require('supertest');
 const { startMongo, stopMongo } = require('../../_infra/mongo');
 const { getApp } = require('../../_infra/app');
+const mongoose = require('mongoose');
+const { freezeIST } = require('../../_infra/clock');
 const { seedControllerHub } = require('../../_fixtures/controllerHub');
 const M = require('../../../models');
 
 describe('Controller · Shortage Bulk Actions (adjust / revert / notify-advisors)', () => {
-  let app, hub, stuCse, stuEce;
+  let app, hub, stuCse, stuEce, clock;
 
   before(async () => {
     await startMongo({ replicaSet: true });
+    // The database has the real date, and would throw away the sign-ins of this day once it has passed
+    await mongoose.connection.db.admin().command({ setParameter: 1, ttlMonitorEnabled: false });
+    clock = freezeIST('2026-12-21T10:00:00+05:30');
     app = getApp();
     hub = await seedControllerHub();
 
@@ -61,6 +66,14 @@ describe('Controller · Shortage Bulk Actions (adjust / revert / notify-advisors
       }
     ]);
 
+    // The registers of this academic year: 10 of 20 periods for both
+    for (const [cls, student] of [[hub.clsCse, stuCse], [hub.clsEce, stuEce]]) {
+      await M.ClassAttendance.create(['14', '15', '16', '17'].map((day, i) => ({
+        batch: '2025-2029', year: 2, sem: 3, classId: String(cls._id), departmentCode: student.deptCode || 'CSE', date: new Date(`2026-12-${day}T00:00:00+05:30`),
+        periods: [{ periodNumbers: [1, 2, 3, 4, 5], subjectTrackId: 'SUB-1', teacherTrackId: 'TR-T', markedBy: 'QA', markedAt: new Date(), records: [{ studentTrackId: student.trackId, status: i < 2 ? 'P' : 'AB' }] }]
+      })));
+    }
+
     // Pre-existing dispute bonus must survive revert of ADMIN_MANUAL
     await M.AttendanceAdjustment.create({
       studentId: stuCse._id,
@@ -74,6 +87,7 @@ describe('Controller · Shortage Bulk Actions (adjust / revert / notify-advisors
   });
 
   after(async () => {
+    if (clock) clock.restore();
     await stopMongo({ drop: true });
   });
 

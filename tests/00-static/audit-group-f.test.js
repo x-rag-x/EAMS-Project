@@ -50,8 +50,8 @@ describe('Audit 3.12 · Group F static checks (figures & official reports)', () 
     assert.match(adminDash, /Notify ' \+ distinctTeachers/);
   });
 
-  it('BUG-008: /counts uses activeTeachers consistently with /muster', () => {
-    assert.match(dashRoutes, /BUG-008: Use activeTeachers consistently/);
+  it('BUG-008: the dashboard counts teacher records, not sign-in accounts', () => {
+    assert.doesNotMatch(dashRoutes, /\.activeTeachers/);
   });
 
   it('BUG-009: date inputs in analytics dashboard are debounced to preserve focus', () => {
@@ -78,7 +78,8 @@ describe('Audit 3.12 · Group F static checks (figures & official reports)', () 
   });
 
   it('BUG-067: parseYearIndex strips Year prefix and handles ordinal forms', () => {
-    assert.match(stuPortal, /replace\(\/\^YEAR\\s\+\/, ''\)/);
+    const fn = new Function(/function parseYearIndex[\s\S]*?\n}/.exec(stuPortal)[0] + '; return parseYearIndex;')();
+    assert.deepEqual(['II', '2', 'II Year', 'Year II', '2nd year', '', 'V'].map(fn), [2, 2, 2, 2, 2, null, null]);
   });
 
   it('BUG-069: settings.html explains department override next to annualLeaveQuota', () => {

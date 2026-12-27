@@ -429,20 +429,34 @@ function _dressPopup(el) {
   var sub = head.querySelector('.modal-sub, .modal-subtitle');
   if (sub) sub.classList.add('mp-sub');
 
-  if (head.querySelector('.mp-x') || card.querySelector('.mp-x')) return;
+  var placed = head.querySelector('.mp-x') || card.querySelector('.mp-x');
+  if (placed) { _wireCloseButton(el, placed); return; }
   var x = Array.from(head.querySelectorAll('button')).find(function (b) {
     return b.matches(_MUSTER_CLOSE_BTN_SELECTOR) || /^(close|cancel|[×✕✖xX])$/i.test(b.textContent.trim()) || /^close\b/i.test(b.getAttribute('aria-label') || b.title || '');
   });
   if (!x && !el.classList.contains('no-escape-close')) {
     x = document.createElement('button');
     x.type = 'button';
+    x._closesPopup = true;
     x.addEventListener('click', function () { _requestClosePopup(el, 'button'); });
     head.appendChild(x);
   }
   if (x) {
     x.classList.add('mp-x');
     x.setAttribute('aria-label', 'Close');
+    _wireCloseButton(el, x);
   }
+}
+
+/**
+ * The close button of a popup closes it. One that its page already gave an action keeps that action: an onclick, a data-
+ * attribute or an id that a script listens to, and every popup that a script built or that says data-own-close.
+ */
+function _wireCloseButton(el, x) {
+  if (x._closesPopup || el._builtByScript || el.hasAttribute('data-own-close') || x.id || x.hasAttribute('onclick')) return;
+  if (Object.keys(x.dataset).length) return;
+  x._closesPopup = true;
+  x.addEventListener('click', function () { _requestClosePopup(el, 'button'); });
 }
 
 /** A popup starts at its top: a field further down, or a tick box in a list, does not take the first focus. */
@@ -555,18 +569,19 @@ function openModal(id, openerEl) {
 
   // Focus trap: auto-focus first focusable element
   if (el._focusTimer) clearTimeout(el._focusTimer);
-  el._focusTimer = setTimeout(function () {
+  var tries = 0;
+  el._focusTimer = setTimeout(function takeFocus() {
     el._focusTimer = null;
     if (!el.classList.contains('open')) return;                    // closed before the timer fired
     if (el.contains(document.activeElement)) return;               // the page has chosen a field already
     var focusable = el.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
     if (focusable.length > 0) {
       var firstInput = Array.from(el.querySelectorAll('input:not([disabled]), textarea:not([disabled]), select:not([disabled])')).filter(function (f) { return f.offsetParent; })[0];
-      if (firstInput && !firstInput.readOnly && _startsHere(el, firstInput)) {
-        firstInput.focus();
-      } else {
-        (_restingButton(el) || focusable[0]).focus({ preventScroll: true });
-      }
+      var starts = firstInput && !firstInput.readOnly && _startsHere(el, firstInput);
+      var target = starts ? firstInput : (_restingButton(el) || focusable[0]);
+      // On a busy computer the control is not painted yet, and a hidden one cannot take the focus: look again
+      if (getComputedStyle(target).visibility === 'hidden' && ++tries < 60) { el._focusTimer = setTimeout(takeFocus, 30); return; }
+      target.focus(starts ? undefined : { preventScroll: true });
     }
   }, 60);
 }
@@ -598,19 +613,25 @@ function closeModal(id, _force) {
   return true;
 }
 
+/** On the screen, and so able to take the focus. The content of a closed <details> has a size and a parent, but cannot. */
+function _isOnScreen(node) {
+  if (typeof node.checkVisibility === 'function') return node.checkVisibility({ visibilityProperty: true });
+  if (node.closest('details:not([open])') && !node.closest('summary')) return false;
+  return node.offsetParent !== null || node.getClientRects().length > 0;
+}
+
 function _isFocusableVisible(node) {
   if (!node || !node.isConnected || typeof node.focus !== 'function') return false;
   if (node.disabled) return false;
   var closedAncestor = node.closest && node.closest(_MUSTER_OVERLAY_SELECTOR);
   if (closedAncestor && !_isModalVisible(closedAncestor)) return false;
-  try {
-    var cs = window.getComputedStyle(node);
-    if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
-  } catch (_) {}
-  return node.offsetParent !== null || node.getClientRects().length > 0;
+  return _isOnScreen(node);
 }
 
 function _restoreFocusAfterClose(prev) {
+  // Opened from a menu that has closed since: back to the button of that menu
+  var menu = prev && prev.isConnected && prev.closest && prev.closest('details:not([open])');
+  if (menu && !_isFocusableVisible(prev)) prev = menu.querySelector('summary');
   if (_isFocusableVisible(prev)) {
     try {
       prev.focus();
@@ -752,10 +773,8 @@ function closeModalBg(id, force) { return closeModal(id, force); }
     } else if (e.key === 'Tab') {
       // Focus Trap within top modal
       var focusables = Array.from(topModal.querySelectorAll(
-        'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
-      )).filter(function (node) {
-        return node.offsetParent !== null;
-      });
+        'a[href], summary, button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )).filter(_isOnScreen);
 
       if (focusables.length === 0) return;
 
@@ -857,7 +876,7 @@ function closeModalBg(id, force) { return closeModal(id, force); }
       mutations.forEach(function (m) {
         m.addedNodes.forEach(function (n) {
           if (!_isOverlayModal(n) || !n.isConnected) return;
-          n._builtByScript = true;
+          n._builtByScript = document.readyState !== 'loading';   // while the page loads, it is the HTML that adds them
           if (!_isModalVisible(n)) return;
           n._wasDraftObservedOpen = true;
           _adoptPopup(n);

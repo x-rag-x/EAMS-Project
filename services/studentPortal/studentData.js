@@ -8,11 +8,11 @@
  */
 const M = require('../../models');
 const { sendNotice, alreadySent } = require('../notify/legacy');
-const { getSettings } = require('../../utils/settingsCache');
 const { todayIST } = require('../../utils/institutionTime');
 const { normalizeYearRange } = require('../../utils/yearFormat');
 const StudentDay = require('../../public/js/shared/studentDay.shared.js');
 const { buildSummary } = require('./attendanceSummary');
+const { standingOf, getAcademicConfig, academicWindow } = require('../students/standing');
 const { loadTodayPlan } = require('./todayPlan');
 const SA = require('./selfAbsent');
 
@@ -21,35 +21,6 @@ const OD_APPROVED = ['approved', 'awaiting_outcome', 'evidence_overdue', 'comple
 const OD_ACTIVE = ['pending', 'approved', 'awaiting_outcome', 'evidence_overdue'];
 const ROMAN = { '1': 'I', '2': 'II', '3': 'III', '4': 'IV' };
 const romanYear = (y) => { const s = String(y == null ? '' : y).trim().toUpperCase(); return ROMAN[s] || s; };
-
-// ── configuration (settings.academic, never literals) ────────────────────────────────────────────
-
-async function getAcademicConfig(student) {
-  const s = await getSettings(['academic']);
-  const a = (s && s.academic) || {};
-  let min = Number(a.minAttendance) || 75;
-  const reg = student && student.regulation;
-  if (reg && a.regulationMinAttendance && a.regulationMinAttendance[reg] !== undefined) min = Number(a.regulationMinAttendance[reg]);
-  return {
-    label: a.academicYear || '',
-    minAttendance: min,
-    periodsPerDay: Number(a.periodsPerDay) || 9,
-    workingDays: a.workingDays == null ? 6 : Number(a.workingDays),
-    fnPeriods: Number(a.fnPeriods) || 4,
-    yearStart: /^\d{2}-\d{2}$/.test(String(a.academicYearStart || '')) ? a.academicYearStart : '06-01'
-  };
-}
-
-/** Academic year window. Start = settings.academic.academicYearStart (MM-DD) of the first year. */
-function academicWindow(cfg) {
-  const norm = normalizeYearRange(cfg.label);
-  const m = /^(\d{4})-(\d{4})$/.exec(norm);
-  if (!m) return null;
-  const start = m[1] + '-' + cfg.yearStart;
-  const nextStart = (Number(m[1]) + 1) + '-' + cfg.yearStart;
-  const end = new Date(Date.parse(nextStart + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
-  return { label: m[1] + '–' + m[2].slice(2), longLabel: norm, start, end };
-}
 
 // ── student / class ──────────────────────────────────────────────────────────────────────────────
 
@@ -94,14 +65,14 @@ async function loadSummary(student, cls, nowP) {
   if (!win) return { error: { status: 409, message: 'The academic year is not configured (settings.academic.academicYear).' } };
 
   const ids = studentIdentifiers(student);
-  const classIds = classIdCandidates(student, cls);
   const from = new Date(win.start + 'T00:00:00.000Z');
   from.setUTCDate(from.getUTCDate() - 1); // institution-day edges: widen by a day, fold() re-dates each doc
   const to = new Date(nowP.dateStr + 'T23:59:59.999Z');
   to.setUTCDate(to.getUTCDate() + 1);
 
-  const [docs, ods, leaves, cal, yearDoc] = await Promise.all([
-    M.ClassAttendance.find({ classId: { $in: classIds }, date: { $gte: from, $lte: to } })
+  const [standing, docs, ods, leaves, cal, yearDoc] = await Promise.all([
+    standingOf(student, { today: nowP.dateStr }),
+    M.ClassAttendance.find({ 'periods.records.studentTrackId': { $in: ids }, date: { $gte: from, $lte: to } })
       .select('date periods.periodNumber periods.periodNumbers periods.records.studentTrackId periods.records.status').lean(),
     M.ODRequest.find({ studentTrackId: student.trackId, status: { $in: OD_APPROVED }, coverage: { $ne: 'none' } })
       .select('requestId eventDetails.name dates').lean(),
@@ -128,7 +99,7 @@ async function loadSummary(student, cls, nowP) {
 
   const summary = buildSummary({
     academicYear: win, today: nowP.dateStr, minAttendance: cfg.minAttendance, periodsPerDay: cfg.periodsPerDay,
-    workingDays: cfg.workingDays, terms, holidays, attendance: byDate, od, leave
+    workingDays: cfg.workingDays, terms, holidays, attendance: byDate, od, leave, standing
   });
   return { summary, cfg, win };
 }

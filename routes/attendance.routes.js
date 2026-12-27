@@ -29,6 +29,7 @@ const { onAttendanceSaved } = require('../utils/sessionHooks');
 const { logAction, getNextLogTrackId } = require('../utils/logAction');
 const { markLiveAttendanceByPasscode } = require('../services/liveAttendanceMark');
 const { getSetting } = require('../utils/settingsCache');
+const { covers, forenoonPeriods } = require('../utils/staffLeave');
 const { sendError } = require('../utils/sendError');
 const { todayInInstitutionTz, todayIST, getStartOfInstitutionDaySync, getEndOfInstitutionDaySync } = require('../utils/institutionTime');
 const { verifyDestructiveAuth } = require('../utils/deleteAuth');
@@ -1364,12 +1365,9 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['PO
     }).lean();
 
     const preAbsentTrackIds = new Set();
+    const forenoon = await forenoonPeriods();
     activeLeaves.forEach(l => {
-      const matchPeriod = (!l.slot || l.slot === 'Full Day' || l.category === 'Leave')
-        || (l.slot === 'FN' && periodNumInput <= 4)
-        || (l.slot === 'AN' && periodNumInput >= 5)
-        || (Array.isArray(l.periods) && l.periods.includes(periodNumInput));
-      if (matchPeriod) {
+      if (covers(l, periodNumInput, forenoon)) {
         if (l.studentTrackId) preAbsentTrackIds.add(l.studentTrackId);
         if (l.studentId) preAbsentTrackIds.add(String(l.studentId));
       }

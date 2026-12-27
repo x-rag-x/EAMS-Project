@@ -3829,7 +3829,7 @@
 
     S.mountEl.querySelectorAll('[data-mxm-go-today]').forEach(btn => {
       btn.addEventListener('click', () => {
-        const today = S.today || new Date().toISOString().slice(0, 10);
+        const today = S.today || collegeTime().slice(0, 10);
         S.month = today.slice(0, 7);
         S.selectedDate = today;
         if (S.screen === 'board') loadBoard(S.activeDeptId);
@@ -4323,7 +4323,7 @@ if (typeof document !== 'undefined' && !window.__mxmAutoSuggestBound) {
     const btn = ev.target && ev.target.closest ? ev.target.closest('[data-mxm-auto-suggest]') : null;
     if (!btn) return;
     const box = document.getElementById('mxm-auto-suggest-box');
-    const dt = btn.getAttribute('data-date') || new Date().toISOString().slice(0, 10);
+    const dt = btn.getAttribute('data-date') || collegeTime().slice(0, 10);
     const pr = btn.getAttribute('data-period') || '1';
     const cid = btn.getAttribute('data-class-id') || '';
     if (box) {

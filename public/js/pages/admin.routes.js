@@ -202,7 +202,8 @@
   // Sub-tabs: the page's own switchers, called after the tab is shown
   var subSwitch = {
     roles: function (sub) { window.switchExecutiveTab(sub); },
-    trust: function (sub) { window.switchTrustSubTab(sub); }
+    trust: function (sub) { window.switchTrustSubTab(sub); },
+    reports: function (sub) { window.AdminAttendance.show(sub); }
   };
 
   function allowed(tab) {

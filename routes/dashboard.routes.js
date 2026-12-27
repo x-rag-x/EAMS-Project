@@ -14,6 +14,7 @@ const { getSetting } = require('../utils/settingsCache');
 const { sendNotice } = require('../services/notify/legacy');
 const notify = require('../services/notify');
 const { logAction } = require('../utils/logAction');
+const { standingsOf } = require('../services/students/standing');
 const { clientLogLimiter } = require('../utils/rateLimiters');
 
 // The signed-in admin's own inbox: how many notices wait for their answer, and how many they have.
@@ -28,7 +29,7 @@ router.get('/summary', authMiddleware, requirePage('admin', 'view', { tab: 'dash
   res.json({
     students: Number(aggregated?.students) || 0,
     depts: Number(aggregated?.departments) || 0,
-    teachers: Number(aggregated?.activeTeachers !== undefined ? aggregated.activeTeachers : aggregated?.teachers) || 0,
+    teachers: Number(aggregated?.teachers) || 0,
     classes: Number(aggregated?.classes) || 0,
     pendingNotifs: Number(pendingNotifs) || 0,
   });
@@ -48,8 +49,8 @@ router.get('/counts', authMiddleware, requirePage('admin', 'view', { tab: 'dash'
   const classes = Number(aggregated?.classes) || 0;
   const subjects = Number(aggregated?.subjects) || 0;
   const students = Number(aggregated?.students) || 0;
-  // BUG-008: Use activeTeachers consistently across /counts and /muster so badges and cards agree
-  const teachers = Number(aggregated?.activeTeachers !== undefined ? aggregated.activeTeachers : aggregated?.teachers) || 0;
+  // Teacher records, like the list on the Teachers page (activeTeachers counts sign-in accounts)
+  const teachers = Number(aggregated?.teachers) || 0;
   const attendanceRecords = Number(aggregated?.attendanceRecords) || 0;
   const users = (students + teachers);
 
@@ -274,40 +275,14 @@ router.get('/attendance-overview', authMiddleware, requirePage('admin', 'view', 
   res.json({ chartItems: chartItems, summary: summary });
 }));
 
-// GET /api/dashboard/defaulters — Students with < 75% attendance
+// GET /api/dashboard/defaulters — students below the minimum attendance, the same as in By Student
 router.get('/defaulters', authMiddleware, requirePage('admin', 'view', { tab: 'dash' }), validate(S['GET /defaulters']), asyncHandler(async (req, res) => {
-  const studentAttRecords = await M.StudentAttendance.find()
-    .select('studentTrackId records')
-    .lean();
-
-  const defaulterStats = [];
-  for (const rec of studentAttRecords) {
-    if (!Array.isArray(rec.records) || !rec.records.length) continue;
-    const totalHeld = rec.records.reduce(function (s, r) { return s + (r.classesHeld || 0); }, 0);
-    const totalAttended = rec.records.reduce(function (s, r) { return s + (r.classesAttended || 0); }, 0);
-    if (!totalHeld) continue;
-    const pct = Math.round(totalAttended / totalHeld * 100);
-    if (pct >= 75) continue;
-    defaulterStats.push({ studentTrackId: rec.studentTrackId, pct: pct, records: rec.records });
-  }
-
-  if (!defaulterStats.length) {
-    return res.json([]);
-  }
-
-  const trackIds = defaulterStats.map(function (d) { return d.studentTrackId; });
-  const students = await M.Student.find({
-    $or: [
-      { trackId: { $in: trackIds } },
-      { _id: { $in: trackIds.filter(function (id) { return mongoose.isValidObjectId(id); }) } }
-    ]
-  }).select('trackId fullName registerNo classId deptId department deptName class').lean();
-
-  const studentMap = new Map();
-  students.forEach(function (s) {
-    if (s.trackId) studentMap.set(s.trackId, s);
-    studentMap.set(String(s._id), s);
-  });
+  const everybody = await M.Student.find().select('trackId fullName registerNo classId deptId department deptName class').lean();
+  const standings = await standingsOf(everybody);
+  const students = everybody.filter(s => standings.get(String(s._id)).below);
+  if (!students.length) return res.json([]);
+  const totals = await M.StudentAttendance.find({ studentTrackId: { $in: students.map(s => s.trackId).filter(Boolean) } }).select('studentTrackId records').lean();
+  const recordsOf = new Map(totals.map(t => [t.studentTrackId, t.records || []]));
 
   const classIds = [...new Set(students.map(function (s) { return s.classId; }).filter(Boolean))];
   const classDocs = classIds.length
@@ -326,10 +301,8 @@ router.get('/defaulters', authMiddleware, requirePage('admin', 'view', { tab: 'd
   });
 
   const defaulters = [];
-  for (const stat of defaulterStats) {
-    const stu = studentMap.get(stat.studentTrackId);
-    if (!stu) continue;
-    const subjRows = (Array.isArray(stat.records) ? stat.records : [])
+  for (const stu of students) {
+    const subjRows = (recordsOf.get(stu.trackId) || [])
       .filter(r => (r.classesHeld || 0) > 0)
       .map(r => ({
         subject: subjectMap.get(String(r.subjectTrackId)) || String(r.subjectTrackId || 'Subject'),
@@ -345,7 +318,7 @@ router.get('/defaulters', authMiddleware, requirePage('admin', 'view', { tab: 'd
       regNo: stu.registerNo,
       className: classMap.get(String(stu.classId)) || stu.class || '—',
       deptName: stu.department || stu.deptName || '—',
-      pct: stat.pct,
+      pct: standings.get(String(stu._id)).pct,
       subjects: subjRows
     });
   }
@@ -547,7 +520,7 @@ router.get('/muster', authMiddleware, requirePage('admin', 'view', { tab: 'dash'
   });
 
   const totalStudents = Number(counts?.students) || departments.reduce((s, x) => s + x.students, 0);
-  const totalTeachers = Number(counts?.activeTeachers !== undefined ? counts.activeTeachers : counts?.teachers) || departments.reduce((s, x) => s + x.teachers, 0);
+  const totalTeachers = Number(counts?.teachers) || departments.reduce((s, x) => s + x.teachers, 0);
   const totalClasses = Number(counts?.classes) || departments.reduce((s, x) => s + x.classes, 0);
   const anyTodayData = departments.some(x => x.hasTodayData);
   const totalPresentToday = departments.reduce((s, x) => s + (x.presentToday || 0), 0);

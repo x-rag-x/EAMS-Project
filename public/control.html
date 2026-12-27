@@ -9,16 +9,16 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=JetBrains+Mono:wght@400;600&family=Gabarito:wght@600;700&display=swap"
     rel="stylesheet">
-  <script src="/js/shared/route.shared.js?v=3.11.4"></script>
+  <script src="/js/shared/route.shared.js?v=3.14.0"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js"></script>
   <script src="/js/shared/disabledTip.shared.js?v=3.11.4" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js"></script>
-  <link rel="stylesheet" href="/css/base.css?v=20261227">
+  <link rel="stylesheet" href="/css/base.css?v=3.14.0">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
   <link rel="stylesheet" href="/css/bell.css?v=20261223n">
-  <link rel="stylesheet" href="/css/control.css?v=20261227d">
+  <link rel="stylesheet" href="/css/control.css?v=20261227f">
   <link rel="stylesheet" href="/css/control.archive.css">
   <link rel="stylesheet" href="/css/sidebar.css?v=3.11.4">
   <link rel="stylesheet" href="/css/popup.css?v=3.12.1">
@@ -1118,8 +1118,11 @@
                   </div>
                   <button type="button" class="ds-tgl" id="ds-sched-email" role="switch" aria-checked="true" aria-label="Email the report to Sudo Admin"></button>
                 </div>
+                <div id="ds-sched-drive-warn" role="alert" hidden style="margin:10px 0 4px;padding:10px 12px;border-radius:8px;background:var(--ds-amBg,#fef3c7);color:var(--ds-amD,#92400e);font-size:12.5px;line-height:1.4;">
+                  Storing backups in Google Drive is turned off in Settings &rsaquo; Google Drive Sync, so backups run but no copy is kept.
+                </div>
                 <div id="ds-sched-mail-warn" role="alert" hidden style="margin:10px 0 4px;padding:10px 12px;border-radius:8px;background:var(--ds-amBg,#fef3c7);color:var(--ds-amD,#92400e);font-size:12.5px;line-height:1.4;">
-                  Mail is turned off in Settings &rsaquo; Mail Notifications, so backup report emails will not be sent until mail is enabled.
+                  Mail or the backup email is turned off in Settings &rsaquo; Mail Notifications, so backup report emails will not be sent until it is turned on.
                 </div>
                 <div id="ds-sched-dev-warn" role="status" hidden style="margin:10px 0 4px;padding:10px 12px;border-radius:8px;background:var(--ds-bg,#f1f5f9);color:var(--ds-mut,#475569);font-size:12.5px;line-height:1.4;">
                   Development mode: scheduled backups run only if the server is online during the exact scheduled minute. Use production mode or run a backup manually.
@@ -1519,182 +1522,116 @@
 
     
     <div class="pg" id="pg-drive">
-      <div class="page-hd" style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px;">
-        <div>
-          <div class="page-title"><re-icon icon="cloud"></re-icon> Drive &amp; Storage</div>
-          <div class="page-sub">Connect Google Drive &amp; Gmail accounts, manage storage quota, folder assignments, and files without leaving Muster</div>
-        </div>
-        <div style="display:flex;gap:8px;align-items:center;">
-          <span id="drv-account-pill" class="drv-top-pill">Checking Google…</span>
-          <button class="btn btn-out" type="button" onclick="window.driveMgr && window.driveMgr.refreshAll(true)"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
-        </div>
-      </div>
-
-      <section class="card drv-auth-card" id="drv-auth-card" aria-label="Google Account Connection">
-        <div class="drv-auth-hd">
-          <div class="drv-auth-ic" aria-hidden="true"><re-icon icon="shield-check" size="18"></re-icon></div>
-          <div class="drv-auth-copy">
-            <div class="card-title">Google Account Connection</div>
-            <div class="card-desc">Sign in with Google to link or switch Drive storage and Gmail notification accounts — tokens are encrypted in MongoDB</div>
+      <div class="drv-wrap">
+        <header class="drv-head">
+          <div class="drv-head-main">
+            <h1 class="drv-title">Drive &amp; Storage</h1>
+            <p class="drv-sub">Your Google connection, space left, and where Muster saves its files</p>
           </div>
-          <div class="drv-mode-seg" role="group" aria-label="Google account linking mode">
-            <button type="button" class="drv-mode-btn act" id="drv-mode-same" data-drv-mode="same" aria-pressed="true">Same account</button>
-            <button type="button" class="drv-mode-btn" id="drv-mode-separate" data-drv-mode="separate" aria-pressed="false">Separate accounts</button>
+          <div class="drv-head-actions">
+            <span id="drv-account-pill" class="drv-status-badge is-loading"><i class="drv-dot" aria-hidden="true"></i><span id="drv-account-pill-txt">Checking Google…</span></span>
+            <button type="button" class="drv-btn sm lt" id="drv-refresh-btn">Refresh</button>
           </div>
-        </div>
+        </header>
 
-        <div id="drv-auth-banner" class="drv-auth-banner" hidden></div>
+        <section class="drv-card drv-quota-card" aria-label="Google storage quota">
+          <div class="drv-quota-head">
+            <b class="drv-quota-free" id="drv-quota-free"><span class="ui-skeleton ui-skeleton-inline" style="width:170px;height:36px;border-radius:10px;" aria-label="Loading"></span></b>
+            <span class="drv-quota-note" id="drv-quota-used-note">Checking storage quota…</span>
+          </div>
+          <div class="drv-quota-bar" role="img" aria-label="Storage breakdown bar">
+            <div class="drv-seg-drive" id="drv-seg-drive" style="width:0%"></div>
+            <div class="drv-seg-trash" id="drv-seg-trash" style="width:0%"></div>
+            <div class="drv-seg-other" id="drv-seg-other" style="width:0%"></div>
+            <div class="drv-seg-free" id="drv-seg-free" style="width:100%"></div>
+          </div>
+          <div class="drv-quota-legend">
+            <span class="drv-leg-item"><i class="drv-swatch is-drive" aria-hidden="true"></i><span>Drive files</span> <b id="drv-leg-drive">—</b></span>
+            <span class="drv-leg-item"><i class="drv-swatch is-trash" aria-hidden="true"></i><span>Trash</span> <b id="drv-leg-trash">—</b></span>
+            <span class="drv-leg-item"><i class="drv-swatch is-other" aria-hidden="true"></i><span>Gmail and Photos</span> <b id="drv-leg-other">—</b></span>
+            <span class="drv-leg-item"><i class="drv-swatch is-free" aria-hidden="true"></i><span>Free</span> <b id="drv-leg-free">—</b></span>
+          </div>
+        </section>
 
-        <div id="drv-auth-grid" class="drv-auth-grid" aria-busy="true" aria-label="Loading Google account status">
-          <div class="drv-acct-card drv-acct-skel" aria-hidden="true">
-            <span class="ui-skeleton" style="width:42px;height:42px;border-radius:999px;flex:none;"></span>
-            <div style="flex:1;display:flex;flex-direction:column;gap:8px;">
-              <span class="ui-skeleton" style="width:36%;height:14px;border-radius:5px;"></span>
-              <span class="ui-skeleton" style="width:58%;height:12px;border-radius:5px;"></span>
+        <section class="drv-saves-sec" aria-label="Where Muster saves">
+          <h2 class="drv-sec-title">Where Muster saves</h2>
+          <div id="drv-assignments-list" class="drv-saves-grid" aria-busy="true" aria-label="Loading folder assignments">
+            <div class="drv-save-card drv-save-skel" aria-hidden="true"><div class="ui-skeleton ui-skeleton-title" style="width:65%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:52%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:100%;height:28px;border-radius:99px;"></div></div>
+            <div class="drv-save-card drv-save-skel" aria-hidden="true"><div class="ui-skeleton ui-skeleton-title" style="width:70%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:48%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:100%;height:28px;border-radius:99px;"></div></div>
+            <div class="drv-save-card drv-save-skel" aria-hidden="true"><div class="ui-skeleton ui-skeleton-title" style="width:55%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:60%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:100%;height:28px;border-radius:99px;"></div></div>
+            <div class="drv-save-card drv-save-skel" aria-hidden="true"><div class="ui-skeleton ui-skeleton-title" style="width:78%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:50%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:100%;height:28px;border-radius:99px;"></div></div>
+          </div>
+        </section>
+
+        <div class="drv-main-grid">
+          <section class="drv-card drv-explorer-card" aria-label="Drive file browser">
+            <div class="drv-exp-hd">
+              <div id="drv-breadcrumbs" class="drv-breadcrumbs" role="navigation" aria-label="Folder path">My Drive</div>
+              <div class="drv-exp-tools">
+                <div class="drv-seg" role="group" aria-label="View mode">
+                  <button type="button" class="drv-seg-btn act" id="drv-tab-files" aria-pressed="true">Files</button>
+                  <button type="button" class="drv-seg-btn" id="drv-tab-trash" aria-pressed="false">Trash</button>
+                </div>
+                <label class="drv-btn sm lt drv-upload-lbl" for="drv-upload-input">
+                  Upload
+                  <input type="file" id="drv-upload-input" hidden>
+                </label>
+                <button type="button" class="drv-btn sm pri" id="drv-new-folder-btn">New folder</button>
+              </div>
             </div>
-            <span class="ui-skeleton" style="width:152px;height:36px;border-radius:10px;flex:none;"></span>
-          </div>
-        </div>
 
-        <div class="drv-oauth-setup">
-          <div class="drv-oauth-setup-bar">
-            <button type="button" class="drv-setup-toggle" id="drv-setup-toggle" aria-expanded="false" aria-controls="drv-setup-body">
-              <re-icon icon="settings" size="14"></re-icon>
-              <span>OAuth App Setup (optional · overrides .env)</span>
-              <span class="drv-setup-badge" id="drv-setup-badge">Checking…</span>
-            </button>
-            <label class="drv-sync-from-chk" title="Automatically update Mail Notifications sender email when Gmail is linked">
-              <input type="checkbox" id="drv-sync-sender-chk" checked>
-              <span>Use linked Gmail as sender email</span>
+            <div class="drv-search-wrap">
+              <input type="search" id="drv-search-input" class="drv-search-input" placeholder="Search files and folders" aria-label="Search files and folders">
+              <button type="button" id="drv-search-clear-btn" class="drv-search-clear" aria-label="Clear search" hidden>&times;</button>
+            </div>
+
+            <div id="drv-files-list" class="drv-files-list" aria-busy="true" aria-label="Loading Drive contents">
+              <div class="drv-file-row drv-file-skel" aria-hidden="true"><span class="ui-skeleton" style="width:22px;height:17px;border-radius:5px;"></span><span class="ui-skeleton" style="width:38%;height:14px;border-radius:6px;"></span></div>
+              <div class="drv-file-row drv-file-skel" aria-hidden="true"><span class="ui-skeleton" style="width:22px;height:17px;border-radius:5px;"></span><span class="ui-skeleton" style="width:45%;height:14px;border-radius:6px;"></span></div>
+              <div class="drv-file-row drv-file-skel" aria-hidden="true"><span class="ui-skeleton" style="width:20px;height:24px;border-radius:5px;"></span><span class="ui-skeleton" style="width:52%;height:14px;border-radius:6px;"></span></div>
+            </div>
+
+            <div id="drv-load-more-wrap" class="drv-load-more-wrap" hidden>
+              <button type="button" class="drv-btn sm lt" id="drv-load-more-btn">Load more</button>
+            </div>
+          </section>
+
+          <aside class="drv-card drv-accounts-card" aria-label="Google accounts">
+            <h2 class="drv-acct-hd-title">Google accounts</h2>
+            <div class="drv-seg drv-mode-seg" role="group" aria-label="Google account linking mode">
+              <button type="button" class="drv-seg-btn act" id="drv-mode-same" data-drv-mode="same" aria-pressed="true">Same account</button>
+              <button type="button" class="drv-seg-btn" id="drv-mode-separate" data-drv-mode="separate" aria-pressed="false">Separate</button>
+            </div>
+
+            <div id="drv-auth-banner" class="drv-auth-banner" hidden></div>
+
+            <div id="drv-auth-grid" class="drv-acct-list" aria-busy="true" aria-label="Loading Google account status">
+              <div class="drv-acct-item" aria-hidden="true">
+                <span class="ui-skeleton" style="width:45%;height:14px;border-radius:5px;"></span>
+                <span class="ui-skeleton" style="width:72%;height:13px;border-radius:5px;margin-top:8px;"></span>
+                <span class="ui-skeleton" style="width:58%;height:11px;border-radius:5px;margin-top:6px;"></span>
+              </div>
+              <div class="drv-acct-item" aria-hidden="true">
+                <span class="ui-skeleton" style="width:40%;height:14px;border-radius:5px;"></span>
+                <span class="ui-skeleton" style="width:72%;height:13px;border-radius:5px;margin-top:8px;"></span>
+                <span class="ui-skeleton" style="width:54%;height:11px;border-radius:5px;margin-top:6px;"></span>
+              </div>
+            </div>
+
+            <label class="drv-sender-toggle-row" for="drv-sync-sender-chk" title="Automatically update Mail Notifications sender email when Gmail is linked">
+              <span class="drv-sender-toggle-lbl">Use this Gmail as sender</span>
+              <input type="checkbox" id="drv-sync-sender-chk" class="drv-switch-input" checked>
+              <span class="drv-switch-track" aria-hidden="true"><span class="drv-switch-knob"></span></span>
             </label>
-          </div>
 
-          <div class="drv-setup-body" id="drv-setup-body" hidden>
-            <div class="drv-redirect-row">
-              <div style="min-width:0;flex:1;">
-                <div class="drv-field-lbl">Authorized Redirect URI (add this in Google Cloud Console)</div>
-                <code class="drv-redirect-uri" id="drv-redirect-uri">—</code>
+            <div class="drv-oauth-box">
+              <div class="drv-oauth-box-copy">
+                <b>OAuth app</b>
+                <span id="drv-oauth-summary">Using keys from .env</span>
               </div>
-              <button type="button" class="btn btn-out drv-btn-sm" id="drv-copy-redirect-btn">Copy URI</button>
+              <button type="button" class="drv-btn sm lt" id="drv-setup-open-btn">Set up</button>
             </div>
-
-            <div class="drv-cred-scope-row" id="drv-cred-scope-row" hidden>
-              <span class="drv-field-lbl" style="margin:0;">Configure OAuth client for:</span>
-              <div class="drv-mini-seg" role="group" aria-label="OAuth client scope">
-                <button type="button" class="drv-mini-btn act" data-cred-target="app">Shared App</button>
-                <button type="button" class="drv-mini-btn" data-cred-target="drive">Drive Only</button>
-                <button type="button" class="drv-mini-btn" data-cred-target="gmail">Gmail Only</button>
-              </div>
-            </div>
-
-            <div class="drv-cred-grid">
-              <div>
-                <label class="drv-field-lbl" for="drv-oauth-client-id">Google OAuth Client ID</label>
-                <input type="text" class="form-input drv-input" id="drv-oauth-client-id" placeholder="1234567890-xxxx.apps.googleusercontent.com" autocomplete="off">
-              </div>
-              <div>
-                <label class="drv-field-lbl" for="drv-oauth-client-secret">Google OAuth Client Secret</label>
-                <input type="password" class="form-input drv-input" id="drv-oauth-client-secret" placeholder="Enter client secret (stored encrypted)" autocomplete="new-password">
-              </div>
-            </div>
-
-            <div class="drv-cred-actions">
-              <span class="drv-cred-hint" id="drv-cred-hint">Client ID and Secret fall back to .env when blank.</span>
-              <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button type="button" class="btn btn-out drv-btn-sm" id="drv-cred-clear-btn" hidden>Revert to .env</button>
-                <button type="button" class="btn btn-pri drv-btn-sm" id="drv-cred-save-btn">Save credentials</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <div class="stats-strip" style="margin-bottom:16px;">
-        <div class="stat-chip"><span class="stat-chip-ic"><re-icon icon="cloud-check"></re-icon></span>
-          <div>
-            <div class="stat-chip-val" id="drv-stat-used"><span class="ui-skeleton ui-skeleton-inline" style="width:54px;height:18px;border-radius:6px;" aria-label="Loading"></span></div>
-            <div class="stat-chip-label">Storage Used</div>
-          </div>
-        </div>
-        <div class="stat-chip"><span class="stat-chip-ic"><re-icon icon="folder"></re-icon></span>
-          <div>
-            <div class="stat-chip-val" id="drv-stat-drive"><span class="ui-skeleton ui-skeleton-inline" style="width:54px;height:18px;border-radius:6px;" aria-label="Loading"></span></div>
-            <div class="stat-chip-label">In Drive</div>
-          </div>
-        </div>
-        <div class="stat-chip"><span class="stat-chip-ic"><re-icon icon="trash2"></re-icon></span>
-          <div>
-            <div class="stat-chip-val" id="drv-stat-trash"><span class="ui-skeleton ui-skeleton-inline" style="width:54px;height:18px;border-radius:6px;" aria-label="Loading"></span></div>
-            <div class="stat-chip-label">In Trash</div>
-          </div>
-        </div>
-        <div class="stat-chip"><span class="stat-chip-ic"><re-icon icon="check-circle"></re-icon></span>
-          <div>
-            <div class="stat-chip-val" id="drv-stat-free"><span class="ui-skeleton ui-skeleton-inline" style="width:54px;height:18px;border-radius:6px;" aria-label="Loading"></span></div>
-            <div class="stat-chip-label">Available Free</div>
-          </div>
-        </div>
-      </div>
-
-      <div class="card" style="margin-bottom:16px;padding:14px 18px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px;margin-bottom:8px;">
-          <span style="font-weight:600;color:var(--td);">Google Drive Storage Quota</span>
-          <span id="drv-quota-label" style="color:var(--tmu);font-size:12px;">—</span>
-        </div>
-        <div style="background:#f1f5f9;border-radius:999px;height:10px;overflow:hidden;">
-          <div id="drv-quota-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#15803d,#22c55e);border-radius:999px;transition:width .4s ease;"></div>
-        </div>
-      </div>
-
-      <div class="card" style="margin-bottom:16px;">
-        <div class="card-hd">
-          <div class="card-icon blue"><re-icon icon="link"></re-icon></div>
-          <div>
-            <div class="card-title">App Folder Assignments (DB Override / .env Fallback)</div>
-            <div class="card-desc">Assign which Google Drive folders Muster uses for Backups, Bulk Imports, Archive Vault, and Evidence — takes effect immediately</div>
-          </div>
-        </div>
-        <div id="drv-assignments-list" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px;" aria-busy="true" aria-label="Loading folder assignments">
-          <div class="ui-skeleton-card" aria-hidden="true"><div class="ui-skeleton ui-skeleton-title" style="width:60%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:40%;"></div></div>
-          <div class="ui-skeleton-card" aria-hidden="true"><div class="ui-skeleton ui-skeleton-title" style="width:55%;"></div><div class="ui-skeleton ui-skeleton-line" style="width:45%;"></div></div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-hd" style="flex-wrap:wrap;gap:10px;">
-          <div class="card-icon green"><re-icon icon="folder"></re-icon></div>
-          <div>
-            <div class="card-title">Drive Explorer</div>
-            <div class="card-desc">Browse, create, rename, move, upload, download, or trash folders &amp; files</div>
-          </div>
-          <div style="margin-left:auto;display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
-            <button class="btn btn-out" type="button" id="drv-trash-toggle-btn" onclick="window.driveMgr && window.driveMgr.toggleTrashView()">
-              <re-icon icon="trash2" size="14"></re-icon> View Trash
-            </button>
-            <label class="btn btn-out" style="cursor:pointer;margin:0;display:inline-flex;align-items:center;gap:6px;">
-              <re-icon icon="upload" size="14"></re-icon> Upload File
-              <input type="file" id="drv-upload-input" hidden>
-            </label>
-            <button class="btn btn-pri" type="button" onclick="window.driveMgr && window.driveMgr.openCreateFolderModal()">
-              <re-icon icon="plus" size="14"></re-icon> New Folder
-            </button>
-          </div>
-        </div>
-
-        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px;padding:10px 12px;background:#f8fafc;border:1px solid var(--br);border-radius:10px;">
-          <div id="drv-breadcrumbs" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12.5px;"></div>
-          <div style="display:flex;gap:6px;align-items:center;">
-            <input type="search" id="drv-search-input" placeholder="Search files or folders…" style="padding:6px 10px;border:1px solid var(--br);border-radius:8px;font-size:12.5px;min-width:210px;">
-            <button class="btn btn-out" type="button" id="drv-search-btn" style="padding:6px 12px;font-size:12px;"><re-icon icon="search" size="13"></re-icon> Search</button>
-            <button class="btn btn-out" type="button" id="drv-search-clear-btn" style="padding:6px 10px;font-size:12px;display:none;">Clear</button>
-          </div>
-        </div>
-
-        <div id="drv-files-list" style="display:flex;flex-direction:column;gap:6px;" aria-busy="true" aria-label="Loading Drive contents">
-          <div class="ui-skeleton-list"><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:32px;height:32px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:42%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:25%;height:10px;"></div></div></div><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:32px;height:32px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:50%;height:13px;"></div><div class="ui-skeleton ui-skeleton-line" style="width:30%;height:10px;"></div></div></div></div>
-        </div>
-        <div id="drv-load-more-wrap" style="display:none;text-align:center;margin-top:14px;">
-          <button class="btn btn-out" type="button" id="drv-load-more-btn">Load More</button>
+          </aside>
         </div>
       </div>
     </div>
@@ -3120,15 +3057,15 @@
   <script src="/js/core/session.js?v=3.12.0"></script>
   <script src="/js/core/notifications.page.js?v=20261226a"></script>
   <script src="/js/shared/fieldRules.js"></script>
-  <script src="/js/core/api.js?v=3.0.1-rh1"></script>
-  <script src="/js/shared/phonePortal.shared.js?v=3.11.4"></script>
+  <script src="/js/core/api.js?v=3.14.0"></script>
+  <script src="/js/shared/phonePortal.shared.js?v=3.14.0"></script>
   <script src="/js/shared/exportTrigger.shared.js?v=3.8.2"></script>
   <script src="/js/core/toast.js?v=20261217"></script>
   <script src="/js/core/btnState.js"></script>
-  <script src="/js/core/modal.js?v=3.11.4"></script>
+  <script src="/js/core/modal.js?v=3.14.0"></script>
   <script src="/js/core/popup.js?v=3.11.4"></script>
   <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1"></script>
-  <script src="/js/core/guard.js?v=3.0.1-sb1"></script>
+  <script src="/js/core/guard.js?v=3.14.0"></script>
   <script src="/js/shared/sidebar.shared.js?v=3.11.4"></script>
   <script src="/js/core/searchableDropdown.js"></script>
 
@@ -3190,11 +3127,99 @@
     </div>
   </div>
 
+  <div class="modal-overlay" id="drv-oauth-modal" data-pop="md">
+    <div class="drv-dialog" role="dialog" aria-modal="true" aria-labelledby="drv-oauth-modal-title">
+      <div class="modal-hd drv-dialog-hd">
+        <div>
+          <h2 id="drv-oauth-modal-title" class="modal-title">OAuth app &amp; mail sender</h2>
+          <div class="modal-sub">Override .env OAuth credentials (encrypted in MongoDB) or adjust the sender email.</div>
+        </div>
+        <button type="button" class="modal-close" id="drv-oauth-modal-close" aria-label="Close"><re-icon icon="x" size="14"></re-icon></button>
+      </div>
+      <div class="drv-dialog-body">
+        <div class="drv-redirect-row">
+          <div style="min-width:0;flex:1;">
+            <div class="drv-field-lbl">Authorized Redirect URI (add in Google Cloud Console)</div>
+            <code class="drv-redirect-uri" id="drv-redirect-uri">—</code>
+          </div>
+          <button type="button" class="drv-btn sm lt" id="drv-copy-redirect-btn">Copy URI</button>
+        </div>
+
+        <div class="drv-cred-scope-row" id="drv-cred-scope-row" hidden>
+          <span class="drv-field-lbl" style="margin:0;">Configure client for:</span>
+          <div class="drv-seg drv-seg-sm" role="group" aria-label="OAuth client scope">
+            <button type="button" class="drv-seg-btn act" data-cred-target="app">Shared App</button>
+            <button type="button" class="drv-seg-btn" data-cred-target="drive">Drive Only</button>
+            <button type="button" class="drv-seg-btn" data-cred-target="gmail">Gmail Only</button>
+          </div>
+        </div>
+
+        <div class="drv-cred-grid">
+          <div>
+            <label class="drv-field-lbl" for="drv-oauth-client-id">Google OAuth Client ID</label>
+            <input type="text" class="drv-input" id="drv-oauth-client-id" placeholder="1234…apps.googleusercontent.com" autocomplete="off">
+          </div>
+          <div>
+            <label class="drv-field-lbl" for="drv-oauth-client-secret">Google OAuth Client Secret</label>
+            <input type="password" class="drv-input" id="drv-oauth-client-secret" placeholder="Client secret (encrypted)" autocomplete="new-password">
+          </div>
+        </div>
+        <div class="drv-cred-hint" id="drv-cred-hint">Client ID and Secret fall back to .env when blank.</div>
+
+        <div class="drv-sender-edit-box">
+          <label class="drv-field-lbl" for="drv-sender-email-input">Mail notifications sender (From) email</label>
+          <div class="drv-sender-edit-row">
+            <input type="email" class="drv-input" id="drv-sender-email-input" placeholder="notifications@institution.edu">
+            <button type="button" class="drv-btn sm lt" id="drv-sender-use-linked-btn" hidden>Use linked</button>
+            <button type="button" class="drv-btn sm lt" id="drv-sender-save-btn">Save email</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-ft">
+        <button type="button" class="drv-btn sm lt" id="drv-cred-clear-btn" hidden>Revert to .env</button>
+        <span style="flex:1"></span>
+        <button type="button" class="drv-btn sm lt" id="drv-oauth-modal-cancel">Close</button>
+        <button type="button" class="drv-btn sm pri" id="drv-cred-save-btn">Save credentials</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="drv-change-modal" data-pop="sm">
+    <div class="drv-dialog" role="dialog" aria-modal="true" aria-labelledby="drv-change-title">
+      <div class="modal-hd drv-dialog-hd">
+        <div>
+          <h2 id="drv-change-title" class="modal-title">Change folder</h2>
+          <div class="modal-sub" id="drv-change-sub">Assign where Muster saves these files</div>
+        </div>
+        <button type="button" class="modal-close" id="drv-change-close" aria-label="Close"><re-icon icon="x" size="14"></re-icon></button>
+      </div>
+      <div class="drv-dialog-body">
+        <div class="drv-change-meta">
+          <div class="drv-change-env" id="drv-change-env"></div>
+          <div class="drv-change-quick">
+            <button type="button" class="drv-btn sm lt" id="drv-change-open-btn" hidden>Open current folder</button>
+            <button type="button" class="drv-btn sm lt" id="drv-change-use-cur-btn" hidden>Use open folder</button>
+          </div>
+        </div>
+        <div>
+          <label class="drv-field-lbl" for="drv-change-input">Google Drive folder ID</label>
+          <input type="text" class="drv-input drv-mono" id="drv-change-input" placeholder="Paste Google Drive folder ID (leave blank for .env)" autocomplete="off">
+        </div>
+      </div>
+      <div class="modal-ft">
+        <button type="button" class="drv-btn sm lt" id="drv-change-revert-btn" hidden>Revert to .env</button>
+        <span style="flex:1"></span>
+        <button type="button" class="drv-btn sm lt" id="drv-change-cancel">Cancel</button>
+        <button type="button" class="drv-btn sm pri" id="drv-change-save-btn">Save folder</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/js/pages/control.maintenance.js"></script>
-  <script src="/js/pages/control.dataSafety.js?v=20261227b"></script>
+  <script src="/js/pages/control.dataSafety.js?v=3.14.0"></script>
   <script src="/js/pages/control.page.js?v=20261227"></script>
   <script src="/js/pages/control.archive.js"></script>
   <script src="/js/pages/control.health.js"></script>
-  <script src="/js/pages/control.drive.js?v=20261227b"></script>
+  <script src="/js/pages/control.drive.js?v=20261227d"></script>
 </body>
 </html>

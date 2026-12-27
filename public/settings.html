@@ -12,7 +12,7 @@
   <script src="/js/shared/disabledTip.shared.js?v=3.11.4" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js"></script>
-  <link rel="stylesheet" href="/css/base.css?v=20261227">
+  <link rel="stylesheet" href="/css/base.css?v=3.14.0">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
   <link rel="stylesheet" href="/css/bell.css?v=20261223n">
   <link rel="stylesheet" href="/css/settings.css?v=3.0.0-sb1">
@@ -1608,8 +1608,8 @@
 
         <div class="toggle-row">
           <div>
-            <div class="toggle-label"><re-icon icon="database"></re-icon> Sync System Backups <span class="key-label">syncSystemBackups</span></div>
-            <div class="toggle-hint">Upload AES-256 encrypted database archives according to scheduled frequency.</div>
+            <div class="toggle-label"><re-icon icon="database"></re-icon> Store Backups in Google Drive <span class="key-label">syncSystemBackups</span></div>
+            <div class="toggle-hint">Upload each encrypted backup to the Drive folder. When this is off, backups run but no copy is kept.</div>
           </div>
           <div class="toggle-wrap">
             <label class="toggle"><input type="checkbox" id="drive-sync-backups" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label>
@@ -1618,20 +1618,14 @@
 
         <div class="settings-grid" style="grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--brl);">
           <div class="form-group">
-            <label for="drive-schedule" class="form-label">Backup Frequency <span class="key-label">backupSchedule</span></label>
-            <select class="form-input form-select" id="drive-schedule" disabled aria-describedby="drive-schedule-note">
-              <option value="disabled">Disabled</option>
-              <option value="daily" selected>Daily (Midnight)</option>
-              <option value="weekly">Weekly (Sunday)</option>
-              <option value="monthly">Monthly (1st of Month)</option>
-            </select>
-            <div class="form-hint" id="drive-schedule-note">Backup schedule, run time, retention count, and report email are managed in one place under <a href="/control#backup" style="color:var(--g2,#1b5e20);font-weight:600;text-decoration:underline;">Control &rsaquo; Data &amp; Safety &rsaquo; Backups</a>.</div>
+            <span class="form-label">Automatic Backup</span>
+            <b id="drive-plan-when">–</b>
           </div>
           <div class="form-group">
-            <label for="drive-retention" class="form-label">Cloud Retention Period (Days) <span class="key-label">retentionDays</span></label>
-            <input type="number" class="form-input" id="drive-retention" min="1" max="365" value="30">
-            <div class="form-hint">Drive archive retention metadata. Active keep-last count is set in <a href="/control#backup" style="color:var(--g2,#1b5e20);font-weight:600;text-decoration:underline;">Control &rsaquo; Backups</a>.</div>
+            <span class="form-label">Kept in Drive</span>
+            <b id="drive-plan-keep">–</b>
           </div>
+          <div class="form-hint" style="grid-column:1/-1;">Backup time, number of backups and report email are set in one place, under <a href="/control/data-safety/backups" style="color:var(--g2,#1b5e20);font-weight:600;text-decoration:underline;">Control &rsaquo; Data &amp; Safety &rsaquo; Backups</a>.</div>
         </div>
 
         <div class="settings-grid" style="grid-template-columns: 1fr; gap: 14px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--brl);">
@@ -1714,7 +1708,7 @@
         <div class="toggle-row">
           <div>
             <div class="toggle-label"><re-icon icon="archive"></re-icon> Email Sudo Admin on System Backup <span class="key-label">notifySudoOnBackup</span></div>
-            <div class="toggle-hint">Dispatch encrypted backup password &amp; status email to Sudo Admins after backup creation.</div>
+            <div class="toggle-hint">Send the report and backup password by email. The report itself is switched in Control &rsaquo; Backups, now: <b id="drive-plan-mail">–</b>.</div>
           </div>
           <div class="toggle-wrap">
             <label class="toggle"><input type="checkbox" id="mail-notify-backup" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label>
@@ -1851,9 +1845,9 @@
           <div class="form-group"><label for="ctrl-deadline" class="form-label">Attendance Deadline After Period End (min) <span class="key-label">attendanceDeadlineMin</span></label><input type="number" class="form-input" id="ctrl-deadline" min="0" max="180" value="10"></div>
           <div class="form-group"><label for="ctrl-hard-rem" class="form-label">Hard Reminder Repeat (min) <span class="key-label">hardReminderEveryMin</span></label><input type="number" class="form-input" id="ctrl-hard-rem" min="1" max="120" value="5"></div>
           <div class="form-group"><label for="ctrl-baseline-drop" class="form-label">Auto-Alert Baseline Drop (pts) <span class="key-label">baselineDropPts</span></label><input type="number" class="form-input" id="ctrl-baseline-drop" min="1" max="50" value="5"></div>
-          <div class="form-group"><label for="ctrl-defaulter-pct" class="form-label">Defaulter Threshold (%) <span class="key-label">defaulterPct</span></label><input type="number" class="form-input" id="ctrl-defaulter-pct" min="1" max="100" value="75"></div>
+          <div class="form-group"><label for="ctrl-defaulter-pct" class="form-label">Defaulter Threshold (%) <span class="key-label">defaulterPct</span></label><input type="number" class="form-input" id="ctrl-defaulter-pct" min="1" max="100" value="75" readonly aria-describedby="ctrl-defaulter-pct-hint"><span class="field-hint" id="ctrl-defaulter-pct-hint">Same as the Default Min. Attendance Requirement. Change it in <a href="/settings/academic">Academic</a>.</span></div>
           <div class="form-group"><label for="ctrl-cond-min" class="form-label">Condonation Band Min (%) <span class="key-label">condonationBandPct[0]</span></label><input type="number" class="form-input" id="ctrl-cond-min" min="0" max="100" value="65"></div>
-          <div class="form-group"><label for="ctrl-cond-max" class="form-label">Condonation Band Max (%) <span class="key-label">condonationBandPct[1]</span></label><input type="number" class="form-input" id="ctrl-cond-max" min="0" max="100" value="75"></div>
+          <div class="form-group"><label for="ctrl-cond-max" class="form-label">Condonation Band Max (%) <span class="key-label">condonationBandPct[1]</span></label><input type="number" class="form-input" id="ctrl-cond-max" min="0" max="100" value="75" readonly aria-describedby="ctrl-cond-max-hint"><span class="field-hint" id="ctrl-cond-max-hint">Same as the Default Min. Attendance Requirement. Change it in <a href="/settings/academic">Academic</a>.</span></div>
         </div>
       </div>
 
@@ -1926,16 +1920,16 @@
   <script src="/js/core/notifications.page.js?v=20261226a"></script>
   <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js"></script>
-  <script src="/js/shared/phonePortal.shared.js?v=3.11.4"></script>
+  <script src="/js/shared/phonePortal.shared.js?v=3.14.0"></script>
   <script src="/js/core/toast.js?v=20261217"></script>
   <script src="/js/core/btnState.js"></script>
-  <script src="/js/core/modal.js?v=3.11.4"></script>
+  <script src="/js/core/modal.js?v=3.14.0"></script>
   <script src="/js/core/popup.js?v=3.11.4"></script>
   <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1"></script>
-  <script src="/js/core/guard.js?v=3.0.1-sb1"></script>
+  <script src="/js/core/guard.js?v=3.14.0"></script>
   <script src="/js/shared/sidebar.shared.js?v=3.11.4"></script>
   <script src="/js/shared/keyLabels.shared.js"></script>
   <script src="/js/pages/pages.routes.js"></script>
-  <script src="/js/pages/settings.page.js?v=3.11.4"></script>
+  <script src="/js/pages/settings.page.js?v=3.14.0"></script>
 </body>
 </html>

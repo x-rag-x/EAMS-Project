@@ -68,7 +68,7 @@ router.get('/stats', authMiddleware, validate(S['GET /stats']), checkLogsPortalG
     lockedCount
   ] = await Promise.all([
     M.Log.countDocuments({}),
-    M.Log.countDocuments({ $or: [{ module: 'admin' }, { role: 'admin' }, { actingWithAdminRights: true }] }),
+    M.Log.countDocuments({ $or: [{ module: 'admin' }, { role: { $in: ['admin', 'Sudo Admin'] } }, { actingWithAdminRights: true }] }),
     M.Log.countDocuments({ $or: [{ module: 'teacher' }, { role: 'teacher' }] }),
     M.Log.countDocuments({ $or: [{ module: 'student' }, { role: 'student' }] }),
     M.Log.countDocuments({ $or: [{ module: { $in: ['system', 'control', 'settings', 'manage'] } }, { category: 'security' }] }),

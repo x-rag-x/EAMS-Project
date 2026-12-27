@@ -7,7 +7,7 @@ const M = require('../models');
 const { authMiddleware } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/workloadPolicy.schema');
-const { isSudo, isSudoAdmin } = require('../utils/access');
+const { isSudo, isSudoAdmin, actorRole } = require('../utils/access');
 const { logAction, getNextLogTrackId } = require('../utils/logAction');
 const { invalidateSettingsCache } = require('../utils/settingsCache');
 const ttAccess = require('../services/ttAccess');
@@ -133,7 +133,7 @@ router.put('/:deptId', authMiddleware, validate(S['PUT /:deptId']), asyncHandler
         previousValue: prevPolicy ? prevPolicy.designationRules : null,
         newValue: sanitizedRules,
         updatedBy: {
-          role: req.user.role || 'ttc',
+          role: actorRole(req.user) || 'ttc',
           username: String(req.user.username || actorName).toLowerCase().slice(0, 64),
           name: actorName.slice(0, 120),
           trackId: req.user.trackId || '',
@@ -264,7 +264,7 @@ router.put('/:deptId/staff', authMiddleware, validate(S['PUT /:deptId/staff']), 
           minPerWeek: s.minPerWeek ?? null
         })),
         updatedBy: {
-          role: req.user.role || 'ttc',
+          role: actorRole(req.user) || 'ttc',
           username: String(req.user.username || actorName).toLowerCase().slice(0, 64),
           name: actorName.slice(0, 120),
           trackId: req.user.trackId || '',

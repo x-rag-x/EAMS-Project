@@ -10,6 +10,7 @@ const { staffAwayOn } = require('../utils/staffLeave');
 const { sendNotice } = require('./notify/legacy');
 const audience = require('./notify/audience');
 const { departmentDesk } = require('./departmentDesk');
+const BoardSignal = require('../public/js/shared/boardSignal.shared');
 
 const EARLY = 10;     // minutes before the start
 const SHOW = 6;       // lines in one notice; the rest are counted
@@ -70,11 +71,11 @@ async function boardsOff(date, starting) {
   const keys = new Set(starting.map(s => roomKey(s.room)).filter(Boolean));
   if (!keys.size) return [];
   const rooms = (await M.Room.find({}).select('hallNo name').lean()).filter(r => keys.has(roomKey(r.hallNo)) || keys.has(roomKey(r.name)));
-  const boards = await M.SmartBoard.find({ roomId: { $in: rooms.map(r => r._id) }, status: 'Active' }).select('boardName roomId connectionStatus').lean();
+  const boards = await M.SmartBoard.find({ roomId: { $in: rooms.map(r => r._id) }, status: 'Active' }).select('boardName roomId connectionStatus lastSeenAt lastHeartbeatAt').lean();
   const fresh = [];
   for (const b of boards) {
     const key = `${date}|${b._id}`;
-    if (b.connectionStatus === 'Connected') boardsTold.delete(key);
+    if (BoardSignal.state(b) === 'online') boardsTold.delete(key);
     else if (!boardsTold.has(key)) {
       boardsTold.add(key);
       fresh.push(`${rooms.find(r => String(r._id) === String(b.roomId)).hallNo} (${b.boardName})`);

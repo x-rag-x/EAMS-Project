@@ -148,13 +148,20 @@ describe('Ring 5 · Notifications · requests', () => {
   it('a shortage warning arrives, and only students who were reached are counted', async () => {
     const gone = await mintAuthSession('student', { deptId: dept._id, classId: cls._id, className: cls.name, fullName: 'Left College' });
     await M.User.updateOne({ trackId: gone.trackId }, { $set: { status: 'inactive' } });
+    // Yesterday, in an academic year that began 30 days ago
+    const began = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10), year = Number(began.slice(0, 4));
+    await M.Settings.updateOne({ key: 'academic' }, { $set: { value: { academicYear: `${year}-${year + 1}`, academicYearStart: began.slice(5) } } }, { upsert: true });
+    require('../../../utils/settingsCache').invalidateSettingsCache('academic');
+    const block = (periodNumbers, status) => ({ periodNumbers, subjectTrackId: 'S', teacherTrackId: mentor.trackId, markedBy: 'Mani Mentor', markedAt: new Date(), records: [student, gone].map(s => ({ studentTrackId: s.trackId, status })) });
+    await M.ClassAttendance.create({ batch: '2025-2029', year: 2, sem: 3, departmentCode: 'CSE', classId: String(cls._id), date: new Date(Date.now() - 86400000), periods: [block([1, 2, 3], 'P'), block([4, 5], 'AB')] });
+    const fresh = await mintAuthSession('student', { deptId: dept._id, classId: cls._id, className: cls.name, fullName: 'New Student' }); // no marks yet, so no warning
     const res = await request(app).post('/api/controller/defaulters/warn-batch').set(hod.authHeader)
-      .send({ studentTrackIds: [student.trackId, gone.trackId], sendEmail: false });
+      .send({ studentTrackIds: [student.trackId, gone.trackId, fresh.trackId], sendEmail: false });
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.equal(res.body.sentCount, 1);
     const [row] = await inbox(student);
     assert.equal(row.title, 'Your attendance is low');
-    assert.match(row.body, /below the 75% requirement/);
+    assert.match(row.body, /60%.*below the 75% requirement/s);
   });
 
   it('an AutoGen result reaches the person who started it', async () => {

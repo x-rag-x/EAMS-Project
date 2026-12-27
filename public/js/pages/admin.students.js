@@ -36,7 +36,7 @@
   function attendanceCell(pct) {
     var b = band(pct);
     if (!b) return '<span class="stx-att none" title="No classes recorded yet">—</span>';
-    return '<span class="stx-att ' + b.cls + '" title="' + b.text + '"><span class="bar"><i style="width:' + Math.max(0, Math.min(100, Number(pct))) + '%"></i></span><b>' + Math.round(pct) + '%</b></span>';
+    return '<span class="stx-att ' + b.cls + '" title="' + b.text + '"><span class="bar"><i style="width:' + Math.max(0, Math.min(100, Number(pct))) + '%"></i></span><b>' + Number(pct) + '%</b></span>';
   }
 
   var isRestricted = function (s) { return Boolean(s.status) && s.status !== 'active'; };
@@ -103,7 +103,7 @@
   /* ── profile (drawer) ── */
   function ring(pct) {
     var b = band(pct);
-    return '<span class="stx-ring ' + (b ? b.cls : 'none') + '" style="--p:' + (b ? Math.round(pct) : 0) + '"><em>' + (b ? Math.round(pct) + '%' : '—') + '</em></span>';
+    return '<span class="stx-ring ' + (b ? b.cls : 'none') + '" style="--p:' + (b ? Number(pct) : 0) + '"><em>' + (b ? Number(pct) + '%' : '—') + '</em></span>';
   }
 
   var standing = function (pct) { var b = band(pct); return !b ? 'No classes yet' : b.cls === 'ok' ? 'On track' : b.cls === 'mid' ? 'Watch' : 'Below 75%'; };
@@ -131,8 +131,8 @@
     attendance: function (d) {
       var a = d.attendance;
       if (!a.held) return none('No classes have been recorded for this student yet.');
-      return '<div class="stx-summary">' + ring(a.percentage) + tile('Held', a.held, 'periods') + tile('Present', a.present, 'periods') + tile('Absent', a.absent, 'periods') + '</div>' +
-        section('By subject', a.bySubject.map(function (s) {
+      return '<div class="stx-summary">' + ring(a.percentage) + tile('Held', a.held, 'periods') + tile('Present', a.present, 'periods') + tile('Absent', a.absent, 'periods') + (a.correction ? tile('Correction', (a.correction > 0 ? '+' : '−') + Math.abs(Number(a.correction)) + '%', 'part of the percentage') : '') + '</div>' +
+        section('By subject, all semesters', a.bySubject.map(function (s) {
           return listRow(val(s.name), val(s.code, ' ') + ' · ' + Number(s.present) + ' of ' + Number(s.held), attendanceCell(s.percentage));
         }).join(''));
     },

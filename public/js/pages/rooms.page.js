@@ -2158,9 +2158,9 @@ function renderBoardsTable() {
     const toggleBtnText = isActive ? 'Disable' : 'Enable';
     const toggleBtnClass = isActive ? 'btn-danger' : 'btn-success';
     const statusBadgeClass = isActive ? 'badge-success' : (b.status === 'Disabled' ? 'badge-danger' : 'badge-warning');
-    const connBadge = b.connectionStatus === 'Connected'
+    const connBadge = BoardSignal.state(b) === 'online'
       ? '<span class="badge badge-success" style="margin-left:4px;">Online</span>'
-      : '<span class="badge" style="margin-left:4px;opacity:.75;">Offline</span>';
+      : `<span class="badge" style="margin-left:4px;opacity:.75;">${BoardSignal.label(b)}</span>`;
 
     return `
       <tr>
@@ -2261,8 +2261,7 @@ async function renderAuditLogsTable() {
   if (!tbody) return;
 
   try {
-    const data = await roomsApi('/api/logs?module=facilities&limit=30').catch(() => []);
-    const logs = Array.isArray(data) ? data : (data.data || []);
+    const { data: logs = [] } = await roomsApi('/api/timetable/facility-logs?limit=30');
 
     if (logs.length === 0) {
       tbody.innerHTML = '<tr><td colspan="6" class="td-empty">No audited facilities activity recorded yet.</td></tr>';
@@ -2271,15 +2270,15 @@ async function renderAuditLogsTable() {
 
     tbody.innerHTML = logs.map(l => `
       <tr>
-        <td><code>${esc(l.trackId || l._id)}</code></td>
-        <td>${new Date(l.createdAt || Date.now()).toLocaleString()}</td>
-        <td><b>${esc(l.userName || 'Admin')}</b></td>
+        <td><code>${esc(l.logId || l._id)}</code></td>
+        <td>${new Date(l.time || l.createdAt).toLocaleString('en-IN')}</td>
+        <td><b>${esc(l.performedBy || 'Admin')}</b></td>
         <td><span class="badge badge-info">${esc(l.action || 'Facility Modified')}</span></td>
-        <td>${esc(l.target || l.details?.entityId || '—')}</td>
+        <td>${esc(l.target || l.entityId || '—')}</td>
         <td><code>${esc(l.ip || '—')}</code></td>
       </tr>`).join('');
   } catch (err) {
-    tbody.innerHTML = '<tr><td colspan="6" class="td-empty">Activity logs accessible in Master Audit Center.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" class="td-empty">Couldn’t load the audit trail. Refresh to try again.</td></tr>';
   }
 }
 
@@ -2530,9 +2529,9 @@ function openBoardLogsModal(boardId) {
   if (metricsEl) {
     metricsEl.innerHTML = `
       <div class="diag-card"><div class="dc-title">Status</div><div class="dc-val">${known(board?.status)}</div></div>
-      <div class="diag-card"><div class="dc-title">Connection</div><div class="dc-val">${board?.connectionStatus === 'Connected' ? 'Online' : 'Offline'}</div></div>
+      <div class="diag-card"><div class="dc-title">Connection</div><div class="dc-val">${BoardSignal.label(board)}</div></div>
       <div class="diag-card"><div class="dc-title">Firmware</div><div class="dc-val">${known(board?.firmwareVersion)}</div></div>
-      <div class="diag-card"><div class="dc-title">Last seen</div><div class="dc-val">${known(when(board?.lastSeenAt))}</div></div>
+      <div class="diag-card"><div class="dc-title">Last seen</div><div class="dc-val">${known(when(BoardSignal.lastSignal(board)))}</div></div>
     `;
   }
 
@@ -3112,14 +3111,7 @@ let BOARDS_WALL_MODE = false;
 
 function isBoardStaleOffline(board) {
   if (!board || board.status === 'Awaiting') return false;
-  // BUG-027: Single heartbeat check shared by the offline banner and table status
-  const lastRaw = board.lastSeenAt || board.lastHeartbeatAt || board.lastPingAt;
-  const lastMs = lastRaw ? new Date(lastRaw).getTime() : 0;
-  if (lastMs && (Date.now() - lastMs) > 5 * 60 * 1000) return true;
-  if (board.isOnline || board.online || board.status === 'Online') return false;
-  const lastSeen = board.lastPingAt || board.lastSeenAt || board.updatedAt;
-  if (!lastSeen) return true;
-  return (Date.now() - new Date(lastSeen).getTime()) > 5 * 60 * 1000;
+  return BoardSignal.state(board) === 'offline' && Date.now() - BoardSignal.lastSignal(board) > BoardSignal.LIMIT_MS;
 }
 
 function updateBoardsStaleAlertAndWall() {
@@ -3151,14 +3143,15 @@ function updateBoardsStaleAlertAndWall() {
 
   wallEl.innerHTML = regularBoards.map(b => {
     const isStale = isBoardStaleOffline(b);
-    const online = !isStale && Boolean(b.isOnline || b.online || b.status === 'Online');
+    const online = BoardSignal.state(b) === 'online';
     const roomLabel = (b.roomId && (b.roomId.hallNo || b.roomId.name)) || b.roomName || 'Unassigned Room';
     const bldgLabel = (b.buildingId && b.buildingId.name) || b.buildingName || '';
-    const lastPing = b.lastPingAt || b.lastSeenAt ? new Date(b.lastPingAt || b.lastSeenAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Never';
+    const lastSignal = BoardSignal.lastSignal(b);
+    const lastPing = lastSignal ? new Date(lastSignal).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : 'Never';
     const latency = b.telemetry && b.telemetry.latencyMs ? `${b.telemetry.latencyMs}ms` : '—';
     const borderCol = online ? '#10b981' : (isStale ? '#f59e0b' : '#cbd5e1');
     const dotCol = online ? '#10b981' : (isStale ? '#f59e0b' : '#94a3b8');
-    const statusText = online ? 'Online' : (isStale ? 'Stale (>5m)' : 'Offline');
+    const statusText = isStale ? 'Offline (>5m)' : BoardSignal.label(b);
     const safeId = esc(String(b._id));
     return `
       <div style="background:#fff;border:1.5px solid ${borderCol};border-radius:16px;padding:15px;box-shadow:0 4px 14px rgba(15,23,42,0.06);display:flex;flex-direction:column;gap:10px;">

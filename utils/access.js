@@ -8,7 +8,7 @@
  */
 
 const ALLOWED_PAGES = ['*', 'admin', 'control', 'controller', 'manage', 'bulk', 'settings', 'timetable', 'export', 'logs', 'rooms', 'teacher'];
-const ALLOWED_ACTIONS = ['view', 'create', 'edit', 'delete', 'approve', 'export', 'download', 'assign', 'publish'];
+const ALLOWED_ACTIONS = ['view', 'create', 'edit', 'delete', 'approve', 'export', 'download', 'assign', 'change', 'publish'];
 const ALLOWED_ROLES = ['sudoAdmin', 'superAdmin', 'principal', 'hod', 'classAdvisor', 'ttCoordinator', 'examCoordinator', 'placementCoordinator', 'warden', 'staff'];
 const ALLOWED_SCOPES = ['institution', 'department', 'assigned', 'own'];
 
@@ -145,6 +145,13 @@ function isSudoAdmin(u) {
     entry.scope === 'institution' &&
     (entry.page === '*' || entry.page === 'all')
   );
+}
+
+/**
+ * The role to write into a log or a change history: a Sudo Admin is stored as a teacher.
+ */
+function actorRole(u) {
+  return isSudoAdmin(u) ? 'Sudo Admin' : ((u && u.role) || '');
 }
 
 /**
@@ -480,6 +487,7 @@ module.exports = {
   isAdminUser,
   isSudo,
   isSudoAdmin,
+  actorRole,
   isSuperAdmin,
   isSuperAdminForDept,
   isSubAdmin,

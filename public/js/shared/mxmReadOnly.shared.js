@@ -131,7 +131,9 @@
             });
             var html = '<div style="margin-top:12px;text-align:left;width:100%;max-width:720px;display:grid;gap:8px;">'
               + '<div style="font-size:12px;color:#475569;font-weight:700;">Showing your live weekly timetable (month view is not published yet):</div>';
-            Object.keys(byDay).forEach(function (dy) {
+            var WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+            var place = function (dy) { var i = WEEK.indexOf(dy); return i < 0 ? WEEK.length : i; };
+            Object.keys(byDay).sort(function (a, b) { return place(a) - place(b); }).forEach(function (dy) {
               var row = byDay[dy].sort(function (a, b) { return Number(a.period || a.periodNumber || 0) - Number(b.period || b.periodNumber || 0); });
               html += '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:8px 12px;">'
                 + '<div style="font-weight:700;font-size:12.5px;margin-bottom:4px;">' + esc(dy) + '</div>'

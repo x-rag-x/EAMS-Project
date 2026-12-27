@@ -35,6 +35,10 @@
     return { cls: cls(d), date: (d.today ? 'Today · ' : '') + d.label, text: text };
   }
 
+  /** The periods alone do not give the percentage when it was corrected, so say it. */
+  function corrected(t) {
+    return t.correction ? ' · includes a correction of ' + (t.correction > 0 ? '+' : '−') + esc(Math.abs(t.correction)) + '%' : '';
+  }
   function tiles(t, cfg, ay) {
     var min = cfg.minAttendance;
     var none = t.total === 0;
@@ -45,7 +49,7 @@
     else if (t.need == null) last = '<div><small>Classes needed</small><b>—</b><p>The minimum cannot be reached again this year</p></div>';
     else last = '<div><small>Classes needed</small><b>' + esc(t.need) + ' periods</b><p>Attend about ' + esc(t.needDays) + ' days in a row to reach ' + esc(min) + '%</p></div>';
     return '<div class="stg">' +
-      '<div class="tile hero"><div class="ringw" style="--p:' + (t.pct == null ? 0 : esc(t.pct)) + '"><span>' + (t.pct == null ? '—' : esc(Math.round(t.pct)) + '%') + '</span></div><div><small>Overall attendance</small>' + status + '<p>AY ' + esc(ay.label) + ' · minimum ' + esc(min) + '%</p></div></div>' +
+      '<div class="tile hero"><div class="ringw" style="--p:' + (t.pct == null ? 0 : esc(t.pct)) + '"><span>' + (t.pct == null ? '—' : esc(t.pct) + '%') + '</span></div><div><small>Overall attendance</small>' + status + '<p>AY ' + esc(ay.label) + ' · minimum ' + esc(min) + '%' + corrected(t) + '</p></div></div>' +
       '<div class="tile"><i class="ti">' + ICON.ok + '</i><div><small>Periods attended</small><b>' + esc(t.present) + ' / ' + esc(t.total) + '</b><p>' + esc(SX.plural(t.classDays, 'class day')) + ' so far</p></div></div>' +
       '<div class="tile"><i class="ti rd">' + ICON.no + '</i><div><small>Absent</small><b>' + esc(t.absent) + ' periods</b><p>' + esc(SX.plural(t.absentDays, 'full day')) + ' missed</p></div></div>' +
       '<div class="tile"><i class="ti am">' + ICON.hour + '</i>' + last + '</div></div>';

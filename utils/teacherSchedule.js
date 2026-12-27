@@ -26,6 +26,7 @@ const { areSlotsEqual, normalizeSlot } = require('../services/timetableDiff');
 const { nowParts } = require('./institutionTime');
 const { resolveSaturdayWeekday } = require('./timetableResolver');
 const { calendarForClass } = require('../services/deptHolidays');
+const { covers, forenoonPeriods } = require('./staffLeave');
 
 const DAY_FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const DAY_ABBR = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -600,6 +601,7 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
     : [];
 
   const daysResult = [];
+  const forenoon = leaves.length ? await forenoonPeriods() : 0;
 
   for (const dateStr of dateStrings) {
     const dObj = new Date(dateStr + 'T00:00:00.000Z');
@@ -745,8 +747,7 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
 
       // Check teacher leave
       if (onLeave && slot.status === 'scheduled') {
-        const pSession = sessionOfPeriod(weeklyTemplate.timingSets.find(ts => ts.code === slot.timingSetCode), slot.periodNumber);
-        if (leaveSlot === 'Full Day' || leaveSlot === pSession) {
+        if (leaveSlot === 'Full Day' || (['FN', 'AN'].includes(leaveSlot) && covers(activeLeave, Number(slot.periodNumber), forenoon))) {
           slot.status = 'leave';
           slot.leaveRequestId = activeLeave._id;
           slot.note = `On Approved Leave (${leaveSlot})`;

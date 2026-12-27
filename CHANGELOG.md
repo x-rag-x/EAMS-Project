@@ -1,3 +1,55 @@
+## 🔹 `v3.14` — 28 December 2026 *(Bugs Fixes & Stability)*
+
+This release closes the 34 bugs that were still open after `v3.13` across popups and saving, half-day leave and class cover, teacher numbers and workload, logs, Smart Boards, backups, settings, and the college calendar, brings the attendance lists by student and by department back to Admin, and consolidates CI onto Node.js 24 with concurrency fixes for Smart Boards and counts. Each fix was checked in the running page, in development and in production mode.
+
+### **Popups, Keyboard & Saving Attendance**
+- **Close Button & Keyboard Focus**: Made the X close every popup on every page, and kept the keyboard inside an open popup when a menu is closed or a password question ends.
+- **First Focus on Slow Computers**: Waited until a popup is really on the screen before giving it the keyboard, so a question such as *Delete all logs?* always starts on *Cancel* and never leaves the button behind it active.
+- **Hold to Save**: *Save attendance* has to be held for 3 seconds (new in `v3.13`, not mentioned there). The button now says so, a short click explains it, `Enter` or `Space` can be held as well, and screen readers save with one press.
+- **Open Roll Call Stays Open**: Stopped the Teacher page from returning to the class list, and dropping the unsaved marks from view, when the rest of the page finished loading after a roll call or live session had been opened.
+- **Development Mode Label**: Removed the *Development mode* label that covered the account name.
+
+### **Leave, Class Cover & Approvals**
+- **Half-Day Leave**: A forenoon or afternoon leave now asks for cover in its own half only, by the *forenoon periods* setting. The leave form, the substitute search, the HOD inbox, the timetable dashboard, and the class timetable by date follow the same rule, and a student on half-day leave is no longer counted as on leave all day.
+- **Doubles & Labs**: Offered only substitutes who are free in every period of a double class or lab, and showed each teacher exactly the periods they take over when only part of a lab is covered.
+- **Reasons & Clashes**: Showed why a cover was refused, and asked for a reason when declining cover or rejecting a request.
+- **Uncovered Periods**: Told the HOD how many periods are declined, not answered, or without a substitute before approving.
+- **Approvals Inbox**: Showed own On-Duty decisions by the stage of the signed-in person, listed waiting group On-Duty teams, took the number on the teacher dashboard from the server, and gave every tab of *My Leaves & Subs* its own address.
+
+### **Teacher Numbers & Workload**
+- **Teachers per Department**: Counted teacher records on every page, so departments no longer show 0 teachers and totals agree. The *Subjects* number of a teacher now counts different subjects.
+- **Teachers Page**: Showed the subjects and classes of all teachers to a Sudo Admin, and the saved values in the teacher window right after saving.
+- **One Workload Figure**: Counted a combined class once in totals, theory and lab hours, cards, lists, and status on all four workload pages. Limits come only from the workload policy or the teacher's own limit; without either the status is *No policy*.
+
+### **Logs, Smart Boards, Backups & Settings**
+- **System Logs & Facility Trail**: Filled the counters and cards of *System Logs*, showed room changes in the facility audit trail, and recorded a Sudo Admin as *Sudo Admin* in logs and in the change history of settings.
+- **Smart Board Status**: Used one rule everywhere: a board is offline after 5 minutes without a signal, *Never connected* if it never sent one, and not listed while it waits for approval.
+- **One Backup Plan**: *Settings* now shows the backup plan of *Control* without a second set of fields, and *Control* warns when no copy is stored in Google Drive.
+- **Settings Errors & HOD Tools**: Explained under the field why a value was refused, and counted only timetable changes that wait for the signed-in person.
+
+### **Calendar, Times & Student Pages**
+- **College Time**: Started new registration windows, access periods, and share links at the current college time instead of hours in the past.
+- **Exams & Holidays**: Stored the real hours of an exam in *College Days*, and named holidays, department days off, exams, and leave for the whole month in the teacher calendar.
+- **Student Pages**: Started the weekly timetable with Monday, read the current year from every way it is written, and led the old rep page address to *Student Reports*.
+- **Loading State**: Showed dashes in the HOD inbox and in *System Logs* until the server has answered.
+
+### **Attendance Lists & One Percentage**
+- **By Student & By Department**: Added the page *Attendance* to Admin with two lists. *By Student* shows register number, name, class, periods held, present, and percentage, with search and filters for department, class, dates, and *Below minimum attendance*. *By Department* shows classes, students, periods held, percentage, and students below the minimum. *Open analytics* on the dashboard leads there. Lists load in pages, while filters and totals cover all students, and a dash means nothing was marked.
+- **Excel Export**: Exports either list with the filters in use, for people with the export right.
+- **One Percentage Everywhere**: The Admin, HOD, and student pages now use one calculation: the current academic year up to yesterday, plus corrections by the HOD. Before, one student could show a different percentage on each page.
+- **What Changes for HODs & Students**: *Shortage* and *Exam eligibility* no longer count earlier years, students see corrections in their own percentage, and reverting removes only corrections of this academic year.
+- **One Minimum**: The minimum is *Academic* in Settings, or the value of the regulation that a batch has in *Manage*, which no page used before. The separate threshold for HOD pages now only shows the *Academic* value.
+- **Students Without Marks**: The student and HOD pages show a dash instead of 0% or 100%, and no warning or warning letter can be made for them.
+
+### **CI, Testing & Stability**
+- **Unified CI Workflow & Node.js 24**: Merged GitHub Actions workflows into a single `ci.yml` covering ESLint, Rings 0–7, sharded Ring 8 Playwright E2E, Ring 9 perf/soak, and HTML/JUnit/SARIF report uploads, updated the Node.js engine requirement to `24.x`, and added live Playwright test reporting.
+- **Smart Board Cast & Count Cache Safety**: Stopped auto-displayed Smart Board files from re-opening when attendance is saved or a cast is stopped concurrently, prevented concurrent cold-start count requests from colliding on database seeding, and stopped caching fallback counts during database errors.
+- **Mobile Toolbar Wrapping**: Wrapped search and filter controls cleanly and prevented sideways overflow on narrow screens in Admin Accounts, Controller Workload, and phone portal views.
+
+### `Total 141 Files changed and updated in v3.14`
+
+---
+
 ## 🔹 `v3.13` — 27 December 2026 *(Bugs Fixes)*
 
 This release resolves all 100 bugs reported in the `v3.12` manual audit across leave and class cover, forms and drafts, the college calendar and working Saturdays, official figures and reports, class reps and live attendance, backups, access, and Smart Boards, while adding in-app Google Drive and Gmail account linking, automatic batch-to-class semester sync, smoother notification bell navigation, and final mobile and popup polish.

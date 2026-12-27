@@ -347,7 +347,9 @@
 .badge-leave{background:#fee2e2;color:#b91c1c;}
 .cday.has-sub-out::after{background:#ef4444!important;}
 .cday.has-sub-in::after{background:#8b5cf6!important;}
-.cday.has-holiday::after{background:#f59e0b!important;}
+.cday.has-holiday,.cday.has-exam{position:relative;}
+.cday.has-holiday::after,.cday.has-exam::after{content:'';position:absolute;bottom:2px;left:50%;transform:translateX(-50%);width:4px;height:4px;border-radius:50%;background:#f59e0b!important;}
+.cday.has-exam::after{background:#0284c7!important;}
 
 /* ── ATTENDANCE SHEET: UNMARKED ROWS ──────── */
 .tbl tr.um td{background:rgba(245,158,11,.05);}

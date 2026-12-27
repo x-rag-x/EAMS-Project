@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { forget } = require('../utils/registerSums');
 
 const ClassAttendanceSchema = new mongoose.Schema({
     batch: { type: String, required: true, maxlength: 64, trim: true },
@@ -58,6 +59,14 @@ ClassAttendanceSchema.index({ classId: 1, date: 1 }, { unique: true });
 // Without these, a search by student or by date alone reads every register of the college
 ClassAttendanceSchema.index({ 'periods.records.studentTrackId': 1 });
 ClassAttendanceSchema.index({ date: 1 });
+
+// The kept sums of a month (utils/registerSums.js) end with any change to one of its registers
+ClassAttendanceSchema.post('save', doc => forget(doc.date));
+ClassAttendanceSchema.post(['insertMany', 'bulkWrite'], () => forget());
+ClassAttendanceSchema.post(
+  ['updateOne', 'updateMany', 'replaceOne', 'findOneAndUpdate', 'findOneAndReplace', 'findOneAndDelete', 'deleteOne', 'deleteMany'],
+  function (result) { forget((result && result.date) || this.getFilter().date); }
+);
 
 const StudentAttendanceSchema = new mongoose.Schema({
     studentTrackId: { type: String, required: true, unique: true, maxlength: 64, trim: true },

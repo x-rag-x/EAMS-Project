@@ -6,8 +6,10 @@
  */
 const M = require('../models');
 const { calculateAttendancePct } = require('../utils/attendanceMath');
+const { standingsOf } = require('./students/standing');
 const { isSudoAdmin, isSuperAdmin, isAdminUser, isSubAdmin, isPrincipalUser, isHodUser } = require('../utils/access');
 const { escapeRegex } = require('../utils/search');
+const BoardSignal = require('../public/js/shared/boardSignal.shared');
 
 const id = v => String(v || '');
 const count = (map, key, by = 1) => map.set(key, (map.get(key) || 0) + by);
@@ -32,29 +34,20 @@ async function gather({ codes, today }) {
     M.ODRequest.find({ classId: { $in: classIds }, status: 'pending' }).select('classId').lean(),
     M.ActingRole.find({ role: 'hod', key: { $in: codes }, status: 'active', from: { $lte: today }, to: { $gte: today } }).select('key to').lean()
   ]);
-  const mine = { studentTrackId: { $in: students.map(s => s.trackId).filter(Boolean) } };
-  const [sums, corrections] = students.length ? await Promise.all([
-    M.StudentAttendance.aggregate([{ $match: mine }, { $project: { studentTrackId: 1, held: { $sum: '$records.classesHeld' }, attended: { $sum: '$records.classesAttended' } } }]),
-    M.AttendanceAdjustment.aggregate([{ $match: mine }, { $group: { _id: '$studentTrackId', delta: { $sum: '$deltaPct' } } }])
-  ]) : [[], []];
-  return { depts, classes, students, sessions, live, leaves, ods, acting, sums, corrected: new Map(corrections.map(c => [c._id, c.delta])) };
+  return { depts, classes, students, sessions, live, leaves, ods, acting, standings: await standingsOf(students, { today }) };
 }
 
 /** One row per class, and one per department made of the same numbers. */
 async function board({ codes, today, minimum }) {
   const g = await gather({ codes, today });
   const size = new Map(), registers = new Map(), taken = new Map(), waiting = new Map(), held = new Map(), attended = new Map(), short = new Map();
-  const classOf = new Map(g.students.map(s => [s.trackId, id(s.classId)]));
   g.students.forEach(s => count(size, id(s.classId)));
   g.sessions.forEach(s => { count(registers, id(s.classId)); if (s.attendance && s.attendance.savedAt) count(taken, id(s.classId)); });
   g.leaves.concat(g.ods).forEach(r => count(waiting, id(r.classId)));
-  g.sums.forEach(s => {
-    const c = classOf.get(s.studentTrackId);
-    if (!c || !s.held) return;
-    count(held, c, s.held); count(attended, c, s.attended);
-    // The same sum as the Shortage screen: corrections and trust deductions count
-    const pct = Math.min(100, Math.max(0, calculateAttendancePct(s.attended, s.held) + (g.corrected.get(s.studentTrackId) || 0)));
-    if (Math.round(pct * 10) / 10 < minimum) count(short, c);
+  g.students.forEach(s => {
+    const c = id(s.classId), st = g.standings.get(id(s._id));
+    count(held, c, st.held); count(attended, c, st.present);
+    if (st.below) count(short, c); // the same students as on the Shortage screen
   });
   const live = new Map(g.live.map(t => [id(t.classId), t]));
   const deptOf = new Map(g.depts.map(d => [id(d._id), d]));
@@ -86,16 +79,23 @@ async function board({ codes, today, minimum }) {
   return { minimum, classes: rows, departments };
 }
 
+/** Timetable changes that wait for the approval of these departments (null = any). Nobody approves their own. */
+const pendingCommits = ({ deptIds, me }) => ({
+  status: 'pending_approval',
+  approvals: { $elemMatch: { status: 'pending', ...(deptIds ? { deptId: { $in: deptIds } } : {}) } },
+  ...(me ? { 'author.id': { $ne: me } } : {})
+});
+
 /** The numbers behind the tools list. A number that cannot be read is null, and the page shows the tool without it. */
-async function toolNumbers({ codes, wholeCollege, today }) {
+async function toolNumbers({ codes, wholeCollege, today, me }) {
   const safe = p => Promise.resolve(p).catch(() => null);
   const deptIds = (await M.Department.find({ code: { $in: codes } }).select('_id').lean()).map(d => d._id);
   const [commits, access, grievances, boards, boardsOff, roomsClosed, changes] = await Promise.all([
-    safe(M.TimetableCommit.countDocuments({ ...(wholeCollege ? {} : { 'approvals.deptId': { $in: deptIds } }), committedAt: null, 'approver.at': null })),
+    safe(M.TimetableCommit.countDocuments(pendingCommits({ deptIds: wholeCollege ? null : deptIds, me }))),
     safe(M.AccessRequest.countDocuments({ status: { $in: ['pending', 'pending_hod', 'pending_sudo'] }, ...(wholeCollege ? {} : { deptId: { $in: deptIds } }) })),
     safe(M.Grievance.countDocuments({ status: { $nin: ['resolved', 'declined', 'closed'] }, ...(wholeCollege ? {} : { deptId: { $in: deptIds } }) })),
     safe(M.SmartBoard.countDocuments({ status: 'Active' })),
-    safe(M.SmartBoard.countDocuments({ status: 'Active', connectionStatus: { $ne: 'Connected' } })),
+    safe(M.SmartBoard.find({ status: 'Active' }).select('connectionStatus lastSeenAt lastHeartbeatAt').lean().then(list => list.filter(b => BoardSignal.state(b) !== 'online').length)),
     safe(M.Room.countDocuments({ status: { $in: ['Maintenance', 'Temporarily Unavailable'] } })),
     safe(M.Log.countDocuments({ module: 'controller', time: { $gte: new Date(`${today}T00:00:00+05:30`) } }))
   ]);
@@ -134,4 +134,4 @@ async function person({ codes, kind, personId, me }) {
   return { doc };
 }
 
-module.exports = { board, toolNumbers, people, person };
+module.exports = { board, pendingCommits, toolNumbers, people, person };

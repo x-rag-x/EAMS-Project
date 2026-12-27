@@ -165,11 +165,16 @@ function loadStats() {
     .then(function (data) {
       if (data && !data.error) {
         serverStats = data;
-        updateSidebarBadges(data);
         renderStatusCards();
+        updateSidebarBadges(data);
+      } else {
+        throw new Error((data && data.error) || 'No counters in the answer');
       }
     })
-    .catch(function () { });
+    .catch(function (err) {
+      console.error('[Logs] The counters could not be loaded:', err);
+      if (typeof dbToast === 'function') dbToast('Couldn’t load the log counters. Refresh to try again.', 'error', err);
+    });
 }
 
 function _fmtLogStat(val) {
@@ -177,11 +182,11 @@ function _fmtLogStat(val) {
 }
 
 function updateSidebarBadges(stats) {
-  document.getElementById('badge-overview-count').textContent = _fmtLogStat(stats.totalLogs);
-  document.getElementById('badge-admin-count').textContent = _fmtLogStat(stats.adminLogs);
-  document.getElementById('badge-teacher-count').textContent = _fmtLogStat(stats.teacherLogs);
-  document.getElementById('badge-student-count').textContent = _fmtLogStat(stats.studentLogs);
-  document.getElementById('badge-system-count').textContent = _fmtLogStat(stats.systemLogs);
+  var counts = { overview: stats.totalLogs, admin: stats.adminLogs, teacher: stats.teacherLogs, student: stats.studentLogs, system: stats.systemLogs };
+  Object.keys(counts).forEach(function (section) {
+    var badge = document.getElementById('badge-' + section + '-count');
+    if (badge) badge.textContent = _fmtLogStat(counts[section]);
+  });
 }
 
 function renderStatusCards() {
@@ -198,31 +203,31 @@ function renderStatusCards() {
     ];
   } else if (currentSection === 'admin') {
     cards = [
-      { ic: '<re-icon icon="crown"></re-icon>', cls: 'red', val: serverStats.adminLogs || 0, lbl: 'Total Admin Logs' },
-      { ic: '<re-icon icon="lock"></re-icon>', cls: 'amber', val: serverStats.lockedCount || 0, lbl: 'Locked Accounts' },
-      { ic: '<re-icon icon="bolt"></re-icon>', cls: 'blue', val: serverStats.todayLogs || 0, lbl: 'Today Activities' },
+      { ic: '<re-icon icon="crown"></re-icon>', cls: 'red', val: _fmtLogStat(serverStats.adminLogs), lbl: 'Total Admin Logs' },
+      { ic: '<re-icon icon="lock"></re-icon>', cls: 'amber', val: _fmtLogStat(serverStats.lockedCount), lbl: 'Locked Accounts' },
+      { ic: '<re-icon icon="bolt"></re-icon>', cls: 'blue', val: _fmtLogStat(serverStats.todayLogs), lbl: 'Today Activities' },
       { ic: '<re-icon icon="shield"></re-icon>', cls: 'green', val: 'Active', lbl: 'Audit Guard Status' }
     ];
   } else if (currentSection === 'teacher') {
     cards = [
-      { ic: '<re-icon icon="teacher"></re-icon>', cls: 'blue', val: serverStats.teacherLogs || 0, lbl: 'Faculty Action Logs' },
+      { ic: '<re-icon icon="teacher"></re-icon>', cls: 'blue', val: _fmtLogStat(serverStats.teacherLogs), lbl: 'Faculty Action Logs' },
       { ic: '<re-icon icon="calendar"></re-icon>', cls: 'green', val: 'Realtime', lbl: 'Attendance Logging' },
       { ic: '<re-icon icon="file-text"></re-icon>', cls: 'purple', val: 'Audited', lbl: 'Exam Submissions' },
-      { ic: '<re-icon icon="bolt"></re-icon>', cls: 'amber', val: serverStats.activeSessions || 0, lbl: 'Active Faculty' }
+      { ic: '<re-icon icon="bolt"></re-icon>', cls: 'amber', val: _fmtLogStat(serverStats.activeSessions), lbl: 'Active Faculty' }
     ];
   } else if (currentSection === 'student') {
     cards = [
-      { ic: '<re-icon icon="graduation-cap"></re-icon>', cls: 'green', val: serverStats.studentLogs || 0, lbl: 'Student Logs' },
+      { ic: '<re-icon icon="graduation-cap"></re-icon>', cls: 'green', val: _fmtLogStat(serverStats.studentLogs), lbl: 'Student Logs' },
       { ic: '<re-icon icon="grid"></re-icon>', cls: 'blue', val: 'Aggregated', lbl: 'Daily Attendance' },
       { ic: '<re-icon icon="tree"></re-icon>', cls: 'purple', val: 'Captured', lbl: 'Leave Queries' },
-      { ic: '<re-icon icon="users"></re-icon>', cls: 'amber', val: serverStats.activeSessions || 0, lbl: 'Active Students' }
+      { ic: '<re-icon icon="users"></re-icon>', cls: 'amber', val: _fmtLogStat(serverStats.activeSessions), lbl: 'Active Students' }
     ];
   } else if (currentSection === 'system') {
     cards = [
-      { ic: '<re-icon icon="microchip"></re-icon>', cls: 'purple', val: serverStats.systemLogs || 0, lbl: 'System & Control Logs' },
+      { ic: '<re-icon icon="microchip"></re-icon>', cls: 'purple', val: _fmtLogStat(serverStats.systemLogs), lbl: 'System & Control Logs' },
       { ic: '<re-icon icon="archive"></re-icon>', cls: 'blue', val: 'Encrypted', lbl: 'Log AES-256 Storage' },
       { ic: '<re-icon icon="bullhorn"></re-icon>', cls: 'amber', val: 'Audited', lbl: 'Broadcast History' },
-      { ic: '<re-icon icon="siren"></re-icon>', cls: 'red', val: serverStats.criticalEvents || 0, lbl: 'Critical Alerts' }
+      { ic: '<re-icon icon="siren"></re-icon>', cls: 'red', val: _fmtLogStat(serverStats.criticalEvents), lbl: 'Critical Alerts' }
     ];
   }
 
@@ -239,7 +244,6 @@ function renderStatusCards() {
 
 // SECTION SWITCHING
 function switchSection(sectionKey) {
-  var btn = (typeof event !== 'undefined' && event && event.target && typeof event.target.closest === 'function') ? event.target.closest('button') : document.querySelector('.sb-item[data-section="' + sectionKey + '"]');
   currentSection = sectionKey;
   currentSubType = 'all';
 
@@ -275,8 +279,8 @@ function switchSection(sectionKey) {
     student: 'The activity logs weren’t loaded. Please try again in a moment.',
     system: 'Something went wrong while loading the activity logs. Give it another try.'
   };
-  var runFetch = function () { return fetchLogs(true, { silentError: true }); };
-  (btn && typeof withBtn === 'function' ? withBtn(btn, { busy: 'Loading…', done: 'Loaded' }, runFetch) : runFetch())
+  // No "Loading…" on the menu entry: it would take the counter in it away. The list shows that it loads.
+  fetchLogs(true, { silentError: true })
     .catch(function (_dbErr) {
       if (typeof dbToast === 'function') dbToast(errMap[sectionKey] || errMap.overview, 'error', _dbErr);
     });
@@ -487,7 +491,7 @@ function renderLogsList() {
 }
 
 function renderLogRow(log) {
-  var role = (log.role || 'system').toLowerCase();
+  var role = (log.role || 'system').toLowerCase().replace(/^sudo admin$/, 'sudo');
   var subType = log.subType || 'action';
   var severity = log.severity || 'info';
   var userName = log.userName || 'System';

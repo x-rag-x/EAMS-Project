@@ -11,13 +11,13 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700;800&family=Poppins:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Gabarito:wght@600;700&display=swap"
     rel="stylesheet">
-  <script src="/js/shared/route.shared.js?v=3.11.4"></script>
+  <script src="/js/shared/route.shared.js?v=3.14.0"></script>
   <script src="/js/shared/router.shared.js?v=5.1.2-ctrl"></script>
   <script src="/js/core/escape.js?v=5.0.0-ctrl"></script>
   <script src="/js/shared/disabledTip.shared.js?v=3.11.4" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js?v=5.0.0-ctrl"></script>
-  <link rel="stylesheet" href="/css/base.css?v=20261227">
+  <link rel="stylesheet" href="/css/base.css?v=3.14.0">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
   <link rel="stylesheet" href="/css/admin.students.css?v=3.11.5">
   <link rel="stylesheet" href="/css/controller.css?v=3.11.4">
@@ -230,7 +230,7 @@
           <div class="cx-tabs" role="tablist" aria-label="Inbox view mode">
               <button type="button" class="cx-tab ctrl-inbox-mode-btn act" id="btn-inbox-mode-pending" role="tab" aria-selected="true" onclick="switchInboxMode('pending')">
                 <span>Pending</span>
-                <span class="mode-pill" id="inbox-mode-pending-count">0</span>
+                <span class="mode-pill" id="inbox-mode-pending-count">&mdash;</span>
               </button>
               <button type="button" class="cx-tab ctrl-inbox-mode-btn" id="btn-inbox-mode-history" role="tab" aria-selected="false" onclick="switchInboxMode('history')">
                 <span>History</span>
@@ -243,7 +243,7 @@
             <span class="ix-kpi-ico tone-forest" aria-hidden="true"><re-icon icon="inbox" size="17"></re-icon></span>
             <span class="ix-kpi-body">
               <span class="ix-kpi-label">Total Pending</span>
-              <span class="ix-kpi-val" id="ix-kpi-pending">0</span>
+              <span class="ix-kpi-val" id="ix-kpi-pending">&mdash;</span>
             </span>
             <span class="ix-kpi-hint">Active queue</span>
           </button>
@@ -251,7 +251,7 @@
             <span class="ix-kpi-ico tone-danger" aria-hidden="true"><re-icon icon="alert-triangle" size="17"></re-icon></span>
             <span class="ix-kpi-body">
               <span class="ix-kpi-label">Urgent</span>
-              <span class="ix-kpi-val" id="ix-kpi-urgent">0</span>
+              <span class="ix-kpi-val" id="ix-kpi-urgent">&mdash;</span>
             </span>
             <span class="ix-kpi-hint">Priority review</span>
           </button>
@@ -259,7 +259,7 @@
             <span class="ix-kpi-ico tone-teal" aria-hidden="true"><re-icon icon="calendar" size="17"></re-icon></span>
             <span class="ix-kpi-body">
               <span class="ix-kpi-label">Leaves &amp; ODs</span>
-              <span class="ix-kpi-val" id="ix-kpi-leaves">0</span>
+              <span class="ix-kpi-val" id="ix-kpi-leaves">&mdash;</span>
             </span>
             <span class="ix-kpi-hint">Faculty &amp; student</span>
           </button>
@@ -280,69 +280,69 @@
                 <button type="button" class="filter-chip ix-rail-item act" onclick="filterInbox('all', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="layers" size="14"></re-icon></span>
                   <span class="ix-rail-label">All Items</span>
-                  <span class="ix-rail-count" id="inbox-count-all">0</span>
+                  <span class="ix-rail-count" id="inbox-count-all">&mdash;</span>
                 </button>
                 <button type="button" class="filter-chip ix-rail-item chip-escalation" id="chip-inbox-escalations" style="display:none;" onclick="filterInbox('escalations', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="alert-triangle" size="14"></re-icon></span>
                   <span class="ix-rail-label">Escalations</span>
-                  <span class="ix-rail-count" id="inbox-count-escalations">0</span>
+                  <span class="ix-rail-count" id="inbox-count-escalations">&mdash;</span>
                 </button>
                 <div class="ix-rail-sep" aria-hidden="true">Requests</div>
                 <button type="button" class="filter-chip ix-rail-item" onclick="filterInbox('faculty_leave', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="user-x" size="14"></re-icon></span>
                   <span class="ix-rail-label">Faculty Leaves</span>
-                  <span class="ix-rail-count" id="inbox-count-faculty_leave">0</span>
+                  <span class="ix-rail-count" id="inbox-count-faculty_leave">&mdash;</span>
                 </button>
                 <button type="button" class="filter-chip ix-rail-item" onclick="filterInbox('student_leave', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="file-text" size="14"></re-icon></span>
                   <span class="ix-rail-label">Student Leaves</span>
-                  <span class="ix-rail-count" id="inbox-count-student_leave">0</span>
+                  <span class="ix-rail-count" id="inbox-count-student_leave">&mdash;</span>
                 </button>
                 <button type="button" class="filter-chip ix-rail-item" onclick="filterInbox('student_od', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="award" size="14"></re-icon></span>
                   <span class="ix-rail-label">Student OD</span>
-                  <span class="ix-rail-count" id="inbox-count-student_od">0</span>
+                  <span class="ix-rail-count" id="inbox-count-student_od">&mdash;</span>
                 </button>
                 <button type="button" class="filter-chip ix-rail-item" onclick="filterInbox('attendance_unlock', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="lock-open" size="14"></re-icon></span>
                   <span class="ix-rail-label">Unlocks</span>
-                  <span class="ix-rail-count" id="inbox-count-attendance_unlock">0</span>
+                  <span class="ix-rail-count" id="inbox-count-attendance_unlock">&mdash;</span>
                 </button>
                 <button type="button" class="filter-chip ix-rail-item" onclick="filterInbox('retro_claim', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="history" size="14"></re-icon></span>
                   <span class="ix-rail-label">OD Credit</span>
-                  <span class="ix-rail-count" id="inbox-count-retro_claim">0</span>
+                  <span class="ix-rail-count" id="inbox-count-retro_claim">&mdash;</span>
                 </button>
                 <div class="ix-rail-sep" aria-hidden="true">Operations</div>
                 <button type="button" class="filter-chip ix-rail-item" onclick="filterInbox('unresolved_substitution', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="refresh" size="14"></re-icon></span>
                   <span class="ix-rail-label">Substitutions</span>
-                  <span class="ix-rail-count" id="inbox-count-unresolved_substitution">0</span>
+                  <span class="ix-rail-count" id="inbox-count-unresolved_substitution">&mdash;</span>
                 </button>
                 <button type="button" class="filter-chip ix-rail-item" onclick="filterInbox('evidence_overdue', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="clock" size="14"></re-icon></span>
                   <span class="ix-rail-label">Evidence Overdue</span>
-                  <span class="ix-rail-count" id="inbox-count-evidence_overdue">0</span>
+                  <span class="ix-rail-count" id="inbox-count-evidence_overdue">&mdash;</span>
                 </button>
                 <button type="button" class="filter-chip ix-rail-item" onclick="filterInbox('role_access', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="shield" size="14"></re-icon></span>
                   <span class="ix-rail-label">Access Requests</span>
-                  <span class="ix-rail-count" id="inbox-count-role_access">0</span>
+                  <span class="ix-rail-count" id="inbox-count-role_access">&mdash;</span>
                 </button>
                 <button type="button" class="filter-chip ix-rail-item" onclick="filterInbox('unavailable_slots', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="calendar-x" size="14"></re-icon></span>
                   <span class="ix-rail-label">Unavailable Slots</span>
-                  <span class="ix-rail-count" id="inbox-count-unavailable_slots">0</span>
+                  <span class="ix-rail-count" id="inbox-count-unavailable_slots">&mdash;</span>
                 </button>
                 <button type="button" class="filter-chip ix-rail-item" onclick="filterInbox('subject_set', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="book-open" size="14"></re-icon></span>
                   <span class="ix-rail-label">Subject Sets</span>
-                  <span class="ix-rail-count" id="inbox-count-subject_set">0</span>
+                  <span class="ix-rail-count" id="inbox-count-subject_set">&mdash;</span>
                 </button>
                 <button type="button" class="filter-chip ix-rail-item" onclick="filterInbox('timetable_verification', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="calendar-days" size="14"></re-icon></span>
                   <span class="ix-rail-label">Timetable</span>
-                  <span class="ix-rail-count" id="inbox-count-timetable_verification">0</span>
+                  <span class="ix-rail-count" id="inbox-count-timetable_verification">&mdash;</span>
                 </button>
               </nav>
             </div>
@@ -353,28 +353,28 @@
                 <button type="button" class="filter-chip ix-rail-item act" onclick="filterInboxHistory('all', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="history" size="14"></re-icon></span>
                   <span class="ix-rail-label">All Decisions</span>
-                  <span class="ix-rail-count" id="hist-count-all">0</span>
+                  <span class="ix-rail-count" id="hist-count-all">&mdash;</span>
                 </button>
                 <div class="ix-rail-sep" aria-hidden="true">Categories</div>
                 <button type="button" class="filter-chip ix-rail-item" onclick="filterInboxHistory('student_od', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="award" size="14"></re-icon></span>
                   <span class="ix-rail-label">Student OD</span>
-                  <span class="ix-rail-count" id="hist-count-student_od">0</span>
+                  <span class="ix-rail-count" id="hist-count-student_od">&mdash;</span>
                 </button>
                 <button type="button" class="filter-chip ix-rail-item" onclick="filterInboxHistory('student_leave', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="file-text" size="14"></re-icon></span>
                   <span class="ix-rail-label">Student Leaves</span>
-                  <span class="ix-rail-count" id="hist-count-student_leave">0</span>
+                  <span class="ix-rail-count" id="hist-count-student_leave">&mdash;</span>
                 </button>
                 <button type="button" class="filter-chip ix-rail-item" onclick="filterInboxHistory('faculty_leave', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="user-x" size="14"></re-icon></span>
                   <span class="ix-rail-label">Faculty Leaves</span>
-                  <span class="ix-rail-count" id="hist-count-faculty_leave">0</span>
+                  <span class="ix-rail-count" id="hist-count-faculty_leave">&mdash;</span>
                 </button>
                 <button type="button" class="filter-chip ix-rail-item" onclick="filterInboxHistory('attendance_unlock', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="lock-open" size="14"></re-icon></span>
                   <span class="ix-rail-label">Unlocks</span>
-                  <span class="ix-rail-count" id="hist-count-attendance_unlock">0</span>
+                  <span class="ix-rail-count" id="hist-count-attendance_unlock">&mdash;</span>
                 </button>
                 <button type="button" class="filter-chip ix-rail-item" onclick="filterInboxHistory('retro_claim', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="history" size="14"></re-icon></span>
@@ -387,12 +387,12 @@
                 <button type="button" class="filter-chip ix-rail-item" onclick="filterInboxHistory('unavailable_slots', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="calendar-x" size="14"></re-icon></span>
                   <span class="ix-rail-label">Unavailable Slots</span>
-                  <span class="ix-rail-count" id="hist-count-unavailable_slots">0</span>
+                  <span class="ix-rail-count" id="hist-count-unavailable_slots">&mdash;</span>
                 </button>
                 <button type="button" class="filter-chip ix-rail-item" onclick="filterInboxHistory('role_access', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="shield" size="14"></re-icon></span>
                   <span class="ix-rail-label">Access Requests</span>
-                  <span class="ix-rail-count" id="hist-count-role_access">0</span>
+                  <span class="ix-rail-count" id="hist-count-role_access">&mdash;</span>
                 </button>
               </nav>
             </div>
@@ -412,7 +412,7 @@
                   <input type="search" id="inbox-pending-search" class="ix-search-input" placeholder="Search queue by name, class, reason…" oninput="renderInboxItems()" aria-label="Search pending queue">
                 </div>
                 <div class="ix-stream-meta">
-                  <span class="ix-stream-label" id="ix-pending-stream-count">0 items</span>
+                  <span class="ix-stream-label" id="ix-pending-stream-count">&mdash;</span>
                   <button type="button" class="ix-sort-btn" id="inbox-sort-toggle-btn" onclick="toggleInboxSortOrder()" title="Toggle sort order">
                     <re-icon icon="arrow-down-up" size="12"></re-icon>
                     <span id="inbox-sort-label">Urgent First</span>
@@ -426,7 +426,7 @@
                   <input type="search" id="inbox-history-search" class="ix-search-input" placeholder="Search requester, event, ID…" oninput="renderInboxHistoryItems()" aria-label="Search approval history">
                 </div>
                 <div class="ix-stream-meta">
-                  <span class="ix-stream-label" id="ix-history-stream-count">0 decisions</span>
+                  <span class="ix-stream-label" id="ix-history-stream-count">&mdash;</span>
                   <select id="inbox-history-decision-filter" class="ix-outcome-select" onchange="renderInboxHistoryItems()" aria-label="Filter by outcome">
                     <option value="all">All Outcomes</option>
                     <option value="approved">Approved Only</option>
@@ -564,16 +564,16 @@
         <section class="card cx-card cx-graph"><div class="cx-card-hd"><h2>How far below the minimum</h2></div><div id="short-graph"></div></section>
         <div class="cx-bar"><div class="cx-filters"><div class="cx-seg" role="group" aria-label="Attendance band">
           <button type="button" class="ctrl-tab act" id="tab-def-all" onclick="filterDefaulterBand('all')">All <span id="count-def-all">0</span></button>
-          <button type="button" class="ctrl-tab" id="tab-def-condonation" onclick="filterDefaulterBand('condonation')">65% to 75% <span id="count-def-cond">0</span></button>
-          <button type="button" class="ctrl-tab" id="tab-def-critical" onclick="filterDefaulterBand('critical')">Below 65% <span id="count-def-crit">0</span></button>
-        </div></div><div class="cx-acts"><button type="button" class="btn btn-sec" data-can="export" onclick="exportDefaultersCsv()">Export CSV</button><details class="cx-more"><summary class="btn btn-sec">More</summary><div class="cx-menu"><button type="button" class="cx-mi" data-can="warnStudents" onclick="sendDefaulterWarningBatch(this)">Send warning</button><button type="button" class="cx-mi" data-can="warnStudents" onclick="openMeetDefaultersModal()">Ask students to meet you</button><button type="button" class="cx-mi" data-can="warnStudents" onclick="notifySelectedAdvisors(this)">Notify class advisors</button><button type="button" class="cx-mi" data-can="adjustAttendance" onclick="openDefAdjustModal('reset75')">Reset attendance to 75%</button><button type="button" class="cx-mi" data-can="adjustAttendance" onclick="openDefAdjustModal('custom')">Adjust attendance %…</button><button type="button" class="cx-mi" data-can="adjustAttendance" onclick="revertSelectedAdjustments(this)">Revert manual adjustments</button></div></details></div></div>
+          <button type="button" class="ctrl-tab" id="tab-def-condonation" onclick="filterDefaulterBand('condonation')"><b id="lbl-def-cond">Condonation</b> <span id="count-def-cond">0</span></button>
+          <button type="button" class="ctrl-tab" id="tab-def-critical" onclick="filterDefaulterBand('critical')"><b id="lbl-def-crit">Critical</b> <span id="count-def-crit">0</span></button>
+        </div></div><div class="cx-acts"><button type="button" class="btn btn-sec" data-can="export" onclick="exportDefaultersCsv()">Export CSV</button><details class="cx-more"><summary class="btn btn-sec">More</summary><div class="cx-menu"><button type="button" class="cx-mi" data-can="warnStudents" onclick="sendDefaulterWarningBatch(this)">Send warning</button><button type="button" class="cx-mi" data-can="warnStudents" onclick="openMeetDefaultersModal()">Ask students to meet you</button><button type="button" class="cx-mi" data-can="warnStudents" onclick="notifySelectedAdvisors(this)">Notify class advisors</button><button type="button" class="cx-mi" data-can="adjustAttendance" onclick="openDefAdjustModal('minimum')">Reset attendance to the minimum</button><button type="button" class="cx-mi" data-can="adjustAttendance" onclick="openDefAdjustModal('custom')">Adjust attendance %…</button><button type="button" class="cx-mi" data-can="adjustAttendance" onclick="revertSelectedAdjustments(this)">Revert manual adjustments</button></div></details></div></div>
         <div class="cx-sel-bar" id="def-sel-bar" role="region" aria-label="Actions for selected students" style="display:none;">
           <div class="cx-sel-info">
             <span class="cx-sel-count"><strong id="def-sel-count">0</strong> selected</span>
             <button type="button" class="cx-link" onclick="clearDefaulterSelection()">Clear</button>
           </div>
           <div class="cx-sel-acts">
-            <button type="button" class="btn btn-sm btn-pri" data-can="adjustAttendance" onclick="openDefAdjustModal('reset75')">Reset to 75%</button>
+            <button type="button" class="btn btn-sm btn-pri" data-can="adjustAttendance" id="def-reset-min" onclick="openDefAdjustModal('minimum')">Reset to the minimum</button>
             <button type="button" class="btn btn-sm btn-sec" data-can="adjustAttendance" onclick="openDefAdjustModal('custom')">Adjust %</button>
             <button type="button" class="btn btn-sm btn-sec" data-can="warnStudents" onclick="sendDefaulterWarningBatch(this)">Send warning</button>
             <button type="button" class="btn btn-sm btn-sec" data-can="warnStudents" onclick="openMeetDefaultersModal()">Ask to meet</button>
@@ -603,7 +603,7 @@
             </table></div>
         </div>
         <div data-short-view="exam" style="display:none;">
-        <div class="cx-bar"><div class="cx-filters"><label class="cx-field"><span>Cutoff %</span><input type="number" id="elig-cutoff-input" class="form-input form-input-sm" value="75" min="50" max="100" onchange="loadExamEligibility()"></label><select id="elig-band-filter" class="form-input form-input-sm" onchange="loadExamEligibility()">
+        <div class="cx-bar"><div class="cx-filters"><label class="cx-field"><span>Cutoff %</span><input type="number" id="elig-cutoff-input" class="form-input form-input-sm" placeholder="Minimum" min="50" max="100" onchange="loadExamEligibility()"></label><select id="elig-band-filter" class="form-input form-input-sm" onchange="loadExamEligibility()">
                 <option value="all">All Bands</option>
                 <option value="condonation">Condonation Band</option>
                 <option value="detained">Detained / Critical</option>
@@ -2031,21 +2031,21 @@
 
   <script src="/js/core/session.js?v=3.12.0"></script>
   <script src="/js/shared/fieldRules.js?v=5.0.0-ctrl"></script>
-  <script src="/js/core/api.js?v=5.0.0-ctrl"></script>
-  <script src="/js/shared/phonePortal.shared.js?v=3.11.4"></script>
+  <script src="/js/core/api.js?v=3.14.0"></script>
+  <script src="/js/shared/phonePortal.shared.js?v=3.14.0"></script>
   <script src="/js/shared/exportTrigger.shared.js?v=5.0.0-ctrl"></script>
   <script src="/js/core/toast.js?v=5.0.0-ctrl"></script>
-  <script src="/js/core/btnState.js?v=5.0.0-ctrl"></script>
-  <script src="/js/core/modal.js?v=3.11.4"></script>
+  <script src="/js/core/btnState.js?v=3.14.0"></script>
+  <script src="/js/core/modal.js?v=3.14.0"></script>
   <script src="/js/core/popup.js?v=3.11.4"></script>
   <script src="/js/shared/featureLock.shared.js?v=5.0.0-ctrl"></script>
-  <script src="/js/core/guard.js?v=5.0.1-ctrl"></script>
+  <script src="/js/core/guard.js?v=3.14.0"></script>
   <script src="/js/shared/sidebar.shared.js?v=3.11.4"></script>
   <script src="/js/core/forgotPw.js?v=3.11.0"></script>
   <script src="/js/shared/recentLogins.shared.js?v=3.11.1"></script>
   <script src="/js/shared/profile.shared.js?v=3.11.1"></script>
   <script src="/js/shared/hod.js?v=5.0.0-ctrl"></script>
-  <script src="/js/shared/workload.shared.js?v=5.0.4-ctrl"></script>
+  <script src="/js/shared/workload.shared.js?v=3.14.0"></script>
   <script src="/js/pages/teacherTimetable.module.js?v=3.11.4"></script>
   <script src="/js/pages/timetableWorkload.module.js?v=1.0.3"></script>
   <script src="/js/shared/broadcast.shared.js?v=5.0.0-ctrl"></script>
@@ -2054,8 +2054,8 @@
   <script src="/js/pages/controller.access.js?v=3.11.0"></script>
   <script src="/js/od-detail-renderer.js?v=5.0.0-ctrl"></script>
   <script src="/js/shared/studentDayView.shared.js?v=3.11.5"></script>
-  <script src="/js/pages/admin.students.js?v=3.11.5"></script>
-  <script src="/js/pages/controller.page.js?v=3.11.6"></script>
+  <script src="/js/pages/admin.students.js?v=3.14.0"></script>
+  <script src="/js/pages/controller.page.js?v=3.14.0"></script>
   <script src="/js/pages/controller.enhancements.js?v=5.0.4-ctrl"></script>
   <script src="/js/pages/controller.motion.js?v=3.11.4"></script>
   <script src="/js/pages/controller.attendance.js?v=1.0.0"></script>
@@ -2064,7 +2064,7 @@
   <script src="/js/pages/controller.day.js?v=5.0.8-ctrl"></script>
   <script src="/js/pages/controller.screens.js?v=3.11.4"></script>
   <script src="/js/pages/controller.manage.js?v=3.11.0"></script>
-  <script src="/js/pages/controller.ui.js?v=3.11.4"></script>
+  <script src="/js/pages/controller.ui.js?v=3.14.0"></script>
   <script src="/js/pages/controller.routes.js?v=3.11.0"></script>
 
 </body>

@@ -126,7 +126,9 @@
         const list = [];
         const teachersSet = new Set(json.teachers || []);
 
+        const timingSets = {};
         slotSources.forEach(st => {
+          timingSets[String(st.classId)] = st.timingSetCode || 'SET_1';
           const clsName = st.className || 'General';
           const slots = st.slots || {};
           Object.keys(slots).forEach(key => {
@@ -159,6 +161,7 @@
               room: slot.room || '',
               section: clsName,
               classId: st.classId,
+              lessonKey: slot.combinedGroupId ? 'comb_' + slot.combinedGroupId : [String(slot.day || key).slice(0, 3), pCode, slot.timingSetCode || timingSets[String(st.classId)]].join('_'),
               type: slot.isLab ? 'Lab' : 'Theory'
             });
           });
@@ -166,6 +169,7 @@
 
         WorkloadShared.state.entries = list;
         WorkloadShared.state.workloadByTeacher = (json && json.workloadByTeacher && typeof json.workloadByTeacher === 'object') ? json.workloadByTeacher : {};
+        WorkloadShared.state.saturdayCounts = json.saturdayCounts === true;
         WorkloadShared.state.teachers = Array.from(teachersSet).filter(Boolean).sort((a, b) => a.localeCompare(b));
       } catch (err) {
         console.error('[WorkloadShared Fetch Error]:', err);
@@ -287,6 +291,67 @@
       }
     },
 
+    /**
+     * One entry for each lesson. A combined class stands in the timetable of every section, but is taught once (STF-7);
+     * Saturday counts only where the rulebook says so. `sections` are all sections of the lesson.
+     */
+    lessons: function (entries) {
+      const seen = new Map();
+      entries.forEach(e => {
+        if (!WorkloadShared.state.saturdayCounts && /^sat/i.test(e.day)) return;
+        const key = (e.teacher || 'Unassigned ' + e.classId).toLowerCase() + '|' + (e.lessonKey || e.id);
+        if (!seen.has(key)) seen.set(key, Object.assign({}, e, { sections: new Set(), isLab: e.type === 'Lab' || (e.subject || '').toLowerCase().includes('lab') }));
+        if (e.section) seen.get(key).sections.add(e.section);
+      });
+      return Array.from(seen.values());
+    },
+
+    /** The week of each teacher. Everything on this page reads it, so a teacher has one number and one status. */
+    weekByTeacher: function (entries) {
+      const weeks = new Map();
+      const blank = () => ({ total: 0, theory: 0, lab: 0, sections: new Set(), subjects: new Set(), rooms: new Set(), subjectDetails: new Map() });
+      entries.forEach(e => {
+        const name = e.teacher || 'Unassigned';
+        if (!weeks.has(name)) weeks.set(name, blank());
+        const r = weeks.get(name);
+        if (e.section) r.sections.add(e.section);
+        if (e.room) r.rooms.add(e.room);
+        if (e.subject) r.subjects.add(e.subject);
+      });
+      WorkloadShared.lessons(entries).forEach(e => {
+        const r = weeks.get(e.teacher || 'Unassigned');
+        const dur = Number(e.duration || 1);
+        r.total += dur;
+        if (e.isLab) r.lab += dur; else r.theory += dur;
+        if (!e.subject) return;
+        if (!r.subjectDetails.has(e.subject)) r.subjectDetails.set(e.subject, { name: e.subject, type: e.type || (e.isLab ? 'Lab' : 'Theory'), hours: 0, sections: new Set() });
+        const s = r.subjectDetails.get(e.subject);
+        s.hours += dur;
+        e.sections.forEach(x => s.sections.add(x));
+      });
+      weeks.forEach((r, name) => WorkloadShared.applyRulebook(r, name));
+      return weeks;
+    },
+
+    /** The hours and limits the server counted by the rulebook, over all departments. */
+    applyRulebook: function (r, name) {
+      const c = (WorkloadShared.state.workloadByTeacher || {})[String(name || '').trim().toLowerCase()];
+      if (c && typeof c.workload === 'number') {
+        r.total = c.workload;
+        if (typeof c.theoryHours === 'number') { r.theory = c.theoryHours; r.lab = c.labHours; }
+      }
+      r.min = c && c.minPerWeek != null ? Number(c.minPerWeek) : 0;
+      r.max = c && Number(c.allowedMax) > 0 ? Number(c.allowedMax) : null;
+      r.status = r.max === null ? 'No policy' : (r.total > r.max ? 'Over limit' : (r.total >= r.min ? 'Within range' : 'Below minimum'));
+      r.bar = { 'Over limit': 'red', 'Below minimum': 'amber' }[r.status] || 'green';
+      return r;
+    },
+
+    weekOf: function (weeks, name) {
+      const hit = Array.from(weeks.keys()).find(k => k.toLowerCase() === String(name || '').toLowerCase());
+      return weeks.get(hit) || WorkloadShared.applyRulebook({ total: 0, theory: 0, lab: 0, sections: new Set(), subjects: new Set(), rooms: new Set(), subjectDetails: new Map() }, name);
+    },
+
     render: function () {
       const container = document.getElementById(WorkloadShared.state.containerId);
       if (!container) return;
@@ -297,37 +362,25 @@
       const isAll = selectedTeacher === 'all';
       const currentTab = WorkloadShared.state.workloadTab;
 
+      const weeks = WorkloadShared.weekByTeacher(entries);
+
       // Dynamic stat pills
       let statPillsHtml = '';
       if (isAll) {
-        let totalH = 0;
-        const sects = new Set();
-        entries.forEach(e => {
-          totalH += Number(e.duration || 1);
-          if (e.section) sects.add(e.section);
-        });
+        const sects = new Set(entries.map(e => e.section).filter(Boolean));
+        const totalH = Array.from(weeks.values()).reduce((sum, r) => sum + r.total, 0);
         statPillsHtml = `
           <span class="pill pri"><b>${teachers.length}</b> Faculty</span>
           <span class="pill" style="background:#e8f5e9;color:#1b5e20;border-color:#a5d6a7;"><b>${totalH}</b> Total hrs/wk</span>
           <span class="pill" style="background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe;">${sects.size} Section(s)</span>
-          <span class="pill warn">Max: 18 hrs/wk</span>
         `;
       } else {
-        const facEntries = entries.filter(e => (e.teacher || '').toLowerCase() === selectedTeacher.toLowerCase());
-        let total = 0, th = 0, lb = 0;
-        const sects = new Set();
-        facEntries.forEach(e => {
-          const dur = Number(e.duration || 1);
-          total += dur;
-          if (e.type === 'Lab' || (e.subject || '').toLowerCase().includes('lab')) lb += dur;
-          else th += dur;
-          if (e.section) sects.add(e.section);
-        });
+        const week = WorkloadShared.weekOf(weeks, selectedTeacher);
         statPillsHtml = `
-          <span class="pill pri"><b>${total}</b> hrs/wk</span>
-          <span class="pill" style="background:#e8f5e9;color:#1b5e20;border-color:#a5d6a7;"><b>${th}h</b> Theory</span>
-          <span class="pill warn"><b>${lb}h</b> Lab</span>
-          <span class="pill" style="background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe;">${sects.size} Section(s)</span>
+          <span class="pill pri"><b>${week.total}</b> hrs/wk</span>
+          <span class="pill" style="background:#e8f5e9;color:#1b5e20;border-color:#a5d6a7;"><b>${week.theory}h</b> Theory</span>
+          <span class="pill warn"><b>${week.lab}h</b> Lab</span>
+          <span class="pill" style="background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe;">${week.sections.size} Section(s)</span>
         `;
       }
 
@@ -461,61 +514,20 @@
 
     renderWorkloadDistribution: function (entries, selectedTeacher = 'all') {
       const isAll = !selectedTeacher || selectedTeacher.toLowerCase() === 'all';
-      const facultyMap = new Map();
-
-      entries.forEach(e => {
-        const f = e.teacher || 'Unassigned';
-        const dur = Number(e.duration || 1);
-        const isLab = e.type === 'Lab' || (e.subject || '').toLowerCase().includes('lab');
-        if (!facultyMap.has(f)) {
-          facultyMap.set(f, { total: 0, theory: 0, lab: 0, sections: new Set(), subjects: new Set(), subjectDetails: new Map() });
-        }
-        const r = facultyMap.get(f);
-        r.total += dur;
-        if (isLab) r.lab += dur; else r.theory += dur;
-        if (e.section) r.sections.add(e.section);
-        if (e.subject) {
-          r.subjects.add(e.subject);
-          if (!r.subjectDetails.has(e.subject)) {
-            r.subjectDetails.set(e.subject, { name: e.subject, type: e.type || (isLab ? 'Lab' : 'Theory'), hours: 0, sections: new Set() });
-          }
-          const sRec = r.subjectDetails.get(e.subject);
-          sRec.hours += dur;
-          if (e.section) sRec.sections.add(e.section);
-        }
-      });
-
-      // BUG-031: Overlay canonical Rule-Book workload counts & limits when provided by the server
-      const canonMap = WorkloadShared.state.workloadByTeacher || {};
-      const getLimits = name => {
-        const c = canonMap[String(name || '').trim().toLowerCase()];
-        return {
-          min: (c && c.minPerWeek != null) ? Number(c.minPerWeek) : 12,
-          max: (c && c.allowedMax != null) ? Number(c.allowedMax) : 18
-        };
-      };
-      facultyMap.forEach((r, name) => {
-        const c = canonMap[String(name || '').trim().toLowerCase()];
-        if (c && typeof c.workload === 'number') {
-          r.total = c.workload;
-        }
-      });
+      const facultyMap = WorkloadShared.weekByTeacher(entries);
 
       const totalFaculty = facultyMap.size;
       const totalHours = Array.from(facultyMap.values()).reduce((sum, r) => sum + r.total, 0);
       const deptAvg = totalFaculty ? (totalHours / totalFaculty).toFixed(1) : '0.0';
-      const overloadTeachers = Array.from(facultyMap.entries()).filter(([name, r]) => r.total > getLimits(name).max);
+      const overloadTeachers = Array.from(facultyMap.entries()).filter(([, r]) => r.status === 'Over limit');
       const maxTeacherLoad = Math.max(0, ...Array.from(facultyMap.values()).map(r => r.total));
       const avgMarkerPercent = Math.min(100, Math.round((Number(deptAvg) / 24) * 100));
 
       if (!isAll) {
-        const target = facultyMap.get(selectedTeacher) || {
-          total: 0, theory: 0, lab: 0, sections: new Set(), subjects: new Set(), subjectDetails: new Map()
-        };
-        const tLim = getLimits(selectedTeacher);
-        const tScale = Math.max(24, tLim.max || 24);
+        const target = WorkloadShared.weekOf(facultyMap, selectedTeacher);
+        const tScale = Math.max(24, target.max || 24);
         const pct = Math.min(100, Math.round((target.total / tScale) * 100));
-        const barClass = target.total > tLim.max ? 'red' : (target.total >= tLim.min ? 'green' : 'amber');
+        const barClass = target.bar;
         const subjectsList = Array.from(target.subjectDetails.values()).sort((a, b) => b.hours - a.hours);
 
         const singleKpis = `
@@ -523,7 +535,7 @@
             <div class="kpi">
               <div class="kpi-label">Instructor Profile</div>
               <div class="kpi-val" style="font-size:18px"><re-icon icon="user"></re-icon> ${esc(selectedTeacher)}</div>
-              <div class="kpi-sub">${target.total > tLim.max ? '<re-icon icon="alert-triangle"></re-icon> Over limit' : (target.total >= tLim.min ? '<re-icon icon="check"></re-icon> Within range' : 'Below minimum')}</div>
+              <div class="kpi-sub">${({ 'Over limit': '<re-icon icon="alert-triangle"></re-icon> ', 'Within range': '<re-icon icon="check"></re-icon> ' }[target.status] || '') + target.status}</div>
             </div>
             <div class="kpi">
               <div class="kpi-label">Weekly Contact Hours</div>
@@ -652,10 +664,9 @@
             </thead>
             <tbody>
               ${Array.from(facultyMap.entries()).sort((a, b) => b[1].total - a[1].total).map(([name, r]) => {
-                const rLim = getLimits(name);
-                const rScale = Math.max(24, rLim.max || 24);
+                const rScale = Math.max(24, r.max || 24);
                 const pct = Math.min(100, Math.round((r.total / rScale) * 100));
-                const barClass = r.total > rLim.max ? 'red' : (r.total >= rLim.min ? 'green' : 'amber');
+                const barClass = r.bar;
                 return `<tr>
                   <td style="padding:10px 16px;">
                     <b><re-icon icon="user"></re-icon> ${esc(name)}</b>
@@ -667,17 +678,15 @@
                   <td style="padding:10px 16px;"><span class="pill" style="background:#e8f5e9;color:#1b5e20;border-color:#a5d6a7;font-weight:600">${r.theory} hrs</span></td>
                   <td style="padding:10px 16px;"><span class="pill" style="background:#fffbeb;color:#b45309;border-color:#fde68a;font-weight:600">${r.lab} hrs</span></td>
                   <td style="padding:10px 16px;">
-                    <div class="analytics-progress-wrap" title="Load: ${r.total}h / ${rScale}h scale · Range: ${rLim.min}–${rLim.max}h · Avg: ${deptAvg}h">
+                    <div class="analytics-progress-wrap" title="Load: ${r.total}h / ${rScale}h scale · ${r.max === null ? 'No policy' : `Range: ${r.min}–${r.max}h`} · Avg: ${deptAvg}h">
                       <div class="analytics-progress-bar ${barClass}" style="width:${pct}%"></div>
                       <div class="analytics-avg-marker" style="left:${avgMarkerPercent}%"></div>
                     </div>
                   </td>
                   <td style="padding:10px 16px;">
-                    ${r.total > rLim.max
-                      ? `<span class="pill red" title="Exceeds maximum allowable weekly teaching load (${rLim.max}h)"><re-icon icon="alert-triangle"></re-icon> Over limit (${r.total}h)</span>`
-                      : (r.total >= rLim.min
-                        ? `<span class="pill" style="background:#e8f5e9;color:#1b5e20;border-color:#a5d6a7">Within range (${r.total}h)</span>`
-                        : `<span class="pill" style="background:#f1f5f9;color:#475569">Below minimum (${r.total}h)</span>`)}
+                    ${r.status === 'Over limit'
+                      ? `<span class="pill red" title="Exceeds maximum allowable weekly teaching load (${r.max}h)"><re-icon icon="alert-triangle"></re-icon> Over limit (${r.total}h)</span>`
+                      : `<span class="pill" style="${r.status === 'Within range' ? 'background:#e8f5e9;color:#1b5e20;border-color:#a5d6a7' : 'background:#f1f5f9;color:#475569'}">${r.status} (${r.total}h)</span>`}
                   </td>
                   <td style="padding:10px 16px;">
                     <button type="button" class="btn btn-out" onclick="event.stopPropagation(); WorkloadShared.selectFaculty('${esc(name)}');" style="padding:4px 10px;font-size:11.5px">Inspect Load →</button>
@@ -783,32 +792,20 @@
     renderAllFacultySlotsStream: function (teachers, allSource, contextTitle = 'Faculty Timetable Slots Stream (Sequential Master View)') {
       const safeId = name => 'fac-slot-card-' + String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-');
 
+      const weeks = WorkloadShared.weekByTeacher(allSource);
       const facultyData = teachers.map(teacherName => {
         const facEntries = allSource.filter(e => (e.teacher || '').toLowerCase() === teacherName.toLowerCase());
-        let total = 0, theory = 0, lab = 0;
-        const sections = new Set();
-        const rooms = new Set();
-        const subjects = new Set();
-
-        facEntries.forEach(e => {
-          const dur = Number(e.duration || 1);
-          total += dur;
-          if (e.type === 'Lab' || (e.subject || '').toLowerCase().includes('lab')) lab += dur;
-          else theory += dur;
-          if (e.section) sections.add(e.section);
-          if (e.room) rooms.add(e.room);
-          if (e.subject) subjects.add(e.subject);
-        });
-
+        const week = WorkloadShared.weekOf(weeks, teacherName);
         return {
           name: teacherName,
           entries: facEntries,
-          total,
-          theory,
-          lab,
-          sections: Array.from(sections),
-          rooms: Array.from(rooms),
-          subjects: Array.from(subjects)
+          total: week.total,
+          theory: week.theory,
+          lab: week.lab,
+          status: week.status,
+          sections: Array.from(week.sections),
+          rooms: Array.from(week.rooms),
+          subjects: Array.from(week.subjects)
         };
       });
 
@@ -858,7 +855,7 @@
                         <div style="font-size:15px;font-weight:800;color:var(--td,#1a2e1a);display:flex;align-items:center;gap:8px;">
                           <span>${esc(f.name)}</span>
                           <span class="pill pri" style="font-size:10px;">${f.total} hrs/wk</span>
-                          ${f.total > 18 ? '<span class="pill red" style="font-size:10px;"><re-icon icon="alert-triangle"></re-icon> Overload</span>' : ''}
+                          ${f.status === 'Over limit' ? '<span class="pill red" style="font-size:10px;"><re-icon icon="alert-triangle"></re-icon> Over limit</span>' : ''}
                         </div>
                         <div style="font-size:11.5px;color:var(--tmu,#5a7a5a);margin-top:2px;">
                           ${f.subjects.length} course(s) · ${f.sections.join(', ') || 'General'} · ${f.rooms.length ? `Rooms: ${f.rooms.join(', ')}` : 'Rooms: General'}
@@ -889,10 +886,10 @@
 
     renderSubjectDistribution: function (entries) {
       const subjectMap = new Map();
-      entries.forEach(e => {
+      WorkloadShared.lessons(entries).forEach(e => {
         const s = e.subject || 'Unassigned';
         const dur = Number(e.duration || 1);
-        const isLab = e.type === 'Lab' || s.toLowerCase().includes('lab');
+        const isLab = e.isLab;
         if (!subjectMap.has(s)) {
           subjectMap.set(s, { total: 0, theory: 0, lab: 0, teachers: new Set(), sections: new Set() });
         }
@@ -900,7 +897,7 @@
         r.total += dur;
         if (isLab) r.lab += dur; else r.theory += dur;
         if (e.teacher) r.teachers.add(e.teacher);
-        if (e.section) r.sections.add(e.section);
+        e.sections.forEach(x => r.sections.add(x));
       });
 
       const totalSubjects = subjectMap.size;
@@ -989,38 +986,21 @@
 
     exportWorkloadCSV: function () {
       const entries = WorkloadShared.state.entries;
-      const facultyMap = new Map();
-      entries.forEach(e => {
-        const f = e.teacher || 'Unassigned';
-        const dur = Number(e.duration || 1);
-        const isLab = e.type === 'Lab' || (e.subject || '').toLowerCase().includes('lab');
-        if (!facultyMap.has(f)) facultyMap.set(f, { total: 0, theory: 0, lab: 0, sections: new Set(), subjects: new Set() });
-        const r = facultyMap.get(f);
-        r.total += dur;
-        if (isLab) r.lab += dur; else r.theory += dur;
-        if (e.section) r.sections.add(e.section);
-        if (e.subject) r.subjects.add(e.subject);
-      });
+      const facultyMap = WorkloadShared.weekByTeacher(entries);
 
       const rows = [
         ['Faculty Member', 'Total Hours/Wk', 'Theory Hours', 'Lab Hours', 'Assigned Courses', 'Teaching Sections', 'Load Status']
       ];
 
-      const canonMap = WorkloadShared.state.workloadByTeacher || {};
       Array.from(facultyMap.entries()).sort((a, b) => b[1].total - a[1].total).forEach(([name, r]) => {
-        const c = canonMap[String(name || '').trim().toLowerCase()];
-        const total = (c && typeof c.workload === 'number') ? c.workload : r.total;
-        const maxW = (c && c.allowedMax != null) ? Number(c.allowedMax) : 18;
-        const minW = (c && c.minPerWeek != null) ? Number(c.minPerWeek) : 12;
-        const status = total > maxW ? 'Over limit' : (total >= minW ? 'Within range' : 'Below minimum');
         rows.push([
           `"${name.replace(/"/g, '""')}"`,
-          total,
+          r.total,
           r.theory,
           r.lab,
           `"${Array.from(r.subjects).join('; ').replace(/"/g, '""')}"`,
           `"${Array.from(r.sections).join('; ').replace(/"/g, '""')}"`,
-          status
+          r.status
         ]);
       });
 

@@ -873,3 +873,297 @@ function fetchWork() {
 function openUserProfile() { if (window.MusterSidebar) window.MusterSidebar.openProfile(); }
 window.openUserProfile = openUserProfile;
 if (window.MusterSidebar) window.MusterSidebar.configure({ profile: openUserProfile });
+
+// ── Medium Notifications Popup on Selector Page ─────────────────────────────────────────────────
+(function initSelectorNotifications() {
+  var modal = byId('m-sel-notifications');
+  var bellBtn = byId('hb-bell');
+  var bodyEl = byId('hb-ntf-body');
+  var subEl = byId('hb-ntf-sub');
+  var closeX = byId('hb-ntf-x');
+  var closeBtn = byId('hb-ntf-close');
+  var readAllBtn = byId('hb-ntf-readall');
+  var openAllLink = byId('hb-ntf-open-all');
+  var unreadN = byId('hb-ntf-unread-n');
+  var actN = byId('hb-ntf-act-n');
+  if (!modal || !bellBtn || !bodyEl) return;
+
+  var LIMIT = 25;
+  var CAT_ICONS = {
+    leave: 'send', att: 'check-circle', tt: 'calendar', sub: 'repeat',
+    ann: 'info', grv: 'ticket', acc: 'key', sec: 'lock', bulk: 'upload', sys: 'settings'
+  };
+  var CAT_LABELS = {
+    leave: 'Leave & OD', att: 'Attendance', tt: 'Timetable', sub: 'Substitutions',
+    ann: 'Announcement', grv: 'Grievance', acc: 'Access', sec: 'Security', bulk: 'Bulk upload', sys: 'System'
+  };
+  var st = { open: false, tab: 'all', page: 1, total: 0, rows: [], home: '/teacher/notifications', unread: 0, needsYou: 0, loading: false, loadingMore: false, error: '', seq: 0 };
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = String(text);
+    return n;
+  }
+
+  function formatWhen(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d)) return '';
+    var now = new Date();
+    var start = function (x) { return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); };
+    var days = Math.round((start(now) - start(d)) / 86400000);
+    var t = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    if (days <= 0) return 'Today, ' + t;
+    if (days === 1) return 'Yesterday';
+    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  }
+
+  function inboxCall(method, path, body) {
+    var headers = { 'Authorization': 'Bearer ' + getToken(), 'Cache-Control': 'no-cache', 'X-Background-Request': method === 'GET' ? 'true' : 'false' };
+    if (body) headers['Content-Type'] = 'application/json';
+    return fetch('/api/inbox' + path, { method: method, cache: 'no-store', headers: headers, body: body ? JSON.stringify(body) : undefined }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        if (!r.ok || data.error) throw new Error(data.error || 'Could not load notifications');
+        return data;
+      });
+    });
+  }
+
+  function syncBellCount(count) {
+    var badge = byId('mbell-count');
+    if (badge) {
+      badge.textContent = count > 99 ? '99+' : String(count);
+      badge.hidden = !count;
+    }
+    bellBtn.setAttribute('aria-label', count ? 'Notifications, ' + count + ' unread' : 'Notifications');
+  }
+
+  function renderHeader() {
+    var parts = [];
+    if (st.unread > 0) parts.push(st.unread + ' unread');
+    else parts.push('All caught up');
+    if (st.needsYou > 0) parts.push(st.needsYou + ' need' + (st.needsYou === 1 ? 's' : '') + ' action');
+    if (subEl) subEl.textContent = parts.join(' · ');
+    if (unreadN) { unreadN.textContent = st.unread > 99 ? '99+' : String(st.unread); unreadN.hidden = !st.unread; }
+    if (actN) { actN.textContent = st.needsYou > 99 ? '99+' : String(st.needsYou); actN.hidden = !st.needsYou; }
+    if (readAllBtn) readAllBtn.hidden = st.unread <= 0;
+    if (openAllLink && st.home) openAllLink.setAttribute('href', st.home);
+    modal.querySelectorAll('[data-ntf-tab]').forEach(function (b) {
+      var on = b.getAttribute('data-ntf-tab') === st.tab;
+      b.classList.toggle('act', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+  }
+
+  function renderBody() {
+    bodyEl.replaceChildren();
+    if (st.loading) {
+      var sk = el('div', 'hb-ntf-skel');
+      for (var i = 0; i < 4; i++) {
+        var row = el('div', 'hb-ntf-skel-row');
+        row.appendChild(el('span', 'hb-ntf-skel-ic'));
+        var lines = el('span', 'hb-ntf-skel-lines');
+        lines.appendChild(el('i'));
+        lines.appendChild(el('i'));
+        row.appendChild(lines);
+        sk.appendChild(row);
+      }
+      bodyEl.appendChild(sk);
+      return;
+    }
+    if (st.error) {
+      var errBox = el('div', 'hb-ntf-empty');
+      var eic = el('span', 'hb-ntf-eic');
+      var ic = document.createElement('re-icon'); ic.setAttribute('icon', 'alert-circle'); ic.setAttribute('size', '22'); eic.appendChild(ic);
+      errBox.appendChild(eic);
+      errBox.appendChild(el('b', '', 'Notifications did not load'));
+      errBox.appendChild(el('span', '', st.error));
+      var retry = el('button', 'btn-out btn-sm', 'Try again');
+      retry.type = 'button';
+      retry.addEventListener('click', function () { load(1, false); });
+      errBox.appendChild(retry);
+      bodyEl.appendChild(errBox);
+      return;
+    }
+    if (!st.rows.length) {
+      var empty = el('div', 'hb-ntf-empty');
+      var emIc = el('span', 'hb-ntf-eic');
+      var bIc = document.createElement('re-icon'); bIc.setAttribute('icon', 'bell'); bIc.setAttribute('size', '22'); emIc.appendChild(bIc);
+      empty.appendChild(emIc);
+      empty.appendChild(el('b', '', st.tab === 'unread' ? 'You’re all caught up' : st.tab === 'action' ? 'Nothing needs your action' : 'No notifications yet'));
+      empty.appendChild(el('span', '', st.tab === 'unread' ? 'New notices appear here.' : st.tab === 'action' ? 'Requests waiting for your decision appear here.' : 'Notices addressed to you appear here.'));
+      bodyEl.appendChild(empty);
+      return;
+    }
+    var list = el('ul', 'hb-ntf-list');
+    st.rows.forEach(function (r) {
+      var li = el('li', 'hb-ntf-item');
+      var unread = r.state === 'unread';
+      var urgent = r.priority === 'Urgent';
+      var needsAct = Array.isArray(r.actions) && r.actions.length > 0;
+      var btn = el('button', 'hb-ntf-row' + (unread ? ' is-unread' : '') + (urgent ? ' is-urgent' : ''));
+      btn.type = 'button';
+
+      var icWrap = el('span', 'hb-ntf-ic');
+      var ri = document.createElement('re-icon');
+      ri.setAttribute('icon', CAT_ICONS[r.category] || 'bell');
+      ri.setAttribute('size', '17');
+      ri.setAttribute('aria-hidden', 'true');
+      icWrap.appendChild(ri);
+
+      var main = el('span', 'hb-ntf-main');
+      var top = el('span', 'hb-ntf-top');
+      top.appendChild(el('b', 'hb-ntf-title', r.title || 'Notification'));
+      var when = el('span', 'hb-ntf-when', formatWhen(r.createdAt));
+      if (unread) when.appendChild(el('span', 'hb-ntf-dot'));
+      top.appendChild(when);
+      main.appendChild(top);
+
+      if (r.body) main.appendChild(el('p', 'hb-ntf-prev', r.body));
+
+      var tags = el('span', 'hb-ntf-tags');
+      if (urgent) tags.appendChild(el('span', 'hb-ntf-tag is-urgent', 'Urgent'));
+      if (needsAct) tags.appendChild(el('span', 'hb-ntf-tag is-action', 'Needs action'));
+      if (CAT_LABELS[r.category]) tags.appendChild(el('span', 'hb-ntf-tag', CAT_LABELS[r.category]));
+      if (tags.childNodes.length) main.appendChild(tags);
+
+      btn.appendChild(icWrap);
+      btn.appendChild(main);
+      btn.addEventListener('click', function () { openItem(r); });
+      li.appendChild(btn);
+      list.appendChild(li);
+    });
+    bodyEl.appendChild(list);
+
+    if (st.rows.length < st.total) {
+      var moreWrap = el('div', 'hb-ntf-more');
+      var moreBtn = el('button', 'btn-out btn-sm', st.loadingMore ? 'Loading…' : 'Load more (' + (st.total - st.rows.length) + ' left)');
+      moreBtn.type = 'button';
+      moreBtn.disabled = st.loadingMore;
+      moreBtn.addEventListener('click', function () { load(st.page + 1, true); });
+      moreWrap.appendChild(moreBtn);
+      bodyEl.appendChild(moreWrap);
+    }
+  }
+
+  function load(page, append) {
+    var seq = ++st.seq;
+    st.error = '';
+    if (append) st.loadingMore = true;
+    else { st.loading = true; st.page = 1; }
+    renderHeader();
+    renderBody();
+    var asks = [inboxCall('GET', '?tab=' + encodeURIComponent(st.tab) + '&page=' + page + '&limit=' + LIMIT)];
+    if (!append) asks.push(inboxCall('GET', '/summary'));
+    return Promise.all(asks).then(function (got) {
+      if (seq !== st.seq) return;
+      var data = got[0].data || [];
+      st.total = (got[0].meta && got[0].meta.total) != null ? got[0].meta.total : data.length;
+      st.page = page;
+      if (append) {
+        var seen = {};
+        st.rows.forEach(function (x) { seen[x.id] = true; });
+        st.rows = st.rows.concat(data.filter(function (x) { return !seen[x.id]; }));
+      } else {
+        st.rows = data;
+      }
+      if (got[1] && got[1].data) {
+        st.unread = Number(got[1].data.unread) || 0;
+        st.needsYou = Number(got[1].data.needsYou) || 0;
+        if (got[1].data.home) st.home = got[1].data.home;
+        syncBellCount(st.unread);
+      }
+    }).catch(function (err) {
+      if (seq !== st.seq) return;
+      if (!append) st.error = err.message || 'Check your connection and try again.';
+      else if (window.dbToast) window.dbToast('Could not load more notifications', 'error');
+    }).then(function () {
+      if (seq !== st.seq) return;
+      st.loading = false;
+      st.loadingMore = false;
+      renderHeader();
+      renderBody();
+    });
+  }
+
+  function openItem(row) {
+    if (row.state === 'unread') {
+      row.state = 'read';
+      st.unread = Math.max(0, st.unread - 1);
+      syncBellCount(st.unread);
+      renderHeader();
+      inboxCall('POST', '/read', { ids: [row.id] }).catch(function () {});
+    }
+    var fallback = (st.home || '/teacher/notifications') + (row.id ? '?n=' + encodeURIComponent(row.id) : '');
+    inboxCall('GET', '/' + encodeURIComponent(row.id) + '/open').then(function (out) {
+      var target = out && out.data && out.data.path;
+      var safe = window.MusterRoute && typeof window.MusterRoute.safeReturn === 'function' ? window.MusterRoute.safeReturn(target) : null;
+      window.location.assign(safe && safe !== '#' ? safe : fallback);
+    }).catch(function () {
+      window.location.assign(fallback);
+    });
+  }
+
+  function openPopup() {
+    if (st.open) return;
+    st.open = true;
+    modal.classList.add('open');
+    document.body.classList.add('modal-open');
+    load(1, false);
+    if (closeX) closeX.focus();
+  }
+
+  function closePopup() {
+    if (!st.open) return;
+    st.open = false;
+    modal.classList.remove('open');
+    document.body.classList.remove('modal-open');
+    bellBtn.focus();
+  }
+
+  // Intercept left-clicks on selector header bell & account-menu Notifications link (capture phase beats notifications.page.js)
+  document.addEventListener('click', function (e) {
+    var target = e.target.closest && e.target.closest('#hb-bell, #msb-menu [data-msb="notifications"]');
+    if (!target) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var pbtn = document.querySelector('.msb-pbtn[aria-expanded="true"]');
+    if (pbtn) pbtn.click();
+    openPopup();
+  }, true);
+
+  modal.addEventListener('click', function (e) {
+    if (e.target === modal) { closePopup(); return; }
+    var tabBtn = e.target.closest && e.target.closest('[data-ntf-tab]');
+    if (tabBtn) {
+      var nextTab = tabBtn.getAttribute('data-ntf-tab');
+      if (nextTab !== st.tab) { st.tab = nextTab; load(1, false); }
+    }
+  });
+  if (closeX) closeX.addEventListener('click', closePopup);
+  if (closeBtn) closeBtn.addEventListener('click', closePopup);
+  if (readAllBtn) {
+    readAllBtn.addEventListener('click', function () {
+      readAllBtn.disabled = true;
+      inboxCall('POST', '/read', {}).then(function () {
+        st.rows.forEach(function (r) { r.state = 'read'; });
+        st.unread = 0;
+        syncBellCount(0);
+        if (window.dbToast) window.dbToast('All notifications marked as read', 'success');
+        load(1, false);
+      }).catch(function () {
+        if (window.dbToast) window.dbToast('Could not mark all as read', 'error');
+      }).then(function () {
+        readAllBtn.disabled = false;
+      });
+    });
+  }
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && st.open) { e.preventDefault(); closePopup(); }
+  });
+  window.addEventListener('muster:inbox-update', function () {
+    if (st.open) load(1, false);
+  });
+})();

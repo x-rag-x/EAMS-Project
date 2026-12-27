@@ -2113,6 +2113,12 @@ router.get('/page-access', authMiddleware, requirePage('admin', 'view', { tab: '
 
         const isProtectedTarget = flags.isSudo || flags.isSuper || flags.isPrincipal;
         const canEditManage = pKey === 'manage' && !flags.isSudo && (isCallerSudo || !isProtectedTarget);
+        const canEditGrant = Boolean(
+          ['admin', 'manage', 'control', 'bulk', 'export', 'logs', 'rooms', 'settings', 'timetable'].includes(pKey) &&
+          matchingGrant &&
+          !flags.isSudo &&
+          (isCallerSudo || (!isProtectedTarget && ['admin', 'manage', 'export', 'timetable'].includes(pKey) && matchingGrant.source === 'superAdmin'))
+        );
 
         addPageUser(pKey, {
           userId: tId,
@@ -2144,7 +2150,9 @@ router.get('/page-access', authMiddleware, requirePage('admin', 'view', { tab: '
           validTo: matchingGrant?.validTo || null,
           note,
           canEditManage,
-          canRevokeManage: Boolean(canEditManage && matchingGrant)
+          canRevokeManage: Boolean(canEditManage && matchingGrant),
+          canEditGrant,
+          canRevokeGrant: canEditGrant
         });
       }
 

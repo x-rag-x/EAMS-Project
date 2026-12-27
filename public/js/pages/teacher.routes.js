@@ -48,6 +48,9 @@
   Router.wrapAfter('switchRegisterTab', function (sub) {
     if (legacyTabNow() === 'registry') Router.go({ legacyTab: 'registry', legacySub: sub || 'forensic' });
   });
+  Router.wrapAfter('switchTeacherLeaveSubTab', function (sub) {
+    if (legacyTabNow() === 'my-leaves') Router.go({ legacyTab: 'my-leaves', legacySub: sub || 'apps' });
+  });
 
   function closeById(id) {
     return function () {
@@ -94,6 +97,7 @@
     if (tab === 'sched' && typeof window.switchSchedTab === 'function') window.switchSchedTab(sub);
     else if (tab === 'my-classes' && typeof window.switchMyClassesTab === 'function') window.switchMyClassesTab(sub);
     else if (tab === 'registry' && typeof window.switchRegisterTab === 'function') window.switchRegisterTab(sub);
+    else if (tab === 'my-leaves' && typeof window.switchTeacherLeaveSubTab === 'function') window.switchTeacherLeaveSubTab(sub);
   }
 
   window.TeacherRoutes = {

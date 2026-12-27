@@ -5,7 +5,7 @@
  * Built field by field, so passwords and device keys can never travel.
  */
 const M = require('../../models');
-const { percentageOf } = require('./attendance');
+const { standingOf } = require('./standing');
 const { findSubjects } = require('../attendanceInsights');
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -49,13 +49,12 @@ async function profile(stu) {
 }
 
 async function attendance(stu, identifiers) {
-  const [record, docs] = await Promise.all([
+  const [standing, record, docs] = await Promise.all([
+    standingOf(stu),
     M.StudentAttendance.findOne({ studentTrackId: stu.trackId }).lean(),
     M.ClassAttendance.find({ 'periods.records.studentTrackId': { $in: identifiers } }).select('date periods').limit(2000).lean()
   ]);
   const records = (record && record.records) || [];
-  const held = records.reduce((n, r) => n + (r.classesHeld || 0), 0);
-  const present = records.reduce((n, r) => n + (r.classesAttended || 0), 0);
 
   const byId = await findSubjects(records.map(r => r.subjectTrackId));
   const bySubject = records.filter(r => r.classesHeld > 0).map(r => {
@@ -87,7 +86,8 @@ async function attendance(stu, identifiers) {
   const byMonth = [...months.values()].sort((a, b) => a.key - b.key).slice(-6)
     .map(m => ({ month: m.month, year: m.year, held: m.held, present: m.present, percentage: Math.round((m.present / m.held) * 100) }));
 
-  return { percentage: percentageOf(record), held, present, absent: held - present, bySubject, byMonth };
+  const { pct, held, present, correction, minimum } = standing;
+  return { percentage: pct, held, present, absent: held - present, correction, minimum, bySubject, byMonth };
 }
 
 function safeHref(url) {

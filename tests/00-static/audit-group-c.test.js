@@ -29,14 +29,14 @@ describe('Audit 3.12 · Group C static checks (leave & class cover)', () => {
 
   it('BUG-049: teacher.page.js and leave.routes.js expand multi-period blocks into one entry per period', () => {
     assert.match(teacherPage, /var expandedSubs = \[\]/);
-    assert.match(teacherPage, /periodNumber:\s*pStart \+ offset/);
+    assert.match(teacherPage, /slotPeriods\(s\)\.forEach/);
     assert.match(leaveRoutes, /expandPeriodNumbers\(s\.periodNumber,\s*s\.span,\s*s\.periods\)/);
   });
 
   it('BUG-052: controller inbox builds per-period coverage and displays uncovered banner', () => {
     assert.match(controllerRoutes, /uncoveredCount/);
     assert.match(controllerRoutes, /status:\s*matchSub \? \(matchSub\.status \|\| 'pending'\) : 'none'/);
-    assert.match(controllerPage, /without confirmed cover:/);
+    assert.match(controllerPage, /without confirmed cover \(/);
     assert.match(controllerPage, /No cover/);
   });
 

@@ -74,6 +74,7 @@ router.use('/admin',            adminRoutes);
 router.use('/assignments',      assignmentRoutes);
 router.use('/attendance',       attendanceRoutes);
 router.use('/attendance-records', attendanceRecordsRoutes);
+router.use('/attendance-lists', require('./attendanceLists.routes'));
 router.use('/auth',             require('./authRecovery.routes'));
 router.use('/auth',             authRoutes);
 router.use('/bootstrap',        bootstrapRoutes);

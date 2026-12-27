@@ -22,7 +22,6 @@ const {
   getTeacherIdentity,
   resolveTeacherRange,
   getTimingSets,
-  sessionOfPeriod,
   hasOwnSaturday,
   buildOverrideSlot
 } = require('../utils/teacherSchedule');
@@ -37,6 +36,8 @@ const { getStudentRequestSummary } = require('../utils/studentRequestSummary');
 const { getTimetable, getBatchTimetables } = require('../services/timetableEffective');
 const { releaseSubstitutionsFromMatrices } = require('../services/substitutionSyncService');
 const { coverCounts } = require('../services/coverDuties');
+const { covers: leaveCovers, forenoonPeriods } = require('../utils/staffLeave');
+const TTTime = require('../public/js/shared/ttTime.shared');
 const {
   addTeacherKeys,
   teacherMatchesSet,
@@ -308,8 +309,11 @@ router.post('/apply', authMiddleware, studentLeaveGuard, validate(S['POST /apply
 
     let defaultPeriods = Array.isArray(periods) ? periods : [];
     if (defaultPeriods.length === 0) {
-      if (reqSlot === 'FN') defaultPeriods = [1, 2, 3, 4];
-      else if (reqSlot === 'AN') defaultPeriods = [5, 6, 7, 8];
+      const forenoon = await forenoonPeriods();
+      const perDay = Number((await getSetting('academic'))?.periodsPerDay) || 9;
+      if (reqSlot === 'FN' || reqSlot === 'AN') {
+        defaultPeriods = Array.from({ length: perDay }, (_, i) => i + 1).filter(p => leaveCovers({ slot: reqSlot }, p, forenoon));
+      }
     }
 
     // Resolve Student
@@ -360,6 +364,7 @@ router.post('/apply', authMiddleware, studentLeaveGuard, validate(S['POST /apply
       category: reqCategory,
       leaveType: leaveType || (reqCategory === 'Permission' ? 'Half Day Permission' : 'Casual Leave'),
       slot: reqSlot,
+      coverage: ({ FN: 'fn', AN: 'an', 'Custom Periods': 'periods' })[reqSlot] || 'full_day',
       periods: defaultPeriods,
       fromDate: fromDate,
       toDate: effectiveEndDate,
@@ -816,7 +821,7 @@ router.get('/approved-for-date', authMiddleware, studentLeaveGuard, validate(S['
     ];
   }
 
-  const approvedLeaves = await M.LeaveRequest.find(query).lean();
+  const [approvedLeaves, fnPeriods] = await Promise.all([M.LeaveRequest.find(query).lean(), forenoonPeriods()]);
   const list = approvedLeaves.map(l => ({
     _id: l._id,
     studentId: l.studentId,
@@ -827,6 +832,7 @@ router.get('/approved-for-date', authMiddleware, studentLeaveGuard, validate(S['
     leaveType: l.leaveType,
     slot: l.slot,
     periods: l.periods || [],
+    fnPeriods, // for the FN and AN leaves
     fromDate: l.fromDate,
     toDate: l.toDate
   }));
@@ -842,14 +848,14 @@ router.get('/approved-for-date', authMiddleware, studentLeaveGuard, validate(S['
 // Not every way of ending a leave marks its substitutes as released
 const ENDED_LEAVE = ['draft', 'rejected', 'withdrawn', 'cancelled', 'returned', 'Rejected', 'Cancelled', 'Returned'];
 
-// GET /api/leave/substitutes/available — Find available faculty for a given date and period
+// GET /api/leave/substitutes/available — Find available faculty for a date and a period, or for all `periods` of a double class or lab
 router.get('/substitutes/available', authMiddleware, staffLeaveGuard, validate(S['GET /substitutes/available']), asyncHandler(async (req, res) => {
   if (!req.user || req.user.role === 'student') {
     return res.status(403).json({ error: 'Access denied: Staff authorization required' });
   }
   const dateStr = sanitizeToString(req.query.date) || await todayInInstitutionTz();
-  const periodNum = parseInt(req.query.periodNumber || req.query.period, 10);
-  if (!periodNum || isNaN(periodNum)) {
+  const wanted = expandPeriodNumbers(req.query.periodNumber || req.query.period, 1, String(req.query.periods || '').split(',').filter(Boolean));
+  if (!wanted.length) {
     return res.status(400).json({ error: 'Valid periodNumber is required' });
   }
 
@@ -873,13 +879,13 @@ router.get('/substitutes/available', authMiddleware, staffLeaveGuard, validate(S
       { dates: dateStr },
       { fromDate: { $lte: dateStr }, toDate: { $gte: dateStr } }
     ]
-  }).select('teacherTrackId teacherId coverage periods').lean();
+  }).select('teacherTrackId teacherId coverage slot periods').lean();
 
+  const forenoon = await forenoonPeriods();
   const onLeaveSet = new Set();
   leaves.forEach(l => {
-    // Away for single periods only: free in the others
-    if (l.coverage === 'periods' && l.periods?.length && !l.periods.includes(periodNum)) return;
-    addTeacherKeys(onLeaveSet, l);
+    // Away for half a day or for single periods only: free in the others
+    if (wanted.some(p => leaveCovers(l, p, forenoon))) addTeacherKeys(onLeaveSet, l);
   });
 
   const classes = M.Class && typeof M.Class.find === 'function' ? await M.Class.find({}).select('_id').lean() : [];
@@ -896,7 +902,7 @@ router.get('/substitutes/available', authMiddleware, staffLeaveGuard, validate(S
   const dailyWorkload = new Map();
 
   const spans = new Map(); // `${classId}_${period}` -> length of the class that starts there: a double is one entry
-  const inPeriod = (start, span) => periodNum >= Number(start) && periodNum < Number(start) + (Number(span) || 1);
+  const inPeriod = (start, span) => wanted.some(p => p >= Number(start) && p < Number(start) + (Number(span) || 1));
   const takes = (entity, classId, period) => {
     if (entity && inPeriod(period, spans.get(`${classId}_${period}`))) addTeacherKeys(busyTeacherKeys, entity);
   };
@@ -945,7 +951,8 @@ router.get('/substitutes/available', authMiddleware, staffLeaveGuard, validate(S
   return res.json({
     ok: true,
     date: dateStr,
-    periodNumber: periodNum,
+    periodNumber: wanted[0],
+    periods: wanted,
     count: availableTeachers.length,
     availableTeachers
   });
@@ -994,6 +1001,7 @@ router.get('/affected-slots', authMiddleware, staffLeaveGuard, validate(S['GET /
 
     const resolvedDays = await resolveTeacherRange(idn, fromDate, toDate);
     const timingSets = await getTimingSets();
+    const forenoon = await forenoonPeriods();
     const affectedSlots = [];
 
     for (const dayObj of resolvedDays) {
@@ -1005,30 +1013,26 @@ router.get('/affected-slots', authMiddleware, staffLeaveGuard, validate(S['GET /
           continue;
         }
 
-        const pNum = Number(slot.periodNumber);
-        const spanPeriods = (Array.isArray(slot.periods) && slot.periods.length)
-          ? slot.periods.map(Number)
-          : Array.from({ length: Number(slot.span || 1) }, (_, idx) => pNum + idx);
-        if (targetPeriods.length > 0 && !spanPeriods.some(p => targetPeriods.includes(p))) {
-          continue;
-        }
-
-        // Determine session (FN vs AN) via sessionOfPeriod
-        if (slotType === 'FN' || slotType === 'AN') {
+        // Of a double class or lab, only the periods the teacher is away for need cover
+        const all = expandPeriodNumbers(slot.periodNumber, slot.span, slot.periods);
+        const away = all.filter(p => (!targetPeriods.length || targetPeriods.includes(p)) && leaveCovers({ slot: slotType }, p, forenoon));
+        if (!away.length) continue;
+        const pNum = away[0];
+        const span = away[away.length - 1] - pNum + 1;
+        let { start, end } = slot;
+        if (away.length < all.length) {
           const tSet = timingSets.find(ts => (slot.timingSetCode && ts.code === slot.timingSetCode) || (slot.timingSetName && ts.name === slot.timingSetName))
             || timingSets.find(ts => ts.isDefault)
             || timingSets[0];
-          const matchesSession = spanPeriods.some(p => sessionOfPeriod(tSet, p) === slotType);
-          if (!matchesSession) {
-            continue;
-          }
+          ({ startTime: start, endTime: end } = TTTime.getSlotInterval({ day: slot.day, period: pNum, span }, tSet));
         }
 
         affectedSlots.push({
           date: slot.date,
           day: dayObj.dayFull || slot.day,
           periodNumber: pNum,
-          span: slot.span || 1,
+          span,
+          periods: away,
           isLab: Boolean(slot.isLab || slot.type === 'Lab'),
           classId: slot.classId,
           className: slot.className,
@@ -1036,8 +1040,8 @@ router.get('/affected-slots', authMiddleware, staffLeaveGuard, validate(S['GET /
           subjectName: slot.subjectName,
           subjectCode: slot.subjectCode || '',
           hallNo: slot.room || '',
-          start: slot.start,
-          end: slot.end,
+          start,
+          end,
           timingSetName: slot.timingSetName || '',
           slotKey: `${dayObj.dayFull || slot.day}_${pNum}`,
           currentSubstitute: slot.substituteTeacher || ''
@@ -1105,6 +1109,8 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
       return res.status(400).json({ error: 'Choose the periods this request is for.' });
     }
     const storedSlot = byPeriod ? 'Custom Hours' : (slot || 'Full Day');
+    const forenoon = await forenoonPeriods();
+    const isAway = (p) => leaveCovers({ coverage: normCoverage, periods }, Number(p), forenoon);
     const workingDays = byPeriod ? 0 : await countWorkingLeaveDays(dates, req.user.deptCode || '');
     const daysCount = byPeriod ? 0 : (slot === 'FN' || slot === 'AN' || category === 'Permission' ? (0.5 * workingDays) : workingDays);
 
@@ -1187,6 +1193,7 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
           : (ownedSlotPeriodsMap.get(keyExact) || ownedSlotPeriodsMap.get(keyGeneric) || [pNum]);
 
         for (const tp of targetPeriods) {
+          if (!isAway(tp)) continue; // the teacher takes this period
           const dedupeKey = `${s.date}_${tp}_${String(s.classId || matchedSlot.classId || '')}`;
           if (seenSubKeys.has(dedupeKey)) continue;
           seenSubKeys.add(dedupeKey);
@@ -1210,15 +1217,14 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
     }
 
     if (!isDraftMode && !isEmergency && teacherCfg.requireSubstitution !== false) {
-      const inRequest = (s) => !byPeriod || expandPeriodNumbers(s.periodNumber, s.span, s.periods).some(p => periods.includes(Number(p)));
       const uncovered = [];
       for (const d of resolvedDaysCache) {
         if (d.isHoliday) continue;
         for (const s of (d.slots || [])) {
-          if (s.role !== 'owner' || s.status !== 'scheduled' || !inRequest(s)) continue;
+          if (s.role !== 'owner' || s.status !== 'scheduled') continue;
           const pList = expandPeriodNumbers(s.periodNumber, s.span, s.periods);
           for (const p of pList) {
-            if (byPeriod && !periods.includes(p)) continue;
+            if (!isAway(p)) continue;
             const exact = `${s.date}_${p}_${String(s.classId || '')}`;
             const covered = seenSubKeys.has(exact) || validSubs.some(vs => vs.date === s.date && Number(vs.periodNumber) === p);
             if (!covered) uncovered.push(`${s.date} P${p}${s.className ? ' (' + s.className + ')' : ''}`);
@@ -1738,6 +1744,9 @@ async function handleApplyFacultyLeave(req, res, next) {
       normCoverage = 'full_day';
     }
 
+    const forenoon = await forenoonPeriods();
+    const isAway = (p) => leaveCovers({ coverage: normCoverage, periods }, Number(p), forenoon);
+
     // Calculate working daysCount (BUG-057: exclude Sundays & college/dept holidays)
     const workingFacDays = normCoverage === 'periods' ? 0 : await countWorkingLeaveDays(dates, teacher.deptCode || '');
     let daysCount = 0;
@@ -1777,7 +1786,7 @@ async function handleApplyFacultyLeave(req, res, next) {
               if (s.role !== 'owner' || s.status !== 'scheduled') continue;
               const pList = expandPeriodNumbers(s.periodNumber, s.span, s.periods);
               for (const p of pList) {
-                if (normCoverage === 'periods' && Array.isArray(periods) && periods.length && !periods.map(Number).includes(p)) continue;
+                if (!isAway(p)) continue;
                 if (!coveredSet.has(`${s.date}_${p}`)) {
                   uncovered.push(`${s.date} P${p}`);
                 }
@@ -1853,7 +1862,7 @@ async function handleApplyFacultyLeave(req, res, next) {
     }
 
     // Format substitutions (always force server-side initial status 'requested' to prevent bypassing substitute acceptance)
-    const formattedSubs = (substitutions || []).map(s => ({
+    const formattedSubs = (substitutions || []).filter(s => isAway(s.periodNumber)).map(s => ({
       date: s.date,
       day: s.day || '',
       periodNumber: Number(s.periodNumber),

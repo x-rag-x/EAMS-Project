@@ -24,11 +24,14 @@ const { generateDailyClassSessions } = require('../jobs/dayStart');
 const sessionChange = require('../services/sessionChange.service');
 const deptHolidays = require('../services/deptHolidays');
 const { getSettings, invalidateSettingsCache } = require('../utils/settingsCache');
+const { covers: leaveCovers, forenoonPeriods } = require('../utils/staffLeave');
 const { resolveBroadcastCategory, getBroadcastCategoryLabel, resolveBroadcastMeta } = require('../utils/broadcastCategory');
 const { broadcastBoardBroadcast } = require('../services/board.socket');
 const { overview: buildStudentOverview } = require('../services/students/overview');
 const { buildOdFullDetails } = require('../utils/odWorkflow');
 const { getStudentRequestSummary } = require('../utils/studentRequestSummary');
+const { standingsOf, judge, minimumOf, countedDays } = require('../services/students/standing');
+const { marginOf } = require('../services/studentPortal/attendanceSummary');
 const { getTeacherIdentity, resolveTeacherRange } = require('../utils/teacherSchedule');
 const { expandPeriodNumbers } = require('../utils/teacherMatch');
 
@@ -36,7 +39,7 @@ async function getControllerAttendancePolicy() {
   const s = await getSettings(['controller', 'academic']);
   const ctrl = s?.controller || {};
   const acad = s?.academic || {};
-  const minThreshold = Number(ctrl.defaulterPct ?? acad.minAttendance ?? 75);
+  const minThreshold = minimumOf(acad);
   const band = Array.isArray(ctrl.condonationBandPct) && ctrl.condonationBandPct.length >= 2
     ? ctrl.condonationBandPct.map(Number)
     : [Number(acad.lowAttendanceThreshold ?? Math.max(0, minThreshold - 10)), minThreshold];
@@ -45,6 +48,18 @@ async function getControllerAttendancePolicy() {
     condonationMin: Number(band[0] ?? Math.max(0, minThreshold - 10)),
     condonationBand: [Number(band[0] ?? Math.max(0, minThreshold - 10)), minThreshold]
   };
+}
+
+/** The attendance of these students by track id, with the names the pages of this portal use (services/students/standing.js). */
+async function attendanceByTrackId(students) {
+  const standings = await standingsOf(students);
+  return new Map(students.map(s => {
+    const st = standings.get(String(s._id)) || judge({});
+    return [s.trackId, {
+      totalHeld: st.held, totalAtt: st.present, rawPct: st.rawPct, pct: st.pct, minimum: st.minimum, below: st.below,
+      adjustmentPct: st.correction, manualAdjustmentPct: st.manualCorrection || 0, manualAdjustmentCount: st.manualCount || 0
+    }];
+  }));
 }
 
 function csvCell(val) {
@@ -92,6 +107,7 @@ const { todayIST } = require('../utils/institutionTime');
 const { buildSearch, escapeRegex } = require('../utils/search');
 const ttAccess = require('../services/ttAccess');
 const commitApproval = require('../services/commitApproval');
+const controllerDesk = require('../services/controllerDesk');
 const unavailable = require('../services/unavailableSlots');
 const { getTimetable, getEffective } = require('../services/timetableEffective');
 const { releaseSubstitutionsFromMatrices } = require('../services/substitutionSyncService');
@@ -404,9 +420,11 @@ router.get('/class/:classId/live', validate(S['GET /class/:classId/live']), scop
     const students = await M.Student.find({
       $or: [{ classId: cls._id }, { class: cls.name }]
     })
-      .select('trackId fullName name registerNo rollNo email phone attendancePercentage')
+      .select('trackId fullName name registerNo rollNo email phone')
       .sort({ registerNo: 1 })
       .lean();
+
+    const overall = await attendanceByTrackId(students);
 
     // Fetch ClassAttendance for today
     const startOfDay = new Date(dateStr + 'T00:00:00.000Z');
@@ -532,7 +550,7 @@ router.get('/class/:classId/live', validate(S['GET /class/:classId/live']), scop
         registerNo: s.registerNo || '—',
         email: s.email || '',
         phone: s.phone || '',
-        overallPct: s.attendancePercentage ?? null,
+        overallPct: overall.get(s.trackId)?.pct ?? null,
         status,
         reason,
         smartTag,
@@ -2007,39 +2025,27 @@ router.get('/students', validate(S['GET /students']), scopeMiddleware, controlle
       rollNumber: { registerNo: sortOrder },
       fullName: { fullName: sortOrder },
       name: { fullName: sortOrder },
-      attendancePercentage: { attendancePercentage: sortOrder },
-      attendancePct: { attendancePercentage: sortOrder },
       createdAt: { createdAt: sortOrder }
     };
     const sortObj = sortMap[sortBy] || { registerNo: 1 };
 
     const total = await M.Student.countDocuments(filter);
-    const students = await M.Student.find(filter)
-      .select('-password -passwordHistory')
-      .sort(sortObj)
-      .skip(skip)
-      .limit(limit)
-      .lean();
+    let onPage = null; // by attendance: the order needs every student, not only this page
+    if (/^attendanceP/.test(sortBy)) {
+      const all = await M.Student.find(filter).select('trackId registerNo').sort({ registerNo: 1 }).lean();
+      const standings = await standingsOf(all);
+      const pctOf = x => standings.get(String(x._id)).pct;
+      onPage = all.sort((x, y) => (pctOf(x) === null) - (pctOf(y) === null) || (pctOf(x) - pctOf(y)) * sortOrder).slice(skip, skip + limit).map(x => x._id);
+    }
+    const found = onPage
+      ? await M.Student.find({ _id: { $in: onPage } }).select('-password -passwordHistory').lean()
+      : await M.Student.find(filter).select('-password -passwordHistory').sort(sortObj).skip(skip).limit(limit).lean();
+    const students = onPage ? onPage.map(id => found.find(x => String(x._id) === String(id))).filter(Boolean) : found;
+    const attMap = await attendanceByTrackId(students);
 
-    const trackIds = students.map(s => s.trackId).filter(Boolean);
-    const attRecords = await M.StudentAttendance.find({
-      studentTrackId: { $in: trackIds }
-    }).lean();
-
-    const attMap = {};
-    attRecords.forEach(rec => {
-      const totalHeld = (rec.records || []).reduce((s, r) => s + (r.classesHeld || 0), 0);
-      const totalAtt = (rec.records || []).reduce((s, r) => s + (r.classesAttended || 0), 0);
-      const pct = totalHeld > 0 ? Math.round((totalAtt / totalHeld) * 100) : 0;
-      attMap[rec.studentTrackId] = { totalHeld, totalAtt, pct };
-    });
-
+    const { condonationMin } = await getControllerAttendancePolicy();
     const enriched = students.map(s => {
-      const att = attMap[s.trackId] || {
-        totalHeld: 0,
-        totalAtt: 0,
-        pct: s.attendancePercentage != null ? s.attendancePercentage : 100
-      };
+      const att = attMap.get(s.trackId);
       return {
         _id: s._id,
         trackId: s.trackId,
@@ -2058,7 +2064,9 @@ router.get('/students', validate(S['GET /students']), scopeMiddleware, controlle
         batchTrackId: s.batchTrackId || '—',
         classesHeld: att.totalHeld,
         classesAttended: att.totalAtt,
-        attendancePct: att.pct
+        attendancePct: att.pct,
+        minimum: att.minimum,
+        condonationMin
       };
     });
 
@@ -2118,9 +2126,7 @@ router.get('/students/:trackId/record', validate(S['GET /students/:trackId/recor
     const attDoc = await M.StudentAttendance.findOne({ studentTrackId: student.trackId }).lean();
     const records = attDoc?.records || [];
 
-    const totalHeld = records.reduce((s, r) => s + (r.classesHeld || 0), 0);
-    const totalAtt = records.reduce((s, r) => s + (r.classesAttended || 0), 0);
-    const overallPct = calculateAttendancePct(totalAtt, totalHeld);
+    const { totalHeld, totalAtt, pct: overallPct, adjustmentPct, minimum: minThreshold } = (await attendanceByTrackId([student])).get(student.trackId);
 
     // Subject-wise breakdown
     const subjectBreakdown = records.map(r => ({
@@ -2131,15 +2137,17 @@ router.get('/students/:trackId/record', validate(S['GET /students/:trackId/recor
     }));
 
     // Math projections (classes needed, condonation band)
-    const { minThreshold, condonationBand } = await getControllerAttendancePolicy();
+    const { condonationMin } = await getControllerAttendancePolicy();
+    const condonationBand = [condonationMin, minThreshold];
 
     const math = calculateClassesNeeded({
       currentPresent: totalAtt,
       currentTotal: totalHeld,
       targetPct: minThreshold,
+      correction: adjustmentPct,
       remainingClasses: 30
     });
-    const defaulterBand = calculateDefaulterBand(overallPct, condonationBand);
+    const defaulterBand = totalHeld ? calculateDefaulterBand(overallPct, condonationBand) : null; // nothing marked is not a shortage
 
     // Month Heatmap: current month
     const requestedMonth = sanitizeToString(req.query.month) || getTodayIST().slice(0, 7); // YYYY-MM
@@ -2277,6 +2285,7 @@ router.get('/students/:trackId/record', validate(S['GET /students/:trackId/recor
         totalHeld,
         totalAtt,
         overallPct,
+        adjustmentPct,
         subjectBreakdown
       },
       math: {
@@ -2315,27 +2324,25 @@ router.post('/students/warning-letter', validate(S['POST /students/warning-lette
     if (!isEntityInDeptScope(student, cls, scopeSets)) {
       return res.status(403).json({ error: 'Access denied: Student is outside your department scope' });
     }
-    const attDoc = await M.StudentAttendance.findOne({ studentTrackId }).lean();
-    const records = attDoc?.records || [];
+    const { totalHeld, totalAtt, pct: currentPct, adjustmentPct, minimum: minThreshold } = (await attendanceByTrackId([student])).get(student.trackId);
+    if (!totalHeld) return res.status(400).json({ error: 'No attendance has been marked for this student yet.' });
 
-    const totalHeld = records.reduce((s, r) => s + (r.classesHeld || 0), 0);
-    const totalAtt = records.reduce((s, r) => s + (r.classesAttended || 0), 0);
-    const currentPct = calculateAttendancePct(totalAtt, totalHeld);
-
-    const { minThreshold, condonationBand } = await getControllerAttendancePolicy();
+    const { condonationMin } = await getControllerAttendancePolicy();
+    const condonationBand = [condonationMin, minThreshold];
     const band = calculateDefaulterBand(currentPct, condonationBand);
 
     const math = calculateClassesNeeded({
       currentPresent: totalAtt,
       currentTotal: totalHeld,
       targetPct: minThreshold,
+      correction: adjustmentPct,
       remainingClasses: 30
     });
 
     const refNo = `WL-${new Date().getFullYear()}-${student.registerNo || student.trackId}`;
     const condonationStatus = band === 'condonation' 
-      ? 'Eligible for Condonation Consideration (65%–75% Band)' 
-      : 'Critical Shortage: Below Condonation Limit (<65%)';
+      ? `Eligible for Condonation Consideration (${condonationMin}%–${minThreshold}% Band)` 
+      : `Critical Shortage: Below Condonation Limit (<${condonationMin}%)`;
 
     const letter = {
       refNo,
@@ -2390,7 +2397,7 @@ router.post('/students/warning-letter', validate(S['POST /students/warning-lette
 // GET /api/controller/export/defaulters.csv — Stream CSV export of defaulters
 router.get('/export/defaulters.csv', validate(S['GET /export/defaulters.csv']), scopeMiddleware, controllerAuth, requireCan('export'), async (req, res) => {
   try {
-    const { minThreshold } = await getControllerAttendancePolicy();
+    const { condonationMin } = await getControllerAttendancePolicy();
 
     // Filter by scoped departments
     const deptQuery = {};
@@ -2401,19 +2408,9 @@ router.get('/export/defaulters.csv', validate(S['GET /export/defaulters.csv']), 
 
     const students = await M.Student.find(deptQuery)
       .select('trackId fullName registerNo class section department')
-      .limit(2000)
       .lean();
 
-    const trackIds = students.map(s => s.trackId);
-    const attRecords = await M.StudentAttendance.find({ studentTrackId: { $in: trackIds } }).limit(2000).lean();
-
-    const attMap = new Map();
-    attRecords.forEach(rec => {
-      const totalHeld = (rec.records || []).reduce((s, r) => s + (r.classesHeld || 0), 0);
-      const totalAtt = (rec.records || []).reduce((s, r) => s + (r.classesAttended || 0), 0);
-      const pct = totalHeld > 0 ? Math.round((totalAtt / totalHeld) * 100) : 0;
-      attMap.set(rec.studentTrackId, { totalHeld, totalAtt, pct });
-    });
+    const attMap = await attendanceByTrackId(students);
 
     const rows = [
       ['Register No', 'Student Name', 'Department', 'Class', 'Section', 'Classes Held', 'Classes Attended', 'Attendance %', 'Defaulter Status', 'Classes Needed']
@@ -2421,12 +2418,13 @@ router.get('/export/defaulters.csv', validate(S['GET /export/defaulters.csv']), 
 
     for (const s of students) {
       const att = attMap.get(s.trackId);
-      if (att && att.totalHeld > 0 && att.pct < minThreshold) {
-        const band = calculateDefaulterBand(att.pct);
+      if (att.below) {
+        const band = calculateDefaulterBand(att.pct, [condonationMin, att.minimum]);
         const math = calculateClassesNeeded({
           currentPresent: att.totalAtt,
           currentTotal: att.totalHeld,
-          targetPct: minThreshold
+          targetPct: att.minimum,
+          correction: att.adjustmentPct
         });
 
         rows.push([
@@ -2438,7 +2436,7 @@ router.get('/export/defaulters.csv', validate(S['GET /export/defaulters.csv']), 
           att.totalHeld,
           att.totalAtt,
           `${att.pct}%`,
-          band === 'condonation' ? 'Condonation (65-75%)' : 'Critical (<65%)',
+          band === 'condonation' ? `Condonation (${condonationMin}-${att.minimum}%)` : `Critical (<${condonationMin}%)`,
           math.classesNeeded
         ]);
       }
@@ -2554,7 +2552,8 @@ router.get('/defaulters', validate(S['GET /defaulters']), scopeMiddleware, contr
 
     // Get policy threshold dynamically
     const policySnap = await getControllerAttendancePolicy();
-    const minThreshold = Number(req.query.threshold) || policySnap.minThreshold;
+    const asked = Number(req.query.threshold) || null;
+    const minThreshold = asked || policySnap.minThreshold;
     const condonationMin = policySnap.condonationMin;
     const atRiskUpper = minThreshold + 5;
     const condonationBand = [condonationMin, minThreshold];
@@ -2573,47 +2572,27 @@ router.get('/defaulters', validate(S['GET /defaulters']), scopeMiddleware, contr
       .select('trackId fullName registerNo classId deptId department deptName class section')
       .lean();
 
-    const trackIds = students.map(s => s.trackId).filter(Boolean);
-    const [studentAttRecords, adjMap] = await Promise.all([
-      M.StudentAttendance.find({ studentTrackId: { $in: trackIds } }).lean(),
-      loadAdjustmentSummaryMap(trackIds)
-    ]);
-
-    const attMap = {};
-    studentAttRecords.forEach(rec => {
-      const totalHeld = (rec.records || []).reduce((s, r) => s + (r.classesHeld || 0), 0);
-      const totalAtt = (rec.records || []).reduce((s, r) => s + (r.classesAttended || 0), 0);
-      const rawPct = totalHeld > 0 ? calculateAttendancePct(totalAtt, totalHeld) : 0;
-      const adj = adjMap.get(rec.studentTrackId) || { totalDelta: 0, manualDelta: 0, manualCount: 0 };
-      const pct = Math.round(Math.min(100, Math.max(0, rawPct + adj.totalDelta)) * 10) / 10;
-      attMap[rec.studentTrackId] = {
-        totalHeld,
-        totalAtt,
-        rawPct,
-        pct,
-        adjustmentPct: Math.round(adj.totalDelta * 10) / 10,
-        manualAdjustmentPct: Math.round(adj.manualDelta * 10) / 10,
-        manualAdjustmentCount: adj.manualCount
-      };
-    });
+    const attMap = await attendanceByTrackId(students);
 
     const allDefaulters = [];
     let criticalCount = 0;
     let condonationCount = 0;
 
     students.forEach(s => {
-      const att = attMap[s.trackId];
-      if (!att || att.totalHeld === 0) return;
+      const att = attMap.get(s.trackId);
+      if (att.totalHeld === 0) return;
+      const minimum = asked || att.minimum; // the regulation may have its own
 
-      if (att.pct < minThreshold) {
-        const band = calculateDefaulterBand(att.pct, condonationBand);
+      if (att.pct < minimum) {
+        const band = calculateDefaulterBand(att.pct, [condonationMin, minimum]);
         if (band === 'critical') criticalCount++;
         else if (band === 'condonation') condonationCount++;
 
         const math = calculateClassesNeeded({
           currentPresent: att.totalAtt,
           currentTotal: att.totalHeld,
-          targetPct: minThreshold
+          targetPct: minimum,
+          correction: att.adjustmentPct
         });
 
         allDefaulters.push({
@@ -2631,7 +2610,7 @@ router.get('/defaulters', validate(S['GET /defaulters']), scopeMiddleware, contr
           manualAdjustmentPct: att.manualAdjustmentPct,
           manualAdjustmentCount: att.manualAdjustmentCount,
           pct: att.pct,
-          threshold: minThreshold,
+          threshold: minimum,
           band,
           classesNeeded: math.classesNeeded,
           canReach: math.canReach,
@@ -3715,8 +3694,11 @@ router.get('/workload', validate(S['GET /workload']), scopeMiddleware, controlle
 
     // Canonical Rule-Book workload across ALL departments (same source as /staff/management)
     let workloadByTeacher = {};
+    let saturdayCounts = false;
     try {
-      const trackIds = teachersList.map(t => t.trackId).filter(Boolean);
+      // Also those of other departments who teach these classes: their hours are the hours of their whole week
+      const teaching = slotSources.flatMap(s => Object.values(s.slots || {}).map(x => x && x.teacherTrackId));
+      const trackIds = [...new Set([...teachersList.map(t => t.trackId), ...teaching])].filter(Boolean);
       const load = await findFreeTeachersByClock(
         {
           env: 'production',
@@ -3725,11 +3707,14 @@ router.get('/workload', validate(S['GET /workload']), scopeMiddleware, controlle
         },
         { loadSlotSource: () => getEffective({ env: 'production' }) }
       );
+      saturdayCounts = load?.saturdayMode === 'Mode 2';
       for (const item of (load && Array.isArray(load.teachers) ? load.teachers : [])) {
         const entry = {
           trackId: item.trackId || '',
           fullName: item.fullName || '',
           workload: Number(item.workload || 0),
+          theoryHours: Number(item.theoryHours || 0),
+          labHours: Number(item.labHours || 0),
           prepLoad: Number(item.prepLoad || 0),
           totalLoad: Number(item.totalLoad || 0),
           allowedMax: item.allowedMax != null ? Number(item.allowedMax) : null,
@@ -3752,6 +3737,7 @@ router.get('/workload', validate(S['GET /workload']), scopeMiddleware, controlle
       departments,
       teachers: teachersList.map(t => t.fullName || t.name).filter(Boolean).sort(),
       workloadByTeacher,
+      saturdayCounts,
       data: slotSources
     });
   } catch (err) {
@@ -3824,6 +3810,7 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
       .lean();
     await countType('faculty_leave', M.TeacherLeaveRequest, flQuery, { escalates: true, urgentWhen: { isEmergency: true } });
 
+    const forenoon = await forenoonPeriods();
     await Promise.all(facultyLeaves.map(async (fl) => {
       const age = now - new Date(fl.createdAt).getTime();
       const subs = Array.isArray(fl.substitutions) ? fl.substitutions : [];
@@ -3839,7 +3826,7 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
               if (sl.role !== 'owner' || sl.status !== 'scheduled') continue;
               const pList = expandPeriodNumbers(sl.periodNumber, sl.span, sl.periods);
               for (const p of pList) {
-                if (fl.coverage === 'periods' && Array.isArray(fl.periods) && fl.periods.length && !fl.periods.map(Number).includes(p)) continue;
+                if (!leaveCovers(fl, p, forenoon)) continue; // half a day or single periods: only those need cover
                 const matchSub = subs.find(s => s.date === sl.date && Number(s.periodNumber) === p && (!s.classId || String(s.classId) === String(sl.classId || '')));
                 affectedRows.push({
                   date: sl.date,
@@ -5578,30 +5565,6 @@ router.get('/campus-pulse', validate(S['GET /campus-pulse']), scopeMiddleware, c
 }));
 
 // ─── SHARED HELPERS FOR ATTENDANCE ADJUSTMENTS (NON-DESTRUCTIVE) ───
-async function loadAdjustmentSummaryMap(trackIds) {
-  const map = new Map();
-  if (!Array.isArray(trackIds) || !trackIds.length || !M.AttendanceAdjustment) return map;
-  const docs = await M.AttendanceAdjustment.find({ studentTrackId: { $in: trackIds } })
-    .select('studentTrackId deltaPct kind')
-    .lean();
-  for (const d of docs || []) {
-    const tid = d.studentTrackId;
-    if (!tid) continue;
-    let cur = map.get(tid);
-    if (!cur) {
-      cur = { totalDelta: 0, manualDelta: 0, manualCount: 0 };
-      map.set(tid, cur);
-    }
-    const delta = Number(d.deltaPct) || 0;
-    cur.totalDelta += delta;
-    if (d.kind === 'ADMIN_MANUAL') {
-      cur.manualDelta += delta;
-      cur.manualCount += 1;
-    }
-  }
-  return map;
-}
-
 function assertCanAdjustAttendance(req, res) {
   if (req.scope?.isActingHod) {
     res.status(403).json({ error: 'Only the department’s own HOD or the Principal can adjust attendance percentages.' });
@@ -5646,12 +5609,10 @@ router.post('/defaulters/adjust', controllerNoticeLimiter, validate(S['POST /def
   if (!scoped) return;
   const { students, clsMap } = scoped;
 
-  const trackIds = students.map(s => s.trackId).filter(Boolean);
-  const [attDocs, adjMap] = await Promise.all([
-    M.StudentAttendance.find({ studentTrackId: { $in: trackIds } }).lean(),
-    loadAdjustmentSummaryMap(trackIds)
-  ]);
-  const attMap = new Map(attDocs.map(a => [a.studentTrackId, a]));
+  const attMap = await attendanceByTrackId(students);
+  // The semester of the correction is the one last taught
+  const stored = await M.StudentAttendance.find({ studentTrackId: { $in: students.map(s => s.trackId) } }).select('studentTrackId records.sem').lean();
+  const lastSem = new Map(stored.map(a => [a.studentTrackId, a.records?.at(-1)?.sem]));
 
   const actorName = req.user.fullName || req.user.name || 'HOD';
   const toCreate = [];
@@ -5659,19 +5620,13 @@ router.post('/defaulters/adjust', controllerNoticeLimiter, validate(S['POST /def
   let skippedCount = 0;
 
   for (const st of students) {
-    const att = attMap.get(st.trackId);
-    const records = (att && Array.isArray(att.records)) ? att.records : [];
-    const totalHeld = records.reduce((sum, r) => sum + (r.classesHeld || 0), 0);
-    const totalAtt = records.reduce((sum, r) => sum + (r.classesAttended || 0), 0);
+    const { totalHeld, rawPct, pct: currentPct } = attMap.get(st.trackId);
     if (!totalHeld) {
       skippedCount++;
       results.push({ studentTrackId: st.trackId, skipped: true, why: 'No classes held' });
       continue;
     }
 
-    const rawPct = calculateAttendancePct(totalAtt, totalHeld);
-    const existingDelta = (adjMap.get(st.trackId)?.totalDelta) || 0;
-    const currentPct = Math.round(Math.min(100, Math.max(0, rawPct + existingDelta)) * 10) / 10;
     const desiredPct = mode === 'target'
       ? Math.min(100, Math.max(0, Number(targetPct)))
       : Math.min(100, Math.max(0, currentPct + Number(deltaPct)));
@@ -5684,8 +5639,7 @@ router.post('/defaulters/adjust', controllerNoticeLimiter, validate(S['POST /def
     }
 
     const cls = st.classId ? clsMap.get(String(st.classId)) : null;
-    const lastRec = records.length ? records[records.length - 1] : null;
-    const semester = Number(cls?.sem || st.sem || st.semester || lastRec?.sem || 1) || 1;
+    const semester = Number(cls?.sem || st.sem || st.semester || lastSem.get(st.trackId) || 1) || 1;
     const academicYear = String(cls?.batch || st.academicYear || '').trim();
 
     toCreate.push({
@@ -5744,9 +5698,12 @@ router.post('/defaulters/revert-adjustments', controllerNoticeLimiter, validate(
   const allowedTrackIds = scoped.students.map(s => s.trackId).filter(Boolean);
 
   const actorName = req.user.fullName || req.user.name || 'HOD';
+  const { year } = await countedDays() || {};
   const existing = await M.AttendanceAdjustment.find({
     studentTrackId: { $in: allowedTrackIds },
-    kind: 'ADMIN_MANUAL'
+    kind: 'ADMIN_MANUAL',
+    // The list shows the corrections of this year; those of earlier years stay
+    ...(year ? { appliedAt: { $gte: new Date(`${year.start}T00:00:00+05:30`) } } : {})
   }).select('_id studentTrackId deltaPct').lean();
 
   if (!existing.length) {
@@ -5787,12 +5744,7 @@ router.post('/defaulters/notify-advisors', controllerNoticeLimiter, validate(S['
   if (!scoped) return;
   const { students, clsMap } = scoped;
 
-  const trackIds = students.map(s => s.trackId).filter(Boolean);
-  const [attDocs, adjMap] = await Promise.all([
-    M.StudentAttendance.find({ studentTrackId: { $in: trackIds } }).lean(),
-    loadAdjustmentSummaryMap(trackIds)
-  ]);
-  const attMap = new Map(attDocs.map(a => [a.studentTrackId, a]));
+  const attMap = await attendanceByTrackId(students);
 
   const byAdvisor = new Map();
   let missingAdvisorCount = 0;
@@ -5803,18 +5755,12 @@ router.post('/defaulters/notify-advisors', controllerNoticeLimiter, validate(S['
       missingAdvisorCount++;
       continue;
     }
-    const att = attMap.get(st.trackId);
-    const held = (att?.records || []).reduce((sum, r) => sum + (r.classesHeld || 0), 0);
-    const attended = (att?.records || []).reduce((sum, r) => sum + (r.classesAttended || 0), 0);
-    const rawPct = held > 0 ? calculateAttendancePct(attended, held) : 0;
-    const delta = adjMap.get(st.trackId)?.totalDelta || 0;
-    const effPct = Math.round(Math.min(100, Math.max(0, rawPct + delta)) * 10) / 10;
     if (!byAdvisor.has(advTrackId)) byAdvisor.set(advTrackId, []);
     byAdvisor.get(advTrackId).push({
       name: st.fullName || 'Student',
       regNo: st.registerNo || '—',
       className: st.class || cls?.name || '—',
-      pct: effPct
+      pct: attMap.get(st.trackId).pct ?? 0
     });
   }
 
@@ -5875,8 +5821,7 @@ router.post('/defaulters/notify-advisors', controllerNoticeLimiter, validate(S['
 // ─── ONE-CLICK DEFAULTER WARNING BATCH (HOD / CLASS ADVISOR IN CONTROLLER) ───
 router.post('/defaulters/warn-batch', controllerNoticeLimiter, validate(S['POST /defaulters/warn-batch']), scopeMiddleware, controllerAuth, requireCan('warnStudents'), asyncHandler(async (req, res, next) => {
   try {
-    const { studentTrackIds, threshold = 75, customNote = '', sendEmail = true } = req.body;
-    const minReq = Number(threshold) || 75;
+    const { studentTrackIds, threshold, customNote = '', sendEmail = true } = req.body;
     const actorName = req.user.fullName || req.user.name || 'HOD / Advisor';
 
     const query = { trackId: { $in: studentTrackIds } };
@@ -5898,25 +5843,19 @@ router.post('/defaulters/warn-batch', controllerNoticeLimiter, validate(S['POST 
       return res.status(404).json({ error: 'No eligible defaulter students found within your scope.' });
     }
 
-    const trackIds = students.map(s => s.trackId).filter(Boolean);
-    const attDocs = await M.StudentAttendance.find({ studentTrackId: { $in: trackIds } }).lean();
-    const attMap = new Map(attDocs.map(a => [a.studentTrackId, a]));
+    const attMap = await attendanceByTrackId(students);
 
     const mailer = require('../utils/mailer');
     let sentCount = 0;
     let emailCount = 0;
 
     for (const s of students) {
-      const att = attMap.get(s.trackId);
-      let held = 0, attended = 0;
-      if (att && Array.isArray(att.records)) {
-        held = att.records.reduce((acc, r) => acc + (r.classesHeld || 0), 0);
-        attended = att.records.reduce((acc, r) => acc + (r.classesAttended || 0), 0);
-      }
-      const pct = held > 0 ? Math.round((attended / held) * 1000) / 10 : 0;
-      const need = (pct < minReq && minReq < 100) ? Math.max(0, Math.ceil((minReq * held - 100 * attended) / (100 - minReq))) : 0;
+      const { totalHeld: held, totalAtt: attended, pct, minimum, adjustmentPct: correction } = attMap.get(s.trackId);
+      if (!held) continue; // nothing was marked, so there is nothing to warn about
+      const minReq = Number(threshold) || minimum;
+      const { need } = marginOf({ held, present: attended, correction, minimum: minReq, below: pct < minReq });
 
-      const msg = `Attendance Warning: Your current attendance is ${pct}% (${attended}/${held}), below the ${minReq}% requirement.` +
+      const msg = `Attendance Warning: Your current attendance is ${pct}% (${attended}/${held}${correction ? `, with a correction of ${correction > 0 ? '+' : ''}${correction}%` : ''}), below the ${minReq}% requirement.` +
         (need > 0 ? ` You must attend the next ${need} consecutive class${need === 1 ? '' : 'es'} to recover eligibility.` : '') +
         (customNote ? ` Note from ${actorName}: ${customNote}` : '');
 
@@ -5950,12 +5889,12 @@ router.post('/defaulters/warn-batch', controllerNoticeLimiter, validate(S['POST 
       actorName,
       req.user.role || 'hod',
       'Defaulter Warning Batch Sent',
-      `Dispatched attendance shortage warnings to ${sentCount} student(s) (${emailCount} emailed) at <${minReq}% threshold`,
+      `Dispatched attendance shortage warnings to ${sentCount} student(s) (${emailCount} emailed)${threshold ? ` at <${threshold}% threshold` : ''}`,
       'attendance',
       'warning',
       req.ip,
       req.user.sessionId,
-      { module: 'controller', sentCount, emailCount, threshold: minReq }
+      { module: 'controller', sentCount, emailCount, threshold: threshold || null }
     );
 
     return res.json({
@@ -6053,7 +5992,8 @@ router.get('/exam-eligibility', validate(S['GET /exam-eligibility']), scopeMiddl
   const search = String(sanitizeToString(req.query.search) || '').toLowerCase();
 
   const policySnap = await getControllerAttendancePolicy();
-  const cutoff = Number(req.query.cutoff) || policySnap.minThreshold || 75;
+  const asked = Number(req.query.cutoff) || null;
+  const generalCutoff = asked || policySnap.minThreshold;
   const condonationMin = req.query.condonationMin != null && req.query.condonationMin !== ''
     ? Number(req.query.condonationMin)
     : (policySnap.condonationMin || 65);
@@ -6071,9 +6011,8 @@ router.get('/exam-eligibility', validate(S['GET /exam-eligibility']), scopeMiddl
     .lean();
 
   const trackIds = students.map(s => s.trackId).filter(Boolean);
-  const [attRecords, adjMap, pendingClaims] = await Promise.all([
-    M.StudentAttendance.find({ studentTrackId: { $in: trackIds } }).lean(),
-    loadAdjustmentSummaryMap(trackIds),
+  const [attMap, pendingClaims] = await Promise.all([
+    attendanceByTrackId(students),
     M.OdRetroClaim
       ? M.OdRetroClaim.find({
           status: 'pending',
@@ -6081,16 +6020,6 @@ router.get('/exam-eligibility', validate(S['GET /exam-eligibility']), scopeMiddl
         }).select('claimId claimType title dates periodNumbers students').lean()
       : []
   ]);
-
-  const attMap = {};
-  for (const rec of attRecords) {
-    const totalHeld = (rec.records || []).reduce((s, r) => s + (r.classesHeld || 0), 0);
-    const totalAtt = (rec.records || []).reduce((s, r) => s + (r.classesAttended || 0), 0);
-    const rawPct = totalHeld > 0 ? calculateAttendancePct(totalAtt, totalHeld) : 0;
-    const adj = adjMap.get(rec.studentTrackId) || { totalDelta: 0, manualDelta: 0, manualCount: 0 };
-    const pct = Math.round(Math.min(100, Math.max(0, rawPct + adj.totalDelta)) * 10) / 10;
-    attMap[rec.studentTrackId] = { totalHeld, totalAtt, rawPct, pct, adjustmentPct: Math.round(adj.totalDelta * 10) / 10, manualAdjustmentCount: adj.manualCount };
-  }
 
   const retroMap = {};
   for (const cl of pendingClaims || []) {
@@ -6114,8 +6043,9 @@ router.get('/exam-eligibility', validate(S['GET /exam-eligibility']), scopeMiddl
   const rows = [];
 
   for (const s of students) {
-    const att = attMap[s.trackId];
+    const att = attMap.get(s.trackId);
     if (!att || att.totalHeld === 0) continue;
+    const cutoff = asked || att.minimum; // the regulation may have its own
 
     let band = 'eligible';
     if (att.pct < condonationMin) {
@@ -6129,12 +6059,12 @@ router.get('/exam-eligibility', validate(S['GET /exam-eligibility']), scopeMiddl
     }
 
     const math = att.pct < cutoff
-      ? calculateClassesNeeded({ currentPresent: att.totalAtt, currentTotal: att.totalHeld, targetPct: cutoff })
+      ? calculateClassesNeeded({ currentPresent: att.totalAtt, currentTotal: att.totalHeld, targetPct: cutoff, correction: att.adjustmentPct })
       : { classesNeeded: 0, canReach: true, message: 'Eligible' };
 
     const retro = retroMap[s.trackId] || { count: 0, estPeriods: 0, claimIds: [] };
     const projectedAtt = Math.min(att.totalHeld, att.totalAtt + retro.estPeriods);
-    const projectedPct = att.totalHeld > 0 ? calculateAttendancePct(projectedAtt, att.totalHeld) : att.pct;
+    const projectedPct = judge({ held: att.totalHeld, present: projectedAtt, correction: att.adjustmentPct, minimum: cutoff }).pct;
     const retroClearsThreshold = att.pct < cutoff && retro.count > 0 && projectedPct >= cutoff;
     if (retroClearsThreshold) retroRescueCount++;
 
@@ -6181,7 +6111,7 @@ router.get('/exam-eligibility', validate(S['GET /exam-eligibility']), scopeMiddl
 
   return res.json({
     ok: true,
-    cutoff,
+    cutoff: generalCutoff,
     condonationMin,
     summary: {
       totalStudents: rows.length,
@@ -6208,19 +6138,7 @@ router.get('/timetable-overview', validate(S['GET /timetable-overview']), scopeM
     : req.controllerContext.deptId;
   const commitDept = ttDeptId && ttDeptId !== 'all' ? { 'approvals.deptId': ttDeptId } : {};
 
-  // BUG-088: Match /inbox pending commit filter so withdrawn/rejected/approved commits are never counted
-  const pendingCommitQuery = {
-    status: 'pending_approval',
-    approvals: {
-      $elemMatch: {
-        status: 'pending',
-        ...(ttDeptId && ttDeptId !== 'all' ? { deptId: ttDeptId } : {})
-      }
-    }
-  };
-  if (req.user?._id) {
-    pendingCommitQuery['author.id'] = { $ne: req.user._id };
-  }
+  const pendingCommitQuery = controllerDesk.pendingCommits({ deptIds: ttDeptId && ttDeptId !== 'all' ? [ttDeptId] : null, me: req.user?._id });
 
   const [pendingCommits, upcomingCommits, activeWorkspaces, hallClashCount] = await Promise.all([
     M.TimetableCommit
@@ -6376,7 +6294,7 @@ router.get('/department-scorecard', validate(S['GET /department-scorecard']), sc
   const isAll = !req.scope?.deptFiltered && Boolean(req.scope?.isPrincipalUser || req.scope?.asRole === 'principal' || (Array.isArray(req.scope?.deptCodes) && req.scope.deptCodes.includes('ALL')));
   const todayStr = getTodayIST();
   const policySnap = await getControllerAttendancePolicy();
-  const minThreshold = policySnap.minThreshold || 75;
+  const minThreshold = policySnap.minThreshold;
 
   const deptQuery = isAll ? {} : { code: { $in: req.scope.deptCodes } };
   const depts = await M.Department.find(deptQuery).select('_id code name').sort({ code: 1 }).lean();
@@ -6403,10 +6321,7 @@ router.get('/department-scorecard', validate(S['GET /department-scorecard']), sc
       : []
   ]);
 
-  const studentTrackIds = students.map(s => s.trackId).filter(Boolean);
-  const attRecords = studentTrackIds.length
-    ? await M.StudentAttendance.find({ studentTrackId: { $in: studentTrackIds } }).select('studentTrackId records').lean()
-    : [];
+  const attMap = await attendanceByTrackId(students);
 
   const stuDeptByTrack = {};
   const deptIdToCode = {};
@@ -6470,14 +6385,9 @@ router.get('/department-scorecard', validate(S['GET /department-scorecard']), sc
     if (code && cardMap[code]) cardMap[code].pendingApprovals++;
   }
 
-  for (const rec of attRecords) {
-    const code = stuDeptByTrack[rec.studentTrackId];
-    if (!code || !cardMap[code]) continue;
-    const held = (rec.records || []).reduce((sum, x) => sum + (x.classesHeld || 0), 0);
-    const att = (rec.records || []).reduce((sum, x) => sum + (x.classesAttended || 0), 0);
-    if (held > 0 && calculateAttendancePct(att, held) < minThreshold) {
-      cardMap[code].defaulterCount++;
-    }
+  for (const [trackId, att] of attMap) {
+    const code = stuDeptByTrack[trackId];
+    if (att.below && code && cardMap[code]) cardMap[code].defaulterCount++;
   }
 
   const departments = Object.values(cardMap).map(c => ({
@@ -6564,12 +6474,13 @@ router.get('/staff/management', validate(S['GET /staff/management']), scopeMiddl
 
   // Hours in the live timetable, across every department, counted by the rulebook (services/workload.js).
   // A failure here leaves the hours blank instead of hiding the whole staff list.
+  // The limits are the rulebook's too, so that this list and the workload page give one status.
   let loadByTrackId = new Map();
   try {
     const load = await findFreeTeachersByClock({
       env: 'production', date: getTodayIST(), teacherFilter: { trackId: { $in: list.slice(0, 200).map(t => t.trackId) } }
     }, { loadSlotSource: () => getEffective({ env: 'production' }) }); // the standing week, not one date with its substitutes
-    loadByTrackId = new Map(load.teachers.map(t => [t.trackId, t.workload]));
+    loadByTrackId = new Map(load.teachers.map(t => [t.trackId, t]));
   } catch (err) {
     console.error('[Staff Management Workload Error]:', err.message);
   }
@@ -6614,7 +6525,8 @@ router.get('/staff/management', validate(S['GET /staff/management']), scopeMiddl
         floorLoad: rule ? rule.floorLoad : 10
       },
       hasWorkloadOverride,
-      weeklyHours: loadByTrackId.has(t.trackId) ? loadByTrackId.get(t.trackId) : null,
+      weeklyHours: loadByTrackId.get(t.trackId)?.workload ?? null,
+      weekLimits: { min: loadByTrackId.get(t.trackId)?.minPerWeek ?? null, max: loadByTrackId.get(t.trackId)?.allowedMax ?? null },
       leaveBalance: {
         takenDays: bal ? ['casualLeave', 'medicalLeave', 'earnedLeave'].reduce((n, k) => n + (bal.balances[k]?.used || 0), 0) : null,
         waitingDays: bal ? ['casualLeave', 'medicalLeave', 'earnedLeave'].reduce((n, k) => n + (bal.balances[k]?.pending || 0), 0) : null,

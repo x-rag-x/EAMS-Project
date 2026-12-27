@@ -144,6 +144,8 @@
     'defaulters-table': 'Student Name | Class | Attendance % | To reach',
     'exam-elig-tbody': 'Student | Class | Current %',
     'records-table': 'Class | Period | Subject | Present',
+    'atl-students': 'Name | Class | Attendance',
+    'atl-departments': 'Department | Attendance | Below',
     'daily-rpt-table': 'Section | Held | Late | Present %',
     'punct-rpt-table': 'Faculty | Conducted | On-Time',
     'monthly-rpt-table': 'Class | Days | Attendance %',

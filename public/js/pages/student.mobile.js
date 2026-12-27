@@ -193,10 +193,11 @@
       : !low ? 'You can miss ' + plural(a.canMiss, 'more period') + (a.canMissDays ? ', about ' + plural(a.canMissDays, 'day') : '') + ', and stay at ' + min + '%.'
         : a.need == null ? 'The minimum of ' + min + '% cannot be reached again this year. Talk to your class advisor.'
           : 'Attend the next ' + plural(a.need, 'period') + (a.needDays ? ', about ' + plural(a.needDays, 'day') : '') + ', to reach ' + min + '%.';
+    if (a.correction) say += ' The percentage includes a correction of ' + (a.correction > 0 ? '+' : '−') + Math.abs(a.correction) + '%.';
     var months = d.months.filter(function (m) { return m.pct != null; }).reverse();
-    draw(root, '<section class="mob-score' + (low ? ' low' : '') + '" aria-label="Overall attendance"><div class="mob-score-h"><b>' + (a.pct == null ? '0' : esc(a.pct)) + '<small>%</small></b><span>' + (none ? 'No classes counted yet' : low ? 'Below the minimum' : 'Eligible for exams') + '</span></div>' +
+    draw(root, '<section class="mob-score' + (low ? ' low' : '') + '" aria-label="Overall attendance"><div class="mob-score-h"><b>' + (a.pct == null ? '—' : esc(a.pct) + '<small>%</small>') + '</b><span>' + (none ? 'No classes counted yet' : low ? 'Below the minimum' : 'Eligible for exams') + '</span></div>' +
       '<div class="mob-gauge big' + (low ? ' low' : '') + '" style="--p:' + (Number(a.pct) || 0) + '%;--m:' + Number(min) + '%"><i></i><em>' + esc(min) + '% needed</em></div><p>' + esc(say) + '</p></section>' +
-      '<dl class="mob-facts"><div><dt>Periods attended</dt><dd>' + esc(a.present) + ' of ' + esc(a.total) + '</dd></div><div><dt>Full days missed</dt><dd>' + esc(a.absentDays) + '</dd></div><div><dt>Days in a row</dt><dd>' + esc(d.streaks.current) + '</dd></div></dl>' +
+      '<dl class="mob-facts"><div><dt>Periods attended</dt><dd>' + esc(a.present) + ' of ' + esc(a.total) + '</dd></div>' + '<div><dt>Full days missed</dt><dd>' + esc(a.absentDays) + '</dd></div><div><dt>Days in a row</dt><dd>' + esc(d.streaks.current) + '</dd></div></dl>' +
       calendarHtml(d, c.cls) +
       (months.length ? '<section class="mob-sec"><div class="mob-h"><h2>By month</h2><span>' + esc(d.academicYear.label) + '</span></div><ul class="mob-list mob-months">' + months.map(function (m) {
         return '<li><button type="button" class="mob-li" data-mob="att-month" data-ym="' + esc(m.ym) + '" data-up="1"><b>' + esc(m.name) + '</b>' + gauge(m.pct, min) + '<span class="mob-pct' + (m.low ? ' low' : '') + '">' + esc(m.pct) + '%</span></button></li>';

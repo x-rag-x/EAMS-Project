@@ -106,7 +106,7 @@ describe('Check before the bell', () => {
     assert.equal((await bell.checkUpcoming(at('08:51')))[0].boards, 1);
     assert.match((await inbox(w.sudo))[0].body, /the smart board in LH-204 \(Board 4\) is off/);
     assert.equal((await bell.checkUpcoming(at('10:40')))[0].boards, 0);
-    await M.SmartBoard.updateOne({ _id: board._id }, { $set: { connectionStatus: 'Connected' } });
+    await M.SmartBoard.updateOne({ _id: board._id }, { $set: { connectionStatus: 'Connected', lastSeenAt: new Date() } });
     bell._forget();
     assert.equal((await bell.checkUpcoming(at('10:40')))[0].boards, 0);
     assert.equal((await inbox(w.hod)).length, 0);

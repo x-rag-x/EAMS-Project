@@ -3336,7 +3336,7 @@ html.signout-shut { overflow: hidden !important; }
   position: fixed;
   left: 0;
   top: 0;
-  z-index: 10050;
+  z-index: 12500;
   display: flex;
   flex-direction: column;
   gap: 5px;

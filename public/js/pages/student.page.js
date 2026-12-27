@@ -429,7 +429,7 @@ function applyPortalSettings(cfg) {
   var today = new Date();
   var minDate = new Date(today);
   minDate.setDate(today.getDate() - backdateDays);
-  var minDateStr = minDate.toISOString().slice(0, 10);
+  var minDateStr = new Date(minDate.getTime() - minDate.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
   var fromInp = document.getElementById('input-from-date');
   var toInp = document.getElementById('input-to-date');
@@ -3589,7 +3589,7 @@ function loadODData() {
 
     if (attPctEl && _data && _data.attendance) {
 
-      attPctEl.textContent = (_data.attendance.overallPercentage || 100) + ' %';
+      attPctEl.textContent = _data.attendance.totalClasses ? _data.attendance.overall + ' %' : '— %';
 
     }
 

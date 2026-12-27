@@ -16,8 +16,8 @@ describe('Audit 3.12 · Group H static checks (backups, boards, access, 404, pol
 
   it('BUG-027: rooms.page.js derives smart board online status from heartbeat check', () => {
     const rooms = read('public/js/pages/rooms.page.js');
-    assert.match(rooms, /BUG-027: Single heartbeat check/);
-    assert.match(rooms, /const online = !isStale &&/);
+    assert.match(rooms, /BoardSignal\.state\(b\)/);
+    assert.doesNotMatch(rooms, /connectionStatus === 'Connected'/);
   });
 
   it('BUG-035: app.js sets Cache-Control no-store on portal HTML and guard.js checks pageshow bfcache', () => {
@@ -42,7 +42,7 @@ describe('Audit 3.12 · Group H static checks (backups, boards, access, 404, pol
   });
 
   it('BUG-073: settings.routes.js records Sudo Admin active role instead of teacher', () => {
-    assert.match(read('routes/settings.routes.js'), /isSudoAdmin\(user\) \? 'Sudo Admin'/);
+    assert.match(read('routes/settings.routes.js'), /actorRole\(user\)/);
   });
 
   it('BUG-086: rooms.page.js shows Not set instead of hardcoded fake IP addresses', () => {

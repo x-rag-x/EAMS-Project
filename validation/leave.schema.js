@@ -65,6 +65,7 @@ module.exports = {
       date: f.dateYmd,
       periodNumber: f.period.optional(),
       period: f.period.optional(),
+      periods: z.string().trim().max(64).regex(/^[0-9,\s]*$/).optional(),
       _t: optCacheBuster
     }).strict()
   },

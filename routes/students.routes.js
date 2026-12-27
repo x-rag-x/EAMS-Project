@@ -17,7 +17,8 @@ const { logAction } = require('../utils/logAction');
 const countService = require('../services/countService');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { targetInScope, adminFilter } = require('../services/students/scope');
-const { percentagesByTrackId, trackIdsInBand } = require('../services/students/attendance');
+const { trackIdsInBand } = require('../services/students/attendance');
+const { standingsOf, standingOf } = require('../services/students/standing');
 const account = require('../services/students/account');
 const { overview } = require('../services/students/overview');
 const { studentAccessLimiter, studentResetLimiter } = require('../utils/rateLimiters');
@@ -355,7 +356,7 @@ router.get('/', authMiddleware, validate(S['GET /']), async (req, res) => {
       ? await M.User.find({ trackId: { $in: trackIds } }).select('trackId status').lean()
       : [];
     var shadowMap = new Map(shadowUsers.map(function (u) { return [u.trackId, u]; }));
-    var percentages = await percentagesByTrackId(trackIds.filter(Boolean));
+    var standings = await standingsOf(list);
 
     var students = list.map(function (s) {
       var shadow = shadowMap.get(s.trackId);
@@ -387,7 +388,7 @@ router.get('/', authMiddleware, validate(S['GET /']), async (req, res) => {
         residency: s.residency || 'dayscholar',
         admissionType: s.admissionType || 'Regular',
         isRep: Boolean(s.isRep),
-        attendancePercentage: percentages.has(s.trackId) ? percentages.get(s.trackId) : null,
+        attendancePercentage: standings.get(String(s._id))?.pct ?? null,
         active: shadow ? shadow.status === 'active' : true,
         status: shadow ? shadow.status : 'active'
       };
@@ -420,8 +421,8 @@ router.get('/summary', authMiddleware, canView, validate(S['GET /summary']), asy
   }
   const rows = await M.Student.find({ $and: clauses }).select('trackId residency admissionType createdAt deptId classId').lean();
   const trackIds = rows.map(r => r.trackId).filter(Boolean);
-  const [percentages, shadows] = await Promise.all([
-    percentagesByTrackId(trackIds),
+  const [standings, shadows] = await Promise.all([
+    standingsOf(rows),
     M.User.find({ role: 'student', status: { $ne: 'active' }, trackId: { $in: trackIds } }).select('trackId').lean()
   ]);
   const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -437,7 +438,7 @@ router.get('/summary', authMiddleware, canView, validate(S['GET /summary']), asy
       newThisWeek: rows.filter(r => r.createdAt && now - new Date(r.createdAt).getTime() < WEEK).length,
       hostellers: rows.filter(r => r.residency === 'hostel').length,
       lateral: rows.filter(r => r.admissionType === 'Lateral Entry').length,
-      below75: [...percentages.values()].filter(p => p < 75).length,
+      below75: [...standings.values()].filter(s => s.pct !== null && s.pct < 75).length,
       restricted: shadows.length,
       departments: new Set(rows.map(r => String(r.deptId || '')).filter(Boolean)).size,
       classes: new Set(rows.map(r => String(r.classId || '')).filter(Boolean)).size,
@@ -899,7 +900,7 @@ router.get('/:id', authMiddleware, validate(S['GET /:id']), async (req, res) => 
       residency: student.residency || 'dayscholar',
       admissionType: student.admissionType || 'Regular',
       isRep: Boolean(student.isRep),
-      attendancePercentage: (await percentagesByTrackId([student.trackId].filter(Boolean))).get(student.trackId) ?? null,
+      attendancePercentage: (await standingOf(student))?.pct ?? null,
       monthlyAttendance,
       attendanceRegistry,
       academicParticipation,

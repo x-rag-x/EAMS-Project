@@ -10,7 +10,7 @@
    ":not(#_#_)" only adds weight, so that a page's older rules for one popup (#m-... .modal) do not win. An inline style
    still wins, so a script can hide a part with style.display. */
 
-:root { --mp-pad: 24px; --mp-line: var(--br, rgba(27, 94, 32, .12)); --mp-ink: var(--td, #1a2e1a); --mp-soft: var(--tmu, #557555); --mp-main: var(--gD, #1b5e20); --mp-tint: var(--gLt, #e8f5e9); --mp-veil: rgba(10, 22, 12, .46); }
+:root { --mp-pad: 24px; --mp-btn: 10px; --mp-line: var(--br, rgba(27, 94, 32, .12)); --mp-ink: var(--td, #1a2e1a); --mp-soft: var(--tmu, #557555); --mp-main: var(--gD, #1b5e20); --mp-tint: var(--gLt, #e8f5e9); --mp-veil: rgba(10, 22, 12, .42); }
 
 [data-pop]:not(#_#_) {
   position: fixed; inset: 0; box-sizing: border-box; align-items: center; justify-content: center; margin: 0; padding: 24px; overflow: hidden;
@@ -21,8 +21,8 @@
 
 [data-pop]:not(#_#_) > .mp-card {
   position: relative; box-sizing: border-box; display: flex; flex-direction: column; width: 100%; min-width: 0; max-width: 640px; height: auto; min-height: 0; max-height: min(860px, 100%);
-  margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: 20px; background: #fff; color: var(--mp-ink); text-align: left;
-  font-family: 'Poppins', system-ui, sans-serif; box-shadow: 0 30px 80px -20px rgba(0, 0, 0, .42), 0 6px 18px rgba(0, 0, 0, .08); transform: none; transition: none;
+  margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--mp-line); border-radius: 16px; background: #fff; color: var(--mp-ink); text-align: left;
+  font-family: 'Poppins', system-ui, sans-serif; box-shadow: 0 18px 48px -12px rgba(0, 0, 0, .24), 0 4px 16px rgba(27, 94, 32, .08); transform: none; transition: none;
 }
 [data-pop="sm"]:not(#_#_) > .mp-card { max-width: 440px; }
 [data-pop="lg"]:not(#_#_) > .mp-card { max-width: 920px; }
@@ -41,14 +41,14 @@
 
 /* ── Head ── */
 [data-pop]:not(#_#_) .mp-hd {
-  flex: none; display: flex; align-items: center; justify-content: flex-start; gap: 12px; box-sizing: border-box; width: auto; min-height: 0; margin: 0; padding: 18px 16px 16px var(--mp-pad);
-  border: 0; border-bottom: 1px solid var(--mp-line); border-radius: 0; background: #fff; color: var(--mp-ink);
+  flex: none; display: flex; align-items: center; justify-content: flex-start; gap: 12px; box-sizing: border-box; width: auto; min-height: 0; margin: 0; padding: 18px var(--mp-pad) 14px;
+  border: 0; border-bottom: 1px solid var(--mp-line); border-radius: 0; background: #fff; color: var(--mp-ink); position: relative; z-index: 25; overflow: visible;
 }
 [data-pop]:not(#_#_) .mp-hd > :has(.mp-ttl) { flex: 1 1 auto; min-width: 0; }
 [data-pop]:not(#_#_) .mp-hd > .mp-ttl { flex: 1 1 auto; min-width: 0; }
-[data-pop]:not(#_#_) .mp-ttl { margin: 0; padding: 0; font: 600 18px/1.35 'Poppins', system-ui, sans-serif; letter-spacing: 0; text-transform: none; text-align: left; color: var(--mp-ink); overflow-wrap: anywhere; }
+[data-pop]:not(#_#_) .mp-ttl { margin: 0; padding: 0; font: 700 18px/1.35 'Poppins', system-ui, sans-serif; letter-spacing: -0.01em; text-transform: none; text-align: left; color: var(--mp-ink); overflow-wrap: anywhere; }
 [data-pop]:not(#_#_) .mp-ttl re-icon { color: var(--mp-main); vertical-align: -3px; }
-[data-pop]:not(#_#_) .mp-sub { margin: 2px 0 0; font: 400 12.5px/1.5 'Poppins', system-ui, sans-serif; letter-spacing: 0; text-transform: none; color: var(--mp-soft); }
+[data-pop]:not(#_#_) .mp-sub { margin: 3px 0 0; font: 400 12px/1.45 'Poppins', system-ui, sans-serif; letter-spacing: 0; text-transform: none; color: var(--mp-soft); }
 [data-pop]:not(#_#_) .mp-sub:empty { display: none; }
 
 /* an icon at the start of the head, a paragraph and a note in the middle */
@@ -65,19 +65,19 @@ div.mp-note { margin: 0; line-height: 1.55; }
 .mp-note.warn { border-color: #fde68a; background: #fffbeb; color: #92400e; }
 .mp-note.danger { border-color: #fecaca; background: #fef2f2; color: #991b1b; }
 
-/* one close button: the same cross everywhere, whatever the page wrote into the button */
+/* one close button: classic Muster green rounded-square close control */
 [data-pop]:not(#_#_) .mp-x {
-  position: static; order: 9; flex: none; display: inline-grid; place-items: center; box-sizing: border-box; width: 36px; min-width: 36px; height: 36px; min-height: 36px; margin: 0 0 0 auto; padding: 0;
-  border: 0; border-radius: 11px; background: transparent; color: var(--mp-soft); font-size: 0; line-height: 0; box-shadow: none; cursor: pointer; transform: none; transition: background-color .15s, color .15s;
+  position: static; order: 9; flex: none; display: inline-grid; place-items: center; box-sizing: border-box; width: 32px; min-width: 32px; height: 32px; min-height: 32px; margin: 0 0 0 auto; padding: 0;
+  border: 1px solid rgba(27, 94, 32, .22); border-radius: 8px; background: var(--mp-tint); color: var(--mp-main); font-size: 0; line-height: 0; box-shadow: none; cursor: pointer; transform: none; transition: background-color .15s, border-color .15s, color .15s;
 }
 [data-pop]:not(#_#_) .mp-x > * { display: none; }
 [data-pop]:not(#_#_) .mp-x::before { content: none; }
 [data-pop]:not(#_#_) .mp-x::after {
-  content: ''; position: static; width: 18px; height: 18px; margin: 0; border: 0; border-radius: 0; background: currentColor; opacity: 1; transform: none;
-  -webkit-mask: var(--mp-cross) center / 18px no-repeat; mask: var(--mp-cross) center / 18px no-repeat;
+  content: ''; position: static; width: 16px; height: 16px; margin: 0; border: 0; border-radius: 0; background: currentColor; opacity: 1; transform: none;
+  -webkit-mask: var(--mp-cross) center / 16px no-repeat; mask: var(--mp-cross) center / 16px no-repeat;
   --mp-cross: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E");
 }
-[data-pop]:not(#_#_) .mp-x:hover { background: var(--mp-tint); color: var(--mp-main); }
+[data-pop]:not(#_#_) .mp-x:hover { background: rgba(27, 94, 32, .14); border-color: rgba(27, 94, 32, .38); color: var(--mp-main); }
 [data-pop]:not(#_#_) .mp-x:active { transform: scale(.94); }
 
 /* ── Middle: the only part that scrolls ── */
@@ -89,13 +89,13 @@ div.mp-note { margin: 0; line-height: 1.55; }
 /* what stands between the head and the middle: tabs, a notice, the search of a list */
 [data-pop]:not(#_#_) :is(.mp-card, .mp-form) > :not(.mp-hd, .mp-bd, .mp-ft, .mp-form, input, [data-pop-wide]) { flex: none; box-sizing: border-box; margin: 14px var(--mp-pad) 0; }
 
-/* two or three views in one popup */
-.pop-tabs { display: inline-flex; gap: 4px; max-width: 100%; padding: 4px; border: 1px solid var(--mp-line); border-radius: 12px; background: var(--mp-tint); overflow-x: auto; scrollbar-width: none; }
-.pop-tabs > button { flex: none; min-height: 34px; margin: 0; padding: 0 16px; border: 0; border-radius: 9px; background: none; box-shadow: none; color: var(--mp-soft); font: 500 13px/1.3 'Poppins', system-ui, sans-serif; white-space: nowrap; cursor: pointer; transition: background-color .18s, color .18s; }
-.pop-tabs > button:hover { color: var(--mp-main); }
-.pop-tabs > button:is(.act, .active, [aria-pressed="true"], [aria-selected="true"]) { background: var(--mp-main); color: #fff; font-weight: 600; }
+/* two or three views in one popup — classic Muster mint strip with white active tab */
+.pop-tabs { display: inline-flex; gap: 4px; max-width: 100%; padding: 4px; border: 1px solid var(--mp-line); border-radius: 10px; background: rgba(255, 255, 255, .72); overflow-x: auto; scrollbar-width: none; }
+.pop-tabs > button { flex: none; min-height: 32px; margin: 0; padding: 0 14px; border: 0; border-radius: 8px; background: none; box-shadow: none; color: var(--mp-soft); font: 600 12.5px/1.3 'Poppins', system-ui, sans-serif; white-space: nowrap; cursor: pointer; transition: background-color .16s, color .16s, box-shadow .16s; }
+.pop-tabs > button:hover { color: var(--mp-main); background: rgba(255, 255, 255, .6); }
+.pop-tabs > button:is(.act, .active, [aria-pressed="true"], [aria-selected="true"]) { background: #fff; color: var(--mp-main); font-weight: 700; box-shadow: 0 2px 6px rgba(27, 94, 32, .12), inset 0 0 0 1px rgba(27, 94, 32, .1); }
 
-.mp-card > .pop-tabs { align-self: flex-start; max-width: calc(100% - 2 * var(--mp-pad)); }
+[data-pop]:not(#_#_) > .mp-card > .pop-tabs { display: flex; align-self: stretch; width: auto; max-width: none; margin: 0; padding: 8px var(--mp-pad); gap: 6px; border: 0; border-bottom: 1px solid var(--mp-line); border-radius: 0; background: var(--mp-tint); }
 
 /* a wide table scrolls sideways in its own box */
 .pop-wide { max-width: 100%; overflow-x: auto; scrollbar-width: thin; }
@@ -147,9 +147,9 @@ div.mp-note { margin: 0; line-height: 1.55; }
 /* ── Foot ── */
 [data-pop]:not(#_#_) .mp-ft {
   position: static; flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; box-sizing: border-box; width: auto; margin: 0; padding: 14px var(--mp-pad);
-  border: 0; border-top: 1px solid var(--mp-line); border-radius: 0; background: #fff;
+  border: 0; border-top: 1px solid var(--mp-line); border-radius: 0; background: #fafcfa;
 }
-[data-pop]:not(#_#_) .mp-ft :is(button, a) { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 42px; margin: 0; padding: 0 20px; border-radius: var(--mp-btn, 999px); font: 600 13.5px/1.3 'Poppins', system-ui, sans-serif; letter-spacing: 0; text-transform: none; }
+[data-pop]:not(#_#_) .mp-ft :is(button, a) { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; margin: 0; padding: 0 18px; border-radius: var(--mp-btn, 10px); font: 600 13px/1.3 'Poppins', system-ui, sans-serif; letter-spacing: 0; text-transform: none; }
 [data-pop]:not(#_#_) .mp-ft > * { flex: 0 1 auto; }
 [data-pop]:not(#_#_) .mp-ft [hidden] { display: none; }
 [data-pop]:not(#_#_) .mp-ft > .mp-left { margin-right: auto; }
