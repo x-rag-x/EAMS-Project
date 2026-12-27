@@ -2,7 +2,7 @@
 
 /**
  * A full college for the phone checks (MUSTER_UI_PLAN.md phase 2): enough departments, classes, subjects, teachers,
- * students, leaves, exams, hostel residents and exports to fill every list and table, with names as long as real ones.
+ * students, leaves, exams and exports to fill every list and table, with names as long as real ones.
  */
 
 const mongoose = require('mongoose');
@@ -82,17 +82,6 @@ module.exports = async function seedPhoneFit() {
     });
   }
 
-  const warden = await mintAuthSession('warden', { deptId: cse._id, fullName: 'Wasim Akram', username: 'wasim.akram' });
-  const hostel = await M.Hostel.create({ code: 'BH', name: 'Boys Hostel', gender: 'boys' });
-  const block = await M.HostelBlock.create({ hostelId: hostel._id, code: 'BH-A', name: 'Cauvery Block', floors: 3, wardenTrackId: warden.trackId });
-  const year = new Date().getMonth() >= 5 ? new Date().getFullYear() : new Date().getFullYear() - 1;
-  await Promise.all(Array.from({ length: 16 }, async (_, r) => {
-    const room = await M.HostelRoom.create({ blockId: block._id, floor: 1 + Math.floor(r / 6), roomNo: `${1 + Math.floor(r / 6)}0${r % 6}`, capacity: 3 });
-    for (const [b, bed] of ['A', 'B', 'C'].entries()) {
-      await M.HostelAllocation.create({ studentTrackId: students[r * 3 + b].trackId, roomId: room._id, bed, academicYear: `${year}-${year + 1}`, status: 'approved' });
-    }
-  }));
-
   const sudo = await M.Teacher.findOne({ username: 'sudo.admin' });
   await M.Log.collection.insertMany(Array.from({ length: 30 }, (_, i) => ({
     trackId: `TR-LOG-${pad(900000 + i, 6)}`, userName: nameOf(i), userId: sudo._id, role: 'teacher', action: 'UPDATE_TIMETABLE_WORKSPACE', category: 'admin', severity: 'info', createdAt: new Date(Date.now() - i * 60000), timestamp: new Date(Date.now() - i * 60000),
@@ -103,7 +92,6 @@ module.exports = async function seedPhoneFit() {
   return {
     ...seed,
     hod: person(hod, 'Hema Priya Balakrishnan', { isHod: true, deptId: String(cse._id), specials: hod.user.specials }),
-    warden: person(warden, 'Wasim Akram', { isWarden: true, specials: warden.user.specials }),
-    aStudent: students[0].trackId, aTeacher: teachers[0].trackId, blockId: String(block._id), oid: String(new mongoose.Types.ObjectId()),
+    aStudent: students[0].trackId, aTeacher: teachers[0].trackId, oid: String(new mongoose.Types.ObjectId()),
   };
 };

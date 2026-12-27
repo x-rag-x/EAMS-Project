@@ -37,6 +37,8 @@ module.exports = defineConfig({
     },
     {
       name: 'desktop-standard-1280x720',
+      // Functional & phone-fit specs already cover behavior once at 1366x768; re-run only the 19-portal layout sweep at 1280x720.
+      testMatch: /portals-desktop\.spec\.js$/,
       use: { viewport: { width: 1280, height: 720 } },
     },
   ],

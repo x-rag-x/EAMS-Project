@@ -8,15 +8,13 @@ const { startMongo, stopMongo } = require('../../_infra/mongo');
 const { getApp } = require('../../_infra/app');
 const { mintAuthSession } = require('../../_infra/auth');
 
-describe('Ring 5 · Domain 11 · Hostel Scope & Trust Engine', () => {
+describe('Ring 5 · Domain 11 · Trust Engine', () => {
   let app;
-  let warden;
   let admin;
 
   before(async () => {
     await startMongo({ replicaSet: true });
     app = getApp();
-    warden = await mintAuthSession('warden');
     admin = await mintAuthSession('admin');
   });
 
@@ -24,17 +22,12 @@ describe('Ring 5 · Domain 11 · Hostel Scope & Trust Engine', () => {
     await stopMongo({ drop: true });
   });
 
-  it('loads hostelScope middleware and trustDailyService cleanly', () => {
-    const hostelScope = require('../../../middleware/hostelScope');
+  it('loads trustDailyService cleanly', () => {
     const trustDaily = require('../../../services/trustDailyService');
-    assert.ok(hostelScope && (typeof hostelScope === 'function' || typeof hostelScope === 'object'));
     assert.ok(trustDaily && typeof trustDaily === 'object');
   });
 
-  it('hostel and trust endpoints enforce auth and never return 500', async () => {
-    const hRes = await request(app).get('/api/hostel/hostels').set(warden.authHeader);
-    assert.notEqual(hRes.status, 500);
-
+  it('trust endpoints enforce auth and never return 500', async () => {
     const tRes = await request(app).get('/api/trust/summary').set(admin.authHeader);
     assert.notEqual(tRes.status, 500);
   });

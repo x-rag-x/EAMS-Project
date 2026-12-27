@@ -78,6 +78,7 @@ async function cmdRun(flags, positionals, { commandName = 'run', defaultRings = 
   const nonPw = tests.filter((t) => t.runner !== 'playwright').length;
   const total = nonPw + (tests.length > nonPw ? 1 : 0);
   const orch = new TestOrchestrator();
+  orch.on('test:log', (line) => console.log(line));
   orch.on('test:end', ({ workerId, result }) => {
     done += 1;
     const mark = result.ok ? '\x1b[32mPASS\x1b[0m' : '\x1b[31mFAIL\x1b[0m';
@@ -90,6 +91,7 @@ async function cmdRun(flags, positionals, { commandName = 'run', defaultRings = 
     bail: Boolean(flags.bail),
     coverage: Boolean(flags.coverage),
     seed: flags.seed ? Number(flags.seed) : null,
+    shard: flags.shard || null,
   });
 
   const runDir = saveRunArtifacts(result);

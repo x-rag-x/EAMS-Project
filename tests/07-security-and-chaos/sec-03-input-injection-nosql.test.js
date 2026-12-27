@@ -70,18 +70,6 @@ describe('Ring 7 · SEC-03 · Input Guard, Exploit Regressions, NoSQL, ReDoS & F
       .send({ classId: 'cls1; DROP TABLE', assignments: [{ classId: 'cls1', subjectId: 'sub1', teacherId: 't1', hallNo: '101' }] });
     assert.equal(r1.status, 400);
 
-    const r2 = await request(app)
-      .post('/api/hostel/checkin')
-      .set(student.authHeader)
-      .send({ token: 'a'.repeat(129), deviceId: 'dev_123' });
-    assert.ok([400, 403].includes(r2.status), `Expected 400/403 for oversized hostel token (got ${r2.status})`);
-
-    const r3 = await request(app)
-      .post('/api/hostel/checkin')
-      .set(student.authHeader)
-      .send({ token: 'rc1.12345.sig', deviceId: 'd'.repeat(129) });
-    assert.ok([400, 403].includes(r3.status), `Expected 400/403 for oversized hostel deviceId (got ${r3.status})`);
-
     const r4 = await request(app)
       .post('/api/exam-attendance')
       .set(teacher.authHeader)
@@ -151,7 +139,6 @@ describe('Ring 7 · SEC-03 · Input Guard, Exploit Regressions, NoSQL, ReDoS & F
       { file: 'routes/liveSession.routes.js', minSanitize: 3 },
       { file: 'routes/quickPass.routes.js', minSanitize: 2 },
       { file: 'routes/qrAttendance.routes.js', minSanitize: 4 },
-      { file: 'routes/hostel.routes.js', minSanitize: 2 },
     ];
     for (const c of checks) {
       const src = fs.readFileSync(path.join(ROOT, c.file), 'utf8');

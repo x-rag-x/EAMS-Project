@@ -13,7 +13,7 @@ const mongoose = require('mongoose');
 const { freezeIST } = require('../../_infra/clock');
 const { startMongo, stopMongo } = require('../../_infra/mongo');
 const { getApp } = require('../../_infra/app');
-const { TODAY, NOW, seedScheduleWeek } = require('../../_fixtures/scheduleWeek');
+const { NOW, seedScheduleWeek } = require('../../_fixtures/scheduleWeek');
 const { invalidateSettingsCache } = require('../../../utils/settingsCache');
 const { formatVersionLabel } = require('../../../services/draftOps');
 const archiveIntegrity = require('../../../jobs/archiveIntegrity');
@@ -47,33 +47,6 @@ describe('India time on a server in UTC', () => {
     const res = await request(app).get('/api/controller/day-dashboard').set(w.hod.authHeader);
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.equal(res.body.data.currentPeriod?.number, 3, JSON.stringify(res.body.data.currentPeriod));
-  });
-
-  describe('a hostel outing', () => {
-    const ask = async (student, from, to) => {
-      invalidateSettingsCache();
-      const res = await request(app).post('/api/hostel/leaves').set(student.authHeader)
-        .send({ type: 'outing', from: `${from}:00+05:30`, to: `${to}:00+05:30`, destination: 'Town', reason: 'Shopping for books' });
-      return res;
-    };
-    const statusOf = (res) => {
-      assert.ok(res.status < 300, JSON.stringify(res.body));
-      return res.body.data.status;
-    };
-    before(async () => {
-      await M.Settings.updateOne({ key: 'hostel' }, { $set: { card: 'hostel', value: { enabled: true, outing: { enabled: true, autoApprove: true, sameDayOnly: true, maxPerWeek: 3, notDuringClassHours: true } } } }, { upsert: true });
-    });
-
-    it('is approved by itself when the return is by 21:00', async () => {
-      assert.equal(statusOf(await ask(w.students[0], `${TODAY}T18:00`, `${TODAY}T21:00`)), 'approved');
-    });
-    it('goes to the warden when the return is later', async () => {
-      assert.equal(statusOf(await ask(w.students[1], `${TODAY}T18:00`, `${TODAY}T22:30`)), 'pending_warden');
-    });
-    it('is one day from early morning to noon, though UTC changes its date in between', async () => {
-      const res = await ask(w.students[2], '2026-12-27T05:00', '2026-12-27T12:00'); // a Sunday
-      assert.notEqual(res.body.error, 'Outing passes must start and end on the same day.');
-    });
   });
 
   it('a draft version carries the college\'s time and day', () => {

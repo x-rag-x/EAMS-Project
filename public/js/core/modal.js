@@ -554,7 +554,10 @@ function openModal(id, openerEl) {
   _scheduleDraftInit(el);
 
   // Focus trap: auto-focus first focusable element
-  setTimeout(function () {
+  if (el._focusTimer) clearTimeout(el._focusTimer);
+  el._focusTimer = setTimeout(function () {
+    el._focusTimer = null;
+    if (!el.classList.contains('open')) return;                    // closed before the timer fired
     if (el.contains(document.activeElement)) return;               // the page has chosen a field already
     var focusable = el.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
     if (focusable.length > 0) {
@@ -573,6 +576,10 @@ function closeModal(id, _force) {
   var el = typeof id === 'string' ? document.getElementById(id) : id;
   if (!el) return;
   if (el.id === 'eams-popup-window-bg') return;
+  if (el._focusTimer) {
+    clearTimeout(el._focusTimer);
+    el._focusTimer = null;
+  }
 
   el.classList.remove('open');
   if (el._hadInlineDisplay === 'none' || el.classList.contains('modal-bg')) {

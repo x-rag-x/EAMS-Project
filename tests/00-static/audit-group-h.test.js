@@ -14,10 +14,6 @@ describe('Audit 3.12 · Group H static checks (backups, boards, access, 404, pol
     assert.match(appJs, /res\.status\(404\)\.type\('html'\)/);
   });
 
-  it('BUG-020: hostel.page.js replaces placeholders with an empty state on error', () => {
-    assert.match(read('public/js/pages/hostel.page.js'), /No Hostel Block Assigned/);
-  });
-
   it('BUG-027: rooms.page.js derives smart board online status from heartbeat check', () => {
     const rooms = read('public/js/pages/rooms.page.js');
     assert.match(rooms, /BUG-027: Single heartbeat check/);

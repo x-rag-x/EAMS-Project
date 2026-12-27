@@ -11,7 +11,6 @@ const { computeTrustBand, isSelfAttendanceAllowed } = require('../../utils/trust
 const { csvCell } = require('../../utils/csv');
 const { normalizeIp } = require('../../utils/clientIp');
 const { getCurrentISTYear, getCurrentISTMonth, normalizeLeaveType } = require('../../utils/leaveBalance');
-const { SOURCE_PRIORITY, canOverrideStatus } = require('../../utils/hostelPrecedence');
 const { buildZipBuffer, crc32 } = require('../../utils/zipBuilder');
 
 describe('Ring 1 · Core Utils & Frozen IST Clock Determinism', () => {
@@ -82,11 +81,6 @@ describe('Ring 1 · Core Utils & Frozen IST Clock Determinism', () => {
     assert.equal(getCurrentISTYear(), 2026);
     assert.equal(getCurrentISTMonth(), '2026-08');
     assert.ok(normalizeLeaveType('CL') || normalizeLeaveType('casual'));
-  });
-
-  it('hostelPrecedence enforces source priority ordering', () => {
-    assert.ok(SOURCE_PRIORITY && typeof SOURCE_PRIORITY === 'object');
-    assert.equal(typeof canOverrideStatus, 'function');
   });
 
   it('zipBuilder produces valid PK ZIP buffer with deterministic CRC32', () => {

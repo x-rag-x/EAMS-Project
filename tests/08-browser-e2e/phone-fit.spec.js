@@ -185,15 +185,10 @@ const LISTS = [
   ['Admin Teachers', 'sudo', '/admin/teacher', '#tgr .teacher-card'],
   ['Trust students', 'sudo', '/admin/trust/students', '#trust-students-tbody tr:not(.phn-row-more)'],
   ['Timetable Subjects', 'sudo', '/timetable/subjects', '.tt-subj-catalog .cs-sb'],
-  ['Hostel roll call', 'warden', '/hostel/tonight', '#roster-cards-container .resident-card'],
 ];
 for (const [name, who, address, item] of LISTS) {
   test(`2.5 ${name} loads 20 at a time on a phone, and all at once on a computer`, async ({ page }) => {
     await open(page, who, address);
-    if (who === 'warden') { // the names come with the roll call
-      await page.locator('#open-rollcall-btn').click();
-      await page.getByRole('button', { name: 'Open Roll Call' }).last().click();
-    }
     await expect(page.locator(item).nth(19)).toBeAttached({ timeout: 25000 });
     await expect(page.locator(item)).toHaveCount(20);
     await page.getByRole('button', { name: /^Show 20 more/ }).click();

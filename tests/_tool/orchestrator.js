@@ -6,6 +6,8 @@
  */
 
 const { spawn } = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const EventEmitter = require('events');
@@ -75,17 +77,21 @@ function runSingleNodeTest(testMeta, { workerId, coverage = false, seed = null, 
   });
 }
 
-function runPlaywrightSuite(testMetas, { signal = null } = {}) {
+function runPlaywrightSuite(testMetas, { signal = null, shard = null, onLog = null } = {}) {
   return new Promise((resolve) => {
     const startedAt = Date.now();
     const pwCli = require.resolve('@playwright/test/cli');
     const configPath = path.join(ROOT_DIR, 'tests/08-browser-e2e/playwright.config.js');
-    const args = [pwCli, 'test', '--config', configPath, '--reporter=json'];
+    const reporterPath = path.join(__dirname, 'pwLiveReporter.js');
+    const jsonOutPath = path.join(os.tmpdir(), `muster-pw-${process.pid}-${crypto.randomBytes(4).toString('hex')}.json`);
+    const args = [pwCli, 'test', '--config', configPath, `--reporter=${reporterPath}`];
+    if (shard) args.push(`--shard=${shard}`);
 
     const env = {
       ...process.env,
       NODE_ENV: 'test',
       TZ: 'Asia/Kolkata',
+      MUSTER_PW_JSON_OUT: jsonOutPath,
     };
     // Let Playwright use its own bundled Chromium unless PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH is explicitly set
 
@@ -97,38 +103,42 @@ function runPlaywrightSuite(testMetas, { signal = null } = {}) {
 
     let stdout = '';
     let stderr = '';
+    let outBuf = '';
     const onAbort = () => { try { child.kill('SIGTERM'); } catch (_) {} };
     if (signal) signal.addEventListener('abort', onAbort, { once: true });
 
-    child.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
-    child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
+    child.stdout.on('data', (d) => {
+      const chunk = d.toString('utf8');
+      stdout += chunk;
+      if (onLog) {
+        outBuf += chunk;
+        const lines = outBuf.split(/\r?\n/);
+        outBuf = lines.pop();
+        for (const line of lines) {
+          if (line.trim()) onLog(line);
+        }
+      }
+    });
+    child.stderr.on('data', (d) => {
+      const chunk = d.toString('utf8');
+      stderr += chunk;
+      if (onLog && chunk.trim()) onLog(chunk.trimEnd());
+    });
 
     child.on('close', (code) => {
       if (signal) signal.removeEventListener('abort', onAbort);
+      if (onLog && outBuf.trim()) onLog(outBuf);
       const durationMs = Date.now() - startedAt;
-      const cases = [];
+      let cases = [];
       try {
-        const parsed = JSON.parse(stdout);
-        const walkSuite = (suite) => {
-          for (const spec of suite.specs || []) {
-            for (const t of spec.tests || []) {
-              const res = (t.results || [])[t.results.length - 1] || {};
-              cases.push({
-                testId: `tests/08-browser-e2e/${spec.file || 'e2e'}::${spec.title} [${t.projectName || 'desktop'}]`,
-                file: `tests/08-browser-e2e/${spec.file || 'portals-desktop.spec.js'}`,
-                ring: 8,
-                ringName: 'e2e',
-                title: `${spec.title} [${t.projectName || 'desktop'}]`,
-                status: res.status === 'passed' ? 'pass' : (res.status === 'skipped' ? 'skip' : 'fail'),
-                durationMs: res.duration || 0,
-                error: res.error ? (res.error.message || String(res.error)) : null,
-              });
-            }
-          }
-          for (const childSuite of suite.suites || []) walkSuite(childSuite);
-        };
-        for (const s of parsed.suites || []) walkSuite(s);
-      } catch (_) {}
+        if (fs.existsSync(jsonOutPath)) {
+          const parsed = JSON.parse(fs.readFileSync(jsonOutPath, 'utf8'));
+          if (Array.isArray(parsed.cases)) cases = parsed.cases;
+        }
+      } catch (_) {
+      } finally {
+        try { if (fs.existsSync(jsonOutPath)) fs.unlinkSync(jsonOutPath); } catch (_) {}
+      }
 
       const primaryMeta = testMetas[0] || {
         relPath: 'tests/08-browser-e2e/portals-desktop.spec.js',
@@ -155,6 +165,7 @@ class TestOrchestrator extends EventEmitter {
     const bail = Boolean(options.bail);
     const coverage = Boolean(options.coverage);
     const seed = options.seed ?? null;
+    const shard = options.shard || null;
     const signal = options.signal || null;
 
     const nodeTests = tests.filter((t) => t.runner !== 'playwright');
@@ -187,7 +198,11 @@ class TestOrchestrator extends EventEmitter {
     if (dbTests.length > 0 && !aborted) await runPool(dbTests, Math.min(2, workers));
     if (pwTests.length > 0 && !aborted && !(signal && signal.aborted)) {
       this.emit('test:start', { workerId: 1, test: pwTests[0] });
-      const pwResults = await runPlaywrightSuite(pwTests, { signal });
+      const pwResults = await runPlaywrightSuite(pwTests, {
+        signal,
+        shard,
+        onLog: (line) => this.emit('test:log', line),
+      });
       for (const r of pwResults) {
         fileResults.push(r);
         this.emit('test:end', { workerId: 1, result: r });
