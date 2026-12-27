@@ -3,6 +3,7 @@
    The cards and the "Show more" button are built by js/shared/phonePortal.shared.js; the top bar is css/phone.bar.css.
    The student and the teacher page have their own phone layout (mobile.shell.css). */
 
+html, body { overflow-x: clip; }
 :is(.phn-details, .phn-load):focus-visible { outline: 2px solid var(--gK); outline-offset: 2px; }
 
 /* ── The page: less empty edge, headings above their buttons ── */

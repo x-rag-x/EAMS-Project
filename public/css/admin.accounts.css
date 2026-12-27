@@ -93,3 +93,4 @@
 .ac-box.is-pass code{padding:7px 12px;border-radius:9px;background:#fff;font-family:'JetBrains Mono',monospace;font-size:15px}
 .ac-box.is-pass small{width:100%;font-size:12px;color:#92500a}
 @media (max-width:1240px){.ac-row{grid-template-columns:minmax(180px,1.2fr) minmax(200px,1.6fr) 84px 168px}.ac-place{display:none}}
+@media (max-width:720px){.ac-tools{flex-wrap:wrap}.ac-search{flex:1 1 100%;max-width:none;min-width:0}.ac-tools select{flex:1 1 100%;width:100%;min-width:0}}
