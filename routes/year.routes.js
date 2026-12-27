@@ -11,6 +11,7 @@ const S = require('../validation/year.schema');
 const { logAction } = require('../utils/logAction');
 const { invalidateSettingsCache } = require('../utils/settingsCache');
 const { normalizeYearRange, isValidYearRange, toBatchTrackId } = require('../utils/yearFormat');
+const { syncClassesFromYear } = require('../services/batchSemesterSync');
 
 // GET /api/year - Get all academic years
 router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res) => {
@@ -295,12 +296,15 @@ router.post('/', authMiddleware, requirePage('manage', 'create', { tab: 'years' 
       createdBy: req.user.trackId || req.user.name,
       isCurrent: isCurrent || false
     });
+    const syncResult = year.isCurrent ? await syncClassesFromYear(year) : { updatedCount: 0 };
     await logAction(
       req.user.trackId || req.user._id,
       req.user.name,
       req.user.role,
       'Academic Year Created',
-      normAcademicYear,
+      syncResult.updatedCount > 0
+        ? `${normAcademicYear} (synced ${syncResult.updatedCount} active class${syncResult.updatedCount === 1 ? '' : 'es'})`
+        : normAcademicYear,
       'year',
       'info',
       req.ip,
@@ -310,6 +314,7 @@ router.post('/', authMiddleware, requirePage('manage', 'create', { tab: 'years' 
         subType: 'entry-create',
         trackId: req.user.trackId,
         actingWithAdminRights: req.user.actingWithAdminRights,
+        syncedClassesCount: syncResult.updatedCount,
         changes: { before: null, after: year.toObject ? year.toObject() : year }
       }
     );
@@ -392,12 +397,15 @@ router.put('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'years' 
   if (historyEntries.length > 0) updates.$push = { history: { $each: historyEntries } };
 
   const updatedYear = await M.Year.findByIdAndUpdate(req.params.id, updates, { returnDocument: 'after', runValidators: true });
+  const syncResult = updatedYear.isCurrent ? await syncClassesFromYear(updatedYear) : { updatedCount: 0 };
   await logAction(
     req.user.trackId || req.user._id,
     req.user.name,
     req.user.role,
     'Academic Year Updated',
-    updatedYear.academicYear,
+    syncResult.updatedCount > 0
+      ? `${updatedYear.academicYear} (synced ${syncResult.updatedCount} active class${syncResult.updatedCount === 1 ? '' : 'es'})`
+      : updatedYear.academicYear,
     'year',
     'info',
     req.ip,
@@ -407,6 +415,7 @@ router.put('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'years' 
       subType: 'field-edit',
       trackId: req.user.trackId,
       actingWithAdminRights: req.user.actingWithAdminRights,
+      syncedClassesCount: syncResult.updatedCount,
       changes: { before, after: updatedYear.toObject ? updatedYear.toObject() : updatedYear }
     }
   );

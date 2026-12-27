@@ -16,7 +16,7 @@ const { postEvent } = require('../../services/bulk/messages');
 const { bus } = require('../../services/bulk/progress');
 const { sendWaiting, waitingRows, portalUrlFrom, isMailEnabled } = require('../../services/bulk/mail');
 const { currentWindow, windowInfo } = require('../../services/bulk/window');
-const { windowSections } = require('./window.routes');
+const { windowSections, countUnassignedSections } = require('./window.routes');
 const { logAction } = require('../../utils/logAction');
 const { bulkActionLimiter, bulkHeavyLimiter } = require('../../utils/rateLimiters');
 
@@ -81,7 +81,7 @@ router.get('/overview', authMiddleware, validate(S['GET /overview']), requireBul
     currentWindow()
   ]);
   const info = windowInfo(w);
-  const sections = await windowSections(info);
+  const [sections, sectionsUnassigned] = await Promise.all([windowSections(info), countUnassignedSections(info)]);
   const byDept = new Map();
   for (const s of sections) {
     const k = s.deptId;
@@ -108,7 +108,8 @@ router.get('/overview', authMiddleware, validate(S['GET /overview']), requireBul
       finalize: finalize.length,
       mailWaiting,
       sectionsDone: sections.filter(s => s.status === 'committed').length,
-      sectionsTotal: sections.length
+      sectionsTotal: sections.length,
+      sectionsUnassigned
     },
     mailEnabled: await isMailEnabled(),
     window: info,

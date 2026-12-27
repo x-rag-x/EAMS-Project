@@ -1073,7 +1073,16 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'students
     if (lastName !== undefined) stu.lastName = sanitizeFullName(lastName);
   }
 
-  if (regNo) stu.registerNo = regNo;
+  if (regNo) {
+    const cleanRegNo = String(regNo).trim();
+    if (cleanRegNo !== String(stu.registerNo || '').trim()) {
+      const dupReg = await M.Student.findOne({ _id: { $ne: stu._id }, registerNo: cleanRegNo }).select('_id fullName').lean();
+      if (dupReg) {
+        return res.status(409).json({ error: `Register number "${cleanRegNo}" is already assigned to another student (${dupReg.fullName || 'existing student'}).` });
+      }
+    }
+    stu.registerNo = cleanRegNo;
+  }
   if (rollNo !== undefined) stu.rollNo = String(rollNo).trim();
   if (className !== undefined) stu.class = className;
   if (classId !== undefined) stu.classId = classId;
@@ -1103,7 +1112,21 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'students
     stu.admissionType = (String(admissionType).toLowerCase().includes('lateral')) ? 'Lateral Entry' : 'Regular';
   }
 
-  await stu.save();
+  try {
+    await stu.save();
+  } catch (saveErr) {
+    if (saveErr && saveErr.code === 11000) {
+      const key = Object.keys(saveErr.keyPattern || {})[0] || 'record';
+      if (key === 'registerNo') {
+        return res.status(409).json({ error: `Register number "${stu.registerNo}" is already assigned to another student.` });
+      }
+      if (key === 'trackId') {
+        return res.status(409).json({ error: `Track ID "${stu.trackId}" is already assigned to another student.` });
+      }
+      return res.status(409).json({ error: `A student with this ${key} already exists.` });
+    }
+    throw saveErr;
+  }
 
   const after = stu.toObject();
   delete after.password;

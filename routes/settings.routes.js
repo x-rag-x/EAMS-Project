@@ -9,6 +9,7 @@ const { authMiddleware, getRoleModel, requirePage, requireRole } = require('../m
 const { validate } = require('../middleware/validate');
 const S = require('../validation/settings.schema');
 const { logAction } = require('../utils/logAction');
+const { isSudoAdmin } = require('../utils/access');
 const { sendError } = require('../utils/sendError');
 const cfg = require('../config');
 const { deleteAuthLimiter, publicSettingsLimiter, settingsVersionLimiter } = require('../utils/rateLimiters');
@@ -720,6 +721,7 @@ router.get('/teacher-portal', authMiddleware, validate(S['GET /teacher-portal'])
         medicalLeaveAllowance: Number(tea.medicalLeaveAllowance ?? 10),
         earnedLeaveAllowance: Number(tea.earnedLeaveAllowance ?? 15),
         allowPeriodLeave: tea.allowPeriodLeave !== false,
+        requireSubstitution: tea.requireSubstitution !== false,
         allowSwaps: tea.allowSwaps !== false,
         substituteAnswerMin: Number(settingsMap.substitution?.expireBeforePeriodMin ?? 120)
       },
@@ -887,7 +889,7 @@ router.get('/history', authMiddleware, validate(S['GET /history']), requirePage(
 // GET /api/settings — Load all domain settings
 router.get('/', authMiddleware, validate(S['GET /']), requirePage('settings', 'view'), async (req, res) => {
   try {
-    const rows = await M.Settings.find({ key: { $ne: 'special_delete_password' } }).lean();
+    const rows = await M.Settings.find({ key: { $nin: ['special_delete_password', 'google_oauth_vault', 'google_oauth_states'] } }).lean();
     const grouped = {};
     const CARD_KEYS = Array.from(new Set([
       ...Object.keys(DEFAULT_SETTINGS_MAP),
@@ -991,7 +993,7 @@ router.post('/verify-delete-password', authMiddleware, validate(S['POST /verify-
     await logAction(
       req.user.trackId || req.user._id,
       req.user.name,
-      req.user.role,
+      isSudoAdmin(req.user) ? 'Sudo Admin' : req.user.role,
       'Delete Auth Failed',
       'Wrong delete password attempt',
       'security',
@@ -1049,7 +1051,7 @@ router.post('/reset', authMiddleware, deleteAuthLimiter, validate(S['POST /reset
     await logAction(
       req.user._id,
       req.user.name,
-      req.user.role,
+      isSudoAdmin(req.user) ? 'Sudo Admin' : req.user.role,
       'Settings Reset',
       'All settings restored to factory defaults',
       'settings',
@@ -1083,7 +1085,7 @@ function requireSettingsOrMaintControl(action) {
 // GET /api/settings/:key
 router.get('/:key', authMiddleware, validate(S['GET /:key']), requireSettingsOrMaintControl('view'), async (req, res) => {
   try {
-    if (req.params.key === 'special_delete_password') return res.status(403).json({ error: 'Forbidden' });
+    if (['special_delete_password', 'google_oauth_vault', 'google_oauth_states'].includes(req.params.key)) return res.status(403).json({ error: 'Forbidden' });
     const key = req.params.key;
     if (DEFAULT_SETTINGS_MAP[key]) {
       const val = await getSetting(key);
@@ -1102,7 +1104,7 @@ router.get('/:key', authMiddleware, validate(S['GET /:key']), requireSettingsOrM
 });
 
 async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
-  if (!key || key === 'special_delete_password' || !VALID_SETTING_KEYS.has(key)) {
+  if (!key || ['special_delete_password', 'google_oauth_vault', 'google_oauth_states'].includes(key) || !VALID_SETTING_KEYS.has(key)) {
     throw Object.assign(new Error('Unknown or restricted setting domain'), { status: 400, details: [{ path: 'key', code: 'invalid_key', message: 'Unknown or restricted setting domain' }] });
   }
   if (key === 'controllerRights') { // one place only: PUT /api/controller/rights, for the Sudo Admin
@@ -1315,7 +1317,7 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
     await logAction(
       user?._id,
       user?.name || 'Admin',
-      user?.role || 'admin',
+      isSudoAdmin(user) ? 'Sudo Admin' : (user?.role || 'admin'),
       action,
       details,
       'maintenance',
@@ -1333,7 +1335,7 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
     await logAction(
       user?._id,
       user?.name || 'Admin',
-      user?.role || 'admin',
+      isSudoAdmin(user) ? 'Sudo Admin' : (user?.role || 'admin'),
       'Settings Updated',
       `Setting domain: ${key}`,
       'settings',
@@ -1396,7 +1398,7 @@ router.put('/', authMiddleware, validate(S['PUT /']), requirePage('settings', 'e
 // PUT /api/settings/:key — Save & Audit Specific Setting Domain
 router.put('/:key', authMiddleware, validate(S['PUT /:key']), requireSettingsOrMaintControl('edit'), async (req, res) => {
   try {
-    if (req.params.key === 'special_delete_password') return res.status(403).json({ error: 'Forbidden' });
+    if (['special_delete_password', 'google_oauth_vault', 'google_oauth_states'].includes(req.params.key)) return res.status(403).json({ error: 'Forbidden' });
 
     const key = req.params.key;
     if (!VALID_SETTING_KEYS.has(key)) {

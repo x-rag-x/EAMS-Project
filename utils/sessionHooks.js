@@ -122,11 +122,15 @@ async function onAttendanceSaved({ classId, date, periodNumber, savedBy, counts,
         session.productionVersionId = tt?.headTrackId ? `${tt.headTrackId}_v${ver}` : '';
       } catch (_) {}
     }
+    // BUG-062: Keep the first save timestamp and on-time verdict when correcting an already-saved register
+    const prevAtt = session.attendance && session.attendance.savedAt ? session.attendance : null;
     session.attendance = {
-      savedAt: now,
-      savedBy,
-      minutesAfterStart,
-      onTime,
+      savedAt: prevAtt ? prevAtt.savedAt : now,
+      savedBy: prevAtt ? (prevAtt.savedBy || savedBy) : savedBy,
+      lastEditedAt: prevAtt ? now : null,
+      lastEditedBy: prevAtt ? savedBy : null,
+      minutesAfterStart: (prevAtt && typeof prevAtt.minutesAfterStart === 'number') ? prevAtt.minutesAfterStart : minutesAfterStart,
+      onTime: (prevAtt && typeof prevAtt.onTime === 'boolean') ? prevAtt.onTime : onTime,
       present: counts.present || 0,
       absent: counts.absent || 0,
       od: counts.od || 0,

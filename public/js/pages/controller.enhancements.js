@@ -378,13 +378,19 @@
     }
     var fmt = (format === 'csv' || format === 'pdf' || format === 'xlsx') ? format : 'xlsx';
     var btn = btnArg || null;
+    var effDeptId = '';
+    try {
+      var u = (typeof global.getUser === 'function' ? global.getUser() : null) || {};
+      effDeptId = (global.controllerContext && global.controllerContext.deptId) || (u.deptId && (u.deptId._id || u.deptId)) || u.deptId || '';
+    } catch (_) {}
     global.MusterExport.trigger({
       button: btn,
       reportType: rt,
       format: fmt,
       sourcePortal: 'controller',
       sourcePage: window.location.pathname,
-      title: 'Controller ' + kind + ' Report'
+      title: 'Controller ' + kind + ' Report',
+      filters: effDeptId ? { deptId: String(effDeptId) } : {}
     }).catch(function (err) {
       if (typeof global.dbToast === 'function') global.dbToast('Could not start the export right now. Please try again.', 'error', err);
     });

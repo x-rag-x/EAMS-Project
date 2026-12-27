@@ -68,7 +68,7 @@
     var thisMon = new Date(t.getFullYear(), t.getMonth(), t.getDate() - dow);
     var lastMon = new Date(thisMon.getFullYear(), thisMon.getMonth(), thisMon.getDate() - 7);
     var lastSat = new Date(lastMon.getFullYear(), lastMon.getMonth(), lastMon.getDate() + 5);
-    var fourW = new Date(t.getFullYear(), t.getMonth(), t.getDate() - 25);
+    var fourW = new Date(t.getFullYear(), t.getMonth(), t.getDate() - 27); // BUG-011: exact 28 days
     var monthStart = new Date(t.getFullYear(), t.getMonth(), 1);
     return {
       '4w': ['4 weeks', isoDate(fourW), todayStr],
@@ -472,17 +472,23 @@
       deltaEl.textContent = 'Live roll call updates as registers are marked';
     }
 
-    var open = openRegisters().length;
+    var openList = openRegisters();
+    var openRows = openList.length;
+    // BUG-007: Count distinct teachers, not rows
+    var distinctTeachers = new Set(openList.map(function (u) { return String(u.teacherId || u.teacherTrackId || u.teacherName || u._key); })).size;
+    var markedToday = sel ? (Number(sel.markedToday) || 0) : (Number(store.totals.markedToday) || 0);
+    var unmarkedToday = sel ? (Number(sel.unmarkedToday) || Math.max(0, n - markedToday)) : (Number(store.totals.unmarkedToday) || Math.max(0, n - markedToday));
     if (hasData && n > 0) {
-      f('text').textContent = fmt(here) + ' of ' + fmt(n) + ' students ' + (sel ? 'in ' + sel.name + ' ' : '') + 'are marked present. '
-        + (open ? (open + ' ' + (open === 1 ? 'teacher has' : 'teachers have') + ' registers missing this week.') : 'No register reminders are waiting.');
+      f('text').textContent = fmt(here) + ' of ' + fmt(markedToday || n) + ' marked students present'
+        + (unmarkedToday > 0 ? ' (' + fmt(unmarkedToday) + ' not marked yet)' : '') + (sel ? ' in ' + sel.name : '') + '. '
+        + (openRows ? (openRows + ' ' + (openRows === 1 ? 'register' : 'registers') + ' missing from ' + distinctTeachers + ' ' + (distinctTeachers === 1 ? 'teacher' : 'teachers') + ' this week.') : 'No register reminders are waiting.');
     } else {
       f('text').textContent = fmt(n) + ' enrolled students ' + (sel ? 'in ' + sel.name + ' ' : '') + 'across ' + (sel ? sel.classes : store.totals.classes) + ' classes. '
-        + (open ? (open + ' ' + (open === 1 ? 'teacher has' : 'teachers have') + ' registers missing this week.') : 'No register reminders are waiting.');
+        + (openRows ? (openRows + ' ' + (openRows === 1 ? 'register' : 'registers') + ' missing from ' + distinctTeachers + ' ' + (distinctTeachers === 1 ? 'teacher' : 'teachers') + ' this week.') : 'No register reminders are waiting.');
     }
-    f('cta').textContent = open ? ('Notify ' + open + ' ' + (open === 1 ? 'teacher' : 'teachers')) : 'All teachers notified';
+    f('cta').textContent = distinctTeachers ? ('Notify ' + distinctTeachers + ' ' + (distinctTeachers === 1 ? 'teacher' : 'teachers')) : 'All teachers notified';
     var ctaBtn = $('[data-act="notify-all"]', el);
-    if (ctaBtn) ctaBtn.disabled = !open;
+    if (ctaBtn) ctaBtn.disabled = !distinctTeachers;
 
     var maxDeptStudents = Math.max.apply(null, [1].concat(store.depts.map(function (d) { return d.students || 0; })));
     var unit = maxDeptStudents > 700 ? Math.max(10, Math.ceil(maxDeptStudents / 70 / 5) * 5) : 10;
@@ -579,26 +585,26 @@
       $('[data-n="' + id + '"]', el).innerHTML = note;
     };
 
+    // BUG-005: Never invent a 27/26/25/22% year split when real counts are missing
     var ys = sel ? (sel.yearSplit || {}) : (store.totals.yearSplit || {});
     var yearVals = ROMAN.map(function (r) { return Number(ys[r]) || 0; });
     var yearSum = yearVals.reduce(function (a, b) { return a + b; }, 0);
-    if (!yearSum && students > 0) {
-      yearVals = [Math.round(students * 0.27), Math.round(students * 0.26), Math.round(students * 0.25), Math.max(0, students - Math.round(students * 0.78))];
-    }
     set('students', students,
-      yearVals.map(function (v, i) { return [v, '', 'Year ' + ROMAN[i] + ': ' + fmt(v)]; }),
-      yearVals.map(function (v, i) { return '<span>' + ROMAN[i] + ' ' + fmt(v) + '</span>'; }).join('')
+      yearSum > 0 ? yearVals.map(function (v, i) { return [v, '', 'Year ' + ROMAN[i] + ': ' + fmt(v)]; }) : [],
+      yearSum > 0 ? yearVals.map(function (v, i) { return '<span>' + ROMAN[i] + ' ' + fmt(v) + '</span>'; }).join('') : '<span>No year breakdown available</span>'
     );
 
+    // BUG-006: Neutral copy when no department has attendance marks today
+    var anyDeptToday = list.some(function (d) { return d.hasTodayData; });
     set('departments', list.length,
       list.map(function (d) { return [Math.max(1, d.students), (d.hasTodayData && d.todayPct < 75) ? 'bad' : '', d.code + ': ' + (d.hasTodayData ? d.todayPct + '%' : fmt(d.students) + ' students')]; }),
-      '<span>' + (below.length ? esc(below.map(function (d) { return d.code; }).join(', ')) + ' under 75%' : 'All at 75% or more') + '</span>'
+      '<span>' + (!anyDeptToday ? 'No roll call yet today' : (below.length ? esc(below.map(function (d) { return d.code; }).join(', ')) + ' under 75%' : 'All at 75% or more')) + '</span>'
     );
 
-    var inToday = Math.max(0, teachers - leave);
+    var notOnLeave = Math.max(0, teachers - leave);
     set('teachers', teachers,
-      [[inToday, '', inToday + ' in today'], [leave, 'warn', leave + ' on leave']],
-      '<span>' + fmt(inToday) + ' in today</span><span>' + fmt(leave) + ' on leave</span>'
+      [[notOnLeave, '', notOnLeave + ' not on leave'], [leave, 'warn', leave + ' on leave']],
+      '<span>' + fmt(notOnLeave) + ' not on leave</span><span>' + fmt(leave) + ' on leave</span>'
     );
 
     set('classes', classesCount,
@@ -688,11 +694,13 @@
       + '</div>'
       + '<div class="sum">'
       + '<div><b>' + (total ? avg.toFixed(1) + '%' : '—') + '</b><small>average attendance</small></div>'
-      + '<div><b>' + (live.length ? fmt(present / live.length) : '—') + '</b><small>present ' + (state.mode === 'date' ? 'per group' : 'per day') + '</small></div>'
-      + '<div><b>' + (live.length ? fmt((total - present) / live.length) : '—') + '</b><small>absent ' + (state.mode === 'date' ? 'per group' : 'per day') + '</small></div>'
+      + '<div><b>' + (live.length ? fmt(present / live.length) : '—') + '</b><small>present ' + (state.mode === 'date' ? 'marks per group' : 'marks per day') + '</small></div>'
+      + '<div><b>' + (live.length ? fmt((total - present) / live.length) : '—') + '</b><small>absent ' + (state.mode === 'date' ? 'marks per group' : 'marks per day') + '</small></div>'
       + '<div><b>' + under + '</b><small>' + (state.mode === 'date' ? (state.dept === 'all' ? 'departments' : 'subjects') : 'days') + ' under 75%</small></div>'
       + '</div>'
-      + (!live.length
+      + (state.mode === 'overall' && state.from && state.to && state.from > state.to
+        ? '<div class="empty">' + ico('alert-triangle') + 'From date must be before To date.</div>'
+        : (!live.length
         ? '<div class="empty">' + ico('calendar') + 'No attendance for this choice. Try another date range or filter.</div>'
         : state.view === 'table'
           ? '<div class="tbl" style="max-height:266px"><table class="data"><thead><tr><th>' + (state.mode === 'date' ? 'Group' : 'Day') + '</th><th>Present</th><th>Absent</th><th>Status</th><th>Attendance</th></tr></thead><tbody>'
@@ -713,7 +721,7 @@
             + data.map(function (x, i) {
               return '<span class="' + (x.today ? 'now' : '') + '">' + esc(x.short) + (x.month && (i === 0 || x.dayNum === 1) ? '<br>' + esc(x.month) : '') + '</span>';
             }).join('')
-            + '</div></div></div>')
+            + '</div></div></div>'))
       + (state.view === 'table'
         ? ''
         : '<div class="legend"><span><i></i>' + esc(BAND.high) + '</span><span><i class="mid"></i>' + esc(BAND.mid) + '</span><span><i class="low"></i>' + esc(BAND.low) + '</span><span><i class="off"></i>Weekend or no data</span><span><i class="line"></i>75% target</span></div>');
@@ -1159,6 +1167,62 @@
       mark();
     }
     var run = function (i) { var c = hits[i]; if (!c) return; closeOverlay(); c.run(); };
+    // BUG-010: Also search all enrolled students via /api/users?search= (not just defaulters)
+    var _palSearchTimer = null, _palSeq = 0;
+    var remoteHits = [];
+    function renderHits(list) {
+      cur = 0;
+      var g = '';
+      listEl.innerHTML = list.length ? list.map(function (c, i) {
+        var hdr = c.group !== g ? '<div class="pal-g">' + esc(g = c.group) + '</div>' : '';
+        return hdr + '<button type="button" class="pal-o" role="option" data-i="' + i + '">' + ico(c.icon) + '<span>' + esc(c.label) + '</span><small>' + esc(c.hint || '') + '</small></button>';
+      }).join('') : '<div class="empty">Nothing matches. Try a class, a teacher or a student.</div>';
+      mark();
+    }
+    var origPaint = paint;
+    paint = function () {
+      var rawQ = input.value.trim();
+      var q = rawQ.toLowerCase().split(/\s+/).filter(Boolean);
+      var seen = {};
+      var localHits = all.filter(function (c) {
+        var hay = (c.label + ' ' + c.group + ' ' + (c.hint || '')).toLowerCase();
+        return q.every(function (w) { return hay.indexOf(w) !== -1; });
+      }).filter(function (c) {
+        seen[c.group] = (seen[c.group] || 0) + 1;
+        return seen[c.group] <= (input.value ? 8 : 5);
+      });
+      hits = localHits.concat(remoteHits);
+      renderHits(hits);
+      clearTimeout(_palSearchTimer);
+      if (rawQ.length >= 2) {
+        var mySeq = ++_palSeq;
+        _palSearchTimer = setTimeout(function () {
+          authFetch('/api/users?role=student&limit=10&search=' + encodeURIComponent(rawQ))
+            .then(function (res) {
+              if (mySeq !== _palSeq) return;
+              var users = Array.isArray(res) ? res : (res && Array.isArray(res.users) ? res.users : []);
+              remoteHits = users.map(function (u) {
+                var reg = u.registerNo || '';
+                var nm = u.fullName || u.name || u.username || 'Student';
+                return {
+                  group: 'Students',
+                  icon: 'users',
+                  label: nm + (reg ? ' (' + reg + ')' : ''),
+                  hint: u.className || u.department || '',
+                  run: function () {
+                    if (typeof window.openStuDetail === 'function' && u._id) window.openStuDetail(u._id);
+                    else if (typeof window.nav === 'function') window.nav('students');
+                  }
+                };
+              });
+              hits = localHits.concat(remoteHits);
+              renderHits(hits);
+            }).catch(function () {});
+        }, 250);
+      } else {
+        remoteHits = [];
+      }
+    };
     input.addEventListener('input', paint);
     input.addEventListener('keydown', function (e) {
       if (e.key === 'ArrowDown') { cur = (cur + 1) % Math.max(1, hits.length); mark(); e.preventDefault(); }
@@ -1413,6 +1477,7 @@
         var b = e.target.closest('[data-act]');
         if (b && !b.disabled && ACT[b.dataset.act]) ACT[b.dataset.act](b.dataset, b);
       });
+      var _dateFilterTimer = null;
       dashRoot.addEventListener('change', function (e) {
         var key = e.target.dataset && e.target.dataset.filter;
         if (!key) return;
@@ -1425,7 +1490,19 @@
           var foundCls = store.classesCache.find(function (c) { return (c.classTrackId || c._id) === v; });
           if (foundCls && foundCls.deptId) state.dept = String(foundCls.deptId);
         }
-        if (key === 'from' || key === 'to') state.range = '';
+        // BUG-009: Debounce date inputs so typing a full date never steals focus or swaps values mid-keystroke
+        if (key === 'from' || key === 'to') {
+          state.range = '';
+          clearTimeout(_dateFilterTimer);
+          _dateFilterTimer = setTimeout(function () {
+            if (state.from && state.to && state.from > state.to) {
+              refreshAll();
+              return;
+            }
+            refreshAnalytics();
+          }, 550);
+          return;
+        }
         refreshAll();
         refreshAnalytics();
       });

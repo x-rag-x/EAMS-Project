@@ -48,7 +48,8 @@ router.get('/counts', authMiddleware, requirePage('admin', 'view', { tab: 'dash'
   const classes = Number(aggregated?.classes) || 0;
   const subjects = Number(aggregated?.subjects) || 0;
   const students = Number(aggregated?.students) || 0;
-  const teachers = Number(aggregated?.teachers) || 0;
+  // BUG-008: Use activeTeachers consistently across /counts and /muster so badges and cards agree
+  const teachers = Number(aggregated?.activeTeachers !== undefined ? aggregated.activeTeachers : aggregated?.teachers) || 0;
   const attendanceRecords = Number(aggregated?.attendanceRecords) || 0;
   const users = (students + teachers);
 
@@ -172,7 +173,7 @@ router.get('/attendance-overview', authMiddleware, requirePage('admin', 'view', 
     const mapItems = (bucket) => Object.entries(bucket).map(function (entry) {
       const name = entry[0], counts = entry[1];
       const total = counts.present + counts.absent;
-      const pct = total ? Math.round(counts.present / total * 100) : 0;
+      const pct = total ? Math.round(counts.present / total * 1000) / 10 : 0;
       return {
         label: name.slice(0, 6), full: counts.full || name,
         present: counts.present, absent: counts.absent,
@@ -184,7 +185,7 @@ router.get('/attendance-overview', authMiddleware, requirePage('admin', 'view', 
     const deptItems = mapItems(byDept);
     const tp = chartItems.reduce(function (s, i) { return s + i.present; }, 0);
     const ta = chartItems.reduce(function (s, i) { return s + i.absent; }, 0);
-    const op = (tp + ta) ? Math.round(tp / (tp + ta) * 100) : 0;
+    const op = (tp + ta) ? Math.round(tp / (tp + ta) * 1000) / 10 : 0;
     return res.json({ chartItems: chartItems, deptItems: deptItems, summary: { present: tp, absent: ta, pct: op + '%' } });
   }
   const byDate = {};
@@ -203,29 +204,60 @@ router.get('/attendance-overview', authMiddleware, requirePage('admin', 'view', 
   const chartItems = [];
   let cursor = new Date(from || Date.now());
   let endDate = new Date(to || Date.now());
+  // BUG-026: Load saved college calendar days so holidays & working Saturdays match Manage > Overview
+  const calQueryRange = (from && to)
+    ? { date: { $gte: new Date(from + 'T00:00:00.000Z'), $lte: new Date(to + 'T23:59:59.999Z') } }
+    : (Object.keys(byDate).length ? { date: { $in: Object.keys(byDate).map(iso => new Date(iso + 'T00:00:00.000Z')) } } : null);
+  const calDaysList = calQueryRange && M.CalendarDay ? await M.CalendarDay.find(calQueryRange).lean().catch(() => []) : [];
+  const calByIso = new Map();
+  calDaysList.forEach(cd => {
+    const key = new Date(cd.date).toISOString().slice(0, 10);
+    calByIso.set(key, cd);
+  });
+  const resolveDayMeta = (iso, dow, total) => {
+    const cd = calByIso.get(iso);
+    const details = (cd && Array.isArray(cd.details)) ? cd.details : [];
+    const globalOff = details.find(d => !d.deptId && !d.deptCode && ['holiday', 'leave', 'vacation'].includes(d.dayType));
+    const globalWorking = details.find(d => !d.deptId && !d.deptCode && d.dayType === 'working');
+    const globalExam = details.find(d => !d.deptId && !d.deptCode && d.dayType === 'exam');
+    if (globalOff) {
+      return { dayType: globalOff.dayType, holidayReason: globalOff.comments || globalOff.dayType, isOff: true };
+    }
+    if (dow === 0) return { dayType: 'weekend', holidayReason: 'Sunday', isOff: true };
+    if (dow === 6) {
+      if (globalWorking || total > 0) return { dayType: 'working', holidayReason: '', isOff: false };
+      return { dayType: 'weekend', holidayReason: 'Weekend', isOff: true };
+    }
+    if (globalExam) return { dayType: 'exam', holidayReason: globalExam.comments || 'Exam', isOff: false };
+    return { dayType: 'working', holidayReason: '', isOff: false };
+  };
   if (!from || !to) {
     Object.keys(byDate).sort().forEach(function (iso) {
       const counts = byDate[iso];
       const total = counts.present + counts.absent;
-      const pct = total ? Math.round(counts.present / total * 100) : 0;
+      const pct = total ? Math.round(counts.present / total * 1000) / 10 : 0;
+      const meta = resolveDayMeta(iso, new Date(iso + 'T00:00:00.000Z').getUTCDay(), total);
       chartItems.push({
-        label: dayNames[new Date(iso).getDay()], date: iso,
+        label: dayNames[new Date(iso + 'T00:00:00.000Z').getUTCDay()], date: iso,
         present: counts.present, absent: counts.absent, total: total, pct: pct,
-        type: total === 0 ? 'nodata' : pct >= 75 ? 'high' : pct >= 50 ? 'mid' : 'low',
+        dayType: meta.dayType, holidayReason: meta.holidayReason,
+        type: meta.isOff ? 'weekend' : (total === 0 ? 'nodata' : pct >= 75 ? 'high' : pct >= 50 ? 'mid' : 'low'),
         isToday: iso === todayISO
       });
     });
   } else {
     while (cursor <= endDate) {
       const iso = todayIST(cursor);
-      const dow = cursor.getDay();
+      const dow = new Date(iso + 'T00:00:00.000Z').getUTCDay();
       const counts = byDate[iso] || { present: 0, absent: 0 };
       const total = counts.present + counts.absent;
-      const pct = total ? Math.round(counts.present / total * 100) : 0;
+      const pct = total ? Math.round(counts.present / total * 1000) / 10 : 0;
+      const meta = resolveDayMeta(iso, dow, total);
       chartItems.push({
         label: dayNames[dow], date: iso,
         present: counts.present, absent: counts.absent, total: total, pct: pct,
-        type: (dow === 0 || dow === 6) ? 'weekend' : (total === 0 ? 'nodata' : pct >= 75 ? 'high' : pct >= 50 ? 'mid' : 'low'),
+        dayType: meta.dayType, holidayReason: meta.holidayReason,
+        type: meta.isOff ? 'weekend' : (total === 0 ? 'nodata' : pct >= 75 ? 'high' : pct >= 50 ? 'mid' : 'low'),
         isToday: iso === todayISO
       });
       cursor.setDate(cursor.getDate() + 1);
@@ -351,7 +383,7 @@ router.get('/muster', authMiddleware, requirePage('admin', 'view', { tab: 'dash'
     ]),
     M.Teacher.find().select('_id trackId fullName deptId deptCode department').lean(),
     M.Subject.find().select('deptId shortForm shortName code name').lean(),
-    M.ClassAttendance.find({ date: { $gte: rangeStart, $lte: todayEnd } }).select('classId departmentCode date periods.records.status').lean(),
+    M.ClassAttendance.find({ date: { $gte: rangeStart, $lte: todayEnd } }).select('classId departmentCode date periods.periodNumbers periods.records.status periods.records.studentTrackId').lean(),
     M.TeacherLeaveRequest.find({
       status: 'Approved',
       $or: [
@@ -428,6 +460,8 @@ router.get('/muster', authMiddleware, requirePage('admin', 'view', { tab: 'dash'
   const lastWeekStats = new Map();
   const monthStats = new Map();
   const markedClassesToday = new Set();
+  const markedStudentsTodayByDept = new Map();
+  const presentStudentsTodayByDept = new Map();
 
   const bump = (map, dk, p, t) => {
     if (!dk) return;
@@ -443,9 +477,18 @@ router.get('/muster', authMiddleware, requirePage('admin', 'view', { tab: 'dash'
     const dk = cls ? String(cls.deptId) : (doc.departmentCode && deptByCode.get(doc.departmentCode.toUpperCase()) ? String(deptByCode.get(doc.departmentCode.toUpperCase())._id) : '');
     let p = 0, t = 0;
     (doc.periods || []).forEach(per => {
+      const weight = (Array.isArray(per.periodNumbers) && per.periodNumbers.length) ? per.periodNumbers.length : 1;
       (per.records || []).forEach(r => {
-        t++;
-        if (r.status === 'P') p++;
+        t += weight;
+        if (r.status === 'P') p += weight;
+        if (docDateStr === todayISO && dk && r.studentTrackId) {
+          if (!markedStudentsTodayByDept.has(dk)) markedStudentsTodayByDept.set(dk, new Set());
+          markedStudentsTodayByDept.get(dk).add(String(r.studentTrackId));
+          if (r.status === 'P') {
+            if (!presentStudentsTodayByDept.has(dk)) presentStudentsTodayByDept.set(dk, new Set());
+            presentStudentsTodayByDept.get(dk).add(String(r.studentTrackId));
+          }
+        }
       });
     });
     if (docDateStr === todayISO) {
@@ -477,7 +520,10 @@ router.get('/muster', authMiddleware, requirePage('admin', 'view', { tab: 'dash'
     const todayPct = hasTodayData ? Math.round((td.p / td.t) * 1000) / 10 : null;
     const lastWeekPct = lw.t > 0 ? Math.round((lw.p / lw.t) * 1000) / 10 : null;
     const monthPct = mo.t > 0 ? Math.round((mo.p / mo.t) * 1000) / 10 : null;
-    const presentToday = hasTodayData ? Math.round(stuCount * todayPct / 100) : 0;
+    // BUG-061: Count actual marked/present students instead of multiplying dept enrollment by %
+    const markedToday = (markedStudentsTodayByDept.get(dk) || new Set()).size;
+    const presentToday = (presentStudentsTodayByDept.get(dk) || new Set()).size;
+    const unmarkedToday = Math.max(0, stuCount - markedToday);
     const markedCls = deptClasses.filter(c => markedClassesToday.has(String(c._id))).length;
     return {
       id: dk,
@@ -487,6 +533,8 @@ router.get('/muster', authMiddleware, requirePage('admin', 'view', { tab: 'dash'
       teachers: tchCount,
       classes: deptClasses.length,
       presentToday,
+      markedToday,
+      unmarkedToday,
       todayPct,
       hasTodayData,
       lastWeekPct,
@@ -502,10 +550,13 @@ router.get('/muster', authMiddleware, requirePage('admin', 'view', { tab: 'dash'
   const totalTeachers = Number(counts?.activeTeachers !== undefined ? counts.activeTeachers : counts?.teachers) || departments.reduce((s, x) => s + x.teachers, 0);
   const totalClasses = Number(counts?.classes) || departments.reduce((s, x) => s + x.classes, 0);
   const anyTodayData = departments.some(x => x.hasTodayData);
-  const totalPresentToday = departments.reduce((s, x) => s + x.presentToday, 0);
-  const todayStudentDenom = departments.filter(x => x.hasTodayData).reduce((s, x) => s + x.students, 0);
-  const totalTodayPct = anyTodayData && todayStudentDenom > 0
-    ? Math.round((totalPresentToday / todayStudentDenom) * 1000) / 10
+  const totalPresentToday = departments.reduce((s, x) => s + (x.presentToday || 0), 0);
+  const totalMarkedToday = departments.reduce((s, x) => s + (x.markedToday || 0), 0);
+  const totalUnmarkedToday = Math.max(0, totalStudents - totalMarkedToday);
+  const totalTodayMarks = departments.reduce((s, x) => s + ((todayStats.get(x.id) || { t: 0 }).t), 0);
+  const totalPresentMarks = departments.reduce((s, x) => s + ((todayStats.get(x.id) || { p: 0 }).p), 0);
+  const totalTodayPct = anyTodayData && totalTodayMarks > 0
+    ? Math.round((totalPresentMarks / totalTodayMarks) * 1000) / 10
     : null;
 
   const lwDepts = departments.filter(x => x.lastWeekPct !== null);
@@ -530,6 +581,8 @@ router.get('/muster', authMiddleware, requirePage('admin', 'view', { tab: 'dash'
       totals: {
         students: totalStudents,
         presentToday: totalPresentToday,
+        markedToday: totalMarkedToday,
+        unmarkedToday: totalUnmarkedToday,
         todayPct: totalTodayPct,
         hasTodayData: anyTodayData,
         lastWeekPct: totalLastWeekPct,

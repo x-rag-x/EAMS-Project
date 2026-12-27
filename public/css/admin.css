@@ -4582,17 +4582,17 @@
     #roles-dept-grid,
     .roles-dept-grid {
       display: grid !important;
-      grid-template-columns: repeat(auto-fit, minmax(320px, 420px)) !important;
-      gap: 18px !important;
+      grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+      gap: 16px !important;
       width: 100% !important;
       box-sizing: border-box !important;
-      align-items: start !important;
+      align-items: stretch !important;
     }
 
-    @media (max-width: 960px) {
+    @media (max-width: 1100px) {
       #roles-dept-grid,
       .roles-dept-grid {
-        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)) !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
         gap: 16px !important;
       }
     }
@@ -4615,13 +4615,13 @@
       background: #ffffff !important;
       border: 1px solid #cfe6d2 !important;
       border-radius: 18px !important;
-      padding: 20px 20px 18px !important;
+      padding: 18px 18px 16px !important;
       box-shadow: 0 2px 10px rgba(27, 94, 32, 0.06) !important;
       overflow: hidden !important;
       transition: transform 0.2s ease, box-shadow 0.2s ease !important;
       box-sizing: border-box !important;
       width: 100% !important;
-      max-width: 440px !important;
+      max-width: none !important;
       min-width: 0 !important;
     }
 
@@ -4924,12 +4924,14 @@
       display: flex !important;
       align-items: center !important;
       justify-content: center !important;
-      gap: 6px !important;
+      gap: 5px !important;
       height: 36px !important;
+      padding: 0 10px !important;
+      white-space: nowrap !important;
       border-radius: 10px !important;
       border: 1px solid #cfe6d2 !important;
       background: #f3f6f1 !important;
-      font: 600 12px 'Poppins', sans-serif !important;
+      font: 600 11.5px 'Poppins', sans-serif !important;
       color: #1b5e20 !important;
       cursor: pointer !important;
       transition: all 0.18s ease !important;

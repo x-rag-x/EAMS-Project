@@ -46,7 +46,7 @@
       err: ''
     },
     exportOverview: null,
-    exportFormats: { students: 'csv', teachers: 'csv', attendance: 'csv', all: 'csv' },
+    exportFormats: { students: 'xlsx', teachers: 'xlsx', attendance: 'xlsx', all: 'xlsx' },
     confirm: {
       action: null,
       scope: 'semester',
@@ -247,18 +247,56 @@
   }
 
   // ── TAB 1: OVERVIEW ──
+  function overviewSkeletonHtml() {
+    var rows = [
+      [48, 68],
+      [56, 62],
+      [44, 72],
+      [52, 58],
+      [40, 64]
+    ];
+    return '<div class="ds-ov-skel-list" aria-hidden="true">' + rows.map(function (w) {
+      return '<div class="ds-ov-chk-row ds-ov-skel-row">' +
+        '<span class="ds-ov-skel ds-ov-skel-dot"></span>' +
+        '<div class="ds-ov-skel-copy">' +
+          '<span class="ds-ov-skel" style="width:' + w[0] + '%;height:13px;"></span>' +
+          '<span class="ds-ov-skel" style="width:' + w[1] + '%;height:10px;"></span>' +
+        '</div>' +
+      '</div>';
+    }).join('') + '</div>';
+  }
+
+  function setOverviewLoading(loading) {
+    var hero = el('ds-ov-hero');
+    var checksEl = el('ds-ov-checks');
+    if (hero) hero.classList.toggle('is-loading', Boolean(loading));
+    if (checksEl) {
+      if (loading) {
+        checksEl.setAttribute('aria-busy', 'true');
+        checksEl.setAttribute('aria-label', 'Loading safety checklist');
+        checksEl.innerHTML = overviewSkeletonHtml();
+      } else {
+        checksEl.removeAttribute('aria-busy');
+        checksEl.removeAttribute('aria-label');
+      }
+    }
+  }
+
   function loadOverviewTab() {
+    setOverviewLoading(true);
     req('GET', '/api/system/data-safety/overview').then(function (res) {
       var d = res.data || {};
       S.overview = d;
       renderOverview(d);
     }).catch(function () {
+      setOverviewLoading(false);
       var box = el('ds-ov-checks');
       if (box) box.innerHTML = '<div style="color:#fecaca;font-size:13px;padding:16px 0;">Unable to load Data &amp; Safety overview right now. Please try again.</div>';
     });
   }
 
   function renderOverview(d) {
+    setOverviewLoading(false);
     var score = Number(d.score || 0);
     var total = Number(d.totalChecks || 5);
     var circ = 314.16;
@@ -269,7 +307,14 @@
     var sub = el('ds-ov-subline');
     if (ring) ring.setAttribute('stroke-dasharray', dash + ' ' + circ);
     if (scEl) scEl.textContent = score + '/' + total;
-    if (head) head.textContent = score === total ? 'Your data is protected' : (score >= 3 ? 'Your data is protected' : 'Needs attention');
+    // BUG-023: Never call data "protected" when there is no recent good backup
+    var recentCheck = (d.checks || []).find(function (c) { return c.key === 'recentBackup'; });
+    var recentOk = !recentCheck || Boolean(recentCheck.ok);
+    if (head) {
+      head.textContent = !recentOk
+        ? 'Backup overdue'
+        : (score === total ? 'Your data is protected' : (score >= 3 ? 'Mostly protected' : 'Needs attention'));
+    }
     var failed = (d.checks || []).filter(function (c) { return !c.ok; });
     if (sub) {
       sub.textContent = failed.length === 0
@@ -477,6 +522,10 @@
     if (keepEl && cfg.keepLast) keepEl.value = String(cfg.keepLast);
     setSwitch(bdBtn, cfg.backupBeforeDelete !== false);
     setSwitch(emBtn, cfg.emailReport !== false);
+    var mailWarn = el('ds-sched-mail-warn');
+    if (mailWarn) mailWarn.hidden = !(cfg.emailReport !== false && cfg.mailEnabled === false);
+    var devWarn = el('ds-sched-dev-warn');
+    if (devWarn) devWarn.hidden = !cfg.isDev;
   }
 
   function saveSchedulePatch(patch) {
@@ -1496,8 +1545,51 @@
   }
 
   // ── TAB 4: EXPORT ──
+  function exportHistorySkeletonHtml() {
+    var rows = [
+      ['72%', '58%', '46%', '64%', '74%'],
+      ['56%', '66%', '40%', '58%', '68%'],
+      ['68%', '52%', '48%', '62%', '74%'],
+      ['60%', '62%', '42%', '56%', '66%']
+    ];
+    return '<div class="ds-exp-hist-skel" aria-hidden="true">' + rows.map(function (w) {
+      return '<div class="ds-exp-hist-skel-row">' +
+        '<span class="ui-skeleton" style="width:' + w[0] + ';"></span>' +
+        '<span class="ui-skeleton" style="width:' + w[1] + ';"></span>' +
+        '<span class="ui-skeleton" style="width:' + w[2] + ';"></span>' +
+        '<span class="ui-skeleton" style="width:' + w[3] + ';"></span>' +
+        '<span class="ui-skeleton" style="width:' + w[4] + ';height:20px;border-radius:999px;"></span>' +
+      '</div>';
+    }).join('') + '</div>';
+  }
+
+  function setExportLoading(loading) {
+    document.querySelectorAll('#ds-panel-export .ds-exp-card').forEach(function (card) {
+      card.classList.toggle('is-loading', Boolean(loading));
+    });
+    if (loading) {
+      if (el('ds-exp-cnt-students')) el('ds-exp-cnt-students').innerHTML = '<span class="ui-skeleton ds-exp-cnt-skel" aria-label="Loading count"></span>';
+      if (el('ds-exp-cnt-teachers')) el('ds-exp-cnt-teachers').innerHTML = '<span class="ui-skeleton ds-exp-cnt-skel" aria-label="Loading count"></span>';
+      if (el('ds-exp-cnt-attendance')) el('ds-exp-cnt-attendance').innerHTML = '<span class="ui-skeleton ds-exp-cnt-skel" aria-label="Loading count"></span>';
+      if (el('ds-exp-cnt-all')) el('ds-exp-cnt-all').innerHTML = '<span class="ds-ov-skel ds-exp-cnt-skel" aria-label="Loading count"></span>';
+    }
+    var hist = el('ds-exp-history-body');
+    if (hist) {
+      if (loading) {
+        hist.setAttribute('aria-busy', 'true');
+        hist.setAttribute('aria-label', 'Loading export history');
+        hist.innerHTML = exportHistorySkeletonHtml();
+      } else {
+        hist.removeAttribute('aria-busy');
+        hist.removeAttribute('aria-label');
+      }
+    }
+  }
+
   function loadExportTab() {
+    setExportLoading(true);
     req('GET', '/api/system/export/overview').then(function (res) {
+      setExportLoading(false);
       var d = res.data || {};
       S.exportOverview = d;
       var cnt = d.counts || {};
@@ -1507,7 +1599,8 @@
       if (el('ds-exp-cnt-all')) el('ds-exp-cnt-all').textContent = 'All collections · about ' + Number(cnt.all || 0).toLocaleString('en-IN') + ' documents';
 
       var f = d.filters || {};
-      fillSelect(el('ds-exp-stu-dept'), 'All departments', (f.departments || []).map(function (x) { return [x.name, x.name]; }));
+      var progDepts = Array.isArray(f.programmeDepartments) ? f.programmeDepartments : (f.departments || []);
+      fillSelect(el('ds-exp-stu-dept'), 'All departments', progDepts.map(function (x) { return [x.name, x.name]; }));
       fillSelect(el('ds-exp-tch-dept'), 'All departments', (f.departments || []).map(function (x) { return [x.name, x.name]; }));
       fillSelect(el('ds-exp-stu-batch'), 'All batches', (f.batches || []).map(function (x) { return [x, x]; }));
       fillSelect(el('ds-exp-tch-desig'), 'All designations', (f.designations || []).map(function (x) { return [x, x]; }));
@@ -1515,7 +1608,14 @@
 
       renderExportHistory(d.recentExports || []);
     }).catch(function (_dbErr) {
-      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t count the students', 'error', _dbErr);
+      setExportLoading(false);
+      if (el('ds-exp-cnt-students')) el('ds-exp-cnt-students').textContent = '— in the database';
+      if (el('ds-exp-cnt-teachers')) el('ds-exp-cnt-teachers').textContent = '— accounts';
+      if (el('ds-exp-cnt-attendance')) el('ds-exp-cnt-attendance').textContent = '— records';
+      if (el('ds-exp-cnt-all')) el('ds-exp-cnt-all').textContent = 'All collections';
+      var hist = el('ds-exp-history-body');
+      if (hist) hist.innerHTML = '<div style="padding:24px;text-align:center;color:var(--ds-mut);font-size:13px;">Could not load export history right now.</div>';
+      if (typeof window.dbToast === 'function') window.dbToast('Couldn’t load export overview', 'error', _dbErr);
     });
   }
 
@@ -1548,8 +1648,8 @@
     }).join('');
   }
 
-  function runProtectedExport(type) {
-    var format = S.exportFormats[type] || 'csv';
+  function runProtectedExport(type, clickedBtn) {
+    var format = S.exportFormats[type] === 'json' ? 'json' : 'xlsx';
     var body = { type: type, format: format };
     if (type === 'students') {
       if (el('ds-exp-stu-dept') && el('ds-exp-stu-dept').value) body.dept = el('ds-exp-stu-dept').value;
@@ -1563,7 +1663,7 @@
       if (el('ds-exp-att-class') && el('ds-exp-att-class').value) body.classId = el('ds-exp-att-class').value;
     }
 
-    var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : document.querySelector('[data-exp-run="' + type + '"]');
+    var btn = clickedBtn || ((typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null) || document.querySelector('[data-exp-run="' + type + '"]');
     if (!window.MusterExport || typeof window.MusterExport.trigger !== 'function') {
       if (typeof window.dbToast === 'function') window.dbToast('Export authorization service is unavailable.', 'error');
       return;
@@ -1571,10 +1671,10 @@
     window.MusterExport.trigger({
       button: btn,
       reportType: 'control-system-export',
-      format: 'json',
+      format: format,
       sourcePortal: 'control',
       sourcePage: window.location.pathname,
-      title: 'Protected System Export (' + type + ')',
+      title: 'System Export (' + type + ' · ' + format.toUpperCase() + ')',
       options: body
     }).catch(function () {
       var errMap = {
@@ -2068,7 +2168,7 @@
       });
     });
     document.querySelectorAll('[data-exp-run]').forEach(function (btn) {
-      btn.addEventListener('click', function () { runProtectedExport(btn.getAttribute('data-exp-run')); });
+      btn.addEventListener('click', function () { runProtectedExport(btn.getAttribute('data-exp-run'), btn); });
     });
 
     if (el('ds-cu-cache-btn')) el('ds-cu-cache-btn').addEventListener('click', function () { if (typeof window.openClearStorageModal === 'function') window.openClearStorageModal(); });

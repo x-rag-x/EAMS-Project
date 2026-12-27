@@ -103,7 +103,7 @@ async function findScan(p, student) {
   if (p.ts < started - CODE_SLACK_MS || (ended.length && p.ts > Math.min(...ended) + CODE_SLACK_MS)) {
     refuse(400, 'The session was not running at the time the code was scanned.', 'WRONG_TIME');
   }
-  const qr = verifyQrToken(qrTrackId, live.qrSecret, live.qrIntervalSec || DEFAULT_QR_INTERVAL_SEC, DEFAULT_GRACE_PERIOD_SEC, p.ts);
+  const qr = verifyQrToken(qrTrackId, live.qrSecret, live.qrIntervalSec || DEFAULT_QR_INTERVAL_SEC, DEFAULT_GRACE_PERIOD_SEC, p.ts, started);
   if (!qr.valid) refuse(400, 'The code was not on the screen at the time it was scanned.', 'WRONG_TIME');
   const taken = await M.LiveSessionsAtt.find({ sessionTrackId }).select('studentId studentTrackId deviceId security.deviceTrackId').lean();
   return {

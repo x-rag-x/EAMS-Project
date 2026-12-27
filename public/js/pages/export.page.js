@@ -2249,6 +2249,9 @@ function applyHistorySearchFilter() {
 }
 
 function renderHistory(items) {
+  // BUG-040: Keep sidebar Export History badge in sync with loaded history count
+  var _hBadge = document.getElementById('sb-hist-count');
+  if (_hBadge && Array.isArray(items)) _hBadge.textContent = String(items.length);
   var tbody = document.getElementById('history-list');
   if (!tbody) return;
   if (!items || !items.length) {
@@ -2830,6 +2833,7 @@ function buildTTPageExportData(kind, targetName) {
       title: (tDoc && (tDoc.fullName || tDoc.name)) || facName,
       facultyDisplayName: (tDoc && tDoc.displayName) || '',
       designation: (tDoc && (tDoc.designation || tDoc.desig)) || 'Faculty',
+      deptId: String((dDoc && (dDoc._id || dDoc.id)) || (tDoc && ((tDoc.deptId && tDoc.deptId._id) || tDoc.deptId)) || '').trim(),
       deptCode: (dDoc && (dDoc.code || dDoc.shortName)) || (tDoc && (tDoc.deptCode || tDoc.department)) || '',
       department: (dDoc && dDoc.name) || (tDoc && tDoc.department) || '',
       semester: acad.semester || '',
@@ -2867,6 +2871,7 @@ function buildTTPageExportData(kind, targetName) {
     return {
       kind: 'room',
       title: (rDoc && (rDoc.hallNo || rDoc.name)) || rmName,
+      deptId: String((rDoc && ((rDoc.deptId && rDoc.deptId._id) || rDoc.deptId)) || (curUser.deptId && (curUser.deptId._id || curUser.deptId)) || curUser.deptId || '').trim(),
       department: bldg,
       roomBuilding: bldg,
       roomType: (rDoc && rDoc.type) || (/lab/i.test(rmName) ? 'Laboratory' : 'Lecture Hall'),
@@ -2917,6 +2922,7 @@ function buildTTPageExportData(kind, targetName) {
     title: secName,
     section: secName,
     classId: classId,
+    deptId: String((cDept && (cDept._id || cDept.id)) || (cDoc && ((cDoc.deptId && cDoc.deptId._id) || cDoc.deptId)) || '').trim(),
     department: (cDept && cDept.name) || (cDoc && cDoc.department) || '',
     year: (cDoc && (cDoc.yearLabel || cDoc.year)) || '',
     semester: (cDoc && (cDoc.sem || cDoc.semester)) || acad.semester || '',
@@ -3159,6 +3165,8 @@ async function runTTPageBulkExport(opts) {
   }
 
   var execBulk = async function () {
+    var bulkUniqueDepts = Array.from(new Set(allCheck.map(function (it) { return String((it && it.deptId) || '').trim(); }).filter(Boolean)));
+    var resolvedBulkDeptId = bulkUniqueDepts.length === 1 ? bulkUniqueDepts[0] : '';
     var result = await window.TimetableExport.exportBulkTimetable({
       button: opts.button,
       bulkType: resolvedBulkType,
@@ -3169,6 +3177,7 @@ async function runTTPageBulkExport(opts) {
       facultyItems: facultyItems,
       title: title,
       department: department,
+      deptId: resolvedBulkDeptId,
       sheetName: sheetName,
       settings: ttState.publicSettings || {},
     });

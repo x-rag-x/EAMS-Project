@@ -172,12 +172,16 @@ function loadStats() {
     .catch(function () { });
 }
 
+function _fmtLogStat(val) {
+  return (val === undefined || val === null || val === '') ? '—' : val;
+}
+
 function updateSidebarBadges(stats) {
-  document.getElementById('badge-overview-count').textContent = stats.totalLogs || 0;
-  document.getElementById('badge-admin-count').textContent = stats.adminLogs || 0;
-  document.getElementById('badge-teacher-count').textContent = stats.teacherLogs || 0;
-  document.getElementById('badge-student-count').textContent = stats.studentLogs || 0;
-  document.getElementById('badge-system-count').textContent = stats.systemLogs || 0;
+  document.getElementById('badge-overview-count').textContent = _fmtLogStat(stats.totalLogs);
+  document.getElementById('badge-admin-count').textContent = _fmtLogStat(stats.adminLogs);
+  document.getElementById('badge-teacher-count').textContent = _fmtLogStat(stats.teacherLogs);
+  document.getElementById('badge-student-count').textContent = _fmtLogStat(stats.studentLogs);
+  document.getElementById('badge-system-count').textContent = _fmtLogStat(stats.systemLogs);
 }
 
 function renderStatusCards() {
@@ -187,10 +191,10 @@ function renderStatusCards() {
   var cards = [];
   if (currentSection === 'overview') {
     cards = [
-      { ic: '<re-icon icon="clipboard-list"></re-icon>', cls: 'blue', val: serverStats.totalLogs || 0, lbl: 'Total Audit Logs' },
-      { ic: '<re-icon icon="bolt"></re-icon>', cls: 'green', val: serverStats.todayLogs || 0, lbl: 'Actions Logged Today' },
-      { ic: '<re-icon icon="users"></re-icon>', cls: 'purple', val: serverStats.activeSessions || 0, lbl: 'Active Online Sessions' },
-      { ic: '<re-icon icon="siren"></re-icon>', cls: 'red', val: serverStats.criticalEvents || 0, lbl: 'Critical Security Events' }
+      { ic: '<re-icon icon="clipboard-list"></re-icon>', cls: 'blue', val: _fmtLogStat(serverStats.totalLogs), lbl: 'Total Audit Logs' },
+      { ic: '<re-icon icon="bolt"></re-icon>', cls: 'green', val: _fmtLogStat(serverStats.todayLogs), lbl: 'Actions Logged Today' },
+      { ic: '<re-icon icon="users"></re-icon>', cls: 'purple', val: _fmtLogStat(serverStats.activeSessions), lbl: 'Active Online Sessions' },
+      { ic: '<re-icon icon="siren"></re-icon>', cls: 'red', val: _fmtLogStat(serverStats.criticalEvents), lbl: 'Critical Security Events' }
     ];
   } else if (currentSection === 'admin') {
     cards = [

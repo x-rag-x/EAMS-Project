@@ -76,7 +76,7 @@
       list.innerHTML = w.MusterSkeleton ? w.MusterSkeleton.modal(3) : '<p class="rd-none">Loading\u2026</p>';
       w.apiCall('GET', '/attendance-records/roster/student?classId=' + encodeURIComponent(who.classId) + '&date=' + day + '&studentTrackId=' + encodeURIComponent(who.trackId))
         .then(function (res) { if (mine === turn) list.innerHTML = html(res.data && res.data.periods); })
-        .catch(function (err) { if (mine === turn) list.innerHTML = '<div class="mp-note' + (err && err.status === 403 ? ' info' : ' danger') + '">' + (err && err.status === 403 ? 'Only the class advisor and the admins of this class can see the periods of a day.' : 'Couldn\u2019t load this day. Please try again.') + '</div>'; });
+        .catch(function (err) { if (mine === turn) list.innerHTML = '<div class="mp-note' + (err && err.status === 403 ? ' info' : ' danger') + '">' + (err && err.status === 403 ? 'Only the class advisor, HoD, Principal, and the admins of this class can see the periods of a day.' : 'Couldn\u2019t load this day. Please try again.') + '</div>'; });
     }
 
     el.querySelector('.rd-pick').addEventListener('click', function (e) {

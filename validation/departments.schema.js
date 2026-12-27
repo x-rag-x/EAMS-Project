@@ -11,12 +11,17 @@ const fixedActivitySchema = z.object({
   defaultRoomId: f.objectId.nullable().optional()
 }).strict();
 
+const safeName = (max, label) => noControl(max, label).refine(
+  v => !/[<>]/.test(v),
+  { message: `${label} cannot contain < or > characters` }
+);
+
 const deptBody = {
-  name: noControl(120, 'name'),
-  code: z.string().trim().toUpperCase().pipe(f.code(16)).optional(),
-  number: z.coerce.number().int().min(1).max(999).optional(),
-  twoLetterCode: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,4}$/).optional(),
-  threeLetterCode: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,6}$/).optional(),
+  name: safeName(120, 'Department name'),
+  code: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, '3-letter code must be exactly 3 letters (e.g. CSE)').optional(),
+  number: z.coerce.number().int().min(1, 'Department number must be 1 to 999').max(999, 'Department number must be 1 to 999').optional(),
+  twoLetterCode: z.string().trim().toLowerCase().regex(/^[a-z]{2}$/, '2-letter code must be exactly 2 letters (e.g. cs)').optional(),
+  threeLetterCode: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, '3-letter code must be exactly 3 letters (e.g. CSE)').optional(),
   hodId: f.ref.nullable().optional(),
   hodName: optText(100, 'hodName').optional(),
   secondaryHodId: f.ref.nullable().optional(),
@@ -39,7 +44,7 @@ module.exports = {
     params: z.object({ id: f.objectId }).strict(),
     body: z.object({
       ...deptBody,
-      name: noControl(120, 'name').optional()
+      name: safeName(120, 'Department name').optional()
     }).strict()
   },
   'DELETE /:id': {

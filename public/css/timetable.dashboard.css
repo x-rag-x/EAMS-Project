@@ -575,6 +575,12 @@
   color: var(--ok);
 }
 
+.wf-dash .pill.leave,
+.wf-layer .pill.leave {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
 .wf-dash .seg {
   display: inline-flex;
   padding: 3px;
@@ -1258,6 +1264,82 @@
 .wf-dash .s-actdone {
   background: var(--gLt);
   color: var(--tmu);
+}
+
+.wf-dash .s-leave {
+  background: repeating-linear-gradient(135deg, var(--warn-bg) 0 8px, color-mix(in srgb, var(--warn-bg) 42%, var(--card)) 8px 16px);
+  border: 1.5px dashed color-mix(in srgb, var(--warn) 45%, transparent);
+  color: var(--warn);
+}
+
+.wf-dash .track .cell.s-leave {
+  left: 4px;
+  right: 4px;
+  width: auto;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 2px 12px;
+  cursor: default;
+}
+
+.wf-dash .track .cell.s-leave b {
+  font-size: 11.5px;
+  letter-spacing: .02em;
+}
+
+.wf-dash .track .cell.s-leave small {
+  font-size: 10.5px;
+  opacity: .82;
+}
+
+.wf-dash .legend i.s-leave {
+  background: repeating-linear-gradient(135deg, var(--warn-bg) 0 3px, color-mix(in srgb, var(--warn-bg) 42%, var(--card)) 3px 6px);
+}
+
+.wf-dash .loom-leave-banner {
+  margin: 0 16px 16px;
+  padding: 44px 24px;
+  border-radius: 12px;
+  border: 1.5px dashed color-mix(in srgb, var(--warn) 42%, transparent);
+  background: repeating-linear-gradient(135deg, var(--warn-bg) 0 10px, color-mix(in srgb, var(--warn-bg) 40%, var(--card)) 10px 20px);
+  color: var(--warn);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.wf-dash .loom-leave-banner .ll-ico {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--card) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warn) 28%, transparent);
+  color: var(--warn);
+}
+
+.wf-dash .loom-leave-banner .ll-ico re-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.wf-dash .loom-leave-banner .ll-copy b {
+  display: block;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -.01em;
+}
+
+.wf-dash .loom-leave-banner .ll-copy p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  opacity: .88;
 }
 
 .wf-dash .swapped b::after {

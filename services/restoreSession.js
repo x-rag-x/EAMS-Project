@@ -636,9 +636,12 @@ async function history() {
   }));
 }
 
+const { STORED } = require('./backupRestoreService');
+
 async function backups() {
   const total = registry.backedUp().length;
-  const records = await M.BackupRecord.find({}).sort({ createdAt: -1 }).limit(30).lean();
+  // BUG-023: Exclude failed or no-file backups so restore never offers unusable 0 MB entries
+  const records = await M.BackupRecord.find(STORED).sort({ createdAt: -1 }).limit(30).lean();
   return records.map(b => ({
     id: b.backupId, when: b.createdAt, kind: b.kind, by: b.by, sizeMB: b.sizeMB, note: b.note,
     collections: b.collectionsCount, format: b.collectionsCount >= total || b.schemaVersion >= registry.SCHEMA_VERSION ? 'all' : 'legacy',

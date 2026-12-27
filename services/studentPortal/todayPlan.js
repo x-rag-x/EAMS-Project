@@ -10,6 +10,7 @@ const mongoose = require('mongoose');
 const M = require('../../models');
 const { getTimetable } = require('../timetableEffective');
 const { calendarForClass } = require('../deptHolidays');
+const { resolveSaturdayWeekday } = require('../../utils/timetableResolver');
 
 /**
  * @param {object} reqUser  req.user of an authenticated student (or admin previewing)
@@ -247,8 +248,13 @@ async function loadTodayPlan(reqUser, nowP) {
     const clsYear = cls?.year ? String(cls.year).trim().toUpperCase() : '';
     const TO_ROMAN_MAP = { '1': 'I', '2': 'II', '3': 'III', '4': 'IV' };
     const clsYearRoman = TO_ROMAN_MAP[clsYear] || clsYear;
+    const clsDeptId = cls?.deptId ? String(cls.deptId) : '';
+    const clsDeptCode = cls?.deptCode ? String(cls.deptCode).trim().toUpperCase() : '';
     const hol = calendarDay.details.find(d => {
       if (!['holiday', 'vacation', 'exam', 'event', 'leave'].includes(d.dayType)) return false;
+      // BUG-074: Department-scoped exam/event entries only apply to that department
+      if (d.deptId && clsDeptId && String(d.deptId) !== clsDeptId) return false;
+      if (d.deptCode && clsDeptCode && String(d.deptCode).trim().toUpperCase() !== clsDeptCode) return false;
       if (!d.year) return true;
       const dYear = String(d.year).trim().toUpperCase();
       return dYear === clsYear || dYear === clsYearRoman;
@@ -257,6 +263,14 @@ async function loadTodayPlan(reqUser, nowP) {
       isHoliday = true;
       holidayReason = hol.comments || `Academic Calendar: ${hol.dayType.toUpperCase()}`;
     }
+  }
+
+  // BUG-066: On a working Saturday, follow the weekday assigned by the college calendar unless the class has its own Saturday slots
+  const hasOwnSat = allSlots.some(s => s.day === 'Saturday');
+  let effectiveDay = currentDay;
+  if (currentDay === 'Saturday' && !isHoliday && !hasOwnSat) {
+    const followed = await resolveSaturdayWeekday(todayDateStr, calendarDay).catch(() => null);
+    if (followed) effectiveDay = followed;
   }
 
   // Student self-absent declarations for today
@@ -277,8 +291,8 @@ async function loadTodayPlan(reqUser, nowP) {
     (sa.periods || []).forEach(p => selfAbsentPeriods.add(Number(p)));
   });
 
-  // Resolved Today's Schedule
-  const todayBaseSlots = allSlots.filter(s => s.day === currentDay).sort((a, b) => a.period - b.period);
+  // Resolved Today's Schedule (uses effectiveDay so working Saturdays show the followed weekday's classes)
+  const todayBaseSlots = allSlots.filter(s => s.day === effectiveDay).sort((a, b) => a.period - b.period);
   const todaySchedule = [];
 
   todayBaseSlots.forEach(s => {

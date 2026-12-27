@@ -2,11 +2,13 @@
 
 const M = require('../models');
 const { hasInstitutionReach, isAdminUser, isSuperAdminForDept } = require('./access');
+const { hasDeptAuthority } = require('./deptAuthority');
 
 /**
  * Helper to verify whether user is authorized to view/export records for a class.
  * Allowed if:
  * Admin with institution reach or isAdminUser
+ * Principal (all departments) or HoD / Acting HoD (own department)
  * Teacher assigned as primary or secondary advisor on class
  * Teacher with specials containing isClassAdvisor for this class
  * Active acting role as classAdvisor for this class
@@ -26,6 +28,13 @@ async function checkAdvisorAccess(user, cls, req) {
 
   // Department-scoped Super Admins can access classes in their assigned department
   if (typeof isSuperAdminForDept === 'function' && isSuperAdminForDept(user, cls.deptId)) return true;
+
+  // Principal (all departments) and HoD / Acting HoD (their own department) can view class records
+  try {
+    if (await hasDeptAuthority(user, cls)) return true;
+  } catch (e) {
+    // Graceful fallback if acting-role lookup fails
+  }
 
   const uId = String(user._id || '');
   const uTrack = user.trackId || '';

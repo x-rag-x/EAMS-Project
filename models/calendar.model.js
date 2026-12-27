@@ -10,6 +10,10 @@ const CalendarDaySchema = new mongoose.Schema({
     required: true, maxlength: 64, trim: true },
   details: { type: [{
     year     : { type: String, enum: ['I', 'II', 'III', 'IV'], maxlength: 64, trim: true },
+    deptId   : { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null },
+    deptCode : { type: String, default: '', maxlength: 64, trim: true },
+    examTrackId: { type: String, default: '', maxlength: 64, trim: true },
+    followsWeekday: { type: String, default: '', maxlength: 32, trim: true },
     dayType  : { type: String, enum: ['working', 'leave', 'holiday', 'exam', 'half-day', 'vacation', 'event', 'assessment'], default: 'working', maxlength: 64, trim: true},
     comments : { type: String, default: '', trim: true, maxlength: 2000 },
     timing   : { start : { type: String, default: '08:30', maxlength: 64, trim: true }, end: { type: String, default: '16:30', maxlength: 64, trim: true }},

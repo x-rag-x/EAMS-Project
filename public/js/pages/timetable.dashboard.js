@@ -279,6 +279,30 @@
     });
   }
 
+  function isLeaveRow(c) {
+    return Boolean(c && (c.isLeave || c.dayType === 'leave'));
+  }
+
+  function isAllLeaveDay(rows) {
+    var d = cockpitData();
+    var list = rows || visDeptClasses();
+    if (list.length) return list.every(isLeaveRow);
+    return Boolean(d.isLeaveDay || d.dayType === 'leave');
+  }
+
+  function cleanLeaveReason(raw) {
+    var s = String(raw || '').trim();
+    if (!s || /^leave$/i.test(s)) return '';
+    return s;
+  }
+
+  function dayLeaveReason(rows) {
+    var d = cockpitData();
+    var list = rows || visDeptClasses();
+    var hit = list.find(function (c) { return isLeaveRow(c) && cleanLeaveReason(c.leaveReason); });
+    return cleanLeaveReason((hit && hit.leaveReason) || d.leaveReason || '');
+  }
+
   function flattenTodayBlocks() {
     var d = cockpitData();
     var sets = getTimingSets();
@@ -289,6 +313,7 @@
     }));
     var blocks = [];
     visDeptClasses().forEach(function (cls, rIdx) {
+      if (isLeaveRow(cls)) return;
       var clsDoc = classDocs.find(function (c) { return String(c._id) === String(cls.classId); }) || cls;
       var setObj = setForClass(clsDoc, sets);
       var pMap = {};
@@ -296,7 +321,7 @@
       var seenRoot = new Set();
       setObj.teaching.forEach(function (tp) {
         var sl = cls.periods ? cls.periods['P' + tp.p] : null;
-        if (!sl || sl.status === 'free' || !sl.subject || sl.subject === 'Free') return;
+        if (!sl || sl.status === 'free' || sl.status === 'leave' || !sl.subject || sl.subject === 'Free' || sl.subject === 'Leave') return;
         var rootNum = Number(sl.spanRootPeriod || sl.period || tp.p);
         var rootKey = 'P' + rootNum;
         if ((sl.isSpanContinuation || Number(sl.spanIndex) > 0) && seenRoot.has(rootKey)) return;
@@ -406,6 +431,7 @@
   }
 
   function headline(sets, win) {
+    if (isAllLeaveDay()) return 'College leave today.';
     if (wf.t < win.start) return 'Classes start at ' + clock(win.start) + '.';
     if (wf.t >= win.end) return 'Today is fully woven.';
     var a = periodNow(sets[0], wf.t);
@@ -420,6 +446,11 @@
   }
 
   function subline(blocks) {
+    if (isAllLeaveDay()) {
+      var lr = dayLeaveReason();
+      return lr ? (lr + ' · No classes scheduled.') : 'No classes scheduled.';
+    }
+    if (!blocks || !blocks.length) return 'No scheduled session data loaded.';
     var d = cockpitData();
     var g = (d.disruptions && d.disruptions.uncoveredSlots || []).filter(function (u) { return u.periodNumber ? true : true; }).length;
     var l = blocks.filter(function (x) { var st = slotStatus(x, wf.t); return st === 'late' || st === 'open'; }).length;
@@ -476,12 +507,14 @@
     f('head').textContent = headline(sets, win);
     f('sub').textContent = subline(blocks);
     var b = $('[data-act="cover"]', el);
-    b.innerHTML = g ? (ico('user-x') + 'Cover ' + plural(g, 'period', 'periods')) : (ico('check') + 'All periods covered');
-    b.disabled = !g;
+    var allLeave = isAllLeaveDay();
+    var leaveWhy = allLeave ? dayLeaveReason() : '';
+    b.innerHTML = allLeave ? (ico('calendar') + 'Leave day') : (g ? (ico('user-x') + 'Cover ' + plural(g, 'period', 'periods')) : (ico('check') + 'All periods covered'));
+    b.disabled = allLeave || !g;
 
     sets.forEach(function (s, idx) {
-      var p = periodNow(s, wf.t);
-      var frac = p ? (wf.t - p.s) / Math.max(1, p.e - p.s) : (wf.t >= win.end ? 1 : 0);
+      var p = allLeave ? null : periodNow(s, wf.t);
+      var frac = allLeave ? 0 : (p ? (wf.t - p.s) / Math.max(1, p.e - p.s) : (wf.t >= win.end ? 1 : 0));
       var ringEl = f('ring' + idx);
       if (ringEl) {
         requestAnimationFrame(function () {
@@ -491,10 +524,14 @@
       var setLbl = f('set' + idx);
       var leftLbl = f('left' + idx);
       if (setLbl) {
-        setLbl.textContent = s.name + ' · ' + (p ? (p.p ? ('Period ' + p.p) : (p.br.charAt(0).toUpperCase() + p.br.slice(1))) : (wf.t >= win.end ? 'Day over' : 'Not started'));
+        setLbl.textContent = allLeave
+          ? (s.name + ' · Leave')
+          : (s.name + ' · ' + (p ? (p.p ? ('Period ' + p.p) : (p.br.charAt(0).toUpperCase() + p.br.slice(1))) : (wf.t >= win.end ? 'Day over' : 'Not started')));
       }
       if (leftLbl) {
-        leftLbl.textContent = p ? (Math.round(p.e - wf.t) + ' min left, ends ' + clock(p.e)) : (wf.t >= win.end ? ('Ended ' + clock(win.end)) : ('First period ' + clock(win.start)));
+        leftLbl.textContent = allLeave
+          ? (leaveWhy || 'No classes scheduled')
+          : (p ? (Math.round(p.e - wf.t) + ' min left, ends ' + clock(p.e)) : (wf.t >= win.end ? ('Ended ' + clock(win.end)) : ('First period ' + clock(win.start))));
       }
     });
   }
@@ -607,15 +644,38 @@
     for (var m = win.start; m <= win.end; m += 60) axisMarks.push(m);
     if (axisMarks[axisMarks.length - 1] !== win.end) axisMarks.push(win.end);
 
-    // A background refresh keeps the board as it is, unless the classes or their times changed
-    var shape = JSON.stringify([rows.map(function (c) { return c.classId; }), blocks.map(function (b) { return [b.key, b.s, b.e]; })]);
+    // A background refresh keeps the board as it is, unless the classes, leave state or times changed
+    var anyLeave = rows.some(isLeaveRow) || isAllLeaveDay(rows);
+    var allLeave = isAllLeaveDay(rows);
+    var leaveWhy = dayLeaveReason(rows);
+    var shape = JSON.stringify([rows.map(function (c) { return [c.classId, isLeaveRow(c), c.leaveReason || '']; }), blocks.map(function (b) { return [b.key, b.s, b.e]; }), allLeave, leaveWhy]);
     if (el.dataset.shape !== shape) delete el.dataset.ready;
     el.dataset.shape = shape;
     if (!el.dataset.ready) {
+      if (allLeave) {
+        var leavePill = 'College Leave' + (leaveWhy ? ' · ' + leaveWhy : '');
+        var leaveSub = leaveWhy
+          ? (leaveWhy + ' · No classes are scheduled today.')
+          : 'No classes are scheduled today.';
+        el.innerHTML =
+          '<div class="card-hd"><h2>' + ico('grid') + 'Today on the loom</h2>'
+          + '<span class="pill leave" title="' + esc(leavePill) + '">' + esc(leavePill) + '</span>'
+          + '<span class="sp"></span></div>'
+          + '<div class="loom-leave-banner" role="status" aria-live="polite">'
+          + '<span class="ll-ico">' + ico('calendar') + '</span>'
+          + '<div class="ll-copy"><b>College Leave</b><p>' + esc(leaveSub) + '</p></div>'
+          + '</div>';
+        el.dataset.ready = '1';
+        return;
+      }
       var md = masterData();
       var classDocs = md.classes || [];
+      var legendItems = [['done', 'Register taken'], ['live', 'Running'], ['open', 'Running, no register'], ['late', 'Overdue'], ['gap', 'No teacher'], ['sub', 'Substitute'], ['next', 'Upcoming'], ['next t-lab', 'Upcoming lab'], ['act', 'Activity']];
+      if (anyLeave) legendItems.push(['leave', 'Leave']);
       el.innerHTML =
-        '<div class="card-hd"><h2>' + ico('grid') + 'Today on the loom</h2><span class="pill">' + rows.length + ' classes</span><span class="sp"></span>'
+        '<div class="card-hd"><h2>' + ico('grid') + 'Today on the loom</h2><span class="pill">' + rows.length + ' classes</span>'
+        + (anyLeave ? '<span class="pill leave" title="' + esc(leaveWhy || 'Leave') + '">Leave' + (leaveWhy ? ' · ' + esc(leaveWhy) : '') + '</span>' : '')
+        + '<span class="sp"></span>'
         + '<div class="loom-tools">'
         + '<div class="seg" role="group" aria-label="Year groups">'
         + [['all', 'All years']].concat(sets.map(function (s) { return [s.code, s.name]; })).map(function (p) {
@@ -632,19 +692,22 @@
           var clsDoc = classDocs.find(function (cd) { return String(cd._id) === String(c.classId); }) || c;
           var setObj = setForClass(clsDoc, sets);
           var cBlocks = blocksByClass.get(String(c.classId)) || [];
-          return '<div class="lrow" data-set="' + esc(setObj.code) + '">'
-            + '<button type="button" class="lname" data-act="class" data-c="' + esc(c.classId) + '">' + esc(c.className) + '</button>'
-            + '<div class="track">'
-            + cBlocks.map(function (x) {
+          var rowLeave = isLeaveRow(c);
+          var rowReason = cleanLeaveReason(c.leaveReason || leaveWhy);
+          var trackBody = rowLeave
+            ? '<div class="cell s-leave" role="status" aria-label="' + esc(c.className + ', Leave' + (rowReason ? ', ' + rowReason : '')) + '" data-slot-tip="' + esc(['Leave', c.className, rowReason, 'No classes scheduled'].filter(Boolean).join('\n')) + '"><b>Leave</b>' + (rowReason ? '<small>' + esc(rowReason) + '</small>' : '') + '</div>'
+            : cBlocks.map(function (x) {
               return '<button type="button" class="cell" data-act="slot" data-k="' + esc(x.key) + '" style="left:' + pct(x.s) + '%;width:calc(' + Math.max(2, pct(x.e) - pct(x.s)) + '% - 3px);--x:' + (pct(x.s) / 100).toFixed(3) + ';--r:' + r + '"><b></b><small></small></button>';
-            }).join('')
-            + '</div></div>';
+            }).join('');
+          return '<div class="lrow' + (rowLeave ? ' is-leave' : '') + '" data-set="' + esc(setObj.code) + '">'
+            + '<button type="button" class="lname" data-act="class" data-c="' + esc(c.classId) + '">' + esc(c.className) + '</button>'
+            + '<div class="track">' + trackBody + '</div></div>';
         }).join('') : '<div class="empty">' + ico('calendar') + 'No classes timetabled for this day or department.</div>')
         + '<div class="thread-wrap"><div class="thread"><span class="knot"></span></div></div>'
         + '</div></div>'
         + '<div class="scrub"><span class="mono">' + clock(win.start) + '</span><input type="range" id="wf-scrub" min="' + win.start + '" max="' + win.end + '" aria-label="Preview the day at another time"><span class="mono">' + clock(win.end) + '</span></div>'
         + '<div class="legend">'
-        + [['done', 'Register taken'], ['live', 'Running'], ['open', 'Running, no register'], ['late', 'Overdue'], ['gap', 'No teacher'], ['sub', 'Substitute'], ['next', 'Upcoming'], ['next t-lab', 'Upcoming lab'], ['act', 'Activity']].map(function (p) {
+        + legendItems.map(function (p) {
           return '<span><i class="cell s-' + p[0] + '"></i>' + esc(p[1]) + '</span>';
         }).join('')
         + '</div>';
@@ -866,7 +929,9 @@
     var lead = (new Date(yr, mth, 1).getDay() + 6) % 7;
     var daysInMonth = new Date(yr, mth + 1, 0).getDate();
     var calEvents = {};
-    calEvents[todayD] = ['Active date shown on loom'];
+    var calLeave = isAllLeaveDay();
+    var calReason = dayLeaveReason();
+    calEvents[todayD] = [calLeave ? ('College Leave' + (calReason ? ' · ' + calReason : '')) : 'Active date shown on loom'];
 
     el.innerHTML =
       '<div class="card-hd"><h2>' + ico('calendar-days') + esc(MN[mth] + ' ' + yr) + '</h2></div>'
@@ -974,7 +1039,7 @@
         '<div class="ready in"><svg viewBox="0 0 132 132"><circle class="bg" cx="66" cy="66" r="56"/><circle class="fg" cx="66" cy="66" r="56" stroke-dasharray="0 ' + C + '"/></svg><div><b data-f="ready">0%</b><small>ready to publish</small></div></div>'
         + '<div class="in" style="--i:1"><span class="pill">' + ico('git-branch') + esc(wsName) + '</span><h1 data-f="head"></h1><p data-f="sub"></p>'
         + '<div class="acts">'
-        + '<button type="button" class="btn pri" data-act="submit">' + ico('rocket') + 'Submit for approval</button>'
+        + '<button type="button" class="btn pri" data-act="submit">' + ico('rocket') + 'Open approvals</button>'
         + '<button type="button" class="btn" data-act="autogen">' + ico('sparkles') + 'Auto Gen</button>'
         + '<button type="button" class="btn" data-act="diff">' + ico('columns') + 'Compare with live</button>'
         + '</div></div>'

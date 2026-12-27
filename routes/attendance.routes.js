@@ -1911,6 +1911,25 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['PO
           { isFinalSaved: true, status: 'finalized' }
         );
       }
+      // BUG-095: Close any other open Rep Share session for the same class/date/period when a register is saved
+      const savedPeriods = (Array.isArray(req.body.periodNumbers) && req.body.periodNumbers.length)
+        ? req.body.periodNumbers.map(Number)
+        : (req.body.periodNumber ? [Number(req.body.periodNumber)] : []);
+      const savedDateStr = String(req.body.date || dateInput || '').slice(0, 10);
+      if (cls && cls._id && savedDateStr && savedPeriods.length > 0) {
+        await M.RepShareSession.updateMany(
+          {
+            classId: cls._id,
+            date: savedDateStr,
+            status: { $in: ['pending', 'in-progress', 'submitted'] },
+            $or: [
+              { periodNumber: { $in: savedPeriods } },
+              { periodNumbers: { $in: savedPeriods } }
+            ]
+          },
+          { $set: { status: 'finalized', isFinalSaved: true } }
+        );
+      }
     } catch (sessionFinalErr) {
       console.warn('Error marking draft session finalized:', sessionFinalErr.message);
     }

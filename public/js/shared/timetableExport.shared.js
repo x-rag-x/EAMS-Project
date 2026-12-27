@@ -2808,6 +2808,9 @@
     const data = o.data || {};
     const useAuthPipeline = !o.skipAuthPipeline && !!(root.MusterExport && typeof root.MusterExport.trigger === 'function');
     if (useAuthPipeline) {
+      const resolvedDeptId = String(o.deptId || data.deptId || '').trim();
+      const ttFilters = { classId: data.classId || '', section: data.section || '', status: /pub/i.test(data.status || '') ? 'published' : 'draft', draftRef: data.ref || '', effectiveDate: data.effectiveDate || '' };
+      if (resolvedDeptId) ttFilters.deptId = resolvedDeptId;
       return root.MusterExport.trigger({
         button: o.button,
         initialPhase: 'preparing',
@@ -2818,7 +2821,7 @@
         copy: copy === 'both' ? 'executive' : copy,
         kind: data.kind || 'class',
         title: data.title || data.section || '',
-        filters: { classId: data.classId || '', section: data.section || '', status: /pub/i.test(data.status || '') ? 'published' : 'draft', draftRef: data.ref || '', effectiveDate: data.effectiveDate || '' },
+        filters: ttFilters,
         payloadSnapshot: {
           clientRender: 'timetable',
           copy,
@@ -3811,6 +3814,10 @@
       const safeSettings = {
         institution: _cleanSnapshotVal((o.settings && o.settings.institution) || {}, 3) || {}
       };
+      const uniqueDeptIds = Array.from(new Set(allForSlotCount.map(it => String((it && it.deptId) || '').trim()).filter(Boolean)));
+      const resolvedBulkDeptId = String(o.deptId || (uniqueDeptIds.length === 1 ? uniqueDeptIds[0] : '') || '').trim();
+      const bulkFilters = { section: o.title || '', status: /pub/i.test(first.status || '') ? 'published' : 'draft', draftRef: first.ref || '', effectiveDate: first.effectiveDate || '' };
+      if (resolvedBulkDeptId) bulkFilters.deptId = resolvedBulkDeptId;
       return root.MusterExport.trigger({
         button: o.button,
         initialPhase: 'preparing',
@@ -3821,7 +3828,7 @@
         copy,
         kind: kindTag,
         title: o.title || bulkType,
-        filters: { section: o.title || '', status: /pub/i.test(first.status || '') ? 'published' : 'draft', draftRef: first.ref || '', effectiveDate: first.effectiveDate || '' },
+        filters: bulkFilters,
         payloadSnapshot: _cleanSnapshotVal({
           clientRender: 'timetable-bulk',
           bulkType,

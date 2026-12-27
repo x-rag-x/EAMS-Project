@@ -27,6 +27,19 @@
 .ntf .nt-tabs .nt-btn+.nt-btn{margin-left:-14px}
 .ntf .nt-tabs button[aria-pressed="true"]{border-bottom-color:var(--gD);color:var(--gD);font-weight:600}
 .ntf .nt-tabs em{min-width:20px;padding:1px 7px;border-radius:99px;background:var(--gLt);color:var(--gD);font-size:11.5px;font-style:normal;font-weight:700;font-variant-numeric:tabular-nums;text-align:center}
+/* The way out stands first on the row; the phone layout has its own row, where the green bell leads back */
+.ntf .nt-tabs .nt-leave{order:-1}
+html.mob .ntf .nt-tabs .nt-leave{display:none}
+
+/* The portal's bell while this page is open: light green in every portal, and a way back */
+:root [data-ntf-bell].ntf-on.ntf-on{border-color:#a5d6a7;background:#e8f5e9;color:#1b5e20}
+.ntf-on>.ntf-bk{display:none}
+@media (hover:hover){
+  .ntf-on:hover>:is(re-icon,svg):not(.ntf-bk){display:none}
+  .ntf-on:hover>.ntf-bk{display:flex}
+}
+.ntf-on:focus-visible>:is(re-icon,svg):not(.ntf-bk){display:none}
+.ntf-on:focus-visible>.ntf-bk{display:flex}
 
 /* The card: full-width inbox until a notice is opened */
 .ntf .nt-card{display:grid;grid-template-columns:minmax(0,1fr);min-height:420px;border:1px solid var(--line);border-radius:16px;background:#fff;overflow:hidden}

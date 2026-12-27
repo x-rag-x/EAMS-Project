@@ -77,10 +77,20 @@ function getDefaultDayType(d, dateStr) {
   return 'working';
 }
 
-async function markExamDatesInCalendar(dates, sem, yr, title, isFinalized, examTrackId) {
+async function markExamDatesInCalendar(dates, sem, yr, title, isFinalized, examTrackId, opts = {}) {
   if (!Array.isArray(dates) || dates.length === 0) return;
   const targetYear = semToYear(sem, yr);
   const yearsToMark = targetYear === 'All' ? ['I', 'II', 'III', 'IV'] : [targetYear];
+  const deptId = opts.deptId || null;
+  let deptCode = opts.deptCode || '';
+  if (deptId && !deptCode) {
+    const dDoc = await M.Department.findById(deptId).select('code').lean().catch(() => null);
+    if (dDoc && dDoc.code) deptCode = String(dDoc.code).toUpperCase();
+  }
+  const examTiming = {
+    start: (opts.startTime && /^\d{2}:\d{2}$/.test(opts.startTime)) ? opts.startTime : '08:30',
+    end: (opts.endTime && /^\d{2}:\d{2}$/.test(opts.endTime)) ? opts.endTime : '16:30'
+  };
 
   for (const dateStr of dates) {
     if (!dateStr) continue;
@@ -95,15 +105,29 @@ async function markExamDatesInCalendar(dates, sem, yr, title, isFinalized, examT
       $or: [{ date: d }, { date: localD }]
     });
 
+    // BUG-074: Store department scope + exam timing on the exam entry; never overwrite unrelated departments/years
+    const buildExamEntries = () => yearsToMark.map(y => ({
+      year: y,
+      deptId: deptId || null,
+      deptCode: deptCode || '',
+      dayType: 'exam',
+      comments: title || 'Exam',
+      timing: examTiming,
+      examTrackId: examTrackId || ''
+    }));
+
     if (!calDay) {
-      const defType = getDefaultDayType(d, cleanStr);
-      const details = ['I', 'II', 'III', 'IV'].map(y => ({
-        year: y,
-        dayType: yearsToMark.includes(y) ? 'exam' : defType,
-        comments: yearsToMark.includes(y) ? (title || 'Exam') : '',
-        timing: { start: '08:30', end: '16:30' },
-        examTrackId: yearsToMark.includes(y) ? examTrackId : ''
-      }));
+      const details = deptId
+        ? buildExamEntries()
+        : ['I', 'II', 'III', 'IV'].map(y => ({
+            year: y,
+            deptId: null,
+            deptCode: '',
+            dayType: yearsToMark.includes(y) ? 'exam' : getDefaultDayType(d, cleanStr),
+            comments: yearsToMark.includes(y) ? (title || 'Exam') : '',
+            timing: yearsToMark.includes(y) ? examTiming : { start: '08:30', end: '16:30' },
+            examTrackId: yearsToMark.includes(y) ? (examTrackId || '') : ''
+          }));
       const trackId = `TR-CAL${year}${month}${String(d.getUTCDate()).padStart(2, '0')}-${Date.now()}`;
       await M.CalendarDay.create({
         CalendarTrackId: trackId,
@@ -118,38 +142,31 @@ async function markExamDatesInCalendar(dates, sem, yr, title, isFinalized, examT
     } else {
       calDay.date = d;
       calDay.day = day;
-      let details = Array.isArray(calDay.details) ? calDay.details : [];
-      if (details.length === 0) {
-        const defType = getDefaultDayType(d, cleanStr);
-        details = ['I', 'II', 'III', 'IV'].map(y => ({
-          year: y,
-          dayType: yearsToMark.includes(y) ? 'exam' : defType,
-          comments: yearsToMark.includes(y) ? (title || 'Exam') : '',
-          timing: { start: '08:30', end: '16:30' },
-          examTrackId: yearsToMark.includes(y) ? examTrackId : ''
-        }));
+      const existing = Array.isArray(calDay.details) ? calDay.details.filter(det => !(examTrackId && det.examTrackId === examTrackId)) : [];
+      if (deptId) {
+        existing.push(...buildExamEntries());
       } else {
-        ['I', 'II', 'III', 'IV'].forEach(y => {
-          let found = details.find(det => det.year === y);
+        for (const y of yearsToMark) {
+          const found = existing.find(det => det.year === y && !det.deptId && !det.deptCode);
           if (found) {
-            if (yearsToMark.includes(y)) {
-              found.dayType = 'exam';
-              found.comments = title || found.comments || 'Exam';
-              found.examTrackId = examTrackId;
-            }
+            found.dayType = 'exam';
+            found.comments = title || found.comments || 'Exam';
+            found.timing = examTiming;
+            found.examTrackId = examTrackId || '';
           } else {
-            const defType = getDefaultDayType(d, cleanStr);
-            details.push({
+            existing.push({
               year: y,
-              dayType: yearsToMark.includes(y) ? 'exam' : defType,
-              comments: yearsToMark.includes(y) ? (title || 'Exam') : '',
-              timing: { start: '08:30', end: '16:30' },
-              examTrackId: yearsToMark.includes(y) ? examTrackId : ''
+              deptId: null,
+              deptCode: '',
+              dayType: 'exam',
+              comments: title || 'Exam',
+              timing: examTiming,
+              examTrackId: examTrackId || ''
             });
           }
-        });
+        }
       }
-      calDay.details = details;
+      calDay.details = existing;
       calDay.markModified('details');
       await calDay.save();
     }
@@ -171,24 +188,29 @@ async function unmarkExamDatesInCalendar(dates, sem, yr, examTrackId, title) {
     });
 
     if (calDay && Array.isArray(calDay.details)) {
-      // Check if another active exam exists on this date
-      const otherActiveExam = await M.Exam.findOne({
-        ExamTrackId: { $ne: examTrackId },
-        Dates: cleanStr,
-        status: { $in: ['upcoming', 'ongoing'] }
-      }).lean();
-
-      if (!otherActiveExam) {
-        const defType = getDefaultDayType(d, cleanStr);
-        calDay.details.forEach(det => {
-          if (yearsToUnmark.includes(det.year) && det.dayType === 'exam') {
-            if (!det.examTrackId || det.examTrackId === examTrackId || (title && det.comments === title)) {
-              det.dayType = defType;
-              det.comments = '';
-              det.examTrackId = '';
-            }
-          }
-        });
+      const defType = getDefaultDayType(d, cleanStr);
+      // BUG-074: Remove dept-scoped exam entry cleanly; delete empty auto-created day instead of leaving stale 'working' row
+      const nextDetails = [];
+      for (const det of calDay.details) {
+        const isThisExam = det.dayType === 'exam' && (
+          (examTrackId && det.examTrackId === examTrackId) ||
+          (!det.examTrackId && yearsToUnmark.includes(det.year) && title && det.comments === title)
+        );
+        if (isThisExam) {
+          if (det.deptId || det.deptCode || calDay.createdBy === 'system-exam') continue;
+          det.dayType = defType;
+          det.comments = '';
+          det.examTrackId = '';
+        }
+        nextDetails.push(det);
+      }
+      const hasAnyCustom = nextDetails.some(det => det.comments || det.examTrackId || det.deptId || det.dayType !== defType);
+      if (nextDetails.length === 0 && calDay.createdBy === 'system-exam') {
+        await M.CalendarDay.deleteOne({ _id: calDay._id });
+      } else if (!hasAnyCustom && calDay.createdBy === 'system-exam') {
+        await M.CalendarDay.deleteOne({ _id: calDay._id });
+      } else {
+        calDay.details = nextDetails;
         calDay.date = d;
         calDay.markModified('details');
         await calDay.save();
@@ -280,7 +302,11 @@ router.post('/', authMiddleware, requirePage('manage', 'create', { tab: 'exam' }
   const exam = await M.Exam.create(examData);
 
   // Auto-mark calendar days with examTrackId (Fix E3, E4)
-  await markExamDatesInCalendar(resolvedDates, semester, calculatedYear, title, isFinalized, trackId);
+  await markExamDatesInCalendar(resolvedDates, semester, calculatedYear, title, isFinalized, trackId, {
+    deptId: deptId || null,
+    startTime: req.body.startTime,
+    endTime: req.body.endTime
+  });
 
   const adderId = (req.user && (req.user.trackId || req.user._id)) || null;
   const nextLogTrackId = await getNextLogTrackId();
@@ -322,7 +348,8 @@ router.put('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'exam' }
     Dates,
     timing,
     notes,
-    isFinalized
+    isFinalized,
+    status
   } = req.body;
 
   const prevExam = await M.Exam.findOne({ ExamTrackId: req.params.id }).lean();
@@ -372,6 +399,18 @@ router.put('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'exam' }
       updateData.finalizedAt = new Date();
     }
   }
+  if (status !== undefined) {
+    updateData.status = status;
+    if (status === 'cancelled') {
+      updateData.cancelledBy = actorName;
+      updateData.cancelledAt = new Date();
+      updateData.cancelReason = prevExam.cancelReason || 'Cancelled by administrator';
+    } else if (prevExam.status === 'cancelled') {
+      updateData.cancelledBy = null;
+      updateData.cancelledAt = null;
+      updateData.cancelReason = '';
+    }
+  }
 
   const exam = await M.Exam.findOneAndUpdate(
     { ExamTrackId: req.params.id },
@@ -395,7 +434,15 @@ router.put('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'exam' }
   const effectiveTitle = updateData.title || prevExam.title;
 
   await unmarkExamDatesInCalendar(prevExam.Dates, prevExam.semester, prevExam.year, prevExam.ExamTrackId, prevExam.title);
-  await markExamDatesInCalendar(effectiveDates, effectiveSem, effectiveYear, effectiveTitle, exam.isFinalized, exam.ExamTrackId);
+  if (exam.status === 'cancelled') {
+    try { await releaseHallShifts(exam._id); } catch (e) { console.warn('Hall shift release error:', e.message); }
+  } else {
+    await markExamDatesInCalendar(effectiveDates, effectiveSem, effectiveYear, effectiveTitle, exam.isFinalized, exam.ExamTrackId, {
+      deptId: exam.deptId || null,
+      startTime: req.body.startTime,
+      endTime: req.body.endTime
+    });
+  }
 
   const actorId = (req.user && (req.user.trackId || req.user._id)) || null;
   const nextLogTrackId = await getNextLogTrackId();

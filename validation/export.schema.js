@@ -35,7 +35,7 @@ const filterSchema = z.object({
   month: optText(16, 'month').optional()
 }).passthrough();
 
-const exportFormatEnum = z.enum(['pdf', 'excel', 'xlsx', 'zip']);
+const exportFormatEnum = z.enum(['pdf', 'excel', 'xlsx', 'zip', 'json']);
 
 const configSchema = z.object({
   dateRange: dateRangeSchema.optional(),
@@ -65,7 +65,7 @@ module.exports = {
       page: f.page.optional(),
       limit: z.coerce.number().int().min(1).max(50).optional(),
       reportType: optText(64, 'reportType').optional(),
-      format: z.enum(['pdf', 'excel', 'xlsx', 'zip', 'all', '']).optional(),
+      format: z.enum(['pdf', 'excel', 'xlsx', 'zip', 'json', 'all', '']).optional(),
       status: z.enum(['draft', 'pending', 'processing', 'completed', 'failed', 'denied', 'all', '']).optional(),
       _t: optCacheBuster
     }).strict()

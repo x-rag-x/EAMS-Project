@@ -12,16 +12,16 @@
   <script src="/js/shared/route.shared.js?v=3.11.4"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js"></script>
-  <script src="/js/shared/disabledTip.shared.js?v=3.11.3" defer></script>
+  <script src="/js/shared/disabledTip.shared.js?v=3.11.4" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js"></script>
-  <link rel="stylesheet" href="/css/base.css?v=20261223">
+  <link rel="stylesheet" href="/css/base.css?v=20261227">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
   <link rel="stylesheet" href="/css/bell.css?v=20261223n">
-  <link rel="stylesheet" href="/css/control.css?v=20261226">
+  <link rel="stylesheet" href="/css/control.css?v=20261227d">
   <link rel="stylesheet" href="/css/control.archive.css">
   <link rel="stylesheet" href="/css/sidebar.css?v=3.11.4">
-  <link rel="stylesheet" href="/css/popup.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/popup.css?v=3.12.1">
   <link rel="stylesheet" href="/css/phone.bar.css?v=3.11.0" media="(max-width:720px)">
   <link rel="stylesheet" href="/css/phone.portal.css?v=3.11.4" media="(max-width:720px)">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
@@ -112,6 +112,7 @@
           </button>
           <div class="msb-menu" id="msb-menu" role="menu" aria-label="Account">
             <div class="msb-menu-head"><span class="msb-menu-name"></span><span class="msb-menu-mail"></span></div>
+            <a class="msb-mi" role="menuitem" href="/teacher/notifications" data-muster-bell data-msb="notifications" data-msb-count="mbell-count"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path></svg>Notifications<span class="msb-mi-count" hidden></span></a>
             <button class="msb-mi" type="button" role="menuitem" data-msb="profile"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M20 21a8 8 0 0 0-16 0"></path></svg>Profile</button>
             <a class="msb-mi" role="menuitem" href="/home" data-msb="home"><svg class="msb-mi-ic" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"></path><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>Home</a>
             <span class="msb-sep" aria-hidden="true"></span>
@@ -137,7 +138,7 @@
       <div class="topbar-right">
         <span><span class="status-dot"></span>Server Online</span>
         <span id="top-time" style="font-family:'JetBrains Mono',monospace;font-size:11.5px;"></span>
-        <a class="mbell" href="/teacher/notifications" data-muster-bell aria-label="Notifications" title="Notifications"><re-icon icon="bell" size="18"></re-icon><span class="mbell-n" hidden></span></a>
+        <a class="mbell" href="/teacher/notifications" data-muster-bell aria-label="Notifications" title="Notifications"><re-icon icon="bell" size="18"></re-icon><span class="mbell-n" id="mbell-count" hidden></span></a>
       </div>
     </div>
 
@@ -211,9 +212,9 @@
               <div class="ov-card-desc" id="errors-card-desc">Last <span id="errors-count-label">20</span> error-level log entries</div>
             </div>
             <div class="ov-seg" role="group" aria-label="Filter recent error logs">
-              <button type="button" onclick="setErrorsMode('all')" id="err-btn-all" class="ov-seg-btn">All</button>
-              <button type="button" onclick="setErrorsMode('week')" id="err-btn-week" class="ov-seg-btn">This week</button>
-              <button type="button" onclick="setErrorsMode('n')" id="err-btn-n" class="ov-seg-btn act">Last <span id="err-n-disp">20</span></button>
+              <button type="button" onclick="setErrorsMode('all')" id="err-btn-all" class="ov-seg-btn" aria-pressed="false">All</button>
+              <button type="button" onclick="setErrorsMode('week')" id="err-btn-week" class="ov-seg-btn" aria-pressed="false">This week</button>
+              <button type="button" onclick="setErrorsMode('n')" id="err-btn-n" class="ov-seg-btn act" aria-pressed="true">Last <span id="err-n-disp">20</span></button>
             </div>
           </div>
           <div id="health-errors-list" class="ov-err-list"></div>
@@ -943,11 +944,11 @@
 
         
         <div class="ds-panel act" id="ds-panel-overview" role="tabpanel" aria-labelledby="ds-tab-overview">
-          <section class="ds-ov-hero" id="ds-ov-hero">
+          <section class="ds-ov-hero is-loading" id="ds-ov-hero">
             <div class="ds-ov-hero-left">
-              <svg width="124" height="124" viewBox="0 0 124 124" role="img" aria-label="Safety checks passed" style="stroke-width:12;">
+              <svg class="ds-ov-gauge" width="124" height="124" viewBox="0 0 124 124" role="img" aria-label="Safety checks passed" style="stroke-width:12;">
                 <circle cx="62" cy="62" r="50" style="stroke:rgba(255,255,255,.14);fill:none;"></circle>
-                <circle id="ds-ov-ring" cx="62" cy="62" r="50" transform="rotate(-90 62 62)" style="stroke:#66bb6a;fill:none;transition:stroke-dasharray .4s ease;" stroke-dasharray="0 314.2" stroke-linecap="round"></circle>
+                <circle id="ds-ov-ring" cx="62" cy="62" r="50" transform="rotate(-90 62 62)" style="stroke:#66bb6a;fill:none;transition:stroke-dasharray .45s ease;" stroke-dasharray="0 314.2" stroke-linecap="round"></circle>
                 <text id="ds-ov-score" x="62" y="68" text-anchor="middle" style="fill:#fff;stroke:none;font:700 30px Poppins,sans-serif">—/5</text>
               </svg>
               <h2 id="ds-ov-headline">Checking data safety…</h2>
@@ -960,7 +961,13 @@
               </div>
             </div>
             <div class="ds-ov-checks" id="ds-ov-checks" aria-busy="true" aria-label="Loading safety checklist">
-              <div class="ui-skeleton-list"><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:28px;height:28px;border-radius:8px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:50%;height:12px;"></div></div></div><div class="ui-skeleton-row"><div class="ui-skeleton ui-skeleton-avatar" style="width:28px;height:28px;border-radius:8px;"></div><div style="flex:1;"><div class="ui-skeleton ui-skeleton-title" style="width:42%;height:12px;"></div></div></div></div>
+              <div class="ds-ov-skel-list" aria-hidden="true">
+                <div class="ds-ov-chk-row ds-ov-skel-row"><span class="ds-ov-skel ds-ov-skel-dot"></span><div class="ds-ov-skel-copy"><span class="ds-ov-skel" style="width:48%;height:13px;"></span><span class="ds-ov-skel" style="width:68%;height:10px;"></span></div></div>
+                <div class="ds-ov-chk-row ds-ov-skel-row"><span class="ds-ov-skel ds-ov-skel-dot"></span><div class="ds-ov-skel-copy"><span class="ds-ov-skel" style="width:56%;height:13px;"></span><span class="ds-ov-skel" style="width:62%;height:10px;"></span></div></div>
+                <div class="ds-ov-chk-row ds-ov-skel-row"><span class="ds-ov-skel ds-ov-skel-dot"></span><div class="ds-ov-skel-copy"><span class="ds-ov-skel" style="width:44%;height:13px;"></span><span class="ds-ov-skel" style="width:72%;height:10px;"></span></div></div>
+                <div class="ds-ov-chk-row ds-ov-skel-row"><span class="ds-ov-skel ds-ov-skel-dot"></span><div class="ds-ov-skel-copy"><span class="ds-ov-skel" style="width:52%;height:13px;"></span><span class="ds-ov-skel" style="width:58%;height:10px;"></span></div></div>
+                <div class="ds-ov-chk-row ds-ov-skel-row"><span class="ds-ov-skel ds-ov-skel-dot"></span><div class="ds-ov-skel-copy"><span class="ds-ov-skel" style="width:40%;height:13px;"></span><span class="ds-ov-skel" style="width:64%;height:10px;"></span></div></div>
+              </div>
             </div>
           </section>
 
@@ -1111,6 +1118,12 @@
                   </div>
                   <button type="button" class="ds-tgl" id="ds-sched-email" role="switch" aria-checked="true" aria-label="Email the report to Sudo Admin"></button>
                 </div>
+                <div id="ds-sched-mail-warn" role="alert" hidden style="margin:10px 0 4px;padding:10px 12px;border-radius:8px;background:var(--ds-amBg,#fef3c7);color:var(--ds-amD,#92400e);font-size:12.5px;line-height:1.4;">
+                  Mail is turned off in Settings &rsaquo; Mail Notifications, so backup report emails will not be sent until mail is enabled.
+                </div>
+                <div id="ds-sched-dev-warn" role="status" hidden style="margin:10px 0 4px;padding:10px 12px;border-radius:8px;background:var(--ds-bg,#f1f5f9);color:var(--ds-mut,#475569);font-size:12.5px;line-height:1.4;">
+                  Development mode: scheduled backups run only if the server is online during the exact scheduled minute. Use production mode or run a backup manually.
+                </div>
               </div>
             </section>
 
@@ -1254,12 +1267,12 @@
         <div class="ds-panel" id="ds-panel-export" role="tabpanel" aria-labelledby="ds-tab-export">
           <div id="ds-exp-lock-slot"></div>
           <div class="ds-exp-grid">
-            <section class="ds-card ds-exp-card" data-exp-type="students">
+            <section class="ds-card ds-exp-card is-loading" data-exp-type="students">
               <div class="ds-exp-card-hd">
                 <span class="ds-ch-ic gr" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11.5V16c0 1.5 3 3 6 3s6-1.5 6-3v-4.5"/></svg></span>
                 <div style="flex:1;">
                   <b>Students</b>
-                  <div id="ds-exp-cnt-students">— in the database</div>
+                  <div id="ds-exp-cnt-students"><span class="ui-skeleton ds-exp-cnt-skel" aria-label="Loading count"></span></div>
                 </div>
               </div>
               <div class="ds-exp-filters">
@@ -1268,7 +1281,7 @@
               </div>
               <div class="ds-exp-foot">
                 <button type="button" class="ds-chip" data-exp-fmt="students:json">JSON · protected</button>
-                <button type="button" class="ds-chip on" data-exp-fmt="students:csv">CSV</button>
+                <button type="button" class="ds-chip on" data-exp-fmt="students:xlsx">XLSX</button>
                 <button type="button" class="ds-btn pri" style="margin-left:auto;" data-exp-run="students">
                   <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
                   <span>Export students</span>
@@ -1276,12 +1289,12 @@
               </div>
             </section>
 
-            <section class="ds-card ds-exp-card" data-exp-type="teachers">
+            <section class="ds-card ds-exp-card is-loading" data-exp-type="teachers">
               <div class="ds-exp-card-hd">
                 <span class="ds-ch-ic vi" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.4"/><path d="M5 20c0-4 3-6.5 7-6.5s7 2.5 7 6.5"/></svg></span>
                 <div style="flex:1;">
                   <b>Teachers</b>
-                  <div id="ds-exp-cnt-teachers">— accounts</div>
+                  <div id="ds-exp-cnt-teachers"><span class="ui-skeleton ds-exp-cnt-skel" aria-label="Loading count"></span></div>
                 </div>
               </div>
               <div class="ds-exp-filters">
@@ -1290,7 +1303,7 @@
               </div>
               <div class="ds-exp-foot">
                 <button type="button" class="ds-chip" data-exp-fmt="teachers:json">JSON · protected</button>
-                <button type="button" class="ds-chip on" data-exp-fmt="teachers:csv">CSV</button>
+                <button type="button" class="ds-chip on" data-exp-fmt="teachers:xlsx">XLSX</button>
                 <button type="button" class="ds-btn pri" style="margin-left:auto;" data-exp-run="teachers">
                   <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
                   <span>Export teachers</span>
@@ -1298,12 +1311,12 @@
               </div>
             </section>
 
-            <section class="ds-card ds-exp-card" data-exp-type="attendance">
+            <section class="ds-card ds-exp-card is-loading" data-exp-type="attendance">
               <div class="ds-exp-card-hd">
                 <span class="ds-ch-ic bl" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></span>
                 <div style="flex:1;">
                   <b>Attendance</b>
-                  <div id="ds-exp-cnt-attendance">— records</div>
+                  <div id="ds-exp-cnt-attendance"><span class="ui-skeleton ds-exp-cnt-skel" aria-label="Loading count"></span></div>
                 </div>
               </div>
               <div class="ds-exp-filters" style="grid-template-columns:1fr 1fr 1fr;">
@@ -1313,7 +1326,7 @@
               </div>
               <div class="ds-exp-foot">
                 <button type="button" class="ds-chip" data-exp-fmt="attendance:json">JSON · protected</button>
-                <button type="button" class="ds-chip on" data-exp-fmt="attendance:csv">CSV</button>
+                <button type="button" class="ds-chip on" data-exp-fmt="attendance:xlsx">XLSX</button>
                 <button type="button" class="ds-btn pri" style="margin-left:auto;" data-exp-run="attendance">
                   <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
                   <span>Export attendance</span>
@@ -1321,12 +1334,12 @@
               </div>
             </section>
 
-            <section class="ds-card ds-exp-card dark" data-exp-type="all">
+            <section class="ds-card ds-exp-card dark is-loading" data-exp-type="all">
               <div class="ds-exp-card-hd">
                 <span class="ds-ch-ic dk" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg></span>
                 <div style="flex:1;">
                   <b>Everything</b>
-                  <div id="ds-exp-cnt-all" style="color:#b7cbb9;">All collections · loading…</div>
+                  <div id="ds-exp-cnt-all" style="color:#b7cbb9;"><span class="ds-ov-skel ds-exp-cnt-skel" aria-label="Loading count"></span></div>
                 </div>
               </div>
               <div style="margin:16px 0;font-size:13px;color:#b7cbb9;line-height:1.55;">
@@ -1334,7 +1347,7 @@
               </div>
               <div class="ds-exp-foot">
                 <button type="button" class="ds-chip dk" data-exp-fmt="all:json">JSON · protected</button>
-                <button type="button" class="ds-chip dk on" data-exp-fmt="all:csv">CSV</button>
+                <button type="button" class="ds-chip dk on" data-exp-fmt="all:xlsx">XLSX</button>
                 <button type="button" class="ds-btn" style="margin-left:auto;background:#fff;color:var(--ds-ink);" data-exp-run="all">
                   <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
                   <span>Full export</span>
@@ -1509,13 +1522,92 @@
       <div class="page-hd" style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:12px;">
         <div>
           <div class="page-title"><re-icon icon="cloud"></re-icon> Drive &amp; Storage</div>
-          <div class="page-sub">Manage Google Drive folders, storage quota, uploads, and app folder assignments without leaving Muster</div>
+          <div class="page-sub">Connect Google Drive &amp; Gmail accounts, manage storage quota, folder assignments, and files without leaving Muster</div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
-          <span id="drv-account-pill" style="font-size:12px;padding:6px 12px;border-radius:999px;background:var(--gLt);border:1px solid var(--gLr);color:var(--gD);font-weight:600;">Checking Drive…</span>
-          <button class="btn btn-out" type="button" onclick="window.driveMgr && window.driveMgr.refreshAll()"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
+          <span id="drv-account-pill" class="drv-top-pill">Checking Google…</span>
+          <button class="btn btn-out" type="button" onclick="window.driveMgr && window.driveMgr.refreshAll(true)"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
         </div>
       </div>
+
+      <section class="card drv-auth-card" id="drv-auth-card" aria-label="Google Account Connection">
+        <div class="drv-auth-hd">
+          <div class="drv-auth-ic" aria-hidden="true"><re-icon icon="shield-check" size="18"></re-icon></div>
+          <div class="drv-auth-copy">
+            <div class="card-title">Google Account Connection</div>
+            <div class="card-desc">Sign in with Google to link or switch Drive storage and Gmail notification accounts — tokens are encrypted in MongoDB</div>
+          </div>
+          <div class="drv-mode-seg" role="group" aria-label="Google account linking mode">
+            <button type="button" class="drv-mode-btn act" id="drv-mode-same" data-drv-mode="same" aria-pressed="true">Same account</button>
+            <button type="button" class="drv-mode-btn" id="drv-mode-separate" data-drv-mode="separate" aria-pressed="false">Separate accounts</button>
+          </div>
+        </div>
+
+        <div id="drv-auth-banner" class="drv-auth-banner" hidden></div>
+
+        <div id="drv-auth-grid" class="drv-auth-grid" aria-busy="true" aria-label="Loading Google account status">
+          <div class="drv-acct-card drv-acct-skel" aria-hidden="true">
+            <span class="ui-skeleton" style="width:42px;height:42px;border-radius:999px;flex:none;"></span>
+            <div style="flex:1;display:flex;flex-direction:column;gap:8px;">
+              <span class="ui-skeleton" style="width:36%;height:14px;border-radius:5px;"></span>
+              <span class="ui-skeleton" style="width:58%;height:12px;border-radius:5px;"></span>
+            </div>
+            <span class="ui-skeleton" style="width:152px;height:36px;border-radius:10px;flex:none;"></span>
+          </div>
+        </div>
+
+        <div class="drv-oauth-setup">
+          <div class="drv-oauth-setup-bar">
+            <button type="button" class="drv-setup-toggle" id="drv-setup-toggle" aria-expanded="false" aria-controls="drv-setup-body">
+              <re-icon icon="settings" size="14"></re-icon>
+              <span>OAuth App Setup (optional · overrides .env)</span>
+              <span class="drv-setup-badge" id="drv-setup-badge">Checking…</span>
+            </button>
+            <label class="drv-sync-from-chk" title="Automatically update Mail Notifications sender email when Gmail is linked">
+              <input type="checkbox" id="drv-sync-sender-chk" checked>
+              <span>Use linked Gmail as sender email</span>
+            </label>
+          </div>
+
+          <div class="drv-setup-body" id="drv-setup-body" hidden>
+            <div class="drv-redirect-row">
+              <div style="min-width:0;flex:1;">
+                <div class="drv-field-lbl">Authorized Redirect URI (add this in Google Cloud Console)</div>
+                <code class="drv-redirect-uri" id="drv-redirect-uri">—</code>
+              </div>
+              <button type="button" class="btn btn-out drv-btn-sm" id="drv-copy-redirect-btn">Copy URI</button>
+            </div>
+
+            <div class="drv-cred-scope-row" id="drv-cred-scope-row" hidden>
+              <span class="drv-field-lbl" style="margin:0;">Configure OAuth client for:</span>
+              <div class="drv-mini-seg" role="group" aria-label="OAuth client scope">
+                <button type="button" class="drv-mini-btn act" data-cred-target="app">Shared App</button>
+                <button type="button" class="drv-mini-btn" data-cred-target="drive">Drive Only</button>
+                <button type="button" class="drv-mini-btn" data-cred-target="gmail">Gmail Only</button>
+              </div>
+            </div>
+
+            <div class="drv-cred-grid">
+              <div>
+                <label class="drv-field-lbl" for="drv-oauth-client-id">Google OAuth Client ID</label>
+                <input type="text" class="form-input drv-input" id="drv-oauth-client-id" placeholder="1234567890-xxxx.apps.googleusercontent.com" autocomplete="off">
+              </div>
+              <div>
+                <label class="drv-field-lbl" for="drv-oauth-client-secret">Google OAuth Client Secret</label>
+                <input type="password" class="form-input drv-input" id="drv-oauth-client-secret" placeholder="Enter client secret (stored encrypted)" autocomplete="new-password">
+              </div>
+            </div>
+
+            <div class="drv-cred-actions">
+              <span class="drv-cred-hint" id="drv-cred-hint">Client ID and Secret fall back to .env when blank.</span>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-out drv-btn-sm" id="drv-cred-clear-btn" hidden>Revert to .env</button>
+                <button type="button" class="btn btn-pri drv-btn-sm" id="drv-cred-save-btn">Save credentials</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <div class="stats-strip" style="margin-bottom:16px;">
         <div class="stat-chip"><span class="stat-chip-ic"><re-icon icon="cloud-check"></re-icon></span>
@@ -1816,7 +1908,7 @@
           </div>
           <div class="mt-head-actions">
             <button type="button" class="mt-btn sm lt" id="mt-goto-pages-btn">Pages &amp; Portals</button>
-            <a href="/maintenance" target="_blank" rel="noopener noreferrer" class="mt-btn sm lt">
+            <a href="/maintenance?preview=active" target="_blank" rel="noopener noreferrer" class="mt-btn sm lt">
               <span>Preview page</span>
               <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
             </a>
@@ -2075,7 +2167,7 @@
                     <div>
                       <div style="display:flex;align-items:center;justify-content:space-between;">
                         <span class="mt-lb">What they see</span>
-                        <a href="/maintenance" target="_blank" rel="noopener noreferrer" style="font-size:12px;font-weight:600;color:var(--mt-gK);text-decoration:none;">Preview page ↗</a>
+                        <a href="/maintenance?preview=active" target="_blank" rel="noopener noreferrer" style="font-size:12px;font-weight:600;color:var(--mt-gK);text-decoration:none;">Preview page ↗</a>
                       </div>
                       <div class="mt-preview-box">
                         <span class="mt-tag" style="background:var(--mt-amBg);color:var(--mt-amD);">Maintenance</span>
@@ -3025,8 +3117,8 @@
       </div>
     </div>
   </div>
-  <script src="/js/core/session.js?v=3.0.1-rh1"></script>
-  <script src="/js/core/notifications.page.js?v=20261224a"></script>
+  <script src="/js/core/session.js?v=3.12.0"></script>
+  <script src="/js/core/notifications.page.js?v=20261226a"></script>
   <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js?v=3.0.1-rh1"></script>
   <script src="/js/shared/phonePortal.shared.js?v=3.11.4"></script>
@@ -3099,10 +3191,10 @@
   </div>
 
   <script src="/js/pages/control.maintenance.js"></script>
-  <script src="/js/pages/control.dataSafety.js"></script>
-  <script src="/js/pages/control.page.js?v=20261226"></script>
+  <script src="/js/pages/control.dataSafety.js?v=20261227b"></script>
+  <script src="/js/pages/control.page.js?v=20261227"></script>
   <script src="/js/pages/control.archive.js"></script>
   <script src="/js/pages/control.health.js"></script>
-  <script src="/js/pages/control.drive.js?v=20261226"></script>
+  <script src="/js/pages/control.drive.js?v=20261227b"></script>
 </body>
 </html>

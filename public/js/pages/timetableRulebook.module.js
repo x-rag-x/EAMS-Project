@@ -215,9 +215,32 @@
 
   // ── WORKLOAD POLICY HELPERS ──
 
+  function isInstWideWorkloadViewer() {
+    const p = state.permissions || {};
+    if (p.isSudo || p.isSudoAdmin || p.isPrincipal) return true;
+    const u = (typeof window !== 'undefined' && typeof window.getUser === 'function' ? window.getUser() : null) || {};
+    return Boolean(
+      u.isSudoAdmin === true ||
+      u.isPrincipal === true ||
+      ['sudo', 'principal'].includes(String(u.role || '').toLowerCase())
+    );
+  }
+
   function resolveWorkloadDepts() {
-    const depts = (state.ctx && Array.isArray(state.ctx.departments)) ? state.ctx.departments : [];
-    return depts.filter(Boolean).sort((a, b) => String(a.name || a.code || '').localeCompare(String(b.name || b.code || '')));
+    const depts = ((state.ctx && Array.isArray(state.ctx.departments)) ? state.ctx.departments : []).filter(Boolean);
+    if (isInstWideWorkloadViewer()) {
+      return depts.sort((a, b) => String(a.name || a.code || '').localeCompare(String(b.name || b.code || '')));
+    }
+    const myDeptId = String((state.ctx && state.ctx.userDeptId) || '');
+    const u = (typeof window !== 'undefined' && typeof window.getUser === 'function' ? window.getUser() : null) || {};
+    const myCode = String(u.deptCode || '').trim().toUpperCase();
+    const myName = String(u.department || '').trim().toLowerCase();
+    return depts.filter((d) => {
+      if (myDeptId && String(d._id) === myDeptId) return true;
+      if (!myDeptId && myCode && String(d.code || '').trim().toUpperCase() === myCode) return true;
+      if (!myDeptId && myName && String(d.name || '').trim().toLowerCase() === myName) return true;
+      return false;
+    });
   }
 
   function getDeptRulesFromMaster(deptId) {
@@ -251,9 +274,9 @@
 
   function canEditWorkloadDept(deptId) {
     if (!state.permissions || !state.permissions.canEdit) return false;
-    if (state.permissions.isSudo || state.permissions.isTtc) return true;
+    if (state.permissions.isSudo || state.permissions.isSudoAdmin) return true;
     const myDept = String((state.ctx && state.ctx.userDeptId) || '');
-    return Boolean(state.permissions.isHod && myDept && String(deptId) === myDept);
+    return Boolean((state.permissions.isHod || state.permissions.isTtc) && myDept && String(deptId) === myDept);
   }
 
   function sanitizeWorkloadPayload(rules) {
@@ -1044,10 +1067,12 @@
     };
 
     return `
-      <aside class="rb-rail" aria-label="Rule Book Chapters">
+      <aside class="rb-rail" id="rb-chapter-rail" aria-label="Rule Book Chapters">
+        <span class="rb-rail-pill" id="rb-rail-pill" aria-hidden="true"></span>
         <div class="rb-rail-head">
           <span>Chapters (${shared.SECTIONS.length})</span>
           <span class="rb-mono">${stats.on}/${stats.total}</span>
+          <span class="rb-rail-progress" aria-hidden="true"><i id="rb-rail-progress-fill"></i></span>
         </div>
         <button type="button" class="rb-rail-item ${state.activeChapter === 'all' ? 'is-active' : ''}" data-rb-chap="all">
           <span class="rb-rail-name">
@@ -1153,7 +1178,7 @@
         const toggleables = list.filter((r) => r.toggleable);
         const allToggleablesOn = toggleables.every((r) => Boolean(state.workingRules[r.id] !== undefined ? state.workingRules[r.id] : r.defaultEnabled));
         return `
-          <section class="rb-section-block" aria-label="${esc(s.label)}">
+          <section class="rb-section-block" data-rb-sec="${esc(s.key)}" aria-label="${esc(s.label)}">
             <div class="rb-section-head">
               <div class="rb-section-title">
                 <span class="rb-sec-code">${esc(s.prefix)}</span>
@@ -1229,7 +1254,8 @@
 
   function renderWorkloadPolicyTab() {
     const depts = resolveWorkloadDepts();
-    if (!state.selectedDeptId && depts.length) {
+    const canPickAnyDept = isInstWideWorkloadViewer();
+    if ((!state.selectedDeptId || !depts.some((d) => String(d._id) === String(state.selectedDeptId))) && depts.length) {
       const preferred = depts.find((d) => String(d._id) === String((state.ctx && state.ctx.userDeptId) || ''));
       state.selectedDeptId = String((preferred || depts[0])._id);
     }
@@ -1364,10 +1390,10 @@
             </p>
           </div>
           <div class="rb-wl-controls">
-            <select id="rb-wl-dept" class="rb-wl-select" aria-label="Select department">
+            <select id="rb-wl-dept" class="rb-wl-select" aria-label="Select department"${!canPickAnyDept && depts.length <= 1 ? ' disabled data-disabled-title="Locked to your department" data-disabled-reason="You can only view and manage workload policy for your assigned department."' : ''}>
               ${depts.length
                 ? depts.map((d) => `<option value="${esc(d._id)}" ${String(d._id) === String(state.selectedDeptId) ? 'selected' : ''}>${esc(d.name || d.code)} ${d.code ? `(${esc(d.code)})` : ''}</option>`).join('')
-                : '<option value="">No departments found</option>'}
+                : '<option value="">No department assigned</option>'}
             </select>
             ${state.wlSubTab !== 'staff' && canEditThisDept ? `<button type="button" class="rb-btn rb-btn-sm" id="rb-wl-add-row">+ Add designation</button>` : ''}
             ${state.wlSubTab !== 'staff' && canEditThisDept ? `<button type="button" class="rb-btn rb-btn-sm" id="rb-wl-reset-dept">Restore dept defaults</button>` : ''}
@@ -1798,7 +1824,7 @@
         const toggleables = list.filter((r) => r.toggleable);
         const allToggleablesOn = toggleables.every((r) => Boolean(state.workingRules[r.id] !== undefined ? state.workingRules[r.id] : r.defaultEnabled));
         return `
-          <section class="rb-section-block" aria-label="${esc(s.label)}">
+          <section class="rb-section-block" data-rb-sec="${esc(s.key)}" aria-label="${esc(s.label)}">
             <div class="rb-section-head">
               <div class="rb-section-title">
                 <span class="rb-sec-code">${esc(s.prefix)}</span>
@@ -1824,6 +1850,7 @@
       })
       .join('');
     listStage.innerHTML = sectionsHtml || '<div class="rb-empty">No rules matched your search or filter criteria.</div>';
+    if (state.containerEl) attachChapterScrollSpy(state.containerEl);
   }
 
   function refreshStageOnly() {
@@ -1833,6 +1860,132 @@
     else if (state.mainTab === 'history') stageEl.innerHTML = renderHistoryTab();
     else if (state.mainTab === 'reference') stageEl.innerHTML = renderReferenceTab();
     else stageEl.innerHTML = renderRulebookStage();
+    if (state.containerEl) attachChapterScrollSpy(state.containerEl);
+  }
+
+  let _spyCleanup = null;
+
+  function detachChapterScrollSpy() {
+    if (typeof _spyCleanup === 'function') {
+      _spyCleanup();
+      _spyCleanup = null;
+    }
+  }
+
+  function moveRailPill(rail, item, animatePop) {
+    const pill = rail && rail.querySelector('#rb-rail-pill');
+    if (!rail || !pill || !item) return;
+    rail.classList.add('has-spy-pill');
+    const y = item.offsetTop;
+    const h = item.offsetHeight;
+    pill.style.opacity = '1';
+    pill.style.height = h + 'px';
+    pill.style.transform = 'translate3d(0,' + y + 'px,0)';
+
+    if (animatePop) {
+      const prefix = item.querySelector('.rb-rail-prefix');
+      if (prefix) {
+        prefix.classList.remove('is-spy-pop');
+        void prefix.offsetWidth;
+        prefix.classList.add('is-spy-pop');
+      }
+    }
+
+    const viewTop = rail.scrollTop;
+    const viewBot = viewTop + rail.clientHeight;
+    const pad = 42;
+    if (y < viewTop + pad) {
+      rail.scrollTo({ top: Math.max(0, y - pad), behavior: 'smooth' });
+    } else if (y + h > viewBot - pad) {
+      rail.scrollTo({ top: Math.max(0, y + h - rail.clientHeight + pad), behavior: 'smooth' });
+    }
+  }
+
+  function attachChapterScrollSpy(container) {
+    detachChapterScrollSpy();
+    if (!container || state.mainTab !== 'rulebook') return;
+    const rail = container.querySelector('#rb-chapter-rail');
+    if (!rail) return;
+
+    const initialBtn = rail.querySelector('.rb-rail-item.is-active') || rail.querySelector('.rb-rail-item');
+    if (initialBtn) {
+      const pill = rail.querySelector('#rb-rail-pill');
+      if (pill) pill.style.transition = 'none';
+      moveRailPill(rail, initialBtn, false);
+      void rail.offsetHeight;
+      if (pill) pill.style.transition = '';
+    }
+
+    if (state.activeChapter !== 'all') return;
+    const sections = Array.from(container.querySelectorAll('.rb-section-block[data-rb-sec]'));
+    if (!sections.length) return;
+
+    let currentKey = 'all';
+    let rafId = 0;
+
+    function updateActiveOnScroll() {
+      rafId = 0;
+      if (!rail.isConnected) { detachChapterScrollSpy(); return; }
+
+      const listStage = container.querySelector('#rb-rules-list-stage');
+      const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+      const readingLine = Math.min(260, Math.max(140, vh * 0.28));
+
+      const fill = rail.querySelector('#rb-rail-progress-fill');
+      if (fill && listStage) {
+        const stageRect = listStage.getBoundingClientRect();
+        const scrollable = Math.max(1, stageRect.height - vh + readingLine);
+        const passed = Math.max(0, Math.min(scrollable, readingLine - stageRect.top));
+        fill.style.transform = 'scaleX(' + (passed / scrollable).toFixed(3) + ')';
+      }
+
+      const firstRect = sections[0].getBoundingClientRect();
+      let nextKey = 'all';
+      if (firstRect.top <= readingLine + 24) {
+        nextKey = sections[0].getAttribute('data-rb-sec');
+        for (let i = 0; i < sections.length; i++) {
+          const r = sections[i].getBoundingClientRect();
+          if (r.top <= readingLine) {
+            nextKey = sections[i].getAttribute('data-rb-sec');
+          } else {
+            break;
+          }
+        }
+        const lastRect = sections[sections.length - 1].getBoundingClientRect();
+        if (lastRect.bottom <= vh + 24) {
+          nextKey = sections[sections.length - 1].getAttribute('data-rb-sec');
+        }
+      }
+
+      if (nextKey === currentKey) return;
+      currentKey = nextKey;
+
+      rail.querySelectorAll('.rb-rail-item').forEach((btn) => {
+        const isHit = btn.getAttribute('data-rb-chap') === nextKey;
+        btn.classList.toggle('is-active', isHit);
+        if (isHit) {
+          btn.setAttribute('aria-current', 'location');
+          moveRailPill(rail, btn, true);
+        } else {
+          btn.removeAttribute('aria-current');
+        }
+      });
+    }
+
+    function scheduleUpdate(e) {
+      if (e && e.target === rail) return;
+      if (!rafId) rafId = requestAnimationFrame(updateActiveOnScroll);
+    }
+
+    window.addEventListener('scroll', scheduleUpdate, { passive: true, capture: true });
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
+    updateActiveOnScroll();
+
+    _spyCleanup = () => {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      window.removeEventListener('scroll', scheduleUpdate, true);
+      window.removeEventListener('resize', scheduleUpdate);
+    };
   }
 
   function refreshView() {
@@ -1844,6 +1997,7 @@
 
     container.innerHTML = render(state.ctx);
     bind(container, state.ctx);
+    attachChapterScrollSpy(container);
 
     if (activeId) {
       const restored = document.getElementById(activeId);
@@ -2523,6 +2677,7 @@
     state.containerEl = container;
     container.innerHTML = render(state.ctx);
     bind(container, state.ctx);
+    attachChapterScrollSpy(container);
     if (!state.loaded && !state.loading) {
       loadRulebookData(false);
     } else if (state.pendingFocusRuleId && state.loaded) {
@@ -2538,6 +2693,7 @@
       clearTimeout(ruleParamTimer);
       ruleParamTimer = null;
     }
+    detachChapterScrollSpy();
     hideHoverPopover();
     state.containerEl = null;
   }

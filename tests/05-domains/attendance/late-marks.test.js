@@ -53,10 +53,11 @@ describe('v3.11 late marks', () => {
   }
   async function scan(over = {}) {
     const now = Date.now(), id = 'TR_LS_' + (++n), secret = 'secret-' + n;
+    const startedAt = over.startedAt ? new Date(over.startedAt).getTime() : (now - 6 * MIN);
     const base = { teacherId: teacher.user._id, teacherTrackId: teacher.trackId, classId: cls._id, subjectId: new mongoose.Types.ObjectId(), date: '2026-12-24' };
     await M.LiveSession.create({ ...base, trackId: id, attendanceMode: 'qr', qrSecret: secret, qrIntervalSec: 60, expiresAt: new Date(now + 4 * MIN), active: true, markedStudents: [] });
-    await M.ScanLiveSession.create({ ...base, sessionTrackId: id, periodNumber: 1, periodNumbers: [1], rotationCount: 8, rotationTimeSec: 60, currentRotation: 1, qrSecret: secret, startedAt: new Date(now - 6 * MIN), active: true, records: [], qrCodes: [], ...over });
-    const qidAt = ts => encryptQid(generateQrTrackId(secret, Math.floor(ts / 60000)));
+    await M.ScanLiveSession.create({ ...base, sessionTrackId: id, periodNumber: 1, periodNumbers: [1], rotationCount: 8, rotationTimeSec: 60, currentRotation: 1, qrSecret: secret, startedAt: new Date(startedAt), active: true, records: [], qrCodes: [], ...over });
+    const qidAt = ts => encryptQid(generateQrTrackId(secret, Math.floor(Math.max(0, ts - startedAt) / 60000)));
     return { id, sid: encryptSid(id), qidAt };
   }
 

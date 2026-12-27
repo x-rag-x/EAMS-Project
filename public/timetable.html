@@ -8,19 +8,19 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:wght@700&family=DM+Mono:wght@400;500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/base.css?v=20261223">
+  <link rel="stylesheet" href="/css/base.css?v=20261227">
   <link rel="stylesheet" href="/css/timetable.tokens.css?v=1.0.0">
   <link rel="stylesheet" href="/css/ttLoader.css?v=1.1.0">
   <link rel="stylesheet" href="/css/timetable.css?v=3.11.4">
   <link rel="stylesheet" href="/css/envToggle.css?v=1.0.0">
   <link rel="stylesheet" href="/css/timetable.dashboard.css?v=3.5.4">
-  <link rel="stylesheet" href="/css/popup.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/popup.css?v=3.12.1">
   <link rel="stylesheet" href="/css/phone.bar.css?v=3.11.0" media="(max-width:720px)">
   <link rel="stylesheet" href="/css/timetable.mobile.css?v=1.2.0">
   <link rel="stylesheet" href="/css/timetableScratchpad.css?v=2.7.0-p7-1">
   <link rel="stylesheet" href="/css/ttViews.css?v=3.0.0-sb1">
   <link rel="stylesheet" href="/css/timetableWorkload.css?v=3.11.4">
-  <link rel="stylesheet" href="/css/timetableRulebook.css?v=1.0.0">
+  <link rel="stylesheet" href="/css/timetableRulebook.css?v=1.0.1">
   <link rel="stylesheet" href="/css/timetableAutogen.css?v=5.6.0-fix">
   <link rel="stylesheet" href="/css/mxm.css?v=3.11.4">
   <link rel="stylesheet" href="/css/timetableSubjectSets.css?v=1.0.0">
@@ -28,16 +28,16 @@
   <link rel="stylesheet" href="/css/timetableCvc.css?v=3.11.4">
   <link rel="stylesheet" href="/css/sidebar.css?v=3.11.4">
   <link rel="stylesheet" href="/css/role-colours.css">
-  <link rel="stylesheet" href="/css/notifications.css?v=20261224c">
+  <link rel="stylesheet" href="/css/notifications.css?v=20261226a">
   <link rel="stylesheet" href="/css/timetable.weft.compat.css?v=1.0.0">
-  <link rel="stylesheet" href="/css/timetable.weft.css?v=1.2.2">
-  <link rel="stylesheet" href="/css/timetable.popups.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/timetable.weft.css?v=1.2.3">
+  <link rel="stylesheet" href="/css/timetable.popups.css?v=3.12.1">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
-  <link rel="preload" href="/js/pages/timetable.page.js?v=3.11.4" as="script">
+  <link rel="preload" href="/js/pages/timetable.page.js?v=3.11.5" as="script">
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script defer src="/js/core/escape.js"></script>
-  <script defer src="/js/shared/disabledTip.shared.js?v=3.11.3"></script>
+  <script defer src="/js/shared/disabledTip.shared.js?v=3.11.4"></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js?v=2.6.2"></script>
   <script src="/js/pages/timetable.gate.js?v=1.0.0"></script>
@@ -207,7 +207,7 @@
             <select class="wf-top-sel" id="wf-dept" aria-label="Department" style="display:none;"></select>
           </div>
           <div id="ags-topbar-views-slot" class="ags-topbar-views-slot" style="display:none;"></div>
-          <button type="button" class="tb-icon" id="tt-notif-bell-btn" aria-label="Open notifications" title="Notifications" style="position:relative;">
+          <button type="button" class="tb-icon" id="tt-notif-bell-btn" data-ntf-bell aria-label="Open notifications" title="Notifications" style="position:relative;">
             <re-icon icon="bell"></re-icon>
             <span class="tb-badge" id="nbadge" style="display:none;">0</span>
           </button>
@@ -575,7 +575,7 @@
   </div>
 
   
-  <script defer src="/js/core/session.js?v=3.0.0-sb1"></script>
+  <script defer src="/js/core/session.js?v=3.12.0"></script>
   <script defer src="/js/shared/fieldRules.js"></script>
   <script defer src="/js/core/api.js"></script>
   <script defer src="/js/shared/exportTrigger.shared.js?v=3.8.2"></script>
@@ -618,15 +618,15 @@
   <script defer src="/js/modules/approvals.module.js?v=3.11.4"></script>
   <script defer src="/js/modules/net.module.js"></script>
   <script defer src="/js/modules/offline.module.js"></script>
-  <script defer src="/js/core/notifications.page.js?v=20261224b"></script>
+  <script defer src="/js/core/notifications.page.js?v=20261226a"></script>
   <script defer src="/js/pages/timetableWorkload.module.js?v=1.0.1"></script>
-  <script defer src="/js/pages/timetableRulebook.module.js?v=3.11.4"></script>
+  <script defer src="/js/pages/timetableRulebook.module.js?v=3.11.6"></script>
   <script defer src="/js/pages/timetableMxm.module.js?v=1.1.3"></script>
   <script defer src="/js/pages/timetableSubjectSets.module.js?v=3.11.4"></script>
   <script defer src="/js/shared/slotTip.shared.js?v=1.0.1"></script>
   <script defer src="/js/pages/timetable.dashboard.js?v=20261225"></script>
   <script defer src="/js/shared/exportLibs.shared.js?v=1.0.0"></script>
-  <script defer src="/js/shared/timetableExport.shared.js?v=20261223"></script>
-  <script defer src="/js/pages/timetable.page.js?v=3.11.4"></script>
+  <script defer src="/js/shared/timetableExport.shared.js?v=20261227"></script>
+  <script defer src="/js/pages/timetable.page.js?v=3.11.5"></script>
 </body>
 </html>

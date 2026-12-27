@@ -458,20 +458,21 @@
   //  STATS KPI CARDS
   // ─
   function loadTrustStats() {
-    apiCall('GET', '/trust/students?limit=200').then(function (data) {
-      if (!data || !data.students) return;
-      var students = data.students;
+    apiCall('GET', '/trust/students?limit=1').then(function (data) {
+      if (!data) return;
+      var stats = data.stats;
+      var total = stats && typeof stats.total === 'number' ? stats.total : (typeof data.total === 'number' ? data.total : (data.students ? data.students.length : 0));
+      var locked = stats && typeof stats.locked === 'number' ? stats.locked : 0;
+      var normal = stats && typeof stats.normal === 'number' ? stats.normal : 0;
+      var withDevice = stats && typeof stats.withDevice === 'number' ? stats.withDevice : 0;
 
-      var total = students.length;
-      var locked = 0;
-      var normal = 0;
-      var withDevice = 0;
-
-      students.forEach(function (s) {
-        if (s.isLocked || s.trustScore < 40) locked++;
-        if (s.trustScore >= 80 && !s.isLocked) normal++;
-        if (s.deviceStatus === 'TRUSTED') withDevice++;
-      });
+      if (!stats && Array.isArray(data.students)) {
+        data.students.forEach(function (s) {
+          if (s.isLocked || s.trustScore < 40) locked++;
+          if (s.trustScore >= 80 && !s.isLocked) normal++;
+          if (s.deviceStatus === 'TRUSTED') withDevice++;
+        });
+      }
 
       var elTotal = document.getElementById('trust-stat-total');
       var elLocked = document.getElementById('trust-stat-locked');
@@ -514,7 +515,11 @@
     var bandSel = document.getElementById('trust-filter-band');
     var lockedChk = document.getElementById('trust-filter-locked');
 
-    var params = [];
+    var page = (opts && opts.keepPage && _trustState.studentPage) ? _trustState.studentPage : ((opts && opts.page) ? opts.page : 1);
+    var limit = 100;
+    _trustState.studentPage = page;
+
+    var params = ['page=' + encodeURIComponent(page), 'limit=' + encodeURIComponent(limit)];
     if (searchEl && searchEl.value.trim()) params.push('search=' + encodeURIComponent(searchEl.value.trim()));
     if (deptSel && deptSel.value) params.push('deptId=' + encodeURIComponent(deptSel.value));
     if (classSel && classSel.value) params.push('classId=' + encodeURIComponent(classSel.value));
@@ -531,10 +536,15 @@
     return apiCall('GET', url).then(function (data) {
       if (!data || !data.students) {
         if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--tmu);">No student trust records found.</td></tr>';
+        renderTrustStudentsPager(0, 1, 1, limit);
         return;
       }
       _trustState.students = data.students;
+      _trustState.studentTotal = typeof data.total === 'number' ? data.total : data.students.length;
+      _trustState.studentPages = typeof data.pages === 'number' ? data.pages : 1;
+      _trustState.studentPage = typeof data.page === 'number' ? data.page : page;
       renderTrustStudentsTable(data.students);
+      renderTrustStudentsPager(_trustState.studentTotal, _trustState.studentPage, _trustState.studentPages, limit);
 
       // If class dropdown has only "All Classes", populate from returned student data as fail-safe
       if (classSel && classSel.options.length <= 1 && data.students.length > 0) {
@@ -632,6 +642,39 @@
     if (more) html += '<tr class="phn-row-more"><td colspan="8">' + more + '</td></tr>';
 
     tbody.innerHTML = html;
+  }
+
+  function renderTrustStudentsPager(total, page, pages, limit) {
+    var tbody = document.getElementById('trust-students-tbody');
+    var tw = tbody && tbody.closest ? tbody.closest('.tw') : null;
+    if (!tw || !tw.parentNode) return;
+    var pager = document.getElementById('trust-students-pager');
+    if (!pager) {
+      pager = document.createElement('div');
+      pager.id = 'trust-students-pager';
+      pager.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px;border-top:1px solid var(--br);font-size:12.5px;color:var(--tmu);';
+      tw.parentNode.appendChild(pager);
+    }
+    if (!total) {
+      pager.style.display = 'none';
+      pager.innerHTML = '';
+      return;
+    }
+    var start = (page - 1) * limit + 1;
+    var end = Math.min(total, page * limit);
+    pager.style.display = 'flex';
+    pager.innerHTML = '<span>Showing <strong>' + start + '–' + end + '</strong> of <strong>' + total + '</strong> students</span>' +
+      (pages > 1
+        ? '<div style="display:flex;align-items:center;gap:8px;">' +
+            '<button type="button" class="btn-out btn-sm" id="trust-page-prev"' + (page <= 1 ? ' disabled' : '') + '>Previous</button>' +
+            '<span>Page ' + page + ' of ' + pages + '</span>' +
+            '<button type="button" class="btn-out btn-sm" id="trust-page-next"' + (page >= pages ? ' disabled' : '') + '>Next</button>' +
+          '</div>'
+        : '');
+    var prevBtn = document.getElementById('trust-page-prev');
+    var nextBtn = document.getElementById('trust-page-next');
+    if (prevBtn && page > 1) prevBtn.addEventListener('click', function () { loadTrustStudents({ page: page - 1 }); });
+    if (nextBtn && page < pages) nextBtn.addEventListener('click', function () { loadTrustStudents({ page: page + 1 }); });
   }
 
   // ─

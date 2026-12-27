@@ -172,11 +172,14 @@ function normalizeEdits(edits, rosterTrackIds, locked) {
   for (const e of edits || []) {
     const id = str(e && e.studentTrackId);
     const status = /^(p|o)/i.test(str(e && e.status)) ? 'Present' : /^a/i.test(str(e && e.status)) ? 'Absent' : '';
+    const hasRemarks = e && Object.prototype.hasOwnProperty.call(e, 'remarks');
+    const remarks = hasRemarks ? str(e.remarks).slice(0, 500) : undefined;
     if (!id || !status) { if (id) ignored.push(id); continue; }
     if ((rosterTrackIds && !rosterTrackIds.has(id)) || (locked && locked.has(id))) { ignored.push(id); continue; }
-    if (seen.has(id)) { const i = accepted.findIndex((a) => a.studentTrackId === id); accepted[i] = { studentTrackId: id, status }; continue; }
+    const entry = hasRemarks ? { studentTrackId: id, status, remarks } : { studentTrackId: id, status };
+    if (seen.has(id)) { const i = accepted.findIndex((a) => a.studentTrackId === id); accepted[i] = entry; continue; }
     seen.add(id);
-    accepted.push({ studentTrackId: id, status });
+    accepted.push(entry);
   }
   return { accepted, ignored };
 }

@@ -61,10 +61,6 @@
    "onclick": "nav('grievance')"
   },
   {
-   "data-page": "reports",
-   "onclick": "nav('reports')"
-  },
-  {
    "onclick": "window.location.href='/manage'"
   },
   {

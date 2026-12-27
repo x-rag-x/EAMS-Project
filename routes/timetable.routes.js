@@ -7,6 +7,8 @@ const mongoose = require('mongoose');
 const M = require('../models');
 const { sendNotice } = require('../services/notify/legacy');
 const { getEffective, getTimetable, getBatchTimetables, toIstDateKey } = require('../services/timetableEffective');
+const { resolveSaturdayWeekday, normalizeYear } = require('../utils/timetableResolver');
+const { calendarForClass } = require('../services/deptHolidays');
 const workspaceRoutes = require('./timetableWorkspace.routes');
 const { authMiddleware, requirePage, requireRole } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
@@ -2274,7 +2276,7 @@ router.post('/buildings', validate(S['POST /buildings']), requireManager, asyncH
   await logAction(
     req.user.trackId || req.user._id, req.user.name, req.user.role,
     'Building Created', `${building.name} (${building.code})`,
-    'data', 'info', req.ip, req.user.sessionId,
+    'facilities', 'info', req.ip, req.user.sessionId,
     {
       module: 'facilities',
       subType: 'building-create',
@@ -2284,7 +2286,15 @@ router.post('/buildings', validate(S['POST /buildings']), requireManager, asyncH
     }
   );
 
-  res.status(201).json({ ok: true, data: building, ...building.toObject() });
+  const warnings = [];
+  if (building.ip) {
+    const shared = await M.Building.findOne({ _id: { $ne: building._id }, ip: building.ip }).select('name code').lean();
+    if (shared) {
+      warnings.push(`Gateway IP "${building.ip}" is already used by ${shared.name} (${shared.code}).`);
+    }
+  }
+
+  res.status(201).json({ ok: true, data: building, ...building.toObject(), ...(warnings.length ? { warnings } : {}) });
 }));
 
 // PUT /buildings/:id — Update building with before/after audit and code integrity check
@@ -2373,7 +2383,15 @@ router.put('/buildings/:id', validate(S['PUT /buildings/:id']), requireManager, 
     }
   );
 
-  res.json({ ok: true, data: building, ...building.toObject() });
+  const warnings = [];
+  if (building.ip) {
+    const shared = await M.Building.findOne({ _id: { $ne: building._id }, ip: building.ip }).select('name code').lean();
+    if (shared) {
+      warnings.push(`Gateway IP "${building.ip}" is already used by ${shared.name} (${shared.code}).`);
+    }
+  }
+
+  res.json({ ok: true, data: building, ...building.toObject(), ...(warnings.length ? { warnings } : {}) });
 }));
 
 // PATCH /buildings/:id/status — Quick toggle status
@@ -2693,13 +2711,11 @@ router.post('/rooms', validate(S['POST /rooms']), requireManager, asyncHandler(a
 
   const cleanHall = hallNo.trim();
   const existing = await M.Room.findOne({
-    buildingId: building._id,
-    floor: floorNum,
     hallNo: { $regex: `^${escapeRegex(cleanHall)}$`, $options: 'i' }
   }).lean();
   if (existing) {
-    return res.status(400).json({
-      error: `Room "${cleanHall}" already exists on floor ${floorNum} of ${building.name}.`
+    return res.status(409).json({
+      error: `Hall number "${cleanHall}" already exists${existing.buildingName ? ` in ${existing.buildingName} (floor ${existing.floor ?? 0})` : ''}. Hall numbers must be unique.`
     });
   }
 
@@ -2853,16 +2869,14 @@ router.put('/rooms/:id', validate(S['PUT /rooms/:id']), requireManager, asyncHan
 
   if (hallNo) {
     const cleanHall = hallNo.trim();
-    if (cleanHall !== room.hallNo || (floor !== undefined && floor !== before.floor)) {
+    if (cleanHall.toLowerCase() !== String(room.hallNo || '').trim().toLowerCase()) {
       const existing = await M.Room.findOne({
         _id: { $ne: room._id },
-        buildingId: room.buildingId,
-        floor: room.floor,
         hallNo: { $regex: `^${escapeRegex(cleanHall)}$`, $options: 'i' }
       }).lean();
       if (existing) {
-        return res.status(400).json({
-          error: `Room "${cleanHall}" already exists on floor ${room.floor} in this building.`
+        return res.status(409).json({
+          error: `Hall number "${cleanHall}" already exists${existing.buildingName ? ` in ${existing.buildingName} (floor ${existing.floor ?? 0})` : ''}. Hall numbers must be unique.`
         });
       }
       room.hallNo = cleanHall;
@@ -4530,7 +4544,8 @@ router.delete('/boards/:id', validate(S['DELETE /boards/:id']), requireManager, 
 // GET /facility-logs — Query decrypted facility-specific audit events
 router.get('/facility-logs', validate(S['GET /facility-logs']), asyncHandler(async (req, res) => {
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
-  const filter = { module: 'facilities' };
+  // BUG-041: Match both top-level `module` and `category` so facility audit entries always appear
+  const filter = { $or: [{ module: 'facilities' }, { category: 'facilities' }, { 'details.module': 'facilities' }] };
 
   if (req.query.entityType && req.query.entityType !== 'all') {
     filter['details.entityType'] = sanitizeToString(req.query.entityType);
@@ -4547,7 +4562,7 @@ router.get('/facility-logs', validate(S['GET /facility-logs']), asyncHandler(asy
 
   const [logs, total] = await Promise.all([
     M.Log.find(filter).sort({ createdAt: -1 }).limit(limit).lean(),
-    M.Log.countDocuments({ module: 'facilities' })
+    M.Log.countDocuments({ $or: [{ module: 'facilities' }, { category: 'facilities' }, { 'details.module': 'facilities' }] })
   ]);
 
   // Decrypt encrypted payload to expose before/after diffs and reasons
@@ -6335,7 +6350,7 @@ async function dashboardCockpit(req, res, next) {
     const startOfDay = new Date(targetDateStr + 'T00:00:00.000Z');
     const endOfDay = new Date(targetDateStr + 'T23:59:59.999Z');
 
-    const [attendanceRecords, teacherLeaves, substitutions, overrides] = await Promise.all([
+    const [attendanceRecords, teacherLeaves, substitutions, overrides, calDay, mxmDays] = await Promise.all([
       M.ClassAttendance.find({ date: { $gte: startOfDay, $lte: endOfDay } }).lean(),
       M.TeacherLeaveRequest.find({
         status: 'Approved',
@@ -6350,8 +6365,61 @@ async function dashboardCockpit(req, res, next) {
       }).lean(),
       M.Override.find({
         date: { $gte: startOfDay, $lte: endOfDay }
-      }).lean()
+      }).lean(),
+      M.CalendarDay && typeof M.CalendarDay.findOne === 'function'
+        ? M.CalendarDay.findOne({ date: { $gte: startOfDay, $lte: endOfDay } }).lean().catch(() => null)
+        : Promise.resolve(null),
+      M.MxmDay && typeof M.MxmDay.find === 'function' && classes.length
+        ? M.MxmDay.find({
+            date: targetDateStr,
+            env: env === 'development' ? 'development' : 'production',
+            classId: { $in: classes.map(c => c._id) }
+          }).select('classId dayType notes').lean().catch(() => [])
+        : Promise.resolve([])
     ]);
+
+    const mxmByClass = new Map();
+    (mxmDays || []).forEach(md => {
+      if (md && md.classId) mxmByClass.set(String(md.classId), md);
+    });
+
+    const targetDow = targetDate.getUTCDay();
+    const resolveClassDayStatus = async (cls) => {
+      const cid = String(cls._id || cls.classId || '');
+      let dayType = targetDow === 0 ? 'leave' : 'working';
+      let leaveReason = targetDow === 0 ? 'Sunday' : '';
+      const classDay = await calendarForClass(calDay, cls, targetDateStr).catch(() => calDay);
+      const yrNorm = normalizeYear(cls.year);
+      const hasDetails = Boolean(classDay && Array.isArray(classDay.details) && classDay.details.length);
+      if (hasDetails) {
+        const det = classDay.details.find(x => x.year && normalizeYear(x.year) === yrNorm)
+          || classDay.details.find(x => !x.year)
+          || classDay.details[0];
+        if (det) {
+          const dtLower = String(det.dayType || '').toLowerCase();
+          if (['leave', 'holiday', 'vacation'].includes(dtLower)) {
+            dayType = 'leave';
+            leaveReason = det.comments || det.holidayReason || classDay.comment || 'Leave';
+          } else if (dtLower === 'half-day' || dtLower === 'half') {
+            dayType = 'half';
+            leaveReason = '';
+          } else if (dtLower === 'exam' || dtLower === 'assessment') {
+            dayType = 'exam';
+            leaveReason = '';
+          } else {
+            dayType = 'working';
+            leaveReason = '';
+          }
+        }
+      } else {
+        const mxmDoc = mxmByClass.get(cid);
+        if (mxmDoc && mxmDoc.dayType === 'leave') {
+          dayType = 'leave';
+          leaveReason = mxmDoc.notes || leaveReason || 'Leave';
+        }
+      }
+      return { dayType, isLeave: dayType === 'leave', leaveReason };
+    };
 
     // Build fast lookup index for attendance: Map<classId, Set<periodNumber>>
     const attendanceIndex = new Map();
@@ -6404,15 +6472,55 @@ async function dashboardCockpit(req, res, next) {
     const liveClasses = [];
     const todaySlotsAll = []; // one entry per period: a double or a lab has an entry for each of its periods
 
+    // BUG-028: On a working Saturday, follow the weekday assigned by the college calendar
+    let effectiveDay = currentDay;
+    if (currentDay === 'Saturday') {
+      const followed = await resolveSaturdayWeekday(targetDateStr, calDay).catch(() => null);
+      if (followed) effectiveDay = followed;
+    }
+
     // Production keeps a lab as a root cell plus continuation cells that all carry the full span, so read it as blocks
-    const isToday = slot => Boolean(slot) && (slot.day === currentDay || slot.day === currentDay.slice(0, 3));
+    const isToday = slot => Boolean(slot) && (slot.day === effectiveDay || slot.day === effectiveDay.slice(0, 3) || slot.day === currentDay || slot.day === currentDay.slice(0, 3));
     const blocksToday = src => TTBlocks.blocksOf(Object.values((src && src.slots) || {}).filter(isToday));
+
+    const classDayStatuses = new Map();
+    await Promise.all(classes.map(async (cls) => {
+      classDayStatuses.set(String(cls._id), await resolveClassDayStatus(cls));
+    }));
 
     classes.forEach(cls => {
       const cid = String(cls._id);
       const secTT = slotSourceByClass.get(cid);
+      const dayStatus = classDayStatuses.get(cid) || { dayType: 'working', isLeave: false, leaveReason: '' };
 
       const periodSlots = {};
+      if (dayStatus.isLeave) {
+        periodsList.forEach(p => {
+          const pCode = `P${p.periodNumber}`;
+          periodSlots[pCode] = {
+            period: p.periodNumber,
+            code: pCode,
+            status: 'leave',
+            subject: 'Leave',
+            teacher: '',
+            room: '',
+            leaveReason: dayStatus.leaveReason || ''
+          };
+        });
+        liveClasses.push({
+          classId: cid,
+          className: cls.name,
+          deptCode: cls.deptCode || '',
+          deptName: cls.deptName || '',
+          timingSetCode: TTViews.resolveClassTimingSet(cls, classes),
+          dayType: 'leave',
+          isLeave: true,
+          leaveReason: dayStatus.leaveReason || '',
+          periods: periodSlots
+        });
+        return;
+      }
+
       const classSlotsToday = TTBlocks.toCells(blocksToday(secTT)).map(slot => ({ ...slot, classId: cid, className: cls.name }));
 
       // Check for combined slots from other classes targeting this class
@@ -6538,14 +6646,26 @@ async function dashboardCockpit(req, res, next) {
         deptCode: cls.deptCode || '',
         deptName: cls.deptName || '',
         timingSetCode: TTViews.resolveClassTimingSet(cls, classes),
+        dayType: dayStatus.dayType,
+        isLeave: false,
+        leaveReason: '',
         periods: periodSlots
       });
     });
 
     // Everything taught today, with the classes of departments that are not shown
     const shownClassIds = new Set(classes.map(cls => String(cls._id)));
-    const collegeSlotsToday = todaySlotsAll.concat(...slotSources.filter(st => !shownClassIds.has(String(st.classId))).map(st =>
-      TTBlocks.toCells(blocksToday(st)).map(slot => ({ ...slot, classId: String(st.classId), className: st.className || '' }))));
+    const otherSources = slotSources.filter(st => !shownClassIds.has(String(st.classId)));
+    const otherClassStatuses = await Promise.all(otherSources.map(st => resolveClassDayStatus({
+      _id: st.classId,
+      deptId: st.deptId,
+      deptCode: st.deptCode,
+      year: st.year
+    })));
+    const collegeSlotsToday = todaySlotsAll.concat(...otherSources.map((st, idx) => {
+      if (otherClassStatuses[idx]?.isLeave) return [];
+      return TTBlocks.toCells(blocksToday(st)).map(slot => ({ ...slot, classId: String(st.classId), className: st.className || '' }));
+    }));
 
     // Panel 1: Today's Disruptions & At-Risk Slots
     const cancelledCount = overrides.filter(o => o.type === 'cancelled').length;
@@ -6820,6 +6940,17 @@ async function dashboardCockpit(req, res, next) {
       ? absentCoverage.filter(a => a.slots.length || deptTeacherIds.has(String(a.teacherId)))
       : absentCoverage;
 
+    const calDet0 = calDay && Array.isArray(calDay.details) && calDay.details.length ? calDay.details[0] : null;
+    const calIsLeaveFallback = calDet0
+      ? ['leave', 'holiday', 'vacation'].includes(String(calDet0.dayType || '').toLowerCase())
+      : targetDow === 0;
+    const isAllLeaveDay = liveClasses.length > 0
+      ? liveClasses.every(c => c.isLeave)
+      : calIsLeaveFallback;
+    const dayLeaveReason = isAllLeaveDay
+      ? (liveClasses.find(c => c.leaveReason)?.leaveReason || (calDet0 && (calDet0.comments || calDet0.holidayReason)) || (targetDow === 0 ? 'Sunday' : 'Leave'))
+      : '';
+
     return res.json({
       ok: true,
       data: {
@@ -6828,6 +6959,9 @@ async function dashboardCockpit(req, res, next) {
         currentTimeStr,
         currentDay,
         targetDate: targetDateStr,
+        dayType: isAllLeaveDay ? 'leave' : 'working',
+        isLeaveDay: isAllLeaveDay,
+        leaveReason: dayLeaveReason,
         currentPeriod,
         nextPeriod,
         timingSets: allTimingSets && allTimingSets.length ? allTimingSets : TIMING_SEED,
@@ -7365,6 +7499,21 @@ router.get('/personal-ics', authMiddleware, asyncHandler(async (req, res, next) 
       'X-WR-CALNAME:Muster Personal Timetable'
     ];
 
+    // BUG-090: End recurring events at semester horizon (~16 weeks) and emit EXDATE for holidays
+    const untilDate = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 112);
+    const untilStamp = `${untilDate.getFullYear()}${String(untilDate.getMonth() + 1).padStart(2, '0')}${String(untilDate.getDate()).padStart(2, '0')}T235959Z`;
+    const calHols = (M.CalendarDay && typeof M.CalendarDay.find === 'function')
+      ? await M.CalendarDay.find({ date: { $gte: mon, $lte: untilDate } }).select('date details').lean().catch(() => [])
+      : [];
+    const exdateSet = new Set();
+    for (const cd of calHols) {
+      const isGlobalHol = (cd.details || []).some(d => !d.year && !d.deptId && !d.deptCode && ['holiday', 'leave', 'vacation'].includes(d.dayType));
+      if (isGlobalHol) {
+        exdateSet.add(new Date(cd.date).toISOString().slice(0, 10).replace(/-/g, ''));
+      }
+    }
+    const exdateList = [...exdateSet].sort();
+
     events.forEach((ev, idx) => {
       const dt = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + (DAY_OFFSET[ev.day] || 0));
       const ymd = `${dt.getFullYear()}${String(dt.getMonth() + 1).padStart(2, '0')}${String(dt.getDate()).padStart(2, '0')}`;
@@ -7375,7 +7524,11 @@ router.get('/personal-ics', authMiddleware, asyncHandler(async (req, res, next) 
       lines.push(`DTSTAMP:${stamp}`);
       lines.push(`DTSTART:${ymd}T${st}`);
       lines.push(`DTEND:${ymd}T${en}`);
-      lines.push(`RRULE:FREQ=WEEKLY;BYDAY=${DAY_BYDAY[ev.day] || 'MO'}`);
+      lines.push(`RRULE:FREQ=WEEKLY;BYDAY=${DAY_BYDAY[ev.day] || 'MO'};UNTIL=${untilStamp}`);
+      if (exdateList.length > 0) {
+        const matchingEx = exdateList.map(d => `${d}T${st}`).join(',');
+        lines.push(`EXDATE:${matchingEx}`);
+      }
       lines.push(`SUMMARY:${escIcs(ev.summary)}`);
       if (ev.location) lines.push(`LOCATION:${escIcs(ev.location)}`);
       lines.push(`DESCRIPTION:${escIcs(ev.description)}`);

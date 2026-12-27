@@ -22,6 +22,7 @@
       var wid = (res.window && res.window.id) || null;
       return api.windowSections(wid).then(function (r) {
         S.win.sections = r.sections || [];
+        S.win.unassignedCount = Number(r.unassignedCount || 0);
         store.render();
       });
     }).catch(function (err) { S.win.error = err.message; store.render(); });
@@ -83,11 +84,12 @@
     }
 
     var secs = S.win.sections || [];
+    var unassigned = Number(S.win.unassignedCount || 0);
     var notStarted = secs.filter(function (s) { return s.status === 'none'; }).length;
     var done = secs.filter(function (s) { return s.status === 'committed'; }).length;
-    h += '<div class="sect"><div class="sect-h"><b>Sections this year</b><small>' + esc(done + ' of ' + secs.length + ' done') + '</small><span class="sp"></span>' +
+    h += '<div class="sect"><div class="sect-h"><b>Sections this year</b><small>' + esc(done + ' of ' + secs.length + ' done' + (unassigned ? ' · ' + unassigned + ' need advisor' : '')) + '</small><span class="sp"></span>' +
       (open && notStarted ? '<button class="btn sec sm" type="button" data-act="win-remind-all">' + B.ic('bell', 's') + '<span>' + esc('Remind ' + util.plural(notStarted, 'advisor')) + '</span></button>' : '') + '</div>';
-    if (!secs.length) h += '<p class="emptyp">No class in these departments has an advisor yet. Set advisors in Admin › Classes.</p>';
+    if (!secs.length) h += '<p class="emptyp">' + esc(unassigned ? util.plural(unassigned, 'section still needs', 'sections still need') + ' an advisor before importing. Set advisors in Admin › Classes.' : 'No class in these departments has an advisor yet. Set advisors in Admin › Classes.') + '</p>';
     secs.forEach(function (s) {
       var who = (s.advisor && s.advisor.name) || (s.secondary && s.secondary.name) || 'No advisor';
       var pl = cfg.classPill(s.status);

@@ -50,9 +50,12 @@
   function refresh() {
     if (!S.id || S.step !== 2) return;
     TA.get('/api/rep-share/session/' + encodeURIComponent(S.id), { background: true }).then(function (d) {
+      var prevSig = JSON.stringify([S.step, S.session && S.session.status, S.progress && S.progress.marked, S.progress && S.progress.total, S.progress && S.progress.perRep, S.msg, S.err]);
       S.session = d.session; S.progress = d.progress;
-      if (d.session.status === 'rejected') { stop(); S.step = 1; S.id = ''; S.msg = 'Request closed.'; }
-      render();
+      if (d.session.status === 'rejected' || d.session.status === 'finalized') { stop(); S.step = 1; S.id = ''; S.msg = d.session.status === 'finalized' ? 'Attendance saved and request closed.' : 'Request closed.'; }
+      var nextSig = JSON.stringify([S.step, S.session && S.session.status, S.progress && S.progress.marked, S.progress && S.progress.total, S.progress && S.progress.perRep, S.msg, S.err]);
+      // BUG-099: Only redraw when displayed state actually changes so polling never steals focus from buttons
+      if (nextSig !== prevSig) render();
     }).catch(function (e) { if (e.status === 403 || e.status === 404) { stop(); S.err = e.message; render(); } });
   }
   function remind(btn) { TA.busy(btn, function () { return TA.post('/api/rep-share/remind/' + encodeURIComponent(S.id)).then(function () { S.msg = 'Reminder sent to ' + names() + '.'; S.err = ''; render(); }); }, function (e) { S.err = e.message; render(); }); }
@@ -101,7 +104,7 @@
     var roster = (S.draft.roster || []).map(function (s) { return { _id: s._id, trackId: s.trackId, registerNo: s.regNo, fullName: s.name }; });
     var rows = L.buildRows(roster, { defaultStatus: 'absent', existing: ex, entitlements: S.facts.entitlements, leaves: {} });
     var topic = TA.topic || (S.session && S.session.topic) || ''; if (!TA.topic) TA.topic = topic;
-    var st = L.saveState(rows, TA.topic, { topicRequired: true }); if (!st.canSave) { S.err = st.reason + ' Add the topic on the start screen.'; render(); return; }
+    var st = L.saveState(rows, TA.topic, { topicRequired: !!(TA.policy && TA.policy.remarkRequired) }); if (!st.canSave) { S.err = st.reason + ' Add the topic on the start screen.'; render(); return; }
     TA.busy(btn, function () { S.saving = true; render(); return TA.saveAttendance(rows, { repShareSessionId: S.id }).then(function () { S.step = 4; S.saved = true; S.savedAt = new Date().toISOString(); S.err = ''; }); },
       function (e) { S.err = e.message; }).then(function () { S.saving = false; render(); });
   }

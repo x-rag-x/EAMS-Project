@@ -121,7 +121,11 @@ async function sendByGmail(mailCfg, { fromName, to, subject, html, attachments =
     if (!accessToken) return null;
     const cleanTo = stripHeader(to);
     if (checkAddress && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(cleanTo)) return null;
-    const fromEmail = stripHeader(mailCfg.fromEmail || process.env.GMAIL_SENDER_EMAIL || 'emas.project.siet@gmail.com');
+    const oauthSvc = require('../services/googleOAuth.service');
+    const configuredFrom = String(mailCfg.fromEmail || '').trim();
+    const isPlaceholderFrom = oauthSvc.DEFAULT_SENDER_PLACEHOLDERS.has(configuredFrom.toLowerCase());
+    const linkedEmail = isPlaceholderFrom ? await oauthSvc.getLinkedEmail('gmail') : '';
+    const fromEmail = stripHeader((!isPlaceholderFrom && configuredFrom) || linkedEmail || process.env.GMAIL_SENDER_EMAIL || configuredFrom || 'emas.project.siet@gmail.com');
     const raw = Buffer.from(gmailMessage({ from: `${stripHeader(fromName)} <${fromEmail}>`, to: cleanTo, subject, html, attachments })).toString('base64url');
 
     const response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {

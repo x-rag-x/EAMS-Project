@@ -165,6 +165,7 @@
         });
 
         WorkloadShared.state.entries = list;
+        WorkloadShared.state.workloadByTeacher = (json && json.workloadByTeacher && typeof json.workloadByTeacher === 'object') ? json.workloadByTeacher : {};
         WorkloadShared.state.teachers = Array.from(teachersSet).filter(Boolean).sort((a, b) => a.localeCompare(b));
       } catch (err) {
         console.error('[WorkloadShared Fetch Error]:', err);
@@ -484,11 +485,26 @@
         }
       });
 
+      // BUG-031: Overlay canonical Rule-Book workload counts & limits when provided by the server
+      const canonMap = WorkloadShared.state.workloadByTeacher || {};
+      const getLimits = name => {
+        const c = canonMap[String(name || '').trim().toLowerCase()];
+        return {
+          min: (c && c.minPerWeek != null) ? Number(c.minPerWeek) : 12,
+          max: (c && c.allowedMax != null) ? Number(c.allowedMax) : 18
+        };
+      };
+      facultyMap.forEach((r, name) => {
+        const c = canonMap[String(name || '').trim().toLowerCase()];
+        if (c && typeof c.workload === 'number') {
+          r.total = c.workload;
+        }
+      });
+
       const totalFaculty = facultyMap.size;
       const totalHours = Array.from(facultyMap.values()).reduce((sum, r) => sum + r.total, 0);
       const deptAvg = totalFaculty ? (totalHours / totalFaculty).toFixed(1) : '0.0';
-      const maxThreshold = 18;
-      const overloadTeachers = Array.from(facultyMap.entries()).filter(([_, r]) => r.total > maxThreshold);
+      const overloadTeachers = Array.from(facultyMap.entries()).filter(([name, r]) => r.total > getLimits(name).max);
       const maxTeacherLoad = Math.max(0, ...Array.from(facultyMap.values()).map(r => r.total));
       const avgMarkerPercent = Math.min(100, Math.round((Number(deptAvg) / 24) * 100));
 
@@ -496,8 +512,10 @@
         const target = facultyMap.get(selectedTeacher) || {
           total: 0, theory: 0, lab: 0, sections: new Set(), subjects: new Set(), subjectDetails: new Map()
         };
-        const pct = Math.min(100, Math.round((target.total / 24) * 100));
-        const barClass = target.total > maxThreshold ? 'red' : (target.total >= 12 ? 'green' : 'amber');
+        const tLim = getLimits(selectedTeacher);
+        const tScale = Math.max(24, tLim.max || 24);
+        const pct = Math.min(100, Math.round((target.total / tScale) * 100));
+        const barClass = target.total > tLim.max ? 'red' : (target.total >= tLim.min ? 'green' : 'amber');
         const subjectsList = Array.from(target.subjectDetails.values()).sort((a, b) => b.hours - a.hours);
 
         const singleKpis = `
@@ -505,7 +523,7 @@
             <div class="kpi">
               <div class="kpi-label">Instructor Profile</div>
               <div class="kpi-val" style="font-size:18px"><re-icon icon="user"></re-icon> ${esc(selectedTeacher)}</div>
-              <div class="kpi-sub">${target.total > maxThreshold ? '<re-icon icon="alert-triangle"></re-icon> Overload Risk' : (target.total >= 12 ? '<re-icon icon="check"></re-icon> Optimal Load' : 'Light Load')}</div>
+              <div class="kpi-sub">${target.total > tLim.max ? '<re-icon icon="alert-triangle"></re-icon> Over limit' : (target.total >= tLim.min ? '<re-icon icon="check"></re-icon> Within range' : 'Below minimum')}</div>
             </div>
             <div class="kpi">
               <div class="kpi-label">Weekly Contact Hours</div>
@@ -600,12 +618,12 @@
           <div class="kpi">
             <div class="kpi-label">Peak Instructor Load</div>
             <div class="kpi-val">${maxTeacherLoad} <span style="font-size:13px;font-weight:500">hrs</span></div>
-            <div class="kpi-sub">Max threshold: 18 hrs/wk</div>
+            <div class="kpi-sub">Rule-Book limit applies</div>
           </div>
           <div class="kpi">
             <div class="kpi-label">Overload Warnings</div>
             <div class="kpi-val" style="color:${overloadTeachers.length ? '#dc2626' : '#16a34a'}">${overloadTeachers.length}</div>
-            <div class="kpi-sub">${overloadTeachers.length ? 'Exceeds 18 hrs/wk' : 'All within safe limits'}</div>
+            <div class="kpi-sub">${overloadTeachers.length ? 'Exceeds Rule-Book limit' : 'All within safe limits'}</div>
           </div>
         </div>
       `;
@@ -634,8 +652,10 @@
             </thead>
             <tbody>
               ${Array.from(facultyMap.entries()).sort((a, b) => b[1].total - a[1].total).map(([name, r]) => {
-                const pct = Math.min(100, Math.round((r.total / 24) * 100));
-                const barClass = r.total > maxThreshold ? 'red' : (r.total >= 12 ? 'green' : 'amber');
+                const rLim = getLimits(name);
+                const rScale = Math.max(24, rLim.max || 24);
+                const pct = Math.min(100, Math.round((r.total / rScale) * 100));
+                const barClass = r.total > rLim.max ? 'red' : (r.total >= rLim.min ? 'green' : 'amber');
                 return `<tr>
                   <td style="padding:10px 16px;">
                     <b><re-icon icon="user"></re-icon> ${esc(name)}</b>
@@ -647,17 +667,17 @@
                   <td style="padding:10px 16px;"><span class="pill" style="background:#e8f5e9;color:#1b5e20;border-color:#a5d6a7;font-weight:600">${r.theory} hrs</span></td>
                   <td style="padding:10px 16px;"><span class="pill" style="background:#fffbeb;color:#b45309;border-color:#fde68a;font-weight:600">${r.lab} hrs</span></td>
                   <td style="padding:10px 16px;">
-                    <div class="analytics-progress-wrap" title="Load: ${r.total}h / 24h max scale · Avg: ${deptAvg}h">
+                    <div class="analytics-progress-wrap" title="Load: ${r.total}h / ${rScale}h scale · Range: ${rLim.min}–${rLim.max}h · Avg: ${deptAvg}h">
                       <div class="analytics-progress-bar ${barClass}" style="width:${pct}%"></div>
                       <div class="analytics-avg-marker" style="left:${avgMarkerPercent}%"></div>
                     </div>
                   </td>
                   <td style="padding:10px 16px;">
-                    ${r.total > maxThreshold
-                      ? `<span class="pill red" title="Exceeds maximum allowable weekly teaching load"><re-icon icon="alert-triangle"></re-icon> Overload (${r.total}h)</span>`
-                      : (r.total >= 12
-                        ? `<span class="pill" style="background:#e8f5e9;color:#1b5e20;border-color:#a5d6a7">Optimal (${r.total}h)</span>`
-                        : `<span class="pill" style="background:#f1f5f9;color:#475569">Light (${r.total}h)</span>`)}
+                    ${r.total > rLim.max
+                      ? `<span class="pill red" title="Exceeds maximum allowable weekly teaching load (${rLim.max}h)"><re-icon icon="alert-triangle"></re-icon> Over limit (${r.total}h)</span>`
+                      : (r.total >= rLim.min
+                        ? `<span class="pill" style="background:#e8f5e9;color:#1b5e20;border-color:#a5d6a7">Within range (${r.total}h)</span>`
+                        : `<span class="pill" style="background:#f1f5f9;color:#475569">Below minimum (${r.total}h)</span>`)}
                   </td>
                   <td style="padding:10px 16px;">
                     <button type="button" class="btn btn-out" onclick="event.stopPropagation(); WorkloadShared.selectFaculty('${esc(name)}');" style="padding:4px 10px;font-size:11.5px">Inspect Load →</button>
@@ -986,11 +1006,16 @@
         ['Faculty Member', 'Total Hours/Wk', 'Theory Hours', 'Lab Hours', 'Assigned Courses', 'Teaching Sections', 'Load Status']
       ];
 
+      const canonMap = WorkloadShared.state.workloadByTeacher || {};
       Array.from(facultyMap.entries()).sort((a, b) => b[1].total - a[1].total).forEach(([name, r]) => {
-        const status = r.total > 18 ? 'Overload' : (r.total >= 12 ? 'Optimal' : 'Light');
+        const c = canonMap[String(name || '').trim().toLowerCase()];
+        const total = (c && typeof c.workload === 'number') ? c.workload : r.total;
+        const maxW = (c && c.allowedMax != null) ? Number(c.allowedMax) : 18;
+        const minW = (c && c.minPerWeek != null) ? Number(c.minPerWeek) : 12;
+        const status = total > maxW ? 'Over limit' : (total >= minW ? 'Within range' : 'Below minimum');
         rows.push([
           `"${name.replace(/"/g, '""')}"`,
-          r.total,
+          total,
           r.theory,
           r.lab,
           `"${Array.from(r.subjects).join('; ').replace(/"/g, '""')}"`,
@@ -1006,6 +1031,11 @@
         if (typeof dbToast === 'function') dbToast('Export authorization service is unavailable.', 'error');
         return;
       }
+      const wlDeptId = String(
+        (this.config && this.config.deptId) ||
+        (typeof window.getUser === 'function' && window.getUser() && ((window.getUser().deptId && window.getUser().deptId._id) || window.getUser().deptId)) ||
+        ''
+      ).trim();
       window.MusterExport.triggerRows({
         button: btn,
         reportType: 'workload',
@@ -1014,6 +1044,7 @@
         sourcePage: window.location.pathname,
         title: 'Faculty Workload Report',
         fileName: fileName,
+        filters: wlDeptId ? { deptId: wlDeptId } : {},
         headers: rows[0],
         rows: rows.slice(1).map(r => r.map(v => String(v).replace(/^"|"$/g, '').replace(/""/g, '"')))
       });

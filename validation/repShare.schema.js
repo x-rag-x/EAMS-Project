@@ -51,7 +51,8 @@ module.exports = {
     body: z.object({
       marks: z.array(z.object({
         studentTrackId: f.ref,
-        status: repStatus
+        status: repStatus,
+        remarks: optText(500, 'remarks').optional()
       }).strict()).max(500)
     }).strict()
   },

@@ -1139,7 +1139,13 @@
     awaitingPollTimer = timer;
   }
 
-  async function selfRegisterBoardOnLoad() {
+  async function selfRegisterBoardOnLoad(explicit) {
+    // BUG-038: Never silently register a new smart board on bare page load; require explicit action/pairing
+    if (explicit !== true && !localStorage.getItem('eams_board_deviceId')) {
+      logDiag('Board not paired yet. Waiting for explicit setup action.');
+      if (window.openSetupModal) window.openSetupModal();
+      return;
+    }
     try {
       logDiag('Self-registering Smart Board display...');
       const res = await fetch('/api/timetable/boards/self-register', {

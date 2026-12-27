@@ -137,9 +137,177 @@
         }).join(''));
     },
     academic: function (d) {
-      return section('Activities', d.activities.length ? d.activities.map(function (a) {
-        return listRow(val(a.name), val(a.organizer, ' ') + ' · ' + when(a), '<span class="stx-pill">' + val(a.status) + '</span>');
-      }).join('') : none('No activities yet.'));
+      var list = Array.isArray(d.activities) ? d.activities : [];
+      if (!list.length) return section('Activities', none('No activities yet.'));
+
+      var labelize = function (s) {
+        return String(s || '').replace(/_/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
+      };
+      var safeHref = function (u) {
+        var s = String(u || '').trim();
+        return /^https?:\/\//i.test(s) ? s : '';
+      };
+      var statusCls = function (st) {
+        st = String(st || '').toLowerCase();
+        if (st === 'approved' || st === 'completed' || st === 'verified') return 'is-ok';
+        if (st === 'rejected' || st === 'cancelled' || st === 'evidence_overdue' || st === 'invalid') return 'is-bad';
+        if (st === 'pending' || st === 'awaiting_outcome' || st === 'returned' || st === 'needs_correction') return 'is-mid';
+        return '';
+      };
+      var coverageText = function (a) {
+        var c = String(a.coverage || '').toLowerCase();
+        var ps = Array.isArray(a.periods) && a.periods.length ? a.periods.join(', ') : '';
+        if (c === 'full_day') return 'Full day';
+        if (c === 'fn') return 'Forenoon (FN)';
+        if (c === 'an') return 'Afternoon (AN)';
+        if (c === 'periods') return ps ? 'Periods ' + ps : 'Selected periods';
+        if (c === 'none') return 'Event log only (no OD)';
+        return c ? labelize(c) : '';
+      };
+      var stageText = function (st) {
+        var map = {
+          mentor: 'Mentor review',
+          advisor: 'Class advisor review',
+          hod: 'HoD review',
+          principal: 'Principal review',
+          completed: 'Completed',
+          rejected: 'Rejected'
+        };
+        var k = String(st || '').toLowerCase();
+        return map[k] || (st ? labelize(st) : '');
+      };
+      var kvPair = function (label, content, isHtml) {
+        if (!content && content !== 0) return '';
+        return '<div class="stx-act-kv"><span>' + esc(label) + '</span><b>' + (isHtml ? content : esc(String(content))) + '</b></div>';
+      };
+
+      var approvedCount = list.filter(function (a) {
+        var st = String(a.status || '').toLowerCase();
+        return st === 'approved' || st === 'completed';
+      }).length;
+      var pendingCount = list.filter(function (a) {
+        var st = String(a.status || '').toLowerCase();
+        return st === 'pending' || st === 'awaiting_outcome' || st === 'returned';
+      }).length;
+      var verifiedCount = list.filter(function (a) {
+        return a.verification && String(a.verification.status || '').toLowerCase() === 'verified';
+      }).length;
+
+      var summary = '<div class="stx-tiles stx-act-summary">' +
+        tile('Total', list.length, list.length === 1 ? 'record' : 'records') +
+        tile('Approved', approvedCount, 'approved or done') +
+        tile('Pending', pendingCount, 'in progress') +
+        tile('Verified', verifiedCount, 'proof checked') + '</div>';
+
+      var cards = list.map(function (a) {
+        var o = a.outcome || {};
+        var v = a.verification || {};
+        var evList = Array.isArray(a.evidence) ? a.evidence : [];
+        var chain = Array.isArray(a.approvalChain) ? a.approvalChain : [];
+        var partials = Array.isArray(a.partialRejections) ? a.partialRejections : [];
+
+        var orgParts = [a.organizer, a.hostCollege && a.hostCollege !== a.organizer ? a.hostCollege : ''].filter(Boolean);
+        var locParts = [a.venue, a.city].filter(Boolean);
+        var subLine = orgParts.join(' · ');
+
+        var tags = [a.type, a.subType, a.level, a.mode].filter(Boolean).map(function (t) {
+          return '<span class="stx-pill">' + esc(t) + '</span>';
+        });
+        if (a.isGroupOD) tags.push('<span class="stx-pill blue">Group OD</span>');
+
+        var daysTxt = a.days ? (Number(a.days) + ' ' + (Number(a.days) === 1 ? 'day' : 'days')) : '';
+        var dateLine = when(a) + (daysTxt ? ' · ' + daysTxt : '');
+        var cov = coverageText(a);
+        var extraDates = Array.isArray(a.dates) && a.dates.length > 2 ? ' (' + a.dates.length + ' listed dates)' : '';
+
+        var siteUrl = safeHref(a.websiteUrl);
+        var outUrl = safeHref(o.webViewLink);
+        var outHasInfo = Boolean(o.primaryOutcome || o.submittedAt || o.dueAt || o.fileName || outUrl);
+        var verHasInfo = Boolean(
+          (v.status && (v.status !== 'pending' || v.verifiedByName || v.comment || v.verifiedAt)) ||
+          v.verifiedByName || v.comment || v.verifiedAt
+        );
+
+        var detailItems = [
+          kvPair('Dates', dateLine + extraDates),
+          kvPair('Coverage', cov),
+          kvPair('Location', locParts.join(', ')),
+          kvPair('Host college', a.hostCollege),
+          kvPair('Current stage', stageText(a.currentStage)),
+          kvPair('Mentor', a.mentorName),
+          kvPair('Class advisor', a.advisorName),
+          kvPair('Substitute rep', a.substituteRepName),
+          kvPair('Submitted on', a.createdAt ? date(a.createdAt) : ''),
+          siteUrl ? kvPair('Website', '<a class="stx-act-link" href="' + esc(siteUrl) + '" target="_blank" rel="noopener noreferrer">Open event link</a>', true) : ''
+        ].filter(Boolean).join('');
+
+        var badges = '';
+        if (a.status) badges += '<span class="stx-act-badge ' + statusCls(a.status) + '">' + esc(labelize(a.status)) + '</span>';
+        if (o.primaryOutcome) badges += '<span class="stx-act-badge is-vio">' + esc(o.primaryOutcome) + '</span>';
+        if (v.status) badges += '<span class="stx-act-badge ' + statusCls(v.status) + '">' + esc('Proof: ' + labelize(v.status)) + '</span>';
+
+        var descHtml = a.description
+          ? '<p class="stx-act-desc">' + esc(a.description) + '</p>'
+          : '';
+
+        var outcomeHtml = (outHasInfo || evList.length) ? (
+          '<div class="stx-act-sub"><div class="stx-act-subhead">Outcome &amp; evidence</div><div class="stx-act-subbody">' +
+          (o.primaryOutcome ? '<div class="stx-act-line"><span>Result</span><b>' + esc(o.primaryOutcome) + '</b></div>' : '') +
+          (o.submittedAt ? '<div class="stx-act-line"><span>Outcome submitted</span><b>' + date(o.submittedAt) + '</b></div>' : '') +
+          (!o.submittedAt && o.dueAt ? '<div class="stx-act-line"><span>Evidence due</span><b>' + date(o.dueAt) + '</b></div>' : '') +
+          ((o.fileName || outUrl) ? '<div class="stx-act-line"><span>Outcome proof</span><b>' + (outUrl ? '<a class="stx-act-link" href="' + esc(outUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(o.fileName || 'View certificate') + '</a>' : esc(o.fileName)) + '</b></div>' : '') +
+          evList.map(function (ev) {
+            var eUrl = safeHref(ev.webViewLink);
+            var eLbl = ev.type ? labelize(ev.type) : 'Attachment';
+            return '<div class="stx-act-line"><span>' + esc(eLbl) + '</span><b>' + (eUrl ? '<a class="stx-act-link" href="' + esc(eUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(ev.fileName || 'Open file') + '</a>' : esc(ev.fileName || 'Attached')) + '</b></div>';
+          }).join('') +
+          '</div></div>'
+        ) : '';
+
+        var verifyHtml = verHasInfo ? (
+          '<div class="stx-act-sub"><div class="stx-act-subhead">Verification</div><div class="stx-act-subbody">' +
+          (v.status ? '<div class="stx-act-line"><span>Status</span><b>' + esc(labelize(v.status)) + '</b></div>' : '') +
+          (v.verifiedByName ? '<div class="stx-act-line"><span>Checked by</span><b>' + esc(v.verifiedByName + (v.verifiedByRole ? ' (' + labelize(v.verifiedByRole) + ')' : '')) + '</b></div>' : '') +
+          (v.verifiedAt ? '<div class="stx-act-line"><span>Checked on</span><b>' + date(v.verifiedAt) + '</b></div>' : '') +
+          (v.comment ? '<div class="stx-act-line"><span>Note</span><b>' + esc(v.comment) + '</b></div>' : '') +
+          '</div></div>'
+        ) : '';
+
+        var chainHtml = chain.length ? (
+          '<div class="stx-act-sub"><div class="stx-act-subhead">Approval trail</div><ul class="stx-act-chain">' +
+          chain.map(function (st) {
+            var who = [st.approverName, st.approverRole ? labelize(st.approverRole) : ''].filter(Boolean).join(' · ');
+            var meta = [stageText(st.stage), who, st.decidedAt ? date(st.decidedAt) : ''].filter(Boolean).join(' · ');
+            return '<li><div class="stx-act-chain-top"><span>' + esc(meta) + '</span>' +
+              '<span class="stx-act-badge sm ' + statusCls(st.status) + '">' + esc(labelize(st.status)) + '</span></div>' +
+              (st.remarks ? '<small class="stx-act-remarks">' + esc(st.remarks) + '</small>' : '') + '</li>';
+          }).join('') + '</ul></div>'
+        ) : '';
+
+        var partialHtml = partials.length ? (
+          '<div class="stx-act-sub is-warn"><div class="stx-act-subhead">Partial rejections</div><ul class="stx-act-chain">' +
+          partials.map(function (pr) {
+            var dTxt = Array.isArray(pr.dates) && pr.dates.length ? pr.dates.map(date).join(', ') : '';
+            var pTxt = Array.isArray(pr.periods) && pr.periods.length ? 'Periods ' + pr.periods.join(', ') : '';
+            var head = [dTxt, pTxt, pr.rejectedBy ? 'by ' + pr.rejectedBy : '', pr.rejectedAt ? date(pr.rejectedAt) : ''].filter(Boolean).join(' · ');
+            return '<li><div class="stx-act-chain-top"><span>' + esc(head) + '</span></div>' +
+              (pr.reason ? '<small class="stx-act-remarks">' + esc(pr.reason) + '</small>' : '') + '</li>';
+          }).join('') + '</ul></div>'
+        ) : '';
+
+        return '<article class="stx-act-card">' +
+          '<div class="stx-act-head"><div class="stx-act-title">' +
+            '<div class="stx-act-name"><b>' + val(a.name) + '</b>' + (a.requestId ? '<span class="stx-act-id mono">' + esc(a.requestId) + '</span>' : '') + '</div>' +
+            (subLine ? '<small>' + esc(subLine) + '</small>' : '') +
+            (tags.length ? '<div class="stx-act-tags">' + tags.join('') + '</div>' : '') +
+          '</div><div class="stx-act-badges">' + badges + '</div></div>' +
+          descHtml +
+          (detailItems ? '<div class="stx-act-grid">' + detailItems + '</div>' : '') +
+          outcomeHtml + verifyHtml + chainHtml + partialHtml +
+        '</article>';
+      }).join('');
+
+      return summary + section('Activities (' + list.length + ')', '<div class="stx-act-list">' + cards + '</div>');
     },
     leaves: function (d) {
       var all = d.leaves.map(function (l) {

@@ -68,48 +68,54 @@ const coreCrudBody = z.object({
   isDraft: z.boolean().optional()
 }).passthrough();
 
+const IPV4_OR_CIDR_RE = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\/(?:3[0-2]|[12]?\d))?$/;
+const optIpOrCidr = z.string().trim().max(64, 'IP address must be at most 64 characters').refine(
+  v => !v || IPV4_OR_CIDR_RE.test(v),
+  { message: 'Enter a valid IP address, for example 192.168.10.1' }
+);
+
 const buildingBody = z.object({
-  name: noControl(120, 'name'),
-  subName: optText(120, 'subName').optional(),
+  name: noControl(120, 'Block name').refine(v => !/[<>]/.test(v), { message: 'Block name cannot contain < or > characters' }),
+  subName: optText(120, 'Subtitle').optional(),
   code: f.code(32),
-  type: optText(32, 'type').optional(),
-  campus: optText(64, 'campus').optional(),
-  floors: z.coerce.number().int().min(1).max(50).optional(),
-  ip: optText(128, 'ip').optional(),
+  type: optText(32, 'Type').optional(),
+  campus: optText(64, 'Campus').optional(),
+  floors: z.coerce.number().int('Floors must be a whole number').min(1, 'Floors must be 1 or more').max(50, 'Floors must be 50 or less').optional(),
+  ip: optIpOrCidr.optional(),
   status: z.enum(['Active', 'Inactive', 'Maintenance']).optional(),
-  latitude: z.union([z.coerce.number().min(-90).max(90), z.literal('')]).nullable().optional(),
-  longitude: z.union([z.coerce.number().min(-180).max(180), z.literal('')]).nullable().optional()
+  latitude: z.union([z.coerce.number().min(-90, 'Latitude must be between -90 and 90').max(90, 'Latitude must be between -90 and 90'), z.literal('')]).nullable().optional(),
+  longitude: z.union([z.coerce.number().min(-180, 'Longitude must be between -180 and 180').max(180, 'Longitude must be between -180 and 180'), z.literal('')]).nullable().optional()
 }).strict();
 
 const buildingUpdateBody = buildingBody.partial();
 
 const roomBody = z.object({
-  hallNo: noControl(64, 'hallNo'),
-  name: optText(120, 'name').optional(),
-  category: optText(32, 'category').optional(),
-  type: optText(32, 'type').optional(),
-  capacity: z.coerce.number().int().min(1).max(2000),
+  hallNo: noControl(64, 'Hall number').refine(v => !/[<>]/.test(v), { message: 'Hall number cannot contain < or > characters' }),
+  name: optText(120, 'Room name').optional(),
+  category: optText(32, 'Category').optional(),
+  type: optText(32, 'Type').optional(),
+  capacity: z.coerce.number().int('Capacity must be a whole number').min(1, 'Capacity must be 1 or more').max(2000, 'Capacity must be 2000 or less'),
   buildingId: f.objectId,
-  floor: z.coerce.number().int().min(0).max(50).optional(),
-  status: optText(32, 'status').optional(),
+  floor: z.coerce.number().int('Floor must be a whole number').min(0, 'Floor must be 0 or more').max(50, 'Floor must be 50 or less').optional(),
+  status: optText(32, 'Status').optional(),
   deptId: optRef,
-  ipAddress: optText(128, 'ipAddress').optional(),
-  wifiSpeed: optText(64, 'wifiSpeed').optional(),
-  mobileSpeed: optText(64, 'mobileSpeed').optional(),
+  ipAddress: optIpOrCidr.optional(),
+  wifiSpeed: optText(64, 'Wi-Fi speed').optional(),
+  mobileSpeed: optText(64, 'Mobile speed').optional(),
   incharge: z.union([
-    optText(120, 'incharge'),
+    optText(120, 'Incharge'),
     z.object({
-      name: optText(120, 'incharge.name').optional(),
-      email: optText(254, 'incharge.email').optional(),
-      phone: optText(32, 'incharge.phone').optional()
+      name: optText(120, 'Incharge name').optional(),
+      email: optText(254, 'Incharge email').optional(),
+      phone: optText(32, 'Incharge phone').optional()
     }).passthrough()
   ]).nullable().optional(),
-  workstationsCount: z.coerce.number().int().min(0).max(2000).nullable().optional(),
-  labStatus: optText(32, 'labStatus').optional(),
-  latitude: z.union([z.coerce.number().min(-90).max(90), z.literal('')]).nullable().optional(),
-  longitude: z.union([z.coerce.number().min(-180).max(180), z.literal('')]).nullable().optional(),
-  locationAccuracy: z.union([z.coerce.number().min(0).max(10000), z.literal('')]).nullable().optional(),
-  geofenceRadius: z.union([z.coerce.number().min(10).max(10000), z.literal('')]).nullable().optional()
+  workstationsCount: z.coerce.number().int('Workstations must be a whole number').min(0, 'Workstations must be 0 or more').max(2000, 'Workstations must be 2000 or less').nullable().optional(),
+  labStatus: optText(32, 'Lab status').optional(),
+  latitude: z.union([z.coerce.number().min(-90, 'Latitude must be between -90 and 90').max(90, 'Latitude must be between -90 and 90'), z.literal('')]).nullable().optional(),
+  longitude: z.union([z.coerce.number().min(-180, 'Longitude must be between -180 and 180').max(180, 'Longitude must be between -180 and 180'), z.literal('')]).nullable().optional(),
+  locationAccuracy: z.union([z.coerce.number().min(0, 'Location accuracy must be 0 or more').max(10000, 'Location accuracy must be 10000 or less'), z.literal('')]).nullable().optional(),
+  geofenceRadius: z.union([z.coerce.number().min(10, 'Geofence radius must be 10 or more').max(10000, 'Geofence radius must be 10000 or less'), z.literal('')]).nullable().optional()
 }).passthrough();
 
 const roomUpdateBody = roomBody.partial().extend({

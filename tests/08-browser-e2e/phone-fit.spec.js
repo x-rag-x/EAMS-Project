@@ -10,7 +10,7 @@ const PAGES = {
   controller: ['hod', 'overview management/classes management/tools management/people management/rights inbox live attendance/summary attendance/shortage attendance/log attendance/reports students/directory students/activities students/leaves staff/directory staff/workload staff/leaves notices/write notices/sent department/policy department/delegations department/activity notifications profile'],
   settings: ['sudo', 'institution academic attendance teachers models broadcast drive-sync mailer security trust history advanced'],
   rooms: ['sudo', 'explorer maintenance boards hall-shifts audit'],
-  admin: ['sudo', 'dashboard department class student teacher access/departments access/wardens access/institution access/requests access/portal-admins reports/department reports/overall reports/student trust/settings trust/students trust/windows trust/queues trust/history grievance notifications profile'],
+  admin: ['sudo', 'dashboard department class student teacher access/departments access/wardens access/institution access/requests access/portal-admins trust/settings trust/students trust/windows trust/queues trust/history grievance notifications profile'],
   control: ['sudo', 'overview users/students users/teachers users/attendance pages maintenance data-safety/overview data-safety/backups data-safety/recover data-safety/export data-safety/cleanup backup drive archive data-health recycle-bin data broadcasts'],
   manage: ['sudo', 'overview calendar exam/dates exam/attendance subjects years'],
   export: ['sudo', 'dashboard student class subject teacher department bulk timetable templates history authorize'],

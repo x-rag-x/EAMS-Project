@@ -217,7 +217,10 @@ StudentSchema.index({ deptId: 1, batchTrackId: 1 });
 StudentSchema.index({ batch: 1 });
 StudentSchema.index({ classId: 1 });
 StudentSchema.index({ fullName: 1 });
-StudentSchema.index({ registerNo: 1 });
+StudentSchema.index(
+  { registerNo: 1 },
+  { unique: true, partialFilterExpression: { registerNo: { $type: 'string', $gt: '' } } }
+);
 StudentSchema.index({ attendancePercentage: 1 });
 StudentSchema.index({ 'trust.score': 1 });
 StudentSchema.index({ 'trust.lockedUntil': 1 });

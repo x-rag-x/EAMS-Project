@@ -242,9 +242,33 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
           newlyAddedCount++;
           dirtyCommittedRows = true;
         } else if (batch.type === 'subject') {
-          const courseCode = data.courseCode || data.code;
-          const shortForm = data.shortForm || data.shortName || '';
+          const courseCode = String(data.courseCode || data.code || '').trim().toUpperCase();
+          const shortForm = String(data.shortForm || data.shortName || '').trim().toUpperCase();
           const subjectCode = data.subjectCode || (shortForm ? `${courseCode}-${shortForm}` : courseCode);
+          const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const deptRef = data.deptId
+            ? await M.Department.findById(data.deptId).lean()
+            : (data.deptCode || data.deptName
+              ? await M.Department.findOne({
+                $or: [
+                  ...(data.deptCode ? [{ code: { $regex: `^${escapeRe(data.deptCode)}$`, $options: 'i' } }] : []),
+                  ...(data.deptName ? [{ name: { $regex: `^${escapeRe(data.deptName)}$`, $options: 'i' } }] : [])
+                ]
+              }).lean()
+              : null);
+          if (!deptRef) {
+            throw new Error(`Department "${data.deptName || data.deptCode || '(missing)'}" does not exist`);
+          }
+          const dupSubj = await M.Subject.findOne({
+            $or: [
+              { subjectCode: { $regex: `^${escapeRe(subjectCode)}$`, $options: 'i' } },
+              { code: { $regex: `^${escapeRe(courseCode)}$`, $options: 'i' } },
+              { courseCode: { $regex: `^${escapeRe(courseCode)}$`, $options: 'i' } }
+            ]
+          }).lean();
+          if (dupSubj) {
+            throw new Error(`Subject code "${courseCode}" already exists (${dupSubj.name})`);
+          }
           await M.Subject.create({
             name: data.name,
             code: data.code,
@@ -260,9 +284,9 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
             slotsTarget: data.slotsTarget !== undefined ? data.slotsTarget : 3,
             slotsMax: data.slotsMax !== undefined ? data.slotsMax : (data.type === 'Lab' ? 3 : 6),
             component: data.component || (data.type === 'Lab' ? 'lab' : 'theory'),
-            deptId: data.deptId,
-            deptName: data.deptName,
-            deptCode: data.deptCode
+            deptId: deptRef._id,
+            deptName: deptRef.name,
+            deptCode: deptRef.code
           });
           entry.committed = true;
           entry.committedAt = new Date();

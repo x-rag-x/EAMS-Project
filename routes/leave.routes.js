@@ -37,6 +37,14 @@ const { getStudentRequestSummary } = require('../utils/studentRequestSummary');
 const { getTimetable, getBatchTimetables } = require('../services/timetableEffective');
 const { releaseSubstitutionsFromMatrices } = require('../services/substitutionSyncService');
 const { coverCounts } = require('../services/coverDuties');
+const {
+  addTeacherKeys,
+  teacherMatchesSet,
+  getTeacherWorkload,
+  incrementTeacherWorkload,
+  expandPeriodNumbers,
+  countWorkingLeaveDays
+} = require('../utils/teacherMatch');
 
 router.use(authMiddleware);
 const staffLeaveGuard = checkModuleGuard('modelStaffLeave', 'Faculty Leave');
@@ -141,7 +149,7 @@ const appointActing = (leaveReq, role, key, holderTrackId) => M.ActingRole.creat
 const cancelActingRoles = leaveReq => M.ActingRole.updateMany({ sourceLeaveId: leaveIdOf(leaveReq) }, { $set: { status: 'cancelled' } });
 
 /** Confirms the substitutes and writes their timetable overrides. Returns how many were written. */
-async function confirmSubstitutes(leaveReq, { title, sourceType, approvedBy, assignedBy, acceptedOnly = false }) {
+async function confirmSubstitutes(leaveReq, { title, sourceType, approvedBy, assignedBy, acceptedOnly = true }) {
   let written = 0;
   for (const sub of leaveReq.substitutions || []) {
     if (!sub.substituteTeacherTrackId || (acceptedOnly && sub.status !== 'accepted')) continue;
@@ -871,8 +879,7 @@ router.get('/substitutes/available', authMiddleware, staffLeaveGuard, validate(S
   leaves.forEach(l => {
     // Away for single periods only: free in the others
     if (l.coverage === 'periods' && l.periods?.length && !l.periods.includes(periodNum)) return;
-    if (l.teacherTrackId) onLeaveSet.add(l.teacherTrackId);
-    if (l.teacherId) onLeaveSet.add(String(l.teacherId));
+    addTeacherKeys(onLeaveSet, l);
   });
 
   const classes = M.Class && typeof M.Class.find === 'function' ? await M.Class.find({}).select('_id').lean() : [];
@@ -885,13 +892,13 @@ router.get('/substitutes/available', authMiddleware, staffLeaveGuard, validate(S
     coverCounts(dateStr)
   ]);
 
-  const busyTeacherTrackIds = new Set();
+  const busyTeacherKeys = new Set();
   const dailyWorkload = new Map();
 
   const spans = new Map(); // `${classId}_${period}` -> length of the class that starts there: a double is one entry
   const inPeriod = (start, span) => periodNum >= Number(start) && periodNum < Number(start) + (Number(span) || 1);
-  const takes = (trackId, classId, period) => {
-    if (trackId && inPeriod(period, spans.get(`${classId}_${period}`))) busyTeacherTrackIds.add(trackId);
+  const takes = (entity, classId, period) => {
+    if (entity && inPeriod(period, spans.get(`${classId}_${period}`))) addTeacherKeys(busyTeacherKeys, entity);
   };
 
   const resolvedList = Array.isArray(resolvedTts) ? resolvedTts.map((st, i) => [String(classes[i]?._id), st]) : Object.entries(resolvedTts || {});
@@ -903,22 +910,27 @@ router.get('/substitutes/available', authMiddleware, staffLeaveGuard, validate(S
       if (!slot || slot.isSpanContinuation || Number(slot.spanIndex) > 0 || String(slot.day || '').slice(0, 3) !== String(day).slice(0, 3)) return;
       const period = slot.periodNumber || slot.period;
       spans.set(`${classId}_${period}`, slot.span || slot.duration);
-      const key = slot.teacherTrackId || (slot.teacherId ? String(slot.teacherId) : null);
-      if (!key) return;
-      dailyWorkload.set(key, (dailyWorkload.get(key) || 0) + 1);
-      if (inPeriod(period, slot.span || slot.duration)) busyTeacherTrackIds.add(key);
+      const hasTeacher = Boolean(slot.teacherTrackId || slot.teacherId);
+      if (!hasTeacher) return;
+      incrementTeacherWorkload(dailyWorkload, slot, 1);
+      if (inPeriod(period, slot.span || slot.duration)) addTeacherKeys(busyTeacherKeys, slot);
     });
   });
 
   overrides.forEach(ov => {
-    if (ov.type === 'substitute') takes(ov.substituteTeacher?.trackId || ov.newSlot?.teacherTrackId, ov.classId, ov.period);
+    if (ov.type === 'substitute') {
+      takes(ov.substituteTeacher, ov.classId, ov.period);
+      takes(ov.newSlot, ov.classId, ov.period);
+    }
   });
   promised.forEach(l => l.substitutions.forEach(s => {
-    if (s.date === dateStr && ['accepted', 'confirmed'].includes(s.status)) takes(s.substituteTeacherTrackId, s.classId, s.periodNumber);
+    if (s.date === dateStr && ['accepted', 'confirmed'].includes(s.status)) {
+      takes(s, s.classId, s.periodNumber);
+    }
   }));
 
   const availableTeachers = teachers
-    .filter(t => !onLeaveSet.has(t.trackId) && !busyTeacherTrackIds.has(t.trackId))
+    .filter(t => !teacherMatchesSet(onLeaveSet, t) && !teacherMatchesSet(busyTeacherKeys, t))
     .map(t => ({
       _id: t._id,
       trackId: t.trackId,
@@ -926,7 +938,7 @@ router.get('/substitutes/available', authMiddleware, staffLeaveGuard, validate(S
       fullName: t.fullName,
       deptCode: t.deptCode || '',
       department: t.department || '',
-      workloadToday: dailyWorkload.get(t.trackId) || 0,
+      workloadToday: getTeacherWorkload(dailyWorkload, t),
       covers: covers.get(t.trackId) || 0
     }));
 
@@ -1093,7 +1105,8 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
       return res.status(400).json({ error: 'Choose the periods this request is for.' });
     }
     const storedSlot = byPeriod ? 'Custom Hours' : (slot || 'Full Day');
-    const daysCount = byPeriod ? 0 : (slot === 'FN' || slot === 'AN' || category === 'Permission' ? (0.5 * dates.length) : dates.length);
+    const workingDays = byPeriod ? 0 : await countWorkingLeaveDays(dates, req.user.deptCode || '');
+    const daysCount = byPeriod ? 0 : (slot === 'FN' || slot === 'AN' || category === 'Permission' ? (0.5 * workingDays) : workingDays);
 
     const settingsMap = await getSettings(['teachers', 'substitution']);
     const teacherCfg = settingsMap?.teachers || {};
@@ -1122,22 +1135,31 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
 
     if (!teacher) return res.status(404).json({ error: 'Teacher record not found' });
 
-    // Validate substitutions list against production resolver
+    // Validate substitutions list against production resolver (expand multi-period blocks into 1 entry per period)
     const validSubs = [];
-    if (Array.isArray(substitutions) && substitutions.length > 0) {
-      const idn = await getTeacherIdentity(req.user);
-      if (!idn) return res.status(404).json({ error: 'Teacher identity not resolved' });
-
-      const resolvedDays = await resolveTeacherRange(idn, fromDate, effectiveEndDate);
-      const validOwnedSlots = new Set();
-      resolvedDays.forEach(d => {
-        (d.slots || []).forEach(s => {
-          if (s.role === 'owner' && s.status === 'scheduled') {
-            validOwnedSlots.add(`${s.date}_${s.periodNumber}_${String(s.classId || '')}`);
-            validOwnedSlots.add(`${s.date}_${s.periodNumber}`);
-          }
-        });
+    const seenSubKeys = new Set();
+    const idn = await getTeacherIdentity(req.user);
+    const resolvedDaysCache = idn ? await resolveTeacherRange(idn, fromDate, effectiveEndDate) : [];
+    const ownedSlotPeriodsMap = new Map();
+    const ownedSlotByKey = new Map();
+    resolvedDaysCache.forEach(d => {
+      (d.slots || []).forEach(s => {
+        if (s.role === 'owner' && s.status === 'scheduled') {
+          const pList = expandPeriodNumbers(s.periodNumber, s.span, s.periods);
+          pList.forEach(p => {
+            const exact = `${s.date}_${p}_${String(s.classId || '')}`;
+            const generic = `${s.date}_${p}`;
+            ownedSlotByKey.set(exact, s);
+            ownedSlotByKey.set(generic, s);
+          });
+          ownedSlotPeriodsMap.set(`${s.date}_${Number(s.periodNumber)}_${String(s.classId || '')}`, pList);
+          ownedSlotPeriodsMap.set(`${s.date}_${Number(s.periodNumber)}`, pList);
+        }
       });
+    });
+
+    if (Array.isArray(substitutions) && substitutions.length > 0) {
+      if (!idn) return res.status(404).json({ error: 'Teacher identity not resolved' });
 
       for (const s of substitutions) {
         if (!s.substituteTeacherTrackId || !s.substituteTeacherName) continue;
@@ -1151,42 +1173,63 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
         const pNum = Number(s.periodNumber);
         const keyExact = `${s.date}_${pNum}_${String(s.classId || '')}`;
         const keyGeneric = `${s.date}_${pNum}`;
-        if (!validOwnedSlots.has(keyExact) && !validOwnedSlots.has(keyGeneric)) {
+        const matchedSlot = ownedSlotByKey.get(keyExact) || ownedSlotByKey.get(keyGeneric);
+        if (!matchedSlot) {
           return res.status(400).json({
             error: `Invalid substitution: slot on ${s.date} (Period ${pNum}) does not exist or does not belong to you.`
           });
         }
 
-        validSubs.push({
-          date: s.date,
-          day: s.day || '',
-          periodNumber: pNum,
-          classId: s.classId || null,
-          className: s.className || '',
-          subjectName: s.subjectName || '',
-          subjectCode: s.subjectCode || '',
-          hallNo: s.hallNo || '',
-          substituteTeacherId: s.substituteTeacherId || null,
-          substituteTeacherTrackId: s.substituteTeacherTrackId,
-          substituteTeacherName: s.substituteTeacherName,
-          status: 'pending',
-          notes: s.notes || ''
-        });
+        // Expand multi-period blocks ONLY when caller passed a single start entry without explicit per-period entries
+        const hasBlockSpan = Number(s.span) > 1 || (Array.isArray(s.periods) && s.periods.length > 1);
+        const targetPeriods = hasBlockSpan
+          ? expandPeriodNumbers(pNum, s.span, s.periods)
+          : (ownedSlotPeriodsMap.get(keyExact) || ownedSlotPeriodsMap.get(keyGeneric) || [pNum]);
+
+        for (const tp of targetPeriods) {
+          const dedupeKey = `${s.date}_${tp}_${String(s.classId || matchedSlot.classId || '')}`;
+          if (seenSubKeys.has(dedupeKey)) continue;
+          seenSubKeys.add(dedupeKey);
+          validSubs.push({
+            date: s.date,
+            day: s.day || matchedSlot.dayFull || '',
+            periodNumber: tp,
+            classId: s.classId || matchedSlot.classId || null,
+            className: s.className || matchedSlot.className || '',
+            subjectName: s.subjectName || matchedSlot.subjectName || '',
+            subjectCode: s.subjectCode || matchedSlot.subjectCode || '',
+            hallNo: s.hallNo || matchedSlot.room || '',
+            substituteTeacherId: s.substituteTeacherId || subDoc._id || null,
+            substituteTeacherTrackId: s.substituteTeacherTrackId,
+            substituteTeacherName: s.substituteTeacherName,
+            status: 'pending',
+            notes: s.notes || ''
+          });
+        }
       }
     }
 
-    if (!isDraftMode && !isEmergency && teacherCfg.requireSubstitution !== false && validSubs.length === 0) {
-      try {
-        const idnCheck = await getTeacherIdentity(req.user);
-        if (idnCheck) {
-          const schedCheck = await resolveTeacherRange(idnCheck, fromDate, effectiveEndDate);
-          const inRequest = (s) => !byPeriod || (Array.isArray(s.periods) && s.periods.length ? s.periods : [s.periodNumber]).some(p => periods.includes(Number(p)));
-          const hasOwnedScheduled = schedCheck.some(d => (d.slots || []).some(s => s.role === 'owner' && s.status === 'scheduled' && inRequest(s)));
-          if (hasOwnedScheduled) {
-            return res.status(400).json({ error: 'Period substitutions are required for scheduled classes during your leave.' });
+    if (!isDraftMode && !isEmergency && teacherCfg.requireSubstitution !== false) {
+      const inRequest = (s) => !byPeriod || expandPeriodNumbers(s.periodNumber, s.span, s.periods).some(p => periods.includes(Number(p)));
+      const uncovered = [];
+      for (const d of resolvedDaysCache) {
+        if (d.isHoliday) continue;
+        for (const s of (d.slots || [])) {
+          if (s.role !== 'owner' || s.status !== 'scheduled' || !inRequest(s)) continue;
+          const pList = expandPeriodNumbers(s.periodNumber, s.span, s.periods);
+          for (const p of pList) {
+            if (byPeriod && !periods.includes(p)) continue;
+            const exact = `${s.date}_${p}_${String(s.classId || '')}`;
+            const covered = seenSubKeys.has(exact) || validSubs.some(vs => vs.date === s.date && Number(vs.periodNumber) === p);
+            if (!covered) uncovered.push(`${s.date} P${p}${s.className ? ' (' + s.className + ')' : ''}`);
           }
         }
-      } catch (_) {}
+      }
+      if (uncovered.length > 0) {
+        return res.status(400).json({
+          error: `Period substitutions are required for all scheduled classes during your leave. Missing cover for: ${uncovered.slice(0, 6).join(', ')}${uncovered.length > 6 ? ` (+${uncovered.length - 6} more)` : ''}.`
+        });
+      }
     }
     if (!isDraftMode && !isEmergency && subCfg.requireAcceptBeforeSubmit === true && validSubs.some(s => s.status && s.status !== 'accepted')) {
       return res.status(400).json({ error: 'All requested substitutes must accept before submitting faculty leave.' });
@@ -1544,7 +1587,8 @@ router.put('/policy', authMiddleware, staffLeaveGuard, validate(S['PUT /policy']
         history: []
       });
     } else {
-      policy.history.push({
+      // BUG-092: Record each reason on the revision it actually caused (apply updates first, then archive the resulting revision)
+      const prevSnapshot = {
         revision: policy.revision,
         annualLeaveQuota: policy.annualLeaveQuota,
         allowances: { ...policy.allowances.toObject() },
@@ -1556,8 +1600,11 @@ router.put('/policy', authMiddleware, staffLeaveGuard, validate(S['PUT /policy']
         autoEscalatePrincipal: policy.autoEscalatePrincipal,
         revisedBy: { ...policy.revisedBy },
         revisedAt: policy.revisedAt,
-        reason: reason || 'Policy revised by Department Controller'
-      });
+        reason: 'Initial / prior policy version'
+      };
+      if (!Array.isArray(policy.history) || policy.history.length === 0) {
+        policy.history.push(prevSnapshot);
+      }
 
       policy.revision += 1;
       if (annualLeaveQuota !== undefined) policy.annualLeaveQuota = Number(annualLeaveQuota);
@@ -1578,6 +1625,20 @@ router.put('/policy', authMiddleware, staffLeaveGuard, validate(S['PUT /policy']
         role: isSudoAdmin(req.user) ? 'admin' : (req.user.isPrincipal ? 'principal' : 'hod')
       };
       policy.revisedAt = new Date();
+      policy.history.push({
+        revision: policy.revision,
+        annualLeaveQuota: policy.annualLeaveQuota,
+        allowances: { ...policy.allowances.toObject() },
+        carryForwardEarned: policy.carryForwardEarned,
+        medicalDocThresholdDays: policy.medicalDocThresholdDays,
+        maxConsecutiveLeaveDays: policy.maxConsecutiveLeaveDays,
+        requireSubstitution: policy.requireSubstitution,
+        allowPeriodLeave: policy.allowPeriodLeave,
+        autoEscalatePrincipal: policy.autoEscalatePrincipal,
+        revisedBy: { ...policy.revisedBy },
+        revisedAt: policy.revisedAt,
+        reason: reason || 'Policy revised by Department Controller'
+      });
     }
 
     await policy.save();
@@ -1677,14 +1738,15 @@ async function handleApplyFacultyLeave(req, res, next) {
       normCoverage = 'full_day';
     }
 
-    // Calculate daysCount
+    // Calculate working daysCount (BUG-057: exclude Sundays & college/dept holidays)
+    const workingFacDays = normCoverage === 'periods' ? 0 : await countWorkingLeaveDays(dates, teacher.deptCode || '');
     let daysCount = 0;
     if (normCoverage === 'periods') {
       daysCount = 0; // LD7: 0 units
     } else if (normCoverage === 'fn' || normCoverage === 'an') {
-      daysCount = 0.5 * dates.length;
+      daysCount = 0.5 * workingFacDays;
     } else {
-      daysCount = dates.length;
+      daysCount = workingFacDays;
     }
 
     const facSettings = await getSettings(['teachers', 'substitution']);
@@ -1702,14 +1764,30 @@ async function handleApplyFacultyLeave(req, res, next) {
     if (!isDraft && !isEmergency && /medical|ml/i.test(String(leaveType || '')) && medThreshFac >= 0 && daysCount > medThreshFac && !hasFacDoc) {
       return res.status(400).json({ error: `Medical certificate is required for Medical Leave exceeding ${medThreshFac} day(s).` });
     }
-    if (!isDraft && !isEmergency && facTeacherCfg.requireSubstitution !== false && (!Array.isArray(substitutions) || substitutions.length === 0)) {
+    if (!isDraft && !isEmergency && facTeacherCfg.requireSubstitution !== false) {
       try {
         const idnFac = await getTeacherIdentity(req.user);
         if (idnFac) {
           const schedFac = await resolveTeacherRange(idnFac, fromDate, effectiveToDate);
-          const hasOwnedFac = schedFac.some(d => (d.slots || []).some(s => s.role === 'owner' && s.status === 'scheduled'));
-          if (hasOwnedFac) {
-            return res.status(400).json({ error: 'Period substitutions are required before submitting faculty leave for scheduled classes.' });
+          const coveredSet = new Set((substitutions || []).map(s => `${s.date}_${Number(s.periodNumber)}`));
+          const uncovered = [];
+          for (const d of schedFac) {
+            if (d.isHoliday) continue;
+            for (const s of (d.slots || [])) {
+              if (s.role !== 'owner' || s.status !== 'scheduled') continue;
+              const pList = expandPeriodNumbers(s.periodNumber, s.span, s.periods);
+              for (const p of pList) {
+                if (normCoverage === 'periods' && Array.isArray(periods) && periods.length && !periods.map(Number).includes(p)) continue;
+                if (!coveredSet.has(`${s.date}_${p}`)) {
+                  uncovered.push(`${s.date} P${p}`);
+                }
+              }
+            }
+          }
+          if (uncovered.length > 0) {
+            return res.status(400).json({
+              error: `Period substitutions are required for all scheduled classes before submitting faculty leave. Missing cover for: ${uncovered.slice(0, 6).join(', ')}.`
+            });
           }
         }
       } catch (_) {}
@@ -2002,10 +2080,11 @@ router.put('/faculty/:id', authMiddleware, staffLeaveGuard, validate(S['PUT /fac
     if (typeof isEmergency === 'boolean') leaveReq.isEmergency = isEmergency;
     if (leaveType) leaveReq.leaveType = leaveType;
 
-    // Recalculate daysCount
-    let daysCount = dates.length;
+    // Recalculate working daysCount (BUG-057)
+    const workingEditDays = leaveReq.coverage === 'periods' ? 0 : await countWorkingLeaveDays(dates, leaveReq.deptCode || '');
+    let daysCount = workingEditDays;
     if (leaveReq.coverage === 'periods') daysCount = 0;
-    else if (leaveReq.coverage === 'fn' || leaveReq.coverage === 'an') daysCount = 0.5 * dates.length;
+    else if (leaveReq.coverage === 'fn' || leaveReq.coverage === 'an') daysCount = 0.5 * workingEditDays;
     leaveReq.daysCount = daysCount;
 
     // Recalculate balanceBreakdown
@@ -2249,9 +2328,9 @@ router.post('/faculty/:id/principal-approve', authMiddleware, staffLeaveGuard, v
       priority: 'Normal'
     }, { reason: 'own_request', params: { status: 'approved' } });
 
-    // Notify Substitutes
+    // Notify only CONFIRMED substitutes (BUG-054: never send confirmation to declined/unanswered)
     for (const sub of (leaveReq.substitutions || [])) {
-      if (sub.substituteTeacherTrackId) {
+      if (sub.substituteTeacherTrackId && sub.status === 'confirmed') {
         await tell('sub.confirmed', {
           type: 'substitution-confirmed',
           from: nameOf(req.user),
@@ -2380,7 +2459,8 @@ router.put('/teacher/:id/hod-approve', authMiddleware, staffLeaveGuard, validate
       title: 'Emergency Faculty Leave',
       sourceType: 'EMERGENCY',
       approvedBy: reviewerName,
-      assignedBy: { role: 'hod', trackId: req.user.trackId || String(req.user._id), name: reviewerName }
+      assignedBy: { role: 'hod', trackId: req.user.trackId || String(req.user._id), name: reviewerName },
+      acceptedOnly: true
     });
 
     await leaveReq.save();

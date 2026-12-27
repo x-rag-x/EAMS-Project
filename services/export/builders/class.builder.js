@@ -53,8 +53,18 @@ async function buildClassDailyRegister(ctx) {
     date: { $gte: dayStart, $lte: dayEnd }
   }).lean();
 
-  const periods = (attDoc?.periods || []).slice().sort((a, b) => (a.periodNumber || 0) - (b.periodNumber || 0));
-  const periodNums = periods.length ? periods.map((p, i) => p.periodNumber || (i + 1)) : [1, 2, 3, 4, 5, 6, 7];
+  // BUG-083: Expand every period's `periodNumbers` array so double/lab classes print and count ALL periods
+  const expandedPeriods = [];
+  for (const p of (attDoc?.periods || [])) {
+    const nums = Array.isArray(p.periodNumbers) && p.periodNumbers.length
+      ? p.periodNumbers.map(Number).filter(n => Number.isFinite(n) && n > 0)
+      : [Number(p.periodNumber) || 1];
+    for (const pn of nums) {
+      expandedPeriods.push({ ...p, periodNumber: pn });
+    }
+  }
+  const periods = expandedPeriods.sort((a, b) => (a.periodNumber || 0) - (b.periodNumber || 0));
+  const periodNums = periods.length ? [...new Set(periods.map((p, i) => p.periodNumber || (i + 1)))].sort((a, b) => a - b) : [1, 2, 3, 4, 5, 6, 7];
 
   const periodKeyRows = periods.map((p, idx) => {
     const sDoc = lookupSubjectDoc(subjectMap, p.subjectTrackId);

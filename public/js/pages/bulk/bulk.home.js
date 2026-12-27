@@ -125,11 +125,11 @@
       kpi('amb', 'shield', k.approvals || 0, (k.approvals === 1 ? 'file' : 'files') + ' waiting for your approval', 'flt-need') +
       kpi('vio', 'filecheck', k.finalize || 0, (k.finalize === 1 ? 'import' : 'imports') + ' ready to finalize', 'flt-need') +
       kpi('', S.mailEnabled ? 'mail' : 'mailoff', k.mailWaiting || 0, 'login emails waiting' + (S.mailEnabled ? '' : ' (mail is off)'), 'go-mail') +
-      kpi('', 'class', (k.sectionsDone || 0) + ' / ' + (k.sectionsTotal || 0), 'sections imported this year', 'go-window') +
+      kpi('', 'class', (k.sectionsDone || 0) + ' / ' + (k.sectionsTotal || 0), 'sections imported this year' + (k.sectionsUnassigned ? ' · ' + k.sectionsUnassigned + ' need advisor' : ''), 'go-window') +
       '</div>';
     var w = ov.window || {};
     h += '<div class="two"><div class="sect"><div class="sect-h"><b>' + esc(w.year || new Date().getFullYear()) + ' student import</b><small>' +
-      esc((k.sectionsDone || 0) + ' of ' + (k.sectionsTotal || 0) + ' sections done') + '</small><span class="sp"></span>' +
+      esc((k.sectionsDone || 0) + ' of ' + (k.sectionsTotal || 0) + ' sections done' + (k.sectionsUnassigned ? ' · ' + k.sectionsUnassigned + ' need advisor' : '')) + '</small><span class="sp"></span>' +
       '<button class="btn ghost sm" type="button" data-act="go-window">Import window' + B.ic('right', 'xs') + '</button></div>';
     if (!(ov.departments || []).length) h += '<p class="note-faint">No class has an advisor yet. Set advisors in Admin › Classes.</p>';
     (ov.departments || []).forEach(function (d) {

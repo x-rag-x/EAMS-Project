@@ -144,7 +144,8 @@ router.get('/qr-data/:sessionId', authMiddleware, validate(S['GET /qr-data/:sess
     }
 
     const intervalSec = rotTimeSec;
-    const windowInfo = getQrWindowInfo(session.qrSecret, intervalSec, DEFAULT_GRACE_PERIOD_SEC);
+    // BUG-098: Anchor QR windows to session startTime so each rotation lasts the full intervalSec
+    const windowInfo = getQrWindowInfo(session.qrSecret, intervalSec, DEFAULT_GRACE_PERIOD_SEC, Date.now(), startTime);
 
     const encSid = encryptSid(session.trackId);
     const encQid = encryptQid(windowInfo.currentQrTrackId);
@@ -164,8 +165,8 @@ router.get('/qr-data/:sessionId', authMiddleware, validate(S['GET /qr-data/:sess
     const stepMs = intervalSec * 1000;
     const lastMs = extraEndsAt ? extraEndsAt.getTime() : startTime + rotCount * stepMs;
     const ahead = [];
-    for (let at = (Math.floor(Date.now() / stepMs) + 1) * stepMs; at < lastMs && ahead.length < 10; at += stepMs) {
-      const id = getQrWindowInfo(session.qrSecret, intervalSec, DEFAULT_GRACE_PERIOD_SEC, at + 1).currentQrTrackId;
+    for (let at = startTime + (windowInfo.currentWindowIndex + 1) * stepMs; at < lastMs && ahead.length < 10; at += stepMs) {
+      const id = getQrWindowInfo(session.qrSecret, intervalSec, DEFAULT_GRACE_PERIOD_SEC, at + 1, startTime).currentQrTrackId;
       ahead.push({ qrTrackId: id, qrUrl: `/attendance?sid=${encodeURIComponent(encSid)}&qid=${encodeURIComponent(encryptQid(id))}`, startsInMs: at - Date.now() });
     }
 
@@ -483,11 +484,15 @@ router.post('/submit', authMiddleware, checkLiveSessionGuard, validate(S['POST /
     // QR Token and Expiry with Grace Period check
     let qrVerification = { valid: false, type: 'invalid' };
     if (verification.sessionOk && liveSession) {
+      const scanMeta = await M.ScanLiveSession.findOne({ sessionTrackId: liveSession.trackId }).select('startedAt').lean().catch(() => null);
+      const qrStartMs = scanMeta?.startedAt ? new Date(scanMeta.startedAt).getTime() : new Date(liveSession.createdAt || Date.now()).getTime();
       qrVerification = verifyQrToken(
         qrTrackId,
         liveSession.qrSecret,
         liveSession.qrIntervalSec || DEFAULT_QR_INTERVAL_SEC,
-        DEFAULT_GRACE_PERIOD_SEC
+        DEFAULT_GRACE_PERIOD_SEC,
+        Date.now(),
+        qrStartMs
       );
       verification.qrOk = qrVerification.valid;
       verification.expiryOk = qrVerification.valid;

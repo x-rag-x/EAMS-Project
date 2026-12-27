@@ -10,27 +10,27 @@
     href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=JetBrains+Mono:wght@500&family=Gabarito:wght@600;700&display=swap"
     rel="stylesheet">
   
-  <script src="/js/shared/route.shared.js"></script>
+  <script src="/js/shared/route.shared.js?v=3.11.5"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js"></script>
-  <script src="/js/shared/disabledTip.shared.js?v=3.11.3" defer></script>
+  <script src="/js/shared/disabledTip.shared.js?v=3.11.4" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js"></script>
   <script src="/js/core/btnState.js"></script>
-  <link rel="stylesheet" href="/css/base.css?v=20261223">
+  <link rel="stylesheet" href="/css/base.css?v=20261227">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
-  <link rel="stylesheet" href="/css/admin.css?v=2.6.4">
+  <link rel="stylesheet" href="/css/admin.css?v=2.6.5">
   <link rel="stylesheet" href="/css/admin.dashboard.css?v=3.5.1">
   <link rel="stylesheet" href="/css/profile.shared.css?v=3.0.0-sb1">
   <link rel="stylesheet" href="/css/sidebar.css?v=3.11.4">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
   <link rel="stylesheet" href="/css/role-colours.css">
-  <link rel="stylesheet" href="/css/notifications.css?v=20261224c">
+  <link rel="stylesheet" href="/css/notifications.css?v=20261226a">
   <link rel="stylesheet" href="/css/accountSecurity.css?v=3.11.0">
   <link rel="stylesheet" href="/css/admin.grievance.css">
-  <link rel="stylesheet" href="/css/admin.students.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/admin.students.css?v=3.11.5">
   <link rel="stylesheet" href="/css/admin.accounts.css?v=3.11.0">
-  <link rel="stylesheet" href="/css/popup.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/popup.css?v=3.12.1">
   <link rel="stylesheet" href="/css/admin.popups.css?v=3.11.4">
   <link rel="stylesheet" href="/css/phone.bar.css?v=3.11.0" media="(max-width:720px)">
   <link rel="stylesheet" href="/css/phone.portal.css?v=3.11.4" media="(max-width:720px)">
@@ -105,13 +105,6 @@
             <span class="sb-badge msb-badge" id="sn-grievance-badge" style="display:none;">0</span>
           </button>
         </div>
-        <div class="msb-sec"><span class="msb-sec-text">Reports</span><span class="msb-sec-line" aria-hidden="true"></span></div>
-        <div class="msb-group">
-          <button class="sb-item msb-item" data-page="reports" onclick="nav('reports')" type="button">
-            <span class="msb-ico"><re-icon icon="trend-up"></re-icon></span>
-            <span class="msb-lbl-clip"><span class="msb-lbl">Analytics</span></span>
-          </button>
-        </div>
         <div class="msb-sec"><span class="msb-sec-text">Shortcuts</span><span class="msb-sec-line" aria-hidden="true"></span></div>
         <div class="msb-group">
           <button class="sb-item msb-item" onclick="window.location.href='/manage'" type="button">
@@ -167,7 +160,7 @@
             id="tdt-label"></div>
         </div>
         <div class="topbar-right">
-          <div class="tb-icon" style="position:relative;" onclick="toggleNotifDrop()" title="Notifications">
+          <div class="tb-icon" data-ntf-bell style="position:relative;" onclick="toggleNotifDrop()" title="Notifications">
             <re-icon icon="bell"></re-icon>
             <div class="tb-badge" id="notif-badge-count">0</div>
             <!-- Notification Dropdown -->
@@ -630,129 +623,6 @@
         </div>
       </div>
 
-      <!-- REPORTS PAGE -->
-      <div class="pg" id="pg-reports">
-        <div class="shd">
-          <div class="stl"><span class="sdo"></span>Analytics & Reports</div>
-          <div style="display:flex;gap:8px;">
-            <button class="btn-pri" onclick="expAdminRpt('current','xlsx')"><re-icon icon="download"></re-icon> Excel</button>
-            <button class="btn-out" onclick="expAdminRpt('current','csv')"><re-icon icon="file-text" size="14"></re-icon> CSV</button>
-          </div>
-        </div>
-        <div class="rep-tab-bar">
-          <button class="rtab act" onclick="arTab('dept')">By Department</button>
-          <button class="rtab" onclick="arTab('overall')">Overall</button>
-          <button class="rtab" onclick="arTab('student')">By Student</button>
-        </div>
-        <div id="rpt-dept">
-          <div class="card" style="margin-bottom:14px;">
-            <div class="card-body-p">
-              <div class="phn-two" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-                <div class="fg"><label for="ars-dept" class="fl">Department</label>
-                  <select class="fc" id="ars-dept" onchange="genDeptRpt()">
-                    <option value="">All Departments</option>
-                  </select>
-                </div>
-                <div class="fg"><label for="ard-fr" class="fl">Date Range</label>
-                  <div style="display:flex;gap:8px;">
-                    <input type="date" class="fc" id="ard-fr" onchange="genDeptRpt()">
-                    <input type="date" class="fc" id="ard-to" onchange="genDeptRpt()">
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div class="card">
-            <div class="tw">
-              <table class="tbl">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>Class</th>
-                    <th>Subject</th>
-                    <th>Dept</th>
-                    <th>Total Sessions</th>
-                    <th>Present</th>
-                    <th>Absent</th>
-                    <th>%</th>
-                  </tr>
-                </thead>
-                <tbody id="arb-dept"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-        <div id="rpt-overall" style="display:none">
-          <div class="card" style="margin-bottom:14px;">
-            <div class="card-body-p">
-              <div class="phn-two" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
-                <div class="fg"><label for="ars-o-dept" class="fl">Department</label>
-                  <select class="fc" id="ars-o-dept" onchange="genOverallRpt()">
-                    <option value="">All</option>
-                  </select>
-                </div>
-                <div class="fg"><label for="aro-fr" class="fl">From</label><input type="date" class="fc" id="aro-fr"
-                    onchange="genOverallRpt()"></div>
-                <div class="fg"><label for="aro-to" class="fl">To</label><input type="date" class="fc" id="aro-to"
-                    onchange="genOverallRpt()"></div>
-              </div>
-            </div>
-          </div>
-          <div class="card">
-            <div class="tw">
-              <table class="tbl">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>Department</th>
-                    <th>Classes</th>
-                    <th>Students</th>
-                    <th>Total Records</th>
-                    <th>Present</th>
-                    <th>Absent</th>
-                    <th>Overall %</th>
-                  </tr>
-                </thead>
-                <tbody id="arb-overall"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-        <div id="rpt-student" style="display:none">
-          <div class="card" style="margin-bottom:14px;">
-            <div class="card-body-p">
-              <div class="phn-two" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
-                <div class="fg"><label for="arstu-dept" class="fl">Department</label>
-                  <select class="fc" id="arstu-dept" onchange="genStuRpt()">
-                    <option value="">All</option>
-                  </select>
-                </div>
-                <div class="fg"><label for="arstu-fr" class="fl">From</label><input type="date" class="fc" id="arstu-fr"
-                    onchange="genStuRpt()"></div>
-                <div class="fg"><label for="arstu-to" class="fl">To</label><input type="date" class="fc" id="arstu-to"
-                    onchange="genStuRpt()"></div>
-              </div>
-            </div>
-          </div>
-          <div class="card">
-            <div class="tw" id="arstu-wrap">
-              <table class="tbl">
-                <thead id="arstu-head">
-                  <tr>
-                    <th>#</th>
-                    <th>Name</th>
-                    <th>Reg No</th>
-                    <th>Dept</th>
-                    <th>Overall %</th>
-                  </tr>
-                </thead>
-                <tbody id="arb-student"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </div>
-
       <!-- ─── TRUST & DEVICES MANAGEMENT TAB  ─── -->
       <div class="pg" id="pg-trust">
         <div class="page-hd" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;">
@@ -775,27 +645,27 @@
         <div class="trust-kpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-bottom:18px;">
           <div class="card" style="padding:16px;">
             <div style="font-size:12px;font-weight:600;color:var(--tmu);text-transform:uppercase;">Monitored Students</div>
-            <div style="font-size:24px;font-weight:700;color:var(--td);margin-top:6px;" id="trust-stat-total">0</div>
+            <div style="font-size:24px;font-weight:700;color:var(--td);margin-top:6px;" id="trust-stat-total">—</div>
             <div style="font-size:11px;color:var(--tmu);margin-top:4px;">Students in scope</div>
           </div>
           <div class="card" style="padding:16px;">
             <div style="font-size:12px;font-weight:600;color:#dc2626;text-transform:uppercase;">Locked / High Risk</div>
-            <div style="font-size:24px;font-weight:700;color:#dc2626;margin-top:6px;" id="trust-stat-locked">0</div>
+            <div style="font-size:24px;font-weight:700;color:#dc2626;margin-top:6px;" id="trust-stat-locked">—</div>
             <div style="font-size:11px;color:var(--tmu);margin-top:4px;">Attendance blocked (&lt;40 or locked)</div>
           </div>
           <div class="card" style="padding:16px;">
             <div style="font-size:12px;font-weight:600;color:#16a34a;text-transform:uppercase;">Normal Trust (80–100)</div>
-            <div style="font-size:24px;font-weight:700;color:#16a34a;margin-top:6px;" id="trust-stat-normal">0</div>
+            <div style="font-size:24px;font-weight:700;color:#16a34a;margin-top:6px;" id="trust-stat-normal">—</div>
             <div style="font-size:11px;color:var(--tmu);margin-top:4px;">Full self-marking access</div>
           </div>
           <div class="card" style="padding:16px;">
             <div style="font-size:12px;font-weight:600;color:#2563eb;text-transform:uppercase;">Registered Devices</div>
-            <div style="font-size:24px;font-weight:700;color:#2563eb;margin-top:6px;" id="trust-stat-devices">0</div>
+            <div style="font-size:24px;font-weight:700;color:#2563eb;margin-top:6px;" id="trust-stat-devices">—</div>
             <div style="font-size:11px;color:var(--tmu);margin-top:4px;">Active cryptographic keys</div>
           </div>
           <div class="card" style="padding:16px;">
             <div style="font-size:12px;font-weight:600;color:#7c3aed;text-transform:uppercase;">Active Windows</div>
-            <div style="font-size:24px;font-weight:700;color:#7c3aed;margin-top:6px;" id="trust-stat-windows">0</div>
+            <div style="font-size:24px;font-weight:700;color:#7c3aed;margin-top:6px;" id="trust-stat-windows">—</div>
             <div style="font-size:11px;color:var(--tmu);margin-top:4px;">Open registration periods</div>
           </div>
         </div>
@@ -1161,19 +1031,19 @@
                 <h3>Codes</h3>
                 <div class="gr">
                   <div class="c4">
-                    <label class="lb dept-lbl" for="dept-2code">2-letter character <em>*</em></label>
-                    <input class="in dept-inp" id="dept-2code" placeholder="cs" maxlength="4"
+                    <label class="lb dept-lbl" for="dept-2code">2-letter code <em>*</em></label>
+                    <input class="in dept-inp" id="dept-2code" placeholder="cs" maxlength="2"
                       oninput="delete this.dataset.autoDerived; this.value=this.value.toLowerCase().replace(/[^a-z]/g,''); if(typeof updateAddDeptLivePreview==='function'){updateAddDeptLivePreview();}"
                       onchange="if(typeof updateAddDeptLivePreview==='function'){updateAddDeptLivePreview();}">
                   </div>
                   <div class="c4">
-                    <label class="lb dept-lbl" for="dept-code">3-letter character <em>*</em></label>
-                    <input class="in dept-inp" id="dept-code" placeholder="CSE" maxlength="6"
+                    <label class="lb dept-lbl" for="dept-code">3-letter code <em>*</em></label>
+                    <input class="in dept-inp" id="dept-code" placeholder="CSE" maxlength="3"
                       oninput="delete this.dataset.autoDerived; this.value=this.value.toUpperCase().replace(/[^A-Z]/g,''); if(typeof updateAddDeptLivePreview==='function'){updateAddDeptLivePreview();}"
                       onchange="if(typeof updateAddDeptLivePreview==='function'){updateAddDeptLivePreview();}">
                   </div>
                   <div class="c4">
-                    <label class="lb dept-lbl" for="dept-number">Department code <em>*</em></label>
+                    <label class="lb dept-lbl" for="dept-number">Department number <em>*</em></label>
                     <input class="in dept-inp" id="dept-number" placeholder="e.g. 104" maxlength="3"
                       oninput="this.value=this.value.replace(/\D/g,''); if(typeof updateAddDeptLivePreview==='function'){updateAddDeptLivePreview();}"
                       onchange="if(typeof updateAddDeptLivePreview==='function'){updateAddDeptLivePreview();}">
@@ -1257,13 +1127,18 @@
                 </div>
               </div>
               <div class="mp-two">
-                <div class="fg"><label for="ed-cd" class="fl">Department Code <span class="req">*</span></label>
-                  <input type="text" class="fc2" id="ed-cd" placeholder="e.g. AIML, CSE">
+                <div class="fg"><label for="ed-2code" class="fl">2-letter code <span class="req">*</span></label>
+                  <input type="text" class="fc2" id="ed-2code" placeholder="e.g. cs" maxlength="2"
+                    oninput="this.value=this.value.toLowerCase().replace(/[^a-z]/g,'')">
                 </div>
-                <div class="fg"><label for="ed-num" class="fl">Department Number <span class="req">*</span></label>
-                  <input type="text" class="fc2" id="ed-num" placeholder="3-digit e.g. 104" maxlength="3"
-                    oninput="this.value=this.value.replace(/\D/g,'')">
+                <div class="fg"><label for="ed-cd" class="fl">3-letter code <span class="req">*</span></label>
+                  <input type="text" class="fc2" id="ed-cd" placeholder="e.g. CSE" maxlength="3"
+                    oninput="this.value=this.value.toUpperCase().replace(/[^A-Z]/g,'')">
                 </div>
+              </div>
+              <div class="fg"><label for="ed-num" class="fl">Department number <span class="req">*</span></label>
+                <input type="text" class="fc2" id="ed-num" placeholder="3-digit e.g. 104" maxlength="3"
+                  oninput="this.value=this.value.replace(/\D/g,'')">
               </div>
             </div>
           </div>
@@ -3354,7 +3229,7 @@
   </div>
 
 
-<script src="/js/core/session.js?v=3.0.0-sb1"></script>
+<script src="/js/core/session.js?v=3.12.0"></script>
 <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js"></script>
   <script src="/js/shared/phonePortal.shared.js?v=3.11.4"></script>
@@ -3372,16 +3247,16 @@
 <script src="/js/shared/grievance.shared.js"></script>
 <script src="/js/shared/exportLibs.shared.js?v=1.0.0"></script>
 <script src="/js/pages/admin.grievance.js"></script>
-<script src="/js/shared/studentDayView.shared.js?v=3.11.4"></script>
-<script src="/js/pages/admin.students.js?v=3.11.4"></script>
-<script src="/js/core/notifications.page.js?v=20261224b"></script>
+<script src="/js/shared/studentDayView.shared.js?v=3.11.5"></script>
+<script src="/js/pages/admin.students.js?v=3.11.5"></script>
+<script src="/js/core/notifications.page.js?v=20261226a"></script>
 <script src="/js/pages/admin.dashboard.js?v=3.11.4"></script>
 <script src="/js/pages/admin.record.js?v=3.11.4"></script>
-<script src="/js/pages/admin.page.js?v=3.11.4"></script>
+<script src="/js/pages/admin.page.js?v=3.11.5"></script>
 <script src="/js/pages/admin.accounts.js?v=3.11.0"></script>
 <script src="/js/pages/admin.roles.js?v=3.11.4"></script>
 <script src="/js/pages/admin.trust.js?v=3.11.4"></script>
-<script src="/js/pages/admin.routes.js?v=3.11.4"></script>
+<script src="/js/pages/admin.routes.js?v=3.11.5"></script>
 
 </body>
 </html>

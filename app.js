@@ -282,6 +282,8 @@ function serveStampedHtml(filePath, res, req) {
       if (isProd) {
         html = injectProductionGuardTags(html);
         htmlCache.set(filePath, { mtimeMs: stat.mtimeMs, content: html });
+      } else if (/<head\b[^>]*>/i.test(html)) {
+        html = html.replace(/<head\b[^>]*>/i, (match) => `${match}\n  <meta name="muster-env" content="development">`);
       }
     }
 
@@ -296,6 +298,11 @@ function serveStampedHtml(filePath, res, req) {
       }
     }
 
+    // BUG-035: Prevent browsers from serving authenticated portal HTML from back/forward cache after logout
+    if (!/\/(index|maintenance|board)\.html$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.setHeader('Pragma', 'no-cache');
+    }
     return res.type('html').send(html);
   } catch (err) {
     return res.status(404).send('Not Found');
@@ -534,6 +541,29 @@ app.use((req, res, next) => {
   const page = pageFor(req.path);
   if (!page) return next();
   return serveStampedHtml(path.join(__dirname, 'public', page), res, req);
+});
+
+// BUG-004: Branded 404 page for unknown non-API addresses
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  if (req.path.startsWith('/api/') || req.path.startsWith('/ws/')) return next();
+  if (/\.(js|css|png|jpg|jpeg|svg|ico|webp|woff2?|json|map|txt)$/i.test(req.path)) {
+    return res.status(404).type('text').send('Not Found');
+  }
+  const safePath = String(req.path || '/').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  return res.status(404).type('html').send(
+    `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+    `<title>Page not found · Muster</title>` +
+    `<style>body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f8fafc;color:#0f172a;padding:24px}` +
+    `.card{max-width:440px;width:100%;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:32px;text-align:center;box-shadow:0 10px 30px rgba(15,23,42,.06)}` +
+    `.code{font-size:48px;font-weight:800;color:#1b4d3e;letter-spacing:-0.03em;margin:0}` +
+    `h1{font-size:20px;margin:8px 0 8px}p{font-size:14px;color:#475569;margin:0 0 22px;line-height:1.5}` +
+    `code{background:#f1f5f9;padding:2px 6px;border-radius:6px;font-size:12.5px}` +
+    `.btn{display:inline-block;padding:10px 18px;border-radius:10px;background:#1b4d3e;color:#fff;text-decoration:none;font-weight:600;font-size:14px}</style>` +
+    `</head><body><main class="card"><div class="code">404</div><h1>Address not found</h1>` +
+    `<p>We could not find <code>${safePath}</code> in Muster.</p>` +
+    `<a class="btn" href="/">Go to Sign In</a></main></body></html>`
+  );
 });
 
 // Global Express error handler (N15, C5, S13, B11)

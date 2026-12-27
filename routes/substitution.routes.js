@@ -16,6 +16,9 @@ const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { getFreeTeachers } = require('../utils/freeTeachers');
 const { todayInInstitutionTz } = require('../utils/institutionTime');
 const { autoSuggestSubstitutes, getLeaveAffectedSlotsWithCandidates, syncAcceptedSubstitutionToMatrices, releaseSubstitutionsFromMatrices, weekdayOfYmd } = require('../services/substitutionSyncService');
+const { getTeacherIdentity, resolveTeacherRange } = require('../utils/teacherSchedule');
+const { expandPeriodNumbers } = require('../utils/teacherMatch');
+const audience = require('../services/notify/audience');
 
 /**
  * GET /api/substitution/free-teachers
@@ -610,6 +613,49 @@ const handleAcceptSubstitution = asyncHandler(async (req, res, next) => {
       return res.status(400).json({ error: `Cannot accept substitution for a ${leaveReq.status} leave request` });
     }
 
+    // BUG-048: Refuse acceptance if the substitute already has a scheduled class or accepted/confirmed cover in that period
+    const subDate = String(slot.date || '').slice(0, 10);
+    const subPeriod = Number(slot.periodNumber);
+    if (subDate && subPeriod > 0) {
+      const idn = await getTeacherIdentity(req.user, req.user.trackId);
+      if (idn) {
+        const subDays = await resolveTeacherRange(idn, subDate, subDate);
+        const dayObj = subDays && subDays[0];
+        const clashSlot = dayObj && (dayObj.slots || []).find(s => {
+          if (s.status !== 'scheduled') return false;
+          if (s.role !== 'owner' && s.role !== 'substitute') return false;
+          if (s.role === 'substitute' && String(s.classId || '') === String(slot.classId || '') && Number(s.periodNumber) === subPeriod) return false;
+          const pList = expandPeriodNumbers(s.periodNumber, s.span, s.periods);
+          return pList.includes(subPeriod);
+        });
+        if (clashSlot) {
+          return res.status(409).json({
+            error: `Schedule clash: you already have ${clashSlot.className || 'a class'} (${clashSlot.subjectName || 'scheduled'}) on ${subDate} in Period ${subPeriod}.`
+          });
+        }
+      }
+      const otherPromise = await M.TeacherLeaveRequest.findOne({
+        _id: { $ne: leaveReq._id },
+        status: { $nin: ['draft', 'rejected', 'withdrawn', 'cancelled', 'returned', 'Rejected', 'Cancelled', 'Returned'] },
+        substitutions: {
+          $elemMatch: {
+            date: subDate,
+            periodNumber: subPeriod,
+            status: { $in: ['accepted', 'confirmed'] },
+            $or: [
+              { substituteTeacherTrackId: req.user.trackId },
+              ...(mongoose.isValidObjectId(req.user._id) ? [{ substituteTeacherId: req.user._id }] : [])
+            ]
+          }
+        }
+      }).select('requestId teacherName').lean();
+      if (otherPromise) {
+        return res.status(409).json({
+          error: `Schedule clash: you already accepted cover for ${otherPromise.teacherName || 'another teacher'} on ${subDate} in Period ${subPeriod}.`
+        });
+      }
+    }
+
     slot.status = 'accepted';
     slot.isUnresolved = false;
 
@@ -762,9 +808,22 @@ const handleRejectSubstitution = asyncHandler(async (req, res, next) => {
       fromRole: 'teacher',
       toTeacherTrackId: leaveReq.teacherTrackId,
       message: `${req.user.fullName || req.user.name} DECLINED your substitution request for ${slot.date} (Period ${slot.periodNumber}): "${reason.trim()}". Please request another teacher.`,
-      priority: 'Normal',
+      priority: 'High',
       time: new Date()
     }, { reason: 'own_request' }).catch(err => console.warn('[notify] failed', 'substitution-rejected', err.name));
+
+    // BUG-053: Also notify the HOD (whoever needs to find replacement cover) with the decline reason
+    if (leaveReq.deptId) {
+      await sendNotice('sub.declined', {
+        type: 'substitution-rejected',
+        from: req.user.fullName || req.user.name,
+        fromRole: 'teacher',
+        message: `${req.user.fullName || req.user.name} declined cover for ${leaveReq.teacherName} (${slot.className || 'class'}, ${slot.date} P${slot.periodNumber}): "${reason.trim()}".`,
+        priority: 'High',
+        time: new Date()
+      }, { to: [audience.hodOf(leaveReq.deptId)], reason: 'hod_of', subject: { kind: 'facultyLeaveHod', id: leaveReq._id } })
+        .catch(err => console.warn('[notify] failed', 'substitution-rejected-hod', err.name));
+    }
 
     res.json({ ok: true, message: 'Substitution rejected', slot });
   } catch (err) {

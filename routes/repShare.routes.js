@@ -317,14 +317,18 @@ router.put('/draft/:sessionId', validate(S['PUT /draft/:sessionId']), attendance
     const now = new Date();
     for (const e of accepted) {
       // Per-student atomic write so two reps editing different students never overwrite each other.
+      const setObj = { 'draft.$.status': e.status, 'draft.$.updatedBy': actor, 'draft.$.updatedAt': now };
+      if (e.remarks !== undefined) setObj['draft.$.remarks'] = e.remarks;
       const upd = await M.RepShareSession.updateOne(
         { _id: session._id, status: { $in: ['pending', 'in-progress'] }, 'draft.studentTrackId': e.studentTrackId },
-        { $set: { 'draft.$.status': e.status, 'draft.$.updatedBy': actor, 'draft.$.updatedAt': now } }
+        { $set: setObj }
       );
       if (!upd.matchedCount) {
+        const doc = { studentTrackId: e.studentTrackId, status: e.status, markedBy: actor, updatedBy: actor, updatedAt: now };
+        if (e.remarks !== undefined) doc.remarks = e.remarks;
         await M.RepShareSession.updateOne(
           { _id: session._id, status: { $in: ['pending', 'in-progress'] }, 'draft.studentTrackId': { $ne: e.studentTrackId } },
-          { $push: { draft: { studentTrackId: e.studentTrackId, status: e.status, markedBy: actor, updatedBy: actor, updatedAt: now } } }
+          { $push: { draft: doc } }
         );
       }
     }

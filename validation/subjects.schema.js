@@ -5,8 +5,13 @@ const f = require('./fields');
 const M = require('../models');
 const { noControl, optText, optCacheBuster } = require('./attendance.common');
 
+const safeName = (max, label) => noControl(max, label).refine(
+  v => !/[<>]/.test(v),
+  { message: `${label} cannot contain < or > characters` }
+);
+
 const subjectFields = {
-  name: noControl(120, 'name'),
+  name: safeName(120, 'Subject name'),
   code: f.code(32).optional(),
   shortForm: noControl(32, 'shortForm').optional(),
   shortName: noControl(32, 'shortName').optional(),
@@ -62,7 +67,7 @@ module.exports = {
     params: z.object({ id: f.objectId }).strict(),
     body: z.object({
       ...subjectFields,
-      name: noControl(120, 'name').optional()
+      name: safeName(120, 'Subject name').optional()
     }).strict()
   },
   'DELETE /:id': {

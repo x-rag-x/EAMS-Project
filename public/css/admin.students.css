@@ -238,6 +238,49 @@
 .stx-item .neg{display:inline;color:var(--st-red)}
 .stx-none{margin:0;padding:22px;text-align:center;font-size:12.5px;color:var(--st-faint)}
 
+/* Detailed activity records (student drawer -> Activities tab) */
+.stx-act-summary{margin-bottom:14px}
+.stx-act-list{display:flex;flex-direction:column;gap:12px;padding:12px 14px 14px}
+.stx-act-card{border-radius:14px;background:#fff;box-shadow:inset 0 0 0 1px var(--st-line);padding:14px 15px;display:flex;flex-direction:column;gap:10px}
+.stx-act-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.stx-act-title{min-width:0;flex:1 1 260px}
+.stx-act-name{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.stx-act-name b{font-size:14px;line-height:1.35;color:var(--st-ink)}
+.stx-act-id{display:inline-flex;align-items:center;padding:2px 7px;border-radius:6px;background:var(--st-p);color:var(--st-mut);font-size:11px;font-weight:600}
+.stx-act-title>small{margin-top:3px;font-size:12px;color:var(--st-mut)}
+.stx-act-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.stx-act-badges{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.stx-act-badge{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;background:var(--st-p);color:var(--st-mut);white-space:nowrap}
+.stx-act-badge.sm{padding:2px 7px;font-size:10.5px}
+.stx-act-badge.is-ok{background:var(--st-lt);color:var(--st-d)}
+.stx-act-badge.is-mid{background:var(--st-ambbg);color:var(--st-amb)}
+.stx-act-badge.is-bad{background:var(--st-redbg);color:var(--st-red)}
+.stx-act-badge.is-vio{background:var(--st-viobg);color:var(--st-vio)}
+.stx-act-desc{margin:0;padding:8px 11px;border-radius:10px;background:var(--st-p);font-size:12.5px;line-height:1.5;color:var(--st-ink)}
+.stx-act-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 18px;padding-top:8px;border-top:1px dashed var(--st-line)}
+.stx-act-kv{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:12px;padding:3px 0}
+.stx-act-kv>span{color:var(--st-mut);flex:none}
+.stx-act-kv>b{color:var(--st-ink);text-align:right;overflow-wrap:anywhere;font-weight:600}
+.stx-act-sub{border-radius:10px;background:#fbfdfb;box-shadow:inset 0 0 0 1px var(--st-line2);padding:9px 11px}
+.stx-act-sub.is-warn{background:var(--st-redbg);box-shadow:inset 0 0 0 1px #f4cbc6}
+.stx-act-subhead{font-size:11px;font-weight:700;letter-spacing:.03em;text-transform:uppercase;color:var(--st-mut);margin-bottom:6px}
+.stx-act-sub.is-warn .stx-act-subhead{color:var(--st-red)}
+.stx-act-subbody{display:flex;flex-direction:column;gap:4px}
+.stx-act-line{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:12px}
+.stx-act-line>span{color:var(--st-mut);flex:none}
+.stx-act-line>b{color:var(--st-ink);text-align:right;overflow-wrap:anywhere;font-weight:600}
+.stx-act-link{color:var(--st-k);text-decoration:none;font-weight:600}
+.stx-act-link:hover{text-decoration:underline}
+.stx-act-chain{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.stx-act-chain li{font-size:12px;padding-top:5px;border-top:1px dashed var(--st-line2)}
+.stx-act-chain li:first-child{padding-top:0;border-top:0}
+.stx-act-chain-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;color:var(--st-ink)}
+.stx-act-remarks{display:block;margin-top:2px;font-size:11.5px;color:var(--st-mut)}
+@media (max-width:720px){
+  .stx-act-grid{grid-template-columns:1fr}
+  .stx-act-badges{justify-content:flex-start}
+}
+
 /* Edit student: changed fields and the change count */
 #m-stu-edit .stx-changed input,#m-stu-edit .stx-changed select,#m-stu-edit .stx-changed .stu-seg,#m-stu-edit .stx-changed .searchable-dropdown-trigger{box-shadow:0 0 0 2px #f2b84b !important}
 #m-stu-edit .stx-changes{display:inline-flex;align-items:center;gap:10px;margin-right:auto;font-size:12.5px;color:#9a5b00}

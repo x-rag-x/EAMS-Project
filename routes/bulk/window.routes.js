@@ -174,18 +174,28 @@ router.patch('/window/:id', authMiddleware, bulkActionLimiter, validate(S['PATCH
   res.json({ ok: true, message: info.open ? 'Saved.' : 'Student import is closed.', data: { window: info }, window: info });
 }));
 
+/**
+ * Count classes in the window's departments that do not yet have an advisor assigned.
+ */
+async function countUnassignedSections(info) {
+  const q = { advisorTeacherId: null, secondaryAdvisorTeacherId: null };
+  if (info && info.deptIds && info.deptIds.length) q.deptId = { $in: info.deptIds };
+  return M.Class.countDocuments(q).catch(() => 0);
+}
+
 // ── SECTIONS (ALL DEPARTMENTS / NO WINDOW REQUIRED) ──
 router.get('/window/sections', authMiddleware, validate(S['GET /window/sections']), requireBulk('approve'), sudoOnly, asyncHandler(async (req, res) => {
-  const sections = await windowSections(null);
-  res.json({ ok: true, data: { sections }, sections });
+  const [sections, unassignedCount] = await Promise.all([windowSections(null), countUnassignedSections(null)]);
+  res.json({ ok: true, data: { sections, unassignedCount }, sections, unassignedCount });
 }));
 
 // ── SECTIONS IN THE WINDOW ──
 router.get('/window/:id/sections', authMiddleware, validate(S['GET /window/:id/sections']), requireBulk('approve'), sudoOnly, asyncHandler(async (req, res) => {
   const w = await M.ImportWindow.findById(req.params.id).lean();
   if (!w) return res.status(404).json({ error: 'Import window not found' });
-  const sections = await windowSections(windowInfo(w));
-  res.json({ ok: true, data: { sections }, sections });
+  const info = windowInfo(w);
+  const [sections, unassignedCount] = await Promise.all([windowSections(info), countUnassignedSections(info)]);
+  res.json({ ok: true, data: { sections, unassignedCount }, sections, unassignedCount });
 }));
 
 // ── REMIND ADVISORS WHO HAVEN'T STARTED ──
@@ -218,3 +228,4 @@ router.post('/window/:id/remind', authMiddleware, bulkActionLimiter, validate(S[
 
 module.exports = router;
 module.exports.windowSections = windowSections;
+module.exports.countUnassignedSections = countUnassignedSections;

@@ -202,10 +202,11 @@ if (typeof window !== 'undefined') {
 }
 
 // ─── SIGN-OUT SCREEN ───
-// Styles: css/base.css, "SIGN-OUT SCREEN". The session ends at once; only the way to the sign-in page waits for the screen.
-var SIGN_OUT_COVER_MS = 740;  // until the covers are shut
-var SIGN_OUT_HOLD_MS = 2100;  // how long they stand (two seconds at the least)
-var SIGN_OUT_LEAVE_MS = 420;  // the dark green that leads into the sign-in page
+// Styles: css/base.css, "SIGN-OUT SCREEN". Total default wait = 3000ms (3s), zero buttons, auto-redirect to sign-in.
+var SIGN_OUT_RING_DELAY_MS = 80; // start sweeping progress ring
+var SIGN_OUT_DONE_MS = 2120;     // flip lock -> checkmark, ripple waves, show "Signed out"
+var SIGN_OUT_HOLD_MS = 2600;     // begin parting planes & curtain fade
+var SIGN_OUT_LEAVE_MS = 400;     // fade duration -> 2600 + 400 = 3000ms total
 
 var SIGN_OUT_WHY = {
   timeout: 'Your session ended. Please sign in again.',
@@ -238,27 +239,91 @@ function freezeUIOnLogout(reasonType) {
     });
     window.fetch = function () { return new Promise(function () {}); };
 
-    var side = '<i class="signout-sheet"></i><i class="signout-sheet"></i><i class="signout-sheet"></i>' +
-      '<i class="signout-turn"></i><i class="signout-turn signout-turn--back"></i></div>';
-    var svg = '<svg viewBox="416 584 1215 961" fill="none" stroke-linecap="round" stroke-linejoin="round" ';
+    var motesHtml = [
+      [18, 74, 8.5, 0.2],
+      [32, 82, 10.2, 1.8],
+      [64, 78, 9.4, 0.9],
+      [78, 70, 11.0, 2.4],
+      [48, 86, 8.8, 3.1],
+      [24, 58, 10.5, 4.0],
+      [72, 54, 9.0, 1.4]
+    ].map(function (m) {
+      return '<span class="signout-mote" style="left:' + m[0] + '%;top:' + m[1] + '%;--so-d:' + m[2] + 's;--so-delay:' + m[3] + 's;"></span>';
+    }).join('');
+
+    var logoMark =
+      '<svg viewBox="416 584 1215 961" aria-hidden="true">' +
+        '<polygon points="444,612.1 963,936.4 963,1517 444,1517" fill="#1B5E20" stroke="#1B5E20" stroke-width="56" stroke-linejoin="round"/>' +
+        '<polygon points="1603,612.1 1084,936.4 1084,1517 1603,1517" fill="#66BB6A" stroke="#66BB6A" stroke-width="56" stroke-linejoin="round"/>' +
+        '<path d="M576 1108.5H831M576 1300.5H831" stroke="#A5D6A7" stroke-width="74" stroke-linecap="round"/>' +
+        '<path d="M1213 1212 1318 1346 1495 1085" fill="none" stroke="#0C3311" stroke-width="90" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '</svg>';
+
     var screen = document.createElement('div');
     screen.id = 'signout-screen';
     screen.className = 'signout';
     screen.setAttribute('role', 'status');
-    screen.innerHTML = '<div class="signout-side">' + side + '<div class="signout-side signout-side--r">' + side +
-      '<div class="signout-label">' +
-        '<div class="signout-mark" aria-hidden="true"><i class="signout-ring"></i>' +
-          svg + 'class="signout-page"><path d="M444 612.1 963 936.4V1517H444Z" fill="#1b5e20" stroke="#1b5e20" stroke-width="56"/>' +
-            '<path class="signout-rule" pathLength="1" d="M576 1108.5H831" stroke="#a5d6a7" stroke-width="74"/><path class="signout-rule" pathLength="1" d="M576 1300.5H831" stroke="#a5d6a7" stroke-width="74"/></svg>' +
-          svg + 'class="signout-page signout-page--r"><path d="M1603 612.1 1084 936.4V1517H1603Z" fill="#66bb6a" stroke="#66bb6a" stroke-width="56"/>' +
-            '<path class="signout-check" pathLength="1" d="M1213 1212 1318 1346 1495 1085" stroke="#0c3311" stroke-width="90"/></svg>' +
+    screen.setAttribute('aria-live', 'polite');
+    screen.innerHTML =
+      '<div class="signout-plane signout-plane--left" aria-hidden="true"></div>' +
+      '<div class="signout-plane signout-plane--right" aria-hidden="true"></div>' +
+      '<div class="signout-aura" aria-hidden="true"></div>' +
+      '<div class="signout-motes" aria-hidden="true">' + motesHtml + '</div>' +
+      '<section class="signout-card">' +
+        '<div class="signout-brand">' +
+          '<span class="signout-brand-mark">' + logoMark + '</span>' +
+          '<span class="signout-brand-label">Muster</span>' +
         '</div>' +
-        '<div class="signout-title"><span aria-hidden="true">Signing you out</span><span>You’re signed out</span></div>' +
-        '<p class="signout-why"></p>' +
-        '<div class="signout-line" aria-hidden="true"><i></i></div>' +
-      '</div>' +
-      '<i class="signout-ink"></i>';
-    screen.querySelector('.signout-why').textContent = SIGN_OUT_WHY[reasonType] || 'Your session on this device is closed.';
+        '<div class="signout-seal" aria-hidden="true">' +
+          '<div class="signout-ripple signout-ripple--1"></div>' +
+          '<div class="signout-ripple signout-ripple--2"></div>' +
+          '<svg class="signout-orbit" viewBox="0 0 112 112">' +
+            '<g class="signout-orbit-spin">' +
+              '<circle cx="56" cy="56" r="53" fill="none" stroke="rgba(165,214,167,0.28)" stroke-width="1.3" stroke-dasharray="28 18 8 18" stroke-linecap="round"/>' +
+            '</g>' +
+          '</svg>' +
+          '<svg class="signout-ring" viewBox="0 0 100 100">' +
+            '<defs>' +
+              '<linearGradient id="signoutEmeraldGrad" x1="0%" y1="0%" x2="100%" y2="100%">' +
+                '<stop offset="0%" stop-color="#a5d6a7"/>' +
+                '<stop offset="55%" stop-color="#66bb6a"/>' +
+                '<stop offset="100%" stop-color="#2e7d32"/>' +
+              '</linearGradient>' +
+            '</defs>' +
+            '<circle class="signout-ring-track" cx="50" cy="50" r="46"></circle>' +
+            '<circle class="signout-ring-fill" cx="50" cy="50" r="46" stroke="url(#signoutEmeraldGrad)"></circle>' +
+          '</svg>' +
+          '<div class="signout-core">' +
+            '<span class="signout-icon-layer signout-icon-lock">' +
+              '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+                '<rect x="4" y="11" width="16" height="10" rx="2.5"/>' +
+                '<path d="M8 11V7.5a4 4 0 0 1 8 0V11"/>' +
+              '</svg>' +
+            '</span>' +
+            '<span class="signout-icon-layer signout-icon-check">' +
+              '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">' +
+                '<polyline class="signout-check-stroke" points="20 6 9 17 4 12"/>' +
+              '</svg>' +
+            '</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="signout-copy">' +
+          '<div class="signout-copy-state signout-copy-working">' +
+            '<h1 class="signout-heading">Signing out…</h1>' +
+            '<p class="signout-sub signout-why-working"></p>' +
+          '</div>' +
+          '<div class="signout-copy-state signout-copy-done">' +
+            '<h1 class="signout-heading">Signed out</h1>' +
+            '<p class="signout-sub">You’re safely signed out of Muster.</p>' +
+          '</div>' +
+        '</div>' +
+        '<div class="signout-shimmer" aria-hidden="true"><div class="signout-shimmer-bar"></div></div>' +
+      '</section>' +
+      '<div class="signout-curtain" aria-hidden="true"></div>';
+
+    var whyEl = screen.querySelector('.signout-why-working');
+    if (whyEl) whyEl.textContent = SIGN_OUT_WHY[reasonType] || 'Securing your session';
+
     document.body.appendChild(screen);
     if (typeof screen.showPopover === 'function') { // the browser's top layer: also above an open dialog and full screen
       screen.setAttribute('popover', 'manual');
@@ -270,7 +335,7 @@ function freezeUIOnLogout(reasonType) {
   }
 }
 
-/** Calls done() once the sign-out screen has stood for its time, or at once when nobody can see it. */
+/** Waits 3 seconds for the sign-out animation, then calls done() to redirect to sign-in. */
 function afterSignOutScreen(screen, done) {
   var finished = false;
   var finish = function () { if (!finished) { finished = true; done(); } };
@@ -278,14 +343,16 @@ function afterSignOutScreen(screen, done) {
   // counted from the first frame that shows it, so a busy page cannot shorten it
   requestAnimationFrame(function () {
     requestAnimationFrame(function () {
-      setTimeout(function () { document.documentElement.classList.add('signout-shut'); }, SIGN_OUT_COVER_MS);
+      document.documentElement.classList.add('signout-shut');
+      setTimeout(function () { screen.classList.add('is-running'); }, SIGN_OUT_RING_DELAY_MS);
+      setTimeout(function () { screen.classList.add('is-done'); }, SIGN_OUT_DONE_MS);
       setTimeout(function () {
         screen.classList.add('is-leaving');
         setTimeout(finish, SIGN_OUT_LEAVE_MS);
-      }, SIGN_OUT_COVER_MS + SIGN_OUT_HOLD_MS);
+      }, SIGN_OUT_HOLD_MS);
     });
   });
-  setTimeout(finish, SIGN_OUT_COVER_MS + SIGN_OUT_HOLD_MS + SIGN_OUT_LEAVE_MS + 1500); // a tab put in the background draws no frames
+  setTimeout(finish, SIGN_OUT_HOLD_MS + SIGN_OUT_LEAVE_MS + 1500); // a tab put in the background draws no frames
 }
 
 function resolveAuthLogoutReason(data) {

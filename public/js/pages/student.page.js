@@ -4879,13 +4879,20 @@ function renderRepPendingSession(session, students) {
 var _repDraftTimer = null, _repQueue = {}, _repFlush = null, _repLocalAt = {}, _repApplying = false;
 function repDraftId() { return _repSession ? (_repSession.sessionTrackId || _repSession._id) : ''; }
 function repAuthHeaders() { var t = TOKEN || sessionStorage.getItem('eams_token'); return { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + t }; }
-function repDraftPush(tid, status) {
+function repDraftPush(tid, status, remarks) {
   if (_repApplying || !_repSession) return;
   _repLocalAt[tid] = Date.now();
-  _repQueue[tid] = /^a/i.test(status) ? 'Absent' : 'Present'; // on-duty counts as present; the server locks real on-duty students anyway
+  var prev = _repQueue[tid] || {};
+  _repQueue[tid] = {
+    status: /^a/i.test(status) ? 'Absent' : 'Present', // on-duty counts as present; the server locks real on-duty students anyway
+    remarks: remarks !== undefined ? String(remarks || '') : (prev.remarks !== undefined ? prev.remarks : (_repMarkings[tid] ? String(_repMarkings[tid].remarks || '') : ''))
+  };
   if (_repFlush) clearTimeout(_repFlush);
   _repFlush = setTimeout(function () {
-    var marks = Object.keys(_repQueue).map(function (k) { return { studentTrackId: k, status: _repQueue[k] }; });
+    var marks = Object.keys(_repQueue).map(function (k) {
+      var item = _repQueue[k];
+      return { studentTrackId: k, status: item.status, remarks: item.remarks || '' };
+    });
     _repQueue = {}; _repFlush = null;
     if (!marks.length || !_repSession) return;
     withBtn(null, {
@@ -4911,6 +4918,12 @@ function repDraftApply(draft) {
       if (!_repMarkings[tid] || (_repLocalAt[tid] && Date.now() - _repLocalAt[tid] < 5000)) return;
       var want = e.status === 'Absent' ? 'Absent' : 'Present';
       if (_repMarkings[tid].status !== want && !(want === 'Present' && _repMarkings[tid].status === 'OD')) window.setRepStatus(tid, want);
+      // BUG-096: Sync saved remarks across reloads and between class reps
+      if (e.remarks !== undefined && String(_repMarkings[tid].remarks || '') !== String(e.remarks || '')) {
+        _repMarkings[tid].remarks = String(e.remarks || '');
+        var rInput = document.querySelector('[data-rep-remark="' + tid + '"], #rep-remark-' + tid);
+        if (rInput && document.activeElement !== rInput) rInput.value = _repMarkings[tid].remarks;
+      }
     });
   } finally { _repApplying = false; }
 }
@@ -5430,19 +5443,27 @@ function applyPulseData(d) {
     }
   }
 
-  // Quick Pass
+  // Quick Pass (BUG-094: always show check-in banner or clear reason whenever a pass is open)
   var qp = d.quickPass || {};
   var qpBanner = document.getElementById('st-active-session-banner');
   if (qpBanner) {
-    if (qp.active && !qp.alreadyMarked) {
+    if (qp.active) {
       qpBanner.style.display = 'flex';
       var title = document.getElementById('st-banner-title');
       var desc = document.getElementById('st-banner-desc');
       var qpSubName = qp.subjectName || (qp.session && qp.session.subjectName) || 'Current Lecture';
       var curRot = qp.currentRotation || (qp.session && qp.session.currentRotation) || 1;
       var totRot = qp.totalRotations || (qp.session && qp.session.totalRotations) || 2;
-      if (title) title.innerHTML = '<re-icon icon="bolt"></re-icon> Quick Pass Attendance Active: ' + escapeHtml(qpSubName);
-      if (desc) desc.textContent = 'Rotation ' + curRot + ' of ' + totRot + ' is running. Click to mark your presence.';
+      if (qp.alreadyMarked) {
+        if (title) title.innerHTML = '<re-icon icon="check-circle"></re-icon> Quick Pass Recorded: ' + escapeHtml(qpSubName);
+        if (desc) desc.textContent = 'Your attendance for this Quick Pass session is already recorded.';
+      } else if (qp.blockedReason) {
+        if (title) title.innerHTML = '<re-icon icon="alert-triangle"></re-icon> Quick Pass Active: ' + escapeHtml(qpSubName);
+        if (desc) desc.textContent = String(qp.blockedReason);
+      } else {
+        if (title) title.innerHTML = '<re-icon icon="bolt"></re-icon> Quick Pass Attendance Active: ' + escapeHtml(qpSubName);
+        if (desc) desc.textContent = 'Rotation ' + curRot + ' of ' + totRot + ' is running. Click to enter the code and mark your presence.';
+      }
     } else {
       qpBanner.style.display = 'none';
     }
@@ -6107,6 +6128,24 @@ async function openSelfAbsentModal(prefPeriod) {
   if (dateInput) {
     dateInput.value = todayStr;
     dateInput.min = todayStr;
+    dateInput.max = todayStr;
+  }
+
+  var presetSel = document.getElementById('sa-reason-preset');
+  var allowedReasons = (window.StudentDay && Array.isArray(window.StudentDay.SELF_ABSENT_REASONS) && window.StudentDay.SELF_ABSENT_REASONS.length)
+    ? window.StudentDay.SELF_ABSENT_REASONS
+    : ['Unwell', 'Personal work', 'Travel', 'Other'];
+  if (presetSel) {
+    var prevReason = presetSel.value;
+    presetSel.innerHTML = allowedReasons.map(function (r) {
+      return '<option value="' + escapeHtml(r) + '">' + escapeHtml(r) + '</option>';
+    }).join('');
+    presetSel.value = allowedReasons.indexOf(prevReason) !== -1 ? prevReason : allowedReasons[0];
+  }
+  var reasonInput = document.getElementById('sa-reason');
+  if (reasonInput && presetSel) {
+    reasonInput.value = '';
+    reasonInput.placeholder = 'Optional note (server records selected reason: ' + presetSel.value + ')';
   }
 
   await populateAbsentPeriodsForDate(todayStr, prefPeriod);
@@ -6201,8 +6240,14 @@ window.populateAbsentPeriodsForDate = populateAbsentPeriodsForDate;
 async function submitSelfAbsent(btn) {
   var dateInput = document.getElementById('sa-date');
   var dateVal = dateInput ? dateInput.value : '';
+  var todayStr = (_stTimetableData && _stTimetableData.dateStr) || (typeof todayIST === 'function' ? todayIST() : (window.todayIST ? window.todayIST() : new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())));
   if (!dateVal) {
     dbToast('Please select a valid date.', 'warn');
+    return;
+  }
+  if (dateVal !== todayStr) {
+    if (dateInput) dateInput.value = todayStr;
+    dbToast('Self-absence can only be marked for today.', 'warn');
     return;
   }
 
@@ -6213,11 +6258,15 @@ async function submitSelfAbsent(btn) {
   }
 
   var periods = Array.from(checkedCbs).map(function(cb) { return Number(cb.value); });
+  var allowedReasons = (window.StudentDay && Array.isArray(window.StudentDay.SELF_ABSENT_REASONS) && window.StudentDay.SELF_ABSENT_REASONS.length)
+    ? window.StudentDay.SELF_ABSENT_REASONS
+    : ['Unwell', 'Personal work', 'Travel', 'Other'];
+  var preset = document.getElementById('sa-reason-preset');
+  var presetVal = (preset && allowedReasons.indexOf(preset.value) !== -1) ? preset.value : allowedReasons[0];
   var reasonInput = document.getElementById('sa-reason');
   var reasonVal = reasonInput ? reasonInput.value.trim() : '';
-  if (!reasonVal) {
-    var preset = document.getElementById('sa-reason-preset');
-    reasonVal = (preset && preset.value) ? preset.value : 'Self-declared period absence';
+  if (!reasonVal || allowedReasons.indexOf(reasonVal) === -1) {
+    reasonVal = presetVal;
   }
 
   var targetBtn = btn || document.querySelector('[data-action="submit-self-absent"]');
@@ -6474,6 +6523,11 @@ function initStudentActionListeners() {
 
     switch (change) {
       case 'change-sa-date':
+        var _todaySa = (_stTimetableData && _stTimetableData.dateStr) || (typeof todayIST === 'function' ? todayIST() : (window.todayIST ? window.todayIST() : new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())));
+        if (el.value && el.value !== _todaySa) {
+          el.value = _todaySa;
+          if (typeof dbToast === 'function') dbToast('Self-absence can only be marked for today.', 'warn');
+        }
         if (el.value) {
           populateAbsentPeriodsForDate(el.value);
         }

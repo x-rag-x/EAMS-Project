@@ -332,7 +332,7 @@ function getCardValues(cardKey) {
       periodsPerDay: parseIntSafe('acad-periods', 9),
       academicYearStart: (document.getElementById('acad-year-start')?.value || '06-01').trim(),
       fnPeriods: parseIntSafe('acad-fn-periods', 4),
-      saturdayMode: document.getElementById('acad-saturday-mode')?.value || 'odd_holiday_even_working',
+      saturdayMode: document.getElementById('acad-saturday-mode')?.value || 'Mode 1',
       saturdaySubMode: document.getElementById('acad-saturday-submode')?.value || 'rotation',
       regulationMinAttendance: regMinMap,
     };
@@ -698,7 +698,15 @@ function loadAllSettings() {
       setVal('acad-periods', acad.periodsPerDay !== undefined ? acad.periodsPerDay : 9);
       setVal('acad-year-start', acad.academicYearStart || '06-01');
       setVal('acad-fn-periods', acad.fnPeriods !== undefined ? acad.fnPeriods : 4);
-      setVal('acad-saturday-mode', acad.saturdayMode || 'odd_holiday_even_working');
+      var satModeSel = document.getElementById('acad-saturday-mode');
+      var storedSatMode = acad.saturdayMode || 'Mode 1';
+      if (satModeSel && storedSatMode && !Array.from(satModeSel.options).some(function (o) { return o.value === storedSatMode; })) {
+        var extraOpt = document.createElement('option');
+        extraOpt.value = storedSatMode;
+        extraOpt.textContent = storedSatMode;
+        satModeSel.appendChild(extraOpt);
+      }
+      setVal('acad-saturday-mode', storedSatMode);
       setVal('acad-saturday-submode', acad.saturdaySubMode || 'rotation');
 
       var badge = document.getElementById('acad-global-min-badge');
@@ -1029,7 +1037,7 @@ function restoreCardValues(cardKey, snapshot) {
     setVal('acad-workdays', d.workingDays !== undefined ? d.workingDays : 6);
     setVal('acad-periods', d.periodsPerDay !== undefined ? d.periodsPerDay : 9);
     setVal('acad-fn-periods', d.fnPeriods !== undefined ? d.fnPeriods : 5);
-    setVal('acad-sat-mode', d.saturdayMode || 'odd_even_working');
+    setVal('acad-sat-mode', d.saturdayMode || 'Mode 1');
     setVal('acad-sat-submode', d.saturdaySubMode || 'alternate');
     if (d.regulationMinAttendance) {
       document.querySelectorAll('.reg-minatt-input').forEach(function (inp) {
@@ -1201,6 +1209,32 @@ function syncAfterSettingMutation(cardKey, payload) {
   }
 }
 
+function getChangedCardFields(cardKey, payload) {
+  if (!payload || typeof payload !== 'object') return payload;
+  var baseStr = BASELINE_SNAPSHOT && BASELINE_SNAPSHOT[cardKey];
+  if (!baseStr) return payload;
+  var base;
+  try { base = JSON.parse(baseStr); } catch (_) { return payload; }
+  if (!base || typeof base !== 'object') return payload;
+  var diff = {};
+  Object.keys(payload).forEach(function (k) {
+    if (JSON.stringify(payload[k]) !== JSON.stringify(base[k])) {
+      diff[k] = payload[k];
+    }
+  });
+  return diff;
+}
+
+function _formatSettingsError(res) {
+  if (res && Array.isArray(res.fields) && res.fields.length) {
+    return res.fields.map(function (f) {
+      var name = String(f.path || '').replace(/^body\.(?:value\.)?/, '');
+      return (name ? name + ': ' : '') + (f.message || 'Invalid value');
+    }).join(' · ');
+  }
+  return (res && res.error) || 'Failed to save settings';
+}
+
 function commitAutoSave() {
   if (pendingAutoSaveCards.size === 0) {
     setSettingStatus('saved', 'Saved');
@@ -1213,10 +1247,14 @@ function commitAutoSave() {
   autoSaveBaselineBeforeChange = {};
 
   var promises = cardsToSave.map(function (c) {
-    var payload = getCardValues(c);
-    return apiCall('PUT', '/settings/' + c, { value: payload })
+    var fullPayload = getCardValues(c);
+    var changedPayload = getChangedCardFields(c, fullPayload);
+    if (!changedPayload || Object.keys(changedPayload).length === 0) {
+      return Promise.resolve(true);
+    }
+    return apiCall('PUT', '/settings/' + c, { value: changedPayload })
       .then(function (res) {
-        if (res && res.error) throw new Error(res.error);
+        if (res && res.error) throw new Error(_formatSettingsError(res));
         recordBaselineSnapshot(c);
         return true;
       });
@@ -1234,7 +1272,7 @@ function commitAutoSave() {
       console.error('[commitAutoSave Error]:', err);
       setSettingStatus('error', 'Error');
       if (typeof dbToast === 'function') {
-        dbToast('Something went wrong while saving your settings. Try again, or reload the page if it keeps happening.', 'error');
+        dbToast((err && err.message) || 'Something went wrong while saving your settings. Try again, or reload the page if it keeps happening.', 'error');
       }
     });
 }
@@ -1275,11 +1313,13 @@ function saveCard(cardKey, opts) {
   setSettingStatus('saving', 'Saving');
 
   var btn = (!isSilent && typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
+  var changedPayload = getChangedCardFields(cardKey, payload);
+  var bodyPayload = (changedPayload && Object.keys(changedPayload).length > 0) ? changedPayload : payload;
   var task = function() {
-    return apiCall('PUT', '/settings/' + cardKey, { value: payload })
+    return apiCall('PUT', '/settings/' + cardKey, { value: bodyPayload })
       .then(function (res) {
         if (res && res.error) {
-          throw new Error(res.error);
+          throw new Error(_formatSettingsError(res));
         }
         setSettingStatus('saved', 'Saved');
         syncAfterSettingMutation(cardKey, payload);
@@ -1296,7 +1336,7 @@ function saveCard(cardKey, opts) {
   return (btn ? withBtn(btn, { busy: 'Saving…', done: 'Saved' }, task) : task())
     .catch(function (_dbErr) {
       setSettingStatus('error', 'Error');
-      if (!isSilent && typeof dbToast === 'function') dbToast('Something went wrong while saving your settings', 'error', _dbErr);
+      if (!isSilent && typeof dbToast === 'function') dbToast((_dbErr && _dbErr.message) || 'Something went wrong while saving your settings', 'error', _dbErr);
       return false;
     });
 }

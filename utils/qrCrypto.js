@@ -66,10 +66,12 @@ function generateQrTrackId(qrSecret, windowIndex) {
 /**
  * Get current and previous QR window details based on server epoch time
  */
-function getQrWindowInfo(qrSecret, intervalSec = DEFAULT_QR_INTERVAL_SEC, graceSec = DEFAULT_GRACE_PERIOD_SEC, serverTime = Date.now()) {
+function getQrWindowInfo(qrSecret, intervalSec = DEFAULT_QR_INTERVAL_SEC, graceSec = DEFAULT_GRACE_PERIOD_SEC, serverTime = Date.now(), epochStartMs = 0) {
   const intervalMs = intervalSec * 1000;
-  const currentWindowIndex = Math.floor(serverTime / intervalMs);
-  const windowElapsedMs = serverTime % intervalMs;
+  const base = Number(epochStartMs) > 0 ? Number(epochStartMs) : 0;
+  const relativeMs = Math.max(0, serverTime - base);
+  const currentWindowIndex = Math.floor(relativeMs / intervalMs);
+  const windowElapsedMs = relativeMs % intervalMs;
   const windowElapsedSec = Number((windowElapsedMs / 1000).toFixed(2));
   const expiresInMs = intervalMs - windowElapsedMs;
 
@@ -93,7 +95,7 @@ function getQrWindowInfo(qrSecret, intervalSec = DEFAULT_QR_INTERVAL_SEC, graceS
 /**
  * Verify a submitted QR track ID against the active window and 5-second grace window
  */
-function verifyQrToken(submittedQrTrackId, qrSecret, intervalSec = DEFAULT_QR_INTERVAL_SEC, graceSec = DEFAULT_GRACE_PERIOD_SEC, serverTime = Date.now()) {
+function verifyQrToken(submittedQrTrackId, qrSecret, intervalSec = DEFAULT_QR_INTERVAL_SEC, graceSec = DEFAULT_GRACE_PERIOD_SEC, serverTime = Date.now(), epochStartMs = 0) {
   if (!qrSecret || typeof qrSecret !== 'string') {
     return {
       valid: false,
@@ -111,7 +113,7 @@ function verifyQrToken(submittedQrTrackId, qrSecret, intervalSec = DEFAULT_QR_IN
       serverTime,
     };
   }
-  const info = getQrWindowInfo(qrSecret, intervalSec, graceSec, serverTime);
+  const info = getQrWindowInfo(qrSecret, intervalSec, graceSec, serverTime, epochStartMs);
 
   if (!submittedQrTrackId || typeof submittedQrTrackId !== 'string') {
     return {

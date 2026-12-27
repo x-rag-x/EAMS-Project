@@ -135,7 +135,7 @@
   function buildRows(list) { return L.buildRows(list || S.roster, { defaultStatus: 'absent', existing: preset(), entitlements: S.facts.entitlements, leaves: S.facts.leaves }); }
   function saveNow(btn) {
     var isComb = TA.isCombined(TA.sel), onlyClassId = (isComb && S.classTab !== 'all') ? S.classTab : null;
-    var rows = buildRows(onlyClassId ? visibleRoster() : S.roster), st = L.saveState(rows, TA.topic, { topicRequired: true });
+    var rows = buildRows(onlyClassId ? visibleRoster() : S.roster), st = L.saveState(rows, TA.topic, { topicRequired: !!(TA.policy && TA.policy.remarkRequired) });
     if (!st.canSave) { S.err = st.reason; render(); return; }
     TA.busy(btn, function () {
       S.saving = true; render();

@@ -169,9 +169,21 @@ router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, r
       .limit(100)
       .lean();
 
+    // BUG-039: Derive 'expired' dynamically from validTo / grant end dates so expired access never appears active
+    const nowMs = Date.now();
+    const normalized = requests.map(r => {
+      if (['approved', 'approved_with_changes'].includes(r.status)) {
+        const endDate = r.validTo || (Array.isArray(r.grants) && r.grants.length ? r.grants.reduce((max, g) => (!g.validTo ? max : (max && new Date(max) > new Date(g.validTo) ? max : g.validTo)), null) : null);
+        if (endDate && new Date(endDate).getTime() < nowMs) {
+          return { ...r, status: 'expired', isExpired: true };
+        }
+      }
+      return r;
+    });
+
     res.json({
       ok: true,
-      requests
+      requests: normalized
     });
   } catch (err) {
     console.error('[GET /api/access-requests error]:', err);

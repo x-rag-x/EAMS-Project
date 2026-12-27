@@ -58,7 +58,17 @@ async function initHostelPage() {
       await loadPendingLeavesCount();
     }
   } catch (err) {
-    if (typeof dbToast === 'function') dbToast('Unable to load the roll call right now', 'error', err);
+    // BUG-020: Replace loading placeholders with a clear empty state instead of spinning forever
+    const msg = (err && err.message && /block/i.test(err.message)) ? err.message : 'No hostel block assigned yet. Ask a Sudo Admin to add or assign a hostel block.';
+    const titleEl = document.getElementById('block-name-display');
+    if (titleEl) titleEl.textContent = 'No Hostel Block Assigned';
+    const badgeEl = document.getElementById('hostel-block-badge');
+    if (badgeEl) badgeEl.textContent = 'Setup Required';
+    const rosterEl = document.getElementById('roster-list') || document.getElementById('hostel-roster') || document.querySelector('.roster-body, .card-body');
+    if (rosterEl) {
+      rosterEl.innerHTML = `<div style="padding:28px 20px;text-align:center;color:var(--tmu,#64748b);font-size:13.5px;border:1px dashed var(--br,#cbd5e1);border-radius:12px;margin:12px 0;">${esc(msg)}</div>`;
+    }
+    if (typeof dbToast === 'function') dbToast(msg, 'warning');
   } finally {
     if (window.MusterLoader) window.MusterLoader.done();
   }

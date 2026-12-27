@@ -173,7 +173,7 @@
     var isComb = TA.isCombined(TA.sel), onlyClassId = (isComb && S.classTab !== 'all') ? S.classTab : null;
     var targetList = onlyClassId ? visibleRoster() : S.roster;
     var c = counts(targetList); if (c.need > 0) { S.err = c.need + ' scan' + (c.need === 1 ? ' needs' : 's need') + ' your check before saving.'; render(); return; }
-    var rows = rowsForSave(targetList), st = L.saveState(rows, TA.topic, { topicRequired: true });
+    var rows = rowsForSave(targetList), st = L.saveState(rows, TA.topic, { topicRequired: !!(TA.policy && TA.policy.remarkRequired) });
     if (!st.canSave) { S.err = st.reason; render(); return; }
     TA.busy(btn, function () {
       S.saving = true; render();

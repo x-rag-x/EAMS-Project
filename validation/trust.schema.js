@@ -34,6 +34,7 @@ module.exports = {
       search: f.search.optional(),
       band: z.enum(['normal', 'monitor', 'verify', 'disabled', 'all']).optional(),
       lockedOnly: f.boolFromQuery.optional(),
+      page: f.page.optional(),
       limit: f.limit.optional(),
       _t: optCacheBuster
     }).strict()

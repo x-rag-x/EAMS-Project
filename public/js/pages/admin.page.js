@@ -457,7 +457,7 @@ function _adminSkeletonPage() {
 }
 
 // ─── NAVIGATION ──
-var PAGE_NAMES = ['dash', 'depts', 'struct', 'students', 'teachers', 'roles', 'reports', 'logs', 'trust', 'grievance', 'profile', 'notifications'];
+var PAGE_NAMES = ['dash', 'depts', 'struct', 'students', 'teachers', 'roles', 'logs', 'trust', 'grievance', 'profile', 'notifications'];
 
 function nav(pageName) {
   var pub = window._pubSettings || (window.Guard && window.Guard.publicSettings) || {};
@@ -643,14 +643,9 @@ function nav(pageName) {
         SearchableDropdown.sync('tf-dept');
       }
       renderTeachers();
-      return ensureLoaded(['users'], function () {
+      // BUG-017 & BUG-078: Ensure users, assignments, depts & classes are loaded so subject/teacher counts match
+      return ensureLoaded(['users', 'assignments', 'depts', 'classes'], function () {
         _refreshTeacherList();
-      });
-    },
-    'reports': function () {
-      initAdminReports();
-      return ensureLoaded(['classes'], function () {
-        initAdminReports();
       });
     },
     'logs': function () {
@@ -809,6 +804,7 @@ function addLog(action, details) {
     action: action, details: details || '', type: type,
     timestamp: new Date().toISOString()
   };
+  var payload = Object.assign({}, entry);
   DB.insert('logs', entry);
   _logData.unshift(entry);
   _logTotal++;
@@ -818,7 +814,7 @@ function addLog(action, details) {
     fetch('/api/logs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + tok },
-      body: JSON.stringify(entry)
+      body: JSON.stringify(payload)
     }).catch(function () { });
   }
 }
@@ -1000,380 +996,6 @@ function exportLogs() {
 }
 var elogs = exportLogs;
 var rl = renderLogs;
-
-// ─── ANALYTICS & REPORTS ──
-function initAdminReports() {
-  // Set default date range to last 30 days
-  var todayStr = todayIST();
-  var _tParts = todayStr.split('-').map(Number);
-  var thirtyDaysAgo = new Date(_tParts[0], _tParts[1] - 1, _tParts[2] - 30);
-  var thirtyDaysAgoStr = todayIST(thirtyDaysAgo);
-
-  ['ard-fr', 'aro-fr', 'arstu-fr'].forEach(function (id) {
-    var el = document.getElementById(id);
-    if (el) el.value = thirtyDaysAgoStr;
-  });
-  ['ard-to', 'aro-to', 'arstu-to'].forEach(function (id) {
-    var el = document.getElementById(id);
-    if (el) el.value = todayStr;
-  });
-
-  // Populate department dropdowns
-  var depts = DB.get('depts') || [];
-  ['ars-dept', 'ars-o-dept', 'arstu-dept'].forEach(function (id) {
-    var el = document.getElementById(id);
-    if (el) {
-      if (isCurrentUserSuperAdmin()) {
-        var dInfo = getCurrentUserDeptInfo();
-        var myDeptId = dInfo.id;
-        var myDeptName = dInfo.name;
-        if (!myDeptId) {
-          var found = depts.find(function (d) { return d.name === myDeptName; });
-          if (found) myDeptId = found._id;
-        }
-        el.innerHTML = '<option value="' + (myDeptId || '') + '">' + escapeHtml(myDeptName || 'My Department') + '</option>';
-        el.value = myDeptId || '';
-        el.disabled = true;
-        el.style.cursor = 'not-allowed';
-        el.setAttribute('data-disabled-title', 'Locked to your department');
-        el.setAttribute('data-disabled-reason', 'Super Admins can only manage records within their assigned department.');
-      } else {
-        el.innerHTML = '<option value="">All Departments</option>'
-          + depts.map(function (d) { return '<option value="' + escapeHtml(d._id) + '">' + escapeHtml(d.name) + '</option>'; }).join('');
-        el.disabled = false;
-        el.style.cursor = '';
-        el.removeAttribute('data-disabled-title');
-        el.removeAttribute('data-disabled-reason');
-      }
-    }
-  });
-
-  // Generate the initial report
-  genDeptRpt();
-}
-
-function arTab(tabName) {
-  var tabs = ['dept', 'overall', 'student'];
-  tabs.forEach(function (t) {
-    var el = document.getElementById('rpt-' + t);
-    if (el) el.style.display = (t === tabName) ? 'block' : 'none';
-  });
-
-  // Update active tab buttons
-  var btnContainer = document.querySelector('.rep-tab-bar');
-  if (btnContainer) {
-    var buttons = btnContainer.querySelectorAll('.rtab');
-    buttons.forEach(function (btn) {
-      var onclickVal = btn.getAttribute('onclick') || '';
-      btn.classList.toggle('act', onclickVal.indexOf("'" + tabName + "'") !== -1 || onclickVal.indexOf('"' + tabName + '"') !== -1);
-    });
-  }
-
-  // Generate the active tab report
-  if (tabName === 'dept') genDeptRpt();
-  else if (tabName === 'overall') genOverallRpt();
-  else if (tabName === 'student') genStuRpt();
-}
-
-function genDeptRpt() {
-  var deptId = document.getElementById('ars-dept') ? document.getElementById('ars-dept').value : '';
-  var from = document.getElementById('ard-fr') ? document.getElementById('ard-fr').value : '';
-  var to = document.getElementById('ard-to') ? document.getElementById('ard-to').value : '';
-  var tbody = document.getElementById('arb-dept');
-  if (!tbody) return;
-
-  if (!from || !to) {
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:36px;color:var(--tdi);">'
-      + '<span style="font-size:38px;display:block;margin-bottom:10px;"><re-icon icon="calendar"></re-icon></span>'
-      + '<div style="font-size:14px;font-weight:600;margin-bottom:4px;">Select a date range to generate the report.</div>'
-      + '<div style="font-size:12px;color:var(--tdi);">Use the date pickers above to filter by date range.</div>'
-      + '</td></tr>';
-    return;
-  }
-
-  tbody.innerHTML = _adminSkeletonTableRows(8, 6);
-
-  var url = '/attendance?';
-  if (from) url += 'from=' + encodeURIComponent(from) + '&';
-  if (to) url += 'to=' + encodeURIComponent(to) + '&';
-
-  apiCall('GET', url).then(function (attendance) {
-    attendance = Array.isArray(attendance) ? attendance : [];
-    var classes = DB.get('classes') || [];
-
-    var filtered = attendance.filter(function (att) {
-      if (!deptId) return true;
-      var cls = classes.find(function (c) { return c._id === att.classId; });
-      return cls && cls.deptId === deptId;
-    });
-
-    if (filtered.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:36px;color:var(--tdi);">'
-        + '<span style="font-size:38px;display:block;margin-bottom:10px;"><re-icon icon="grid"></re-icon></span>'
-        + '<div style="font-size:14px;font-weight:600;margin-bottom:4px;">No attendance records found.</div>'
-        + '<div style="font-size:12px;color:var(--tdi);">Try selecting a different department or date range.</div>'
-        + '</td></tr>';
-      return;
-    }
-
-    // Group by classId + subjectId
-    var groups = {};
-    filtered.forEach(function (att) {
-      var cls = classes.find(function (c) { return c._id === att.classId; });
-      var key = att.classId + '_' + att.subjectId;
-      if (!groups[key]) {
-        groups[key] = {
-          className: att.className || '—',
-          subjectName: att.subjectName || '—',
-          deptName: (cls && cls.deptName) || '—',
-          totalPresent: 0,
-          totalAbsent: 0,
-          sessions: 0
-        };
-      }
-      groups[key].totalPresent += (att.totalPresent || 0);
-      groups[key].totalAbsent += (att.totalAbsent || 0);
-      groups[key].sessions += 1;
-    });
-
-    var rowsHtml = Object.keys(groups).map(function (key, index) {
-      var g = groups[key];
-      var total = g.totalPresent + g.totalAbsent;
-      var pct = total > 0 ? ((g.totalPresent / total) * 100).toFixed(1) : '0.0';
-      return '<tr>'
-        + '<td>' + (index + 1) + '</td>'
-        + '<td>' + escapeHtml(g.className) + '</td>'
-        + '<td>' + escapeHtml(g.subjectName) + '</td>'
-        + '<td>' + escapeHtml(g.deptName) + '</td>'
-        + '<td>' + g.sessions + '</td>'
-        + '<td>' + g.totalPresent + '</td>'
-        + '<td>' + g.totalAbsent + '</td>'
-        + '<td class="b" style="color: ' + (parseFloat(pct) >= 75 ? 'var(--gD)' : 'var(--red)') + '">' + pct + '%</td>'
-        + '</tr>';
-    }).join('');
-
-    tbody.innerHTML = rowsHtml;
-  }).catch(function () {
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--red);">Unable to load report right now.</td></tr>';
-    if (typeof dbToast === 'function') dbToast('Unable to load the report right now. Please try again.', 'error');
-  });
-}
-
-function genOverallRpt() {
-  var deptId = document.getElementById('ars-o-dept') ? document.getElementById('ars-o-dept').value : '';
-  var from = document.getElementById('aro-fr') ? document.getElementById('aro-fr').value : '';
-  var to = document.getElementById('aro-to') ? document.getElementById('aro-to').value : '';
-  var tbody = document.getElementById('arb-overall');
-  if (!tbody) return;
-
-  if (!from || !to) {
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:36px;color:var(--tdi);">'
-      + '<span style="font-size:38px;display:block;margin-bottom:10px;"><re-icon icon="calendar"></re-icon></span>'
-      + '<div style="font-size:14px;font-weight:600;margin-bottom:4px;">Select a date range to generate the report.</div>'
-      + '<div style="font-size:12px;color:var(--tdi);">Use the date pickers above to filter by date range.</div>'
-      + '</td></tr>';
-    return;
-  }
-
-  tbody.innerHTML = _adminSkeletonTableRows(8, 6);
-
-  var url = '/attendance?';
-  if (from) url += 'from=' + encodeURIComponent(from) + '&';
-  if (to) url += 'to=' + encodeURIComponent(to) + '&';
-
-  apiCall('GET', url).then(function (attendance) {
-    attendance = Array.isArray(attendance) ? attendance : [];
-
-    var depts = DB.get('depts') || [];
-    var classes = DB.get('classes') || [];
-    var students = DB.get('students') || [];
-
-    // Group by department
-    var deptGroups = {};
-    depts.forEach(function (d) {
-      if (deptId && d._id !== deptId) return;
-      deptGroups[d._id] = {
-        name: d.name,
-        classCount: 0,
-        studentCount: 0,
-        totalPresent: 0,
-        totalAbsent: 0,
-        recordCount: 0
-      };
-    });
-
-    classes.forEach(function (c) {
-      if (deptGroups[c.deptId]) {
-        deptGroups[c.deptId].classCount++;
-      }
-    });
-
-    students.forEach(function (s) {
-      if (deptGroups[s.deptId]) {
-        deptGroups[s.deptId].studentCount++;
-      }
-    });
-
-    attendance.forEach(function (att) {
-      var cls = classes.find(function (c) { return c._id === att.classId; });
-      if (cls && deptGroups[cls.deptId]) {
-        var dg = deptGroups[cls.deptId];
-        dg.totalPresent += (att.totalPresent || 0);
-        dg.totalAbsent += (att.totalAbsent || 0);
-        dg.recordCount += (att.records ? att.records.length : 0);
-      }
-    });
-
-    var activeDepts = Object.keys(deptGroups);
-    if (activeDepts.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:36px;color:var(--tdi);">'
-        + '<span style="font-size:38px;display:block;margin-bottom:10px;"><re-icon icon="grid"></re-icon></span>'
-        + '<div style="font-size:14px;font-weight:600;margin-bottom:4px;">No departments found or matches.</div>'
-        + '</td></tr>';
-      return;
-    }
-
-    var rowsHtml = activeDepts.map(function (id, index) {
-      var dg = deptGroups[id];
-      var total = dg.totalPresent + dg.totalAbsent;
-      var pct = total > 0 ? ((dg.totalPresent / total) * 100).toFixed(1) : '0.0';
-      return '<tr>'
-        + '<td>' + (index + 1) + '</td>'
-        + '<td class="b">' + escapeHtml(dg.name) + '</td>'
-        + '<td>' + dg.classCount + '</td>'
-        + '<td>' + dg.studentCount + '</td>'
-        + '<td>' + dg.recordCount + '</td>'
-        + '<td>' + dg.totalPresent + '</td>'
-        + '<td>' + dg.totalAbsent + '</td>'
-        + '<td class="b" style="color: ' + (parseFloat(pct) >= 75 ? 'var(--gD)' : 'var(--red)') + '">' + pct + '%</td>'
-        + '</tr>';
-    }).join('');
-
-    tbody.innerHTML = rowsHtml;
-  }).catch(function () {
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--red);">Unable to load report right now.</td></tr>';
-    if (typeof dbToast === 'function') dbToast('Unable to load the report right now. Please try again.', 'error');
-  });
-}
-
-function genStuRpt() {
-  var deptId = document.getElementById('arstu-dept') ? document.getElementById('arstu-dept').value : '';
-  var from = document.getElementById('arstu-fr') ? document.getElementById('arstu-fr').value : '';
-  var to = document.getElementById('arstu-to') ? document.getElementById('arstu-to').value : '';
-  var tbody = document.getElementById('arb-student');
-  if (!tbody) return;
-
-  if (!from || !to) {
-    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:36px;color:var(--tdi);">'
-      + '<span style="font-size:38px;display:block;margin-bottom:10px;"><re-icon icon="calendar"></re-icon></span>'
-      + '<div style="font-size:14px;font-weight:600;margin-bottom:4px;">Select a date range to generate the report.</div>'
-      + '<div style="font-size:12px;color:var(--tdi);">Use the date pickers above to filter by date range.</div>'
-      + '</td></tr>';
-    return;
-  }
-
-  tbody.innerHTML = _adminSkeletonTableRows(5, 6);
-
-  var url = '/attendance?';
-  if (from) url += 'from=' + encodeURIComponent(from) + '&';
-  if (to) url += 'to=' + encodeURIComponent(to) + '&';
-
-  apiCall('GET', url).then(function (attendance) {
-    attendance = Array.isArray(attendance) ? attendance : [];
-    var students = DB.get('students') || [];
-    if (deptId) {
-      students = students.filter(function (s) { return s.deptId === deptId; });
-    }
-
-    if (students.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:36px;color:var(--tdi);">'
-        + '<span style="font-size:38px;display:block;margin-bottom:10px;"><re-icon icon="graduation-cap"></re-icon></span>'
-        + '<div style="font-size:14px;font-weight:600;margin-bottom:4px;">No students found.</div>'
-        + '</td></tr>';
-      return;
-    }
-
-    var studentStats = {};
-    students.forEach(function (s) {
-      studentStats[s.regNo] = {
-        name: s.name,
-        regNo: s.regNo,
-        deptName: s.deptName || '—',
-        present: 0,
-        absent: 0
-      };
-    });
-
-    attendance.forEach(function (att) {
-      if (Array.isArray(att.records)) {
-        att.records.forEach(function (rec) {
-          if (studentStats[rec.regNo]) {
-            if (rec.status === 'present') studentStats[rec.regNo].present++;
-            else if (rec.status === 'absent') studentStats[rec.regNo].absent++;
-          }
-        });
-      }
-    });
-
-    var rowsHtml = students.map(function (s, index) {
-      var stat = studentStats[s.regNo];
-      var total = stat.present + stat.absent;
-      var pct = total > 0 ? ((stat.present / total) * 100).toFixed(1) : '0.0';
-      return '<tr>'
-        + '<td>' + (index + 1) + '</td>'
-        + '<td class="b">' + escapeHtml(stat.name) + '</td>'
-        + '<td>' + escapeHtml(stat.regNo) + '</td>'
-        + '<td>' + escapeHtml(stat.deptName) + '</td>'
-        + '<td class="b" style="color: ' + (parseFloat(pct) >= 75 ? 'var(--gD)' : 'var(--red)') + '">' + pct + '%</td>'
-        + '</tr>';
-    }).join('');
-
-    tbody.innerHTML = rowsHtml;
-  }).catch(function () {
-    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--red);">Unable to load report right now.</td></tr>';
-    if (typeof dbToast === 'function') dbToast('Unable to load the report right now. Please try again.', 'error');
-  });
-}
-
-function expAdminRpt(type, format) {
-  var activeTab = 'dept';
-  if (document.getElementById('rpt-overall') && document.getElementById('rpt-overall').style.display !== 'none') activeTab = 'overall';
-  else if (document.getElementById('rpt-student') && document.getElementById('rpt-student').style.display !== 'none') activeTab = 'student';
-
-  var tableBodyEl = document.getElementById('arb-' + activeTab);
-  if (!tableBodyEl) return;
-
-  var headers = [];
-  var rows = [];
-
-  var headerSelector = '#pg-reports #rpt-' + activeTab + ' table thead tr th';
-  document.querySelectorAll(headerSelector).forEach(function (th) {
-    headers.push(th.textContent.trim());
-  });
-
-  tableBodyEl.querySelectorAll('tr').forEach(function (tr) {
-    var row = [];
-    tr.querySelectorAll('td').forEach(function (td) {
-      row.push(td.textContent.trim());
-    });
-    if (row.length > 0) rows.push(row);
-  });
-
-  if (rows.length === 0 || (rows.length === 1 && rows[0][0].indexOf('No') === 0 || rows[0][0].indexOf('<re-icon icon="hourglass"></re-icon>') === 0)) {
-    dbToast('No data to export', 'warn');
-    return;
-  }
-
-  var allData = [headers].concat(rows);
-  var fileName = 'Attendance_Report_' + activeTab + '_' + todayIST();
-
-  if (format === 'csv') {
-    downloadCSV(allData, fileName);
-  } else if (format === 'xlsx') {
-    MusterLibs.saveSheets(fileName + '.xlsx', [{ name: 'Report', rows: allData }])
-      .catch(function (err) { dbToast('Couldn’t export the report', 'error', err); });
-  }
-}
 
 // ─── DASHBOARD ───
 function initDash() {
@@ -1829,7 +1451,7 @@ function populateChartFilters() {
       fDeptEl.setAttribute('data-disabled-reason', 'Super Admins can only view classes within their assigned department.');
     } else {
       fDeptEl.innerHTML = '<option value="">All</option>'
-        + depts.map(function (d) { return '<option value="' + d._id + '">' + d.name + '</option>'; }).join('');
+        + depts.map(function (d) { return '<option value="' + escapeHtml(d._id) + '">' + escapeHtml(d.name) + '</option>'; }).join('');
     }
   }
 
@@ -2425,6 +2047,8 @@ function _populateEditDeptForm(dept) {
   if (!dept) return;
   document.getElementById('ed-id').value = dept._id || '';
   document.getElementById('ed-nm').value = dept.name || '';
+  var twoEl = document.getElementById('ed-2code');
+  if (twoEl) twoEl.value = (dept.twoLetterCode || '').toLowerCase();
   document.getElementById('ed-cd').value = dept.code || '';
   document.getElementById('ed-num').value = dept.number || dept.deptNum || '';
   var catEl = document.getElementById('ed-category');
@@ -2655,18 +2279,21 @@ window.editDept = editDept;
 function saveEditDept() {
   var id = document.getElementById('ed-id').value;
   var name = getFieldValue('ed-nm');
-  var code = getFieldValue('ed-cd');
+  var twoLetterCode = getFieldValue('ed-2code').toLowerCase();
+  var code = getFieldValue('ed-cd').toUpperCase();
   var number = getFieldValue('ed-num');
   var category = document.getElementById('ed-category') ? document.getElementById('ed-category').value : 'programme';
-  if (!name || !code) { dbToast('Department name and code are required', 'warn'); return; }
-  if (number && !/^\d{3}$/.test(number)) { dbToast('Department Number must be exactly 3 digits', 'warn'); return; }
+  if (!name || !code) { dbToast('Department name and 3-letter code are required', 'warn'); return; }
+  if (twoLetterCode && !/^[a-z]{2}$/.test(twoLetterCode)) { dbToast('2-letter code must be exactly 2 letters (e.g. cs)', 'warn'); return; }
+  if (!/^[A-Z]{3}$/.test(code)) { dbToast('3-letter code must be exactly 3 letters (e.g. CSE)', 'warn'); return; }
+  if (number && !/^\d{3}$/.test(number)) { dbToast('Department number must be exactly 3 digits', 'warn'); return; }
 
   var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveEditDept"]');
   withBtn(btn, {
     busy: 'Saving Changes…',
     done: 'Saved Changes'
   }, function() {
-    return apiUpdateDept(id, name, code, number, category).then(function (d) {
+    return apiUpdateDept(id, name, code, number, category, null, null, twoLetterCode).then(function (d) {
       if (!d) return;
       addLog('Department Updated', '"' + name + '" (' + code + ')');
       renderDepartments();
@@ -2689,9 +2316,9 @@ function addDept() {
   var number = getFieldValue('dept-number');
   var category = document.getElementById('dept-category') ? document.getElementById('dept-category').value : 'programme';
   if (!name) { dbToast('Department name is required', 'warn'); return; }
-  if (!twoLetterCode) { dbToast('2-Letter code required (e.g. cs)', 'warn'); return; }
-  if (!code) { dbToast('3-Letter code required (e.g. CSE)', 'warn'); return; }
-  if (!number || !/^\d{3}$/.test(number)) { dbToast('3-digit register number required', 'warn'); return; }
+  if (!/^[a-z]{2}$/.test(twoLetterCode)) { dbToast('2-letter code must be exactly 2 letters (e.g. cs)', 'warn'); return; }
+  if (!/^[A-Z]{3}$/.test(code)) { dbToast('3-letter code must be exactly 3 letters (e.g. CSE)', 'warn'); return; }
+  if (!number || !/^\d{3}$/.test(number)) { dbToast('Department number must be exactly 3 digits', 'warn'); return; }
 
   var btn = document.getElementById('btn-add-dept');
   withBtn(btn, {
@@ -6601,19 +6228,28 @@ function updateNsSubjPreview() {
   var addBtn = document.getElementById('ns-add-btn');
 
   if (missing.length === 0) {
-    if (leadEl) {
-      leadEl.textContent = 'Ready to add';
-      leadEl.style.color = '#1b5e20';
-    }
-    if (descEl) descEl.textContent = ' · all required fields are filled';
-    if (addBtn && !addBtn.getAttribute('data-dup-disabled')) {
-      addBtn.classList.remove('d');
-      addBtn.classList.add('p');
-      addBtn.disabled = false;
-      addBtn.style.opacity = '1';
-      addBtn.style.cursor = 'pointer';
-      addBtn.removeAttribute('data-disabled-title');
-      addBtn.removeAttribute('data-disabled-reason');
+    var isDupDisabled = Boolean(addBtn && addBtn.getAttribute('data-dup-disabled'));
+    if (isDupDisabled) {
+      if (leadEl) {
+        leadEl.textContent = 'Duplicate subject code';
+        leadEl.style.color = '#dc2626';
+      }
+      if (descEl) descEl.textContent = ' · change the course code or short form';
+    } else {
+      if (leadEl) {
+        leadEl.textContent = 'Ready to add';
+        leadEl.style.color = '#1b5e20';
+      }
+      if (descEl) descEl.textContent = ' · all required fields are filled';
+      if (addBtn) {
+        addBtn.classList.remove('d');
+        addBtn.classList.add('p');
+        addBtn.disabled = false;
+        addBtn.style.opacity = '1';
+        addBtn.style.cursor = 'pointer';
+        addBtn.removeAttribute('data-disabled-title');
+        addBtn.removeAttribute('data-disabled-reason');
+      }
     }
   } else {
     if (leadEl) {
@@ -7139,6 +6775,7 @@ function addCls() {
         addBtn.style.cursor = 'not-allowed';
       }
       if (structureContext.deptId === deptId) renderClassSubjectView(deptId);
+      if (typeof renderDepartments === 'function') renderDepartments();
       addLog('Class Added', '"' + className + '"');
     })
     .catch(function () {
@@ -8023,7 +7660,7 @@ function _populateAndShowStuEditModal(student) {
       });
       editDeptEl.innerHTML = '<option value="">— Select —</option>'
         + stuProgDepts.map(function (d) {
-          return '<option value="' + d._id + '"' + (String(d._id) === String(student.deptId) ? ' selected' : '') + '>' + d.name + '</option>';
+          return '<option value="' + escapeHtml(d._id) + '"' + (String(d._id) === String(student.deptId) ? ' selected' : '') + '>' + escapeHtml(d.name) + '</option>';
         }).join('');
       editDeptEl.disabled = false;
       editDeptEl.style.cursor = '';
@@ -8267,16 +7904,25 @@ function addStu() {
     var _yr = regNo.substring(4, 6);
     var _dc = regNo.substring(6, 9);
     var _rl = regNo.substring(9, 12);
-    var _dp = DB.get('depts').find(function (d) { return d.number === _dc; });
-    var _tc = _dp
-      ? (_dp.twoLetterCode || (_dp.code ? _dp.code.slice(0, 2).toLowerCase() : ''))
-      : '';
+    var _dp = (DB.get('depts') || []).find(function (d) { return String(d.number) === String(_dc); });
+    if (!_dp) {
+      dbToast('No department has the number ' + _dc + ' (digits 7–9 of register number ' + regNo + ')', 'warn');
+      return;
+    }
+    var _tc = _dp.twoLetterCode || (_dp.code ? _dp.code.slice(0, 2).toLowerCase() : '');
+    if (!_tc || _tc.length !== 2) {
+      dbToast('Department "' + (_dp.name || _dc) + '" is missing its 2-letter code', 'warn');
+      return;
+    }
     trackId = buildStuTrackId(_yr, _tc, _rl);
     // Write it back into the field so the user can see it
     var _tidEl = document.getElementById('stu-trackId');
     if (_tidEl) _tidEl.value = trackId;
   }
-  if (!trackId) { dbToast('Track ID could not be generated — ensure the department has a 2-letter code', 'warn'); return; }
+  if (!trackId) {
+    dbToast(regNo.length < 12 ? 'Enter a valid 12-digit register number first' : ('Could not build Track ID from register number ' + regNo), 'warn');
+    return;
+  }
   var year = document.getElementById('stu-year') ? document.getElementById('stu-year').value : '';
   var batch = document.getElementById('stu-batch') ? document.getElementById('stu-batch').value : '';
   var courseType = document.getElementById('stu-courseType') ? document.getElementById('stu-courseType').value : '';
@@ -10842,7 +10488,7 @@ function _populateEditTeacherForm(teacher) {
     } else {
       deptSelectEl.innerHTML = '<option value="">— Select —</option>' + depts.map(function (d) {
         var selected = (String(d._id) === String(teacherDeptId) || (tDept && (d.name === tDept || d.code === tDept))) ? ' selected' : '';
-        return '<option value="' + d._id + '"' + selected + '>' + d.name + '</option>';
+        return '<option value="' + escapeHtml(d._id) + '"' + selected + '>' + escapeHtml(d.name) + '</option>';
       }).join('');
       deptSelectEl.disabled = false;
       deptSelectEl.style.cursor = '';
@@ -11056,6 +10702,7 @@ function saveTchEdit() {
   }, function() {
     return apiUpdateTeacher(currentTeacherId, updates, name).then(function (d) {
       if (!d) return;
+      if (typeof window.clearModalDraft === 'function') window.clearModalDraft('m-tch-detail');
       addLog('Teacher Updated', '"' + name + '"');
       openTeacherModal(currentTeacherId, 'overview');
       _refreshTeacherList();
@@ -11581,12 +11228,12 @@ function populateAdminDropdowns() {
   ['nc-dept', 'ec-dept'].forEach(function (id) {
     var el = document.getElementById(id);
     if (el) el.innerHTML = '<option value="">— Select —</option>'
-      + classDepts.map(function (d) { return '<option value="' + d._id + '">' + d.name + '</option>'; }).join('');
+      + classDepts.map(function (d) { return '<option value="' + escapeHtml(d._id) + '">' + escapeHtml(d.name) + '</option>'; }).join('');
   });
   ['ns-dept', 'es-dept'].forEach(function (id) {
     var el = document.getElementById(id);
     if (el) el.innerHTML = '<option value="">— Select —</option>'
-      + depts.map(function (d) { return '<option value="' + d._id + '">' + d.name + '</option>'; }).join('');
+      + depts.map(function (d) { return '<option value="' + escapeHtml(d._id) + '">' + escapeHtml(d.name) + '</option>'; }).join('');
   });
 
   populateTeacherDeptDropdown();
@@ -12033,7 +11680,16 @@ function syncFromAPI(collection, apiPath) {
       return r.json();
     })
     .then(function (data) {
-      var arr = Array.isArray(data) ? data : (data && Array.isArray(data.data) ? data.data : null);
+      // BUG-002: Support paged API responses ({ users, students, logs, items }) in addition to arrays / { data: [] }
+      var arr = Array.isArray(data)
+        ? data
+        : (data && Array.isArray(data.data)
+          ? data.data
+          : (data && Array.isArray(data.users)
+            ? data.users
+            : (data && Array.isArray(data.students)
+              ? data.students
+              : (data && Array.isArray(data.items) ? data.items : null))));
       if (arr) {
         DB.set(collection, arr);
         return arr;
@@ -12161,8 +11817,9 @@ function apiAddDept(name, code, number, twoLetterCode, category, hodId, hodName)
     });
 }
 
-function apiUpdateDept(id, name, code, number, category, hodId, hodName) {
+function apiUpdateDept(id, name, code, number, category, hodId, hodName, twoLetterCode) {
   var payload = { name: name, code: code, number: number, category: category || 'programme' };
+  if (twoLetterCode) payload.twoLetterCode = twoLetterCode;
   if (hodName) payload.hodName = hodName;
   if (hodId) payload.hodId = hodId; // only include hodId when non-empty
   return apiCall('PUT', '/depts/' + id, payload)
@@ -12419,6 +12076,8 @@ function apiAddStudent(data) {
           throw new Error('Error: ' + d.error);
         }
         return syncFromAPI('students', '/students').then(function () {
+          var stuModal = btn && btn.closest ? btn.closest('.modal-bg') : null;
+          if (stuModal && typeof window.clearModalDraft === 'function') window.clearModalDraft(stuModal);
           return d;
         });
       });

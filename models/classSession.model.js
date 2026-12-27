@@ -121,6 +121,8 @@ const ClassSessionSchema = new mongoose.Schema({
   attendance: {
     savedAt:           { type: Date, default: null },
     savedBy:           { type: String, default: null, maxlength: 120, trim: true },
+    lastEditedAt:      { type: Date, default: null },
+    lastEditedBy:      { type: String, default: null, maxlength: 120, trim: true },
     minutesAfterStart: { type: Number, default: null },
     onTime:            { type: Boolean, default: null },
     present:           { type: Number, default: 0 },

@@ -156,7 +156,7 @@ const PATHS = {
   autogen:       { Teacher: timetable('autogen') },
   slotRequest:   { Teacher: () => '/hod/inbox' },
   substitution:  { Teacher: c => (c.reason === own ? '/teacher/leaves/applications' : '/teacher/leaves/duties') },
-  repShare:      { Teacher: () => '/teacher/attendance', Student: () => '/student/attendance' },
+  repShare:      { Teacher: () => '/teacher/attendance', Student: () => '/student/reports' },
   grievance:     { Teacher: c => (c.reason === 'grievance_filer' ? '/teacher/grievance' : '/admin/grievance') },
   access:        { Teacher: () => '/teacher/profile' },
   accessRequest: { Teacher: adminOnly('/admin/access/requests') },
@@ -175,13 +175,18 @@ function homeFor(access) {
 }
 
 /** The page a notice opens for this reader, or null. `access` is the reader's resolved page access. */
-function pathFor({ type, kind, model, reason, access }) {
+function pathFor({ type, kind, model, reason, access, subjectId }) {
   const { TYPES } = require('./types');
   const link = TYPES[type] && TYPES[type].link;
   const target = (link !== null && BY_KIND[kind] && BY_KIND[kind][model]) || (link && PATHS[link] && PATHS[link][model]);
   if (!target) return null;
   const pages = (access && access.pages) || {};
-  return target({ reason: reason || '', can: page => Boolean(pages[page] || pages['*']) });
+  const base = target({ reason: reason || '', can: page => Boolean(pages[page] || pages['*']) });
+  if (!base) return null;
+  if (subjectId && base === '/hod/inbox' && ['facultyLeaveHod', 'facultyLeavePrincipal', 'teacherLeave', 'studentLeave', 'od'].includes(kind)) {
+    return `${base}?request=${encodeURIComponent(String(subjectId))}`;
+  }
+  return base;
 }
 
 // Records whose module has a detail route: its own 200/403/404 is the access check.
@@ -210,7 +215,8 @@ async function open(mine, id, { from }) {
   const { row, event } = await loadMine(mine, id);
   const path = pathFor({
     type: event.type, kind: event.subject && event.subject.kind, model: mine.recipientModel,
-    reason: row.reason && row.reason.code, access: from.access
+    reason: row.reason && row.reason.code, access: from.access,
+    subjectId: event.subject && event.subject.id
   });
   if (!path || !(await stillReachable(event.subject, from))) {
     throw new ActionError(404, 'NOT_FOUND', 'The record is no longer there or is out of your reach');

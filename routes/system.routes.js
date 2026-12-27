@@ -111,14 +111,20 @@ router.post('/backup/cancel/:jobId', authMiddleware, validate(S['POST /backup/ca
 
 // GET /api/system/backup/schedule - Read backup schedule & pre-delete safety configuration
 router.get('/backup/schedule', authMiddleware, validate(S['GET /backup/schedule']), requirePage('control', 'view', { tab: 'backup' }), checkControlPortalGuard, asyncHandler(async (req, res) => {
-  const cfg = (await getSetting('backup').catch(() => null)) || {
+  const [cfgRaw, mailerRaw] = await Promise.all([
+    getSetting('backup').catch(() => null),
+    getSetting('mailer').catch(() => null)
+  ]);
+  const cfg = cfgRaw || {
     scheduleEnabled: true,
     time: '02:00',
     keepLast: 14,
     backupBeforeDelete: true,
     emailReport: true
   };
-  res.json({ ok: true, data: cfg });
+  const mailEnabled = Boolean(mailerRaw && mailerRaw.enabled !== false && mailerRaw.provider !== 'none');
+  const isDev = process.env.NODE_ENV === 'development';
+  res.json({ ok: true, data: { ...cfg, mailEnabled, isDev } });
 }));
 
 // PUT /api/system/backup/schedule - Update backup schedule & safety configuration
@@ -251,7 +257,9 @@ router.get('/data-safety/overview', authMiddleware, validate(S['GET /data-safety
       key: 'schedule',
       ok: backupCfg.scheduleEnabled !== false,
       title: backupCfg.scheduleEnabled !== false ? 'Next backup is scheduled' : 'Automatic daily backup is off',
-      detail: backupCfg.scheduleEnabled !== false ? `Daily at ${backupCfg.time || '02:00'} (server time)` : 'Turn on in Backups › Schedule'
+      detail: backupCfg.scheduleEnabled !== false
+        ? `Daily at ${backupCfg.time || '02:00'} (server time)${process.env.NODE_ENV === 'development' ? ' · Dev mode: runs only if online at exact minute' : ''}`
+        : 'Turn on in Backups › Schedule'
     },
     {
       key: 'drive',
@@ -285,6 +293,9 @@ router.get('/data-safety/overview', authMiddleware, validate(S['GET /data-safety
   ];
 
   const keyConfigured = Boolean(process.env.BACKUP_ENCRYPTION_KEY || process.env.FIELD_ENCRYPTION_KEY || process.env.JWT_SECRET);
+  const mailerRaw = await getSetting('mailer').catch(() => null);
+  const mailEnabled = Boolean(mailerRaw && mailerRaw.enabled !== false && mailerRaw.provider !== 'none');
+  const isDev = process.env.NODE_ENV === 'development';
 
   res.json({
     ok: true,
@@ -292,6 +303,8 @@ router.get('/data-safety/overview', authMiddleware, validate(S['GET /data-safety
       score: checks.filter(c => c.ok).length,
       totalChecks: checks.length,
       checks,
+      isDev,
+      mailEnabled,
       encryption: {
         algorithm: 'AES-256-GCM',
         keyConfigured
@@ -518,7 +531,7 @@ router.get('/export/overview', authMiddleware, validate(S['GET /export/overview'
     M.Teacher.countDocuments(),
     M.ClassAttendance.countDocuments(),
     M.StudentAttendance.countDocuments(),
-    M.Department.find().select('_id name code').sort({ name: 1 }).lean(),
+    M.Department.find().select('_id name code category').sort({ name: 1 }).lean(),
     M.Class.find().select('_id className name department deptCode batch').sort({ className: 1 }).lean(),
     M.Student.distinct('batch'),
     M.Teacher.distinct('designation'),
@@ -550,7 +563,13 @@ router.get('/export/overview', authMiddleware, validate(S['GET /export/overview'
         all: totalBackupDocs
       },
       filters: {
-        departments: depts.map(d => ({ id: String(d._id), name: d.name, code: d.code || '' })),
+        departments: depts.map(d => ({ id: String(d._id), name: d.name, code: d.code || '', category: d.category || 'programme' })),
+        programmeDepartments: depts
+          .filter(d => {
+            const cat = String(d?.category || 'programme').trim().toLowerCase();
+            return cat !== 'supporting' && cat !== 'service';
+          })
+          .map(d => ({ id: String(d._id), name: d.name, code: d.code || '', category: d.category || 'programme' })),
         batches: (batches || []).filter(Boolean).sort(),
         designations: (designations || []).filter(Boolean).sort(),
         classes: classes.map(c => ({ id: String(c._id), name: c.className || c.name || '' }))

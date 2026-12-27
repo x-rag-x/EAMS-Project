@@ -115,64 +115,21 @@ function getGdriveCmd() {
   return 'gdrive';
 }
 
-let _cachedDriveToken = null;
-let _driveTokenExpiresAt = 0;
+const googleOAuthService = require('../services/googleOAuth.service');
+
+/**
+ * Clears cached Google Drive access token (called after OAuth relink/disconnect/mode switch).
+ */
+function resetDriveTokenCache() {
+  googleOAuthService.invalidateTokenCache('drive');
+}
 
 /**
  * Retrieves or refreshes Google OAuth2 access token for Google Drive API v3.
- * Prioritizes environment variables, falling back to local plugin token file.
+ * Uses encrypted DB OAuth vault (same or separate mode) with .env fallback.
  */
 async function getDriveAccessToken() {
-  if (_cachedDriveToken && Date.now() < _driveTokenExpiresAt - 60000) {
-    return _cachedDriveToken;
-  }
-
-  let clientId = process.env.GDRIVE_CLIENT_ID;
-  let clientSecret = process.env.GDRIVE_CLIENT_SECRET;
-  let refreshToken = process.env.GDRIVE_REFRESH_TOKEN;
-
-  if ((!clientId || !clientSecret || !refreshToken) && process.env.NODE_ENV === 'development' && process.env.ALLOW_MCP_FALLBACK === 'true') {
-    const localTokenPath = path.join(os.homedir(), '.gemini', 'antigravity', 'plugin_data', 'gdrive', 'token.json');
-    if (fs.existsSync(localTokenPath)) {
-      try {
-        const raw = JSON.parse(fs.readFileSync(localTokenPath, 'utf8'));
-        clientId = clientId || raw.client_id;
-        clientSecret = clientSecret || raw.client_secret;
-        refreshToken = refreshToken || raw.token?.refresh_token;
-      } catch (e) {
-        // ignore JSON parse error
-      }
-    }
-  }
-
-  if (!clientId || !clientSecret || !refreshToken) {
-    return null;
-  }
-
-  try {
-    const res = await fetch('https://oauth2.googleapis.com/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        client_id: clientId,
-        client_secret: clientSecret,
-        refresh_token: refreshToken,
-        grant_type: 'refresh_token'
-      })
-    });
-
-    const data = await res.json();
-    if (data.access_token) {
-      _cachedDriveToken = data.access_token;
-      _driveTokenExpiresAt = Date.now() + (parseInt(data.expires_in, 10) || 3600) * 1000;
-      return _cachedDriveToken;
-    }
-    console.warn('[GoogleDrive] Access token refresh response:', data);
-  } catch (err) {
-    console.warn('[GoogleDrive] Error refreshing Drive access token:', err.message);
-  }
-
-  return null;
+  return googleOAuthService.getAccessToken('drive');
 }
 
 /**
@@ -709,6 +666,7 @@ module.exports = {
   BULK_BACKUP_FOLDER_ID,
   resolveDriveFolderId,
   getDriveAccessToken,
+  resetDriveTokenCache,
   isDriveSyncEnabled,
   makeDriveDisabledError,
   DRIVE_DISABLED_MSG

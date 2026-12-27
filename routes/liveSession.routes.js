@@ -152,8 +152,9 @@ router.post('/start', authMiddleware, checkLiveSessionGuard, validate(S['POST /s
     });
 
     // Mirror to ScanLiveSession for draft review and reporting
+    let scanStartedAt = null;
     try {
-      await M.ScanLiveSession.create({
+      const scanDoc = await M.ScanLiveSession.create({
         sessionTrackId: trackId,
         teacherId: req.user._id,
         teacherTrackId,
@@ -173,6 +174,7 @@ router.post('/start', authMiddleware, checkLiveSessionGuard, validate(S['POST /s
         records: [],
         qrCodes: []
       });
+      scanStartedAt = scanDoc && scanDoc.startedAt ? scanDoc.startedAt : null;
     } catch (scanErr) {
       console.warn('ScanLiveSession creation notice:', scanErr.message);
     }
@@ -214,6 +216,7 @@ router.post('/start', authMiddleware, checkLiveSessionGuard, validate(S['POST /s
     }
 
     const sessionPayload = session.toObject ? session.toObject() : { ...session };
+    sessionPayload.startedAt = scanStartedAt || session.createdAt || null;
     sessionPayload.combinedClassIds = allClassIds.length > 1 ? allClassIds.map(String) : [];
     sessionPayload.combinedClasses = classDocs.map(c => ({ classId: String(c._id), name: c.name || '' }));
     sessionPayload.roomHallNo = resolvedRoom.room?.hallNo || '';

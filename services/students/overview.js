@@ -90,20 +90,85 @@ async function attendance(stu, identifiers) {
   return { percentage: percentageOf(record), held, present, absent: held - present, bySubject, byMonth };
 }
 
+function safeHref(url) {
+  const s = String(url || '').trim();
+  return /^https?:\/\//i.test(s) ? s : '';
+}
+
 async function activities(stu) {
   const rows = await M.ODRequest.find({ studentTrackId: stu.trackId }).sort({ createdAt: -1 }).limit(20).lean();
   return rows.map(od => {
     const event = od.eventDetails || {};
-    const dates = od.dates || [];
+    const dates = Array.isArray(od.dates) ? od.dates.filter(Boolean).sort() : [];
+    const from = event.startDate || dates[0] || '';
+    const to = event.endDate || dates[dates.length - 1] || from;
+    const outcome = od.outcome || {};
+    const outcomeEv = outcome.evidence || {};
+    const verification = od.verification || {};
+    const approvalChain = Array.isArray(od.approvalChain) ? od.approvalChain.map(step => ({
+      stage: step.stage || '',
+      approverName: step.approverName || '',
+      approverRole: step.approverRole || '',
+      status: step.status || '',
+      decidedAt: step.decidedAt || null,
+      remarks: step.remarks || ''
+    })) : [];
+    const evidence = Array.isArray(od.evidenceAtRequest) ? od.evidenceAtRequest.map(ev => ({
+      type: ev.type || 'event_proof',
+      fileName: ev.fileName || '',
+      webViewLink: safeHref(ev.webViewLink)
+    })).filter(ev => ev.fileName || ev.webViewLink) : [];
+    const partialRejections = Array.isArray(od.partialRejections) ? od.partialRejections.map(pr => ({
+      dates: Array.isArray(pr.dates) ? pr.dates.filter(Boolean) : [],
+      periods: Array.isArray(pr.periods) ? pr.periods : [],
+      rejectedBy: pr.rejectedBy || '',
+      rejectedAt: pr.rejectedAt || null,
+      reason: pr.reason || ''
+    })) : [];
     return {
       id: String(od._id),
       requestId: od.requestId || '',
       name: event.name || event.eventName || event.title || 'On-duty request',
       organizer: event.organizer || event.hostCollege || event.venue || '',
-      from: dates[0] || '',
-      to: dates[dates.length - 1] || '',
-      days: od.daysCount || dates.length,
-      status: od.status || ''
+      type: event.type || '',
+      subType: event.subType || '',
+      level: event.level || '',
+      mode: event.mode || '',
+      hostCollege: event.hostCollege || '',
+      venue: event.venue || '',
+      city: event.city || '',
+      websiteUrl: safeHref(event.websiteUrl),
+      description: event.description || '',
+      from,
+      to,
+      dates,
+      days: od.daysCount || dates.length || 0,
+      coverage: od.coverage || '',
+      periods: Array.isArray(od.periods) ? od.periods : [],
+      isGroupOD: Boolean(od.isGroupOD),
+      mentorName: od.mentorName || '',
+      advisorName: od.advisorName || '',
+      substituteRepName: od.substituteRepName || '',
+      status: od.status || '',
+      currentStage: od.currentStage || '',
+      createdAt: od.createdAt || null,
+      outcome: {
+        primaryOutcome: outcome.primaryOutcome || '',
+        submittedAt: outcome.submittedAt || null,
+        dueAt: outcome.dueAt || null,
+        fileName: outcomeEv.fileName || '',
+        webViewLink: safeHref(outcomeEv.webViewLink)
+      },
+      evidence,
+      verification: {
+        status: verification.status || '',
+        verifiedByName: verification.verifiedByName || '',
+        verifiedByRole: verification.verifiedByRole || '',
+        verifiedAt: verification.verifiedAt || null,
+        comment: verification.comment || ''
+      },
+      approvalChain,
+      partialRejections
     };
   });
 }

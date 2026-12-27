@@ -3,6 +3,7 @@ const { getTimetable } = require('../services/timetableEffective');
 const { blockRows } = require('./sessionBlocks');
 const { staffAwayOn } = require('./staffLeave');
 const { coverCounts, coverText, UNDECIDED } = require('../services/coverDuties');
+const { addTeacherKeys, teacherMatchesSet } = require('./teacherMatch');
 
 /**
  * Free-Teacher Finder Engine
@@ -93,10 +94,10 @@ async function getFreeTeachers({
         for (const slot of Object.values(slots)) {
           if (!slot || slot.day !== dName) continue;
           const sP = Number(slot.period);
-          const tId = slot.teacherTrackId || slot.teacherId;
-          if (!tId) continue;
-          if (sP === pNum) busyTeacherTrackIds.add(String(tId));
-          else if (sP === pNum - 1 || sP === pNum + 1) adjacentTeacherTrackIds.add(String(tId));
+          const span = Math.max(1, Number(slot.span || slot.duration || 1));
+          if (!slot.teacherTrackId && !slot.teacherId) continue;
+          if (sP <= pNum && pNum < sP + span) addTeacherKeys(busyTeacherTrackIds, slot);
+          else if (sP === pNum - 1 || (sP + span - 1) === pNum - 1 || sP === pNum + 1) addTeacherKeys(adjacentTeacherTrackIds, slot);
         }
       }
     }
@@ -109,8 +110,8 @@ async function getFreeTeachers({
     M.Override.find({ date: new Date(targetDate + 'T00:00:00.000Z'), type: 'substitute', status: 'confirmed', period: pNum }).select('substituteTeacher newSlot').lean()
   ]);
   for (const ov of covering) {
-    const taker = ov.substituteTeacher?.trackId || ov.newSlot?.teacherTrackId;
-    if (taker) busyTeacherTrackIds.add(taker);
+    addTeacherKeys(busyTeacherTrackIds, ov.substituteTeacher);
+    addTeacherKeys(busyTeacherTrackIds, ov.newSlot);
   }
 
   // Check for RESERVED teachers (holding an accepted-but-pending substitution)

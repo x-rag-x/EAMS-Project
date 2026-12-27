@@ -358,13 +358,59 @@ router.get('/students', denyStudents, validate(S['GET /students']), async (req, 
       query.$or = [{ fullName: sRegex }, { registerNo: sRegex }, { username: sRegex }];
     }
 
-    const students = await M.Student.find(query)
-      .select('fullName registerNo username class section classId deptId trust trackId')
-      .populate('deptId', 'name code')
-      .populate('classId', 'name batch section')
-      .sort({ 'trust.score': 1 }) // lowest trust first
-      .limit(200)
-      .lean();
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 200));
+    const skip = (page - 1) * limit;
+    const now = new Date();
+
+    const [total, students, aggStats, matchingIds] = await Promise.all([
+      M.Student.countDocuments(query),
+      M.Student.find(query)
+        .select('fullName registerNo username class section classId deptId trust trackId')
+        .populate('deptId', 'name code')
+        .populate('classId', 'name batch section')
+        .sort({ 'trust.score': 1, _id: 1 }) // lowest trust first, stable tie-breaker for paging
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      M.Student.aggregate([
+        { $match: query },
+        {
+          $project: {
+            score: { $ifNull: ['$trust.score', 100] },
+            isLocked: { $gt: ['$trust.lockedUntil', now] }
+          }
+        },
+        {
+          $group: {
+            _id: null,
+            locked: {
+              $sum: {
+                $cond: [{ $or: ['$isLocked', { $lt: ['$score', 40] }] }, 1, 0]
+              }
+            },
+            normal: {
+              $sum: {
+                $cond: [{ $and: [{ $gte: ['$score', 80] }, { $not: '$isLocked' }] }, 1, 0]
+              }
+            }
+          }
+        }
+      ]),
+      M.Student.find(query).select('_id').lean()
+    ]);
+
+    const allStudentIds = matchingIds.map(s => s._id);
+    const trustedDeviceStudentIds = allStudentIds.length
+      ? await M.StudentDevice.distinct('studentId', { studentId: { $in: allStudentIds }, status: 'TRUSTED' })
+      : [];
+    const statRow = (aggStats && aggStats[0]) || { locked: 0, normal: 0 };
+    const stats = {
+      total,
+      locked: statRow.locked || 0,
+      normal: statRow.normal || 0,
+      withDevice: trustedDeviceStudentIds.length
+    };
 
     const studentIds = students.map(s => s._id);
     const devices = await M.StudentDevice.find({
@@ -382,6 +428,11 @@ router.get('/students', denyStudents, validate(S['GET /students']), async (req, 
     return res.json({
       ok: true,
       count: students.length,
+      total,
+      page,
+      limit,
+      pages: Math.max(1, Math.ceil(total / limit)),
+      stats,
       students: students.map(s => {
         const score = typeof s.trust?.score === 'number' ? s.trust.score : 100;
         const lockedUntil = s.trust?.lockedUntil ? new Date(s.trust.lockedUntil) : null;

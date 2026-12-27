@@ -66,10 +66,9 @@
     admin: {
       file: 'admin.html',
       wired: true,
-      tabs: 'dashboard:dash department:depts class:struct student:students teacher:teachers access:roles reports:reports trust:trust grievance:grievance notifications:notifications profile:profile logs:logs',
+      tabs: 'dashboard:dash department:depts class:struct student:students teacher:teachers access:roles trust:trust grievance:grievance notifications:notifications profile:profile logs:logs',
       subs: {
         access: 'departments:departments wardens:wardens institution:institution requests:requests portal-admins:portal-admins',
-        reports: 'department:dept overall:overall student:student',
         trust: 'settings:settings students:students windows:windows queues:queues history:history'
       },
       pops: 'add-dept:m-add-dept edit-dept:m-edit-dept:department add-class:m-add-class-quick class-detail:m-cls-detail:class ' +
@@ -167,6 +166,7 @@
       wired: true,
       legacy: 'hash',
       tabs: 'dashboard:dashboard attendance:attendance requests:requests timetable:timetable reports:rep-att notifications:notifications profile:profile',
+      alias: { 'rep-att': 'reports' },
       subs: { requests: 'leave:leave od:od' },
       alias: { leave: 'requests/leave', od: 'requests/od' },
       pops: 'change-password:m-chpw login-activity:m-activity od-outcome:modal-od-outcome:od ' +

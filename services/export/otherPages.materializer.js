@@ -11,6 +11,7 @@
 
 const mongoose = require('mongoose');
 const crypto = require('crypto');
+const ExcelJS = require('exceljs');
 const M = require('../../models');
 const { renderWorkbook } = require('./renderers/xlsx.renderer');
 const { buildRegistry } = require('../registryBuilder');
@@ -132,6 +133,139 @@ async function materializeArchivePdf(draft, req, kind) {
   return { buffer, fileName: `${archive.archiveId}_record_${draft.exportTrackId}.pdf`, mimeType: 'application/pdf', recordCount: 1 };
 }
 
+const REDACTED_EXPORT_KEYS = new Set(['password', 'passHash', 'passwordHash', 'resetToken', 'sessionToken', 'refreshToken', '__v']);
+
+function sanitizeExportVal(val) {
+  if (val === null || val === undefined) return '';
+  if (val instanceof Date) return val.toISOString();
+  if (typeof val === 'object') {
+    if (val._bsontype === 'ObjectId' || val._bsontype === 'ObjectID') return String(val);
+    try { return JSON.stringify(val); } catch (_) { return String(val); }
+  }
+  return val;
+}
+
+function addDocsSheet(wb, rawName, docs) {
+  const used = new Set(wb.worksheets.map(ws => ws.name.toLowerCase()));
+  let name = String(rawName || 'Data').replace(/[\\/*?:[\]]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 31) || 'Data';
+  let idx = 2;
+  while (used.has(name.toLowerCase())) {
+    const suffix = ` (${idx++})`;
+    name = name.slice(0, 31 - suffix.length) + suffix;
+  }
+  const ws = wb.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] });
+  const rows = Array.isArray(docs) ? docs : [];
+  if (!rows.length) {
+    ws.addRow(['No records found']);
+    ws.getRow(1).font = { italic: true, color: { argb: 'FF607464' } };
+    return;
+  }
+  const preferred = [
+    '_id', 'trackId', 'regNo', 'rollNo', 'name', 'fullName', 'username',
+    'email', 'phone', 'department', 'deptCode', 'batch', 'year', 'sem',
+    'section', 'designation', 'role', 'status', 'date', 'classId',
+    'studentTrackId', 'overallPercentage', 'isFinalized', 'createdAt'
+  ];
+  const keySet = new Set();
+  for (const r of rows) {
+    if (!r || typeof r !== 'object') continue;
+    for (const k of Object.keys(r)) {
+      if (!REDACTED_EXPORT_KEYS.has(k)) keySet.add(k);
+    }
+  }
+  const keys = [
+    ...preferred.filter(k => keySet.has(k)),
+    ...Array.from(keySet).filter(k => !preferred.includes(k)).sort()
+  ];
+  ws.addRow(keys);
+  const hdr = ws.getRow(1);
+  hdr.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+  hdr.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1B5E20' } };
+  hdr.alignment = { vertical: 'middle', horizontal: 'left' };
+  hdr.height = 24;
+
+  for (const r of rows) {
+    ws.addRow(keys.map(k => sanitizeExportVal(r ? r[k] : '')));
+  }
+  keys.forEach((k, i) => {
+    const col = ws.getColumn(i + 1);
+    col.width = Math.min(48, Math.max(14, k.length + 6));
+  });
+}
+
+async function buildControlExportXlsx({ type, draft, rowCount, studentCount, payloadData }) {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Muster';
+  wb.created = new Date();
+
+  if (type === 'all') {
+    const data = payloadData || {};
+    addDocsSheet(wb, 'Summary', [
+      { field: 'Track ID', value: draft.exportTrackId },
+      { field: 'Exported By', value: draft.userName },
+      { field: 'Exported At', value: new Date().toISOString() },
+      { field: 'Dataset', value: 'Everything (Full Export)' },
+      { field: 'Total Students', value: studentCount },
+      { field: 'Total Rows', value: rowCount },
+      { field: 'Students', value: (data.students || []).length },
+      { field: 'Teachers', value: (data.teachers || []).length },
+      { field: 'Departments', value: (data.departments || []).length },
+      { field: 'Classes', value: (data.classes || []).length },
+      { field: 'Subjects', value: (data.subjects || []).length },
+      { field: 'Class Attendance', value: (data.classAttendance || []).length },
+      { field: 'Student Attendance', value: (data.studentAttendance || []).length },
+      { field: 'Assignments', value: (data.assignments || []).length }
+    ]);
+    addDocsSheet(wb, 'Students', data.students);
+    addDocsSheet(wb, 'Teachers', data.teachers);
+    addDocsSheet(wb, 'Departments', data.departments);
+    addDocsSheet(wb, 'Classes', data.classes);
+    addDocsSheet(wb, 'Subjects', data.subjects);
+    addDocsSheet(wb, 'Class Attendance', data.classAttendance);
+    addDocsSheet(wb, 'Student Attendance', data.studentAttendance);
+    addDocsSheet(wb, 'Assignments', data.assignments);
+  } else if (type === 'attendance') {
+    const data = payloadData || {};
+    addDocsSheet(wb, 'Class Attendance', data.classAttendance);
+    addDocsSheet(wb, 'Student Attendance', data.studentAttendance);
+  } else if (type === 'students') {
+    addDocsSheet(wb, 'Students', payloadData);
+  } else if (type === 'teachers') {
+    addDocsSheet(wb, 'Teachers', payloadData);
+  } else {
+    addDocsSheet(wb, 'Export', Array.isArray(payloadData) ? payloadData : []);
+  }
+
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+async function resolveDeptQuery(rawDept) {
+  const deptFilter = typeof rawDept === 'string' ? rawDept.trim() : '';
+  if (!deptFilter) return null;
+  const matchedDept = await M.Department.findOne({
+    $or: [{ name: deptFilter }, { code: deptFilter.toUpperCase() }]
+  }).select('_id name code').lean();
+  if (matchedDept) {
+    const ors = [{ deptId: matchedDept._id }, { department: matchedDept.name }];
+    if (matchedDept.code) ors.push({ deptCode: String(matchedDept.code).toUpperCase() });
+    return { $or: ors };
+  }
+  return { $or: [{ department: deptFilter }, { deptCode: deptFilter.toUpperCase() }] };
+}
+
+async function resolveClassIdFilter(rawClassId) {
+  const clean = typeof rawClassId === 'string' ? rawClassId.trim() : '';
+  if (!clean) return null;
+  const clsDoc = mongoose.isValidObjectId(clean)
+    ? await M.Class.findById(clean).select('_id trackId className name').lean()
+    : await M.Class.findOne({ $or: [{ trackId: clean }, { className: clean }, { name: clean }] }).select('_id trackId className name').lean();
+  if (clsDoc) {
+    const keys = [...new Set([String(clsDoc._id), clsDoc.trackId, clsDoc.className, clsDoc.name].filter(Boolean))];
+    return { $in: keys };
+  }
+  return clean;
+}
+
 async function materializeControlSystemExport(draft, req) {
   if (!req || !req.user || !isSudo(req)) {
     throw Object.assign(new Error('Forbidden: Control system export requires Sudo Admin'), { status: 403 });
@@ -139,54 +273,102 @@ async function materializeControlSystemExport(draft, req) {
   const opts = draft.config?.options || {};
   const strOrEmpty = (v) => (typeof v === 'string' ? v.trim() : '');
   const type = String(opts.type || 'all').toLowerCase();
-  const format = String(opts.format || 'xlsx').toLowerCase();
+  const rawFormat = String(opts.format || draft.format || 'xlsx').toLowerCase();
+  const format = rawFormat === 'json' ? 'json' : 'xlsx';
   const studentCount = await M.Student.countDocuments({});
   let rowCount = 0;
   let payload;
+  let payloadData = [];
 
   if (type === 'all') {
-    const [students, teachers, classes, departments, subjects, attendance] = await Promise.all([
+    const [students, teachers, departments, classes, subjects, classAttendance, studentAttendance, assignments] = await Promise.all([
       M.Student.find().select('-password').lean(),
       M.Teacher.find().select('-password').lean(),
-      M.Class.find().lean(),
       M.Department.find().lean(),
+      M.Class.find().lean(),
       M.Subject.find().lean(),
-      M.Attendance.find().sort({ date: -1 }).limit(10000).lean()
+      M.ClassAttendance.find().sort({ date: -1 }).lean(),
+      M.StudentAttendance.find().lean(),
+      M.Assignment.find().lean()
     ]);
-    rowCount = students.length + teachers.length + classes.length + departments.length + subjects.length + attendance.length;
+    rowCount = students.length + teachers.length + departments.length + classes.length + subjects.length + classAttendance.length + studentAttendance.length + assignments.length;
+    payloadData = { students, teachers, departments, classes, subjects, classAttendance, studentAttendance, assignments };
     payload = {
       meta: { exportedAt: new Date().toISOString(), exportedBy: draft.userName, trackId: draft.exportTrackId, type, format, totalStudents: studentCount, rowCount },
-      data: { students, teachers, classes, departments, subjects, attendance }
+      data: payloadData
     };
   } else if (type === 'students') {
     const q = {};
-    if (strOrEmpty(opts.dept)) q.department = strOrEmpty(opts.dept);
+    const deptQ = await resolveDeptQuery(opts.dept);
+    if (deptQ) Object.assign(q, deptQ);
     if (strOrEmpty(opts.batch)) q.batch = strOrEmpty(opts.batch);
     const data = await M.Student.find(q).select('-password').lean();
     rowCount = data.length;
+    payloadData = data;
     payload = { meta: { exportedAt: new Date().toISOString(), exportedBy: draft.userName, trackId: draft.exportTrackId, type, format, totalStudents: studentCount, rowCount }, data };
   } else if (type === 'teachers') {
     const q = {};
-    if (strOrEmpty(opts.dept)) q.department = strOrEmpty(opts.dept);
+    const deptQ = await resolveDeptQuery(opts.dept);
+    if (deptQ) Object.assign(q, deptQ);
     if (strOrEmpty(opts.designation)) q.designation = strOrEmpty(opts.designation);
     const data = await M.Teacher.find(q).select('-password').lean();
     rowCount = data.length;
+    payloadData = data;
     payload = { meta: { exportedAt: new Date().toISOString(), exportedBy: draft.userName, trackId: draft.exportTrackId, type, format, totalStudents: studentCount, rowCount }, data };
   } else if (type === 'attendance') {
-    const q = {};
+    const classFilter = await resolveClassIdFilter(opts.classId);
+    const qClass = {};
+    const qStu = {};
+    if (classFilter) {
+      qClass.classId = classFilter;
+      qStu.classId = classFilter;
+    }
     const fromStr = strOrEmpty(opts.from);
     const toStr = strOrEmpty(opts.to);
     if (fromStr || toStr) {
-      q.date = {};
-      if (fromStr) q.date.$gte = fromStr;
-      if (toStr) q.date.$lte = toStr;
+      qClass.date = {};
+      if (fromStr) {
+        const dFrom = new Date(fromStr.length === 10 ? `${fromStr}T00:00:00.000Z` : fromStr);
+        if (!Number.isNaN(dFrom.getTime())) qClass.date.$gte = dFrom;
+      }
+      if (toStr) {
+        const dTo = new Date(toStr.length === 10 ? `${toStr}T23:59:59.999Z` : toStr);
+        if (!Number.isNaN(dTo.getTime())) qClass.date.$lte = dTo;
+      }
+      if (!Object.keys(qClass.date).length) delete qClass.date;
     }
-    if (opts.classId && mongoose.Types.ObjectId.isValid(String(opts.classId))) q.classId = String(opts.classId);
-    const data = await M.Attendance.find(q).sort({ date: -1 }).limit(50000).lean();
-    rowCount = data.length;
-    payload = { meta: { exportedAt: new Date().toISOString(), exportedBy: draft.userName, trackId: draft.exportTrackId, type, format, totalStudents: studentCount, rowCount }, data };
+    const [classAttendance, studentAttendance] = await Promise.all([
+      M.ClassAttendance.find(qClass).sort({ date: -1 }).lean(),
+      M.StudentAttendance.find(qStu).lean()
+    ]);
+    rowCount = classAttendance.length + studentAttendance.length;
+    payloadData = { classAttendance, studentAttendance };
+    payload = { meta: { exportedAt: new Date().toISOString(), exportedBy: draft.userName, trackId: draft.exportTrackId, type, format, totalStudents: studentCount, rowCount }, data: payloadData };
   } else {
-    payload = { meta: { exportedAt: new Date().toISOString(), exportedBy: draft.userName, trackId: draft.exportTrackId, type, totalStudents: studentCount }, data: [] };
+    payloadData = [];
+    payload = { meta: { exportedAt: new Date().toISOString(), exportedBy: draft.userName, trackId: draft.exportTrackId, type, format, totalStudents: studentCount }, data: [] };
+  }
+
+  if (format === 'xlsx') {
+    const buffer = await buildControlExportXlsx({ type, draft, rowCount, studentCount, payloadData });
+    await logAction(
+      req?.user?.trackId || req?.user?._id,
+      draft.userName,
+      draft.role,
+      'Data Exported',
+      `${type} (${rowCount} rows) · ${draft.exportTrackId}`,
+      'security',
+      'warn',
+      req?.ip || '',
+      req?.user?.sessionId,
+      { module: 'control', subType: 'export', datasetLabel: `${type.charAt(0).toUpperCase() + type.slice(1)} (XLSX)`, format: 'xlsx', trackId: draft.exportTrackId, dataset: type, rows: rowCount }
+    ).catch(() => {});
+    return {
+      buffer,
+      fileName: `Muster_Export_${type}_${draft.exportTrackId}.xlsx`,
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      recordCount: rowCount
+    };
   }
 
   const exportPassword = crypto.randomBytes(12).toString('hex').toUpperCase();
@@ -198,20 +380,22 @@ async function materializeControlSystemExport(draft, req) {
     exportedAt: new Date().toISOString(),
     exportedBy: draft.userName,
     type,
-    format,
+    format: 'json',
     totalStudents: studentCount,
     rowCount,
     ...enc
   };
 
+  let mailSent = false;
   try {
     const sudoAdmins = await M.User.find({ isSudoAdmin: true, status: { $ne: 'deleted' } }).select('email').lean();
     const recipients = [...new Set(sudoAdmins.map(u => u.email).filter(Boolean))];
     if (recipients.length) {
-      await sendGenericMail({
+      const mRes = await sendGenericMail({
         to: recipients.join(','),
         ...require('../mail/formats').exportPassword({ type, rows: rowCount, by: draft.userName, trackId: draft.exportTrackId, password: exportPassword })
-      }).catch(() => {});
+      }).catch(() => ({ sent: false }));
+      mailSent = Boolean(mRes && mRes.sent && !mRes.disabled && !mRes.simulated);
     }
   } catch (_) {}
 
@@ -225,7 +409,7 @@ async function materializeControlSystemExport(draft, req) {
     'warn',
     req?.ip || '',
     req?.user?.sessionId,
-    { module: 'control', subType: 'export', trackId: draft.exportTrackId, dataset: type, rows: rowCount }
+    { module: 'control', subType: 'export', datasetLabel: `${type.charAt(0).toUpperCase() + type.slice(1)} (JSON)`, format: 'json', mailSent, trackId: draft.exportTrackId, dataset: type, rows: rowCount }
   ).catch(() => {});
 
   const buffer = Buffer.from(JSON.stringify(encryptedPayload, null, 2), 'utf8');

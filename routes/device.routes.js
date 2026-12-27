@@ -1032,13 +1032,32 @@ router.post('/windows', authMiddleware, validate(S['POST /windows']), asyncHandl
     }
   }
 
+  const parseWindowBoundary = (raw, isEnd) => {
+    const s = String(raw || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+      return new Date(s + (isEnd ? 'T23:59:59.999+05:30' : 'T00:00:00.000+05:30'));
+    }
+    if (/^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(s)) {
+      return new Date(s + '+05:30');
+    }
+    return new Date(s);
+  };
+  const fromDate = parseWindowBoundary(from, false);
+  const toDate = parseWindowBoundary(to, true);
+  if (Number.isNaN(fromDate.getTime()) || Number.isNaN(toDate.getTime())) {
+    return res.status(400).json({ error: 'Invalid start or end date/time' });
+  }
+  if (fromDate >= toDate) {
+    return res.status(400).json({ error: 'End date/time must be after start date/time' });
+  }
+
   const windowDoc = await M.RegistrationWindow.create({
     windowTrackId,
     scope: scope === 'class' ? 'class' : 'department',
     deptId: targetDeptId,
     classId: scope === 'class' ? classId : null,
-    from: new Date(from),
-    to: new Date(to),
+    from: fromDate,
+    to: toDate,
     createdBy: {
       trackId: req.user.trackId || req.user.username,
       name: req.user.name || req.user.fullName || 'Admin'

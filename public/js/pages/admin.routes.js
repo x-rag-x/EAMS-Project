@@ -113,9 +113,6 @@
   });
 
   // Sub-tabs report themselves (a sub-tab change replaces the address, it is not a new history entry)
-  wrapAfter('arTab', function (tabName) {
-    if (window._currentPage === 'reports') Router.go({ legacyTab: 'reports', legacySub: tabName });
-  });
   wrapAfter('switchExecutiveTab', function () {
     var act = document.querySelector('.exec-tab-btn.act');
     if (window._currentPage === 'roles' && act) Router.go({ legacyTab: 'roles', legacySub: act.getAttribute('data-tab') });
@@ -204,7 +201,6 @@
 
   // Sub-tabs: the page's own switchers, called after the tab is shown
   var subSwitch = {
-    reports: function (sub) { window.arTab(sub); },
     roles: function (sub) { window.switchExecutiveTab(sub); },
     trust: function (sub) { window.switchTrustSubTab(sub); }
   };
@@ -242,14 +238,43 @@
               if (nextUrl) window.history.replaceState(window.history.state, '', nextUrl);
             }
           }
+          window.nav('struct');
+        } else if (link && link.kind === 'class') {
+          if (link.code) {
+            codeCache['class:' + link.ref] = link.code;
+            if (link.code !== parsed.record && window.history && window.history.replaceState) {
+              var nextClsUrl = window.MusterRoute.build(Object.assign({}, parsed, { record: link.code }));
+              if (nextClsUrl) window.history.replaceState(window.history.state, '', nextClsUrl);
+            }
+          }
+          var openCls = function () {
+            var list = (window.DB && typeof window.DB.get === 'function' ? window.DB.get('classes') : []) || [];
+            var cls = list.find(function (c) { return c && String(c._id) === String(link.ref); });
+            if (cls && cls.deptId) {
+              window.structureContext = window.structureContext || {};
+              window.structureContext.deptId = String(cls.deptId);
+            }
+            window.nav('struct');
+            if (cls && typeof window.openClassModal === 'function') {
+              window.openClassModal(link.ref, 'overview');
+            } else {
+              notice('That class is not available.');
+            }
+          };
+          if (typeof window.ensureLoaded === 'function') {
+            window.ensureLoaded(['classes', 'depts', 'subjects', 'assignments', 'users'], openCls);
+          } else {
+            openCls();
+          }
         } else {
-          notice('That department is not available.');
+          notice('That department or class is not available.');
+          window.nav('struct');
         }
       }, function () {
-        notice('That department is not available.');
+        notice('That department or class is not available.');
+        window.nav('struct');
       }).catch(function () {
-        notice('That department is not available.');
-      }).then(function () {
+        notice('That department or class is not available.');
         window.nav('struct');
       });
       return;

@@ -454,8 +454,10 @@
           else if (glyph === 'L' || glyph === 'O') cellClass = 'att-glyph-l';
           html += '<td class="' + cellClass + '">' + glyph + '</td>';
         }
-        var pctColor = st.dayPct < 75 ? '#dc2626' : (st.dayPct < 85 ? '#d97706' : '#16a34a');
-        html += '<td style="font-weight:700;color:' + pctColor + ';">' + st.dayPct + '%</td>';
+        var pctHtml = (st.dayPct === null || st.dayPct === undefined || !isFinite(st.dayPct))
+          ? '<td style="font-weight:600;color:var(--tmu);">—</td>'
+          : '<td style="font-weight:700;color:' + (st.dayPct < 75 ? '#dc2626' : (st.dayPct < 85 ? '#d97706' : '#16a34a')) + ';">' + st.dayPct + '%</td>';
+        html += pctHtml;
       } else {
         // Forensic Details Cells
         var statusColor = st.status === 'P' ? '#16a34a' : (st.status === 'AB' ? '#dc2626' : '#64748b');

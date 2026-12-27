@@ -13,10 +13,10 @@
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/escape.js" defer></script>
-  <script src="/js/shared/disabledTip.shared.js?v=3.11.3" defer></script>
+  <script src="/js/shared/disabledTip.shared.js?v=3.11.4" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/icons/student.js" defer></script>
-  <link rel="stylesheet" href="/css/base.css?v=20261223">
+  <link rel="stylesheet" href="/css/base.css?v=20261227">
   <link rel="stylesheet" href="/css/student.css?v=3.11.4">
   <link rel="stylesheet" href="/css/mxm.css?v=3.11.4">
   <link rel="stylesheet" href="/css/requestTracker.css">
@@ -24,10 +24,10 @@
   <link rel="stylesheet" href="/css/sidebar.css?v=3.11.4">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
   <link rel="stylesheet" href="/css/role-colours.css">
-  <link rel="stylesheet" href="/css/notifications.css?v=20261224c">
+  <link rel="stylesheet" href="/css/notifications.css?v=20261226a">
   <link rel="stylesheet" href="/css/accountSecurity.css?v=3.11.0">
   <!-- Phone layout (768px and narrower). Last, so it wins over the desktop rules -->
-  <link rel="stylesheet" href="/css/popup.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/popup.css?v=3.12.1">
   <link rel="stylesheet" href="/css/mobile.shell.css?v=3.11.4" media="(max-width:768px)">
   <link rel="stylesheet" href="/css/student.mobile.css" media="(max-width:768px)">
   <script src="/js/shared/mobileShell.shared.js"></script>
@@ -111,7 +111,7 @@
     <span class="sp"></span>
     <span class="trust" id="st-trust-chip" style="display:none;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z"></path><path d="M12 10v5M12 18h.01"></path></svg><span id="st-trust-icon" hidden></span><span id="st-trust-text"><span class="ui-skeleton ui-skeleton-inline" style="width:68px;height:13px;" aria-hidden="true"></span></span></span>
     <div style="position:relative;">
-      <button type="button" class="bell" id="st-notif-btn" data-action="toggle-notifs" aria-label="Notifications" title="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21a2 2 0 0 0 4 0"></path></svg><em id="st-nbadge" style="display:none;">0</em></button>
+      <button type="button" class="bell" id="st-notif-btn" data-ntf-bell data-action="toggle-notifs" aria-label="Notifications" title="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21a2 2 0 0 0 4 0"></path></svg><em id="st-nbadge" style="display:none;">0</em></button>
     </div>
   </header>
 
@@ -821,7 +821,7 @@
 
     <div class="fg">
       <label for="input-rep-headcount" class="fl">Students in the classroom</label>
-      <input type="number" min="0" class="fc2" id="input-rep-headcount" placeholder="e.g. 42" 
+      <input type="number" min="0" class="fc2" id="input-rep-headcount" placeholder="e.g. 42" data-no-draft="true"
         data-input="validate-rep-headcount">
       <div id="rep-headcount-err" class="pop-err" style="display:none;"></div>
     </div>
@@ -1025,12 +1025,10 @@
       <div class="fg">
         <label for="sa-reason-preset" class="fl">Reason / Cause *</label>
         <select id="sa-reason-preset" class="fc2" style="margin-bottom:8px;font-family:Poppins,sans-serif;" data-change="change-sa-preset">
-          <option value="Medical / Health indisposition">Medical / Health indisposition</option>
-          <option value="Doctor Appointment / Clinic visit">Doctor Appointment / Clinic visit</option>
-          <option value="Family urgency / emergency">Family urgency / emergency</option>
-          <option value="Personal unavoidable reason">Personal unavoidable reason</option>
-          <option value="Academic competition / Preparation">Academic competition / Preparation</option>
-          <option value="Other">Other (Specify below)</option>
+          <option value="Unwell">Unwell</option>
+          <option value="Personal work">Personal work</option>
+          <option value="Travel">Travel</option>
+          <option value="Other">Other</option>
         </select>
         <textarea id="sa-reason" class="fc2" rows="2" placeholder="Specific reason (visible to subject teachers)" style="font-family:Poppins,sans-serif;"></textarea>
       </div>
@@ -1050,7 +1048,7 @@
 
 <div id="db-toast"></div>
 
-<script src="/js/core/session.js?v=3.0.0-sb1"></script>
+<script src="/js/core/session.js?v=3.12.0"></script>
 <script src="/js/core/toast.js?v=20261217"></script>
 <script src="/js/core/btnState.js"></script>
 <script src="/js/core/modal.js?v=3.11.4"></script>
@@ -1063,7 +1061,7 @@
 <script src="/js/shared/studentDay.shared.js"></script>
 <script src="/js/shared/ttNotice.shared.js"></script>
 <script src="/js/shared/mxmReadOnly.shared.js?v=20261223b"></script>
-<script src="/js/core/notifications.page.js?v=20261224b"></script>
+<script src="/js/core/notifications.page.js?v=20261226a"></script>
 <script src="/js/core/forgotPw.js?v=3.11.0"></script>
 <script src="/js/shared/recentLogins.shared.js?v=3.11.1"></script>
 <script src="/js/pages/student.page.js?v=3.11.4"></script>

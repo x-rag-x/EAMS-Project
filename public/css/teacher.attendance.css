@@ -131,6 +131,204 @@
 #pg-att .ta-v-roll.ta-is-saving .tb,
 #pg-att .ta-v-roll.ta-is-saving #rc-list,
 #pg-att .ta-v-roll.ta-is-saving .two{pointer-events:none;opacity:.68;transition:opacity .15s ease}
+
+/* ── Save Attendance Tactile Hold-to-Save Button (from save_attendance_muster.html) ── */
+#pg-att .ta-save-shell{
+  --ta-ease-fluid:cubic-bezier(0.22,1,0.36,1);
+  --ta-ease-spring:cubic-bezier(0.34,1.56,0.64,1);
+  position:relative;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  padding:5px;
+  border-radius:999px;
+  flex-shrink:0;
+}
+#pg-att .ta-save-halo{
+  position:absolute;
+  inset:-12px;
+  border-radius:999px;
+  background:radial-gradient(ellipse at center,rgba(76,175,80,.34) 0%,rgba(46,125,50,.08) 54%,transparent 74%);
+  opacity:0;
+  transform:scale(.84);
+  pointer-events:none;
+  filter:blur(8px);
+  transition:opacity 400ms var(--ta-ease-fluid),transform 480ms var(--ta-ease-fluid);
+}
+#pg-att .ta-save-shell.is-holding .ta-save-halo{opacity:1;transform:scale(1.08)}
+#pg-att .ta-save-trace{
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  pointer-events:none;
+  opacity:0;
+  z-index:4;
+  transition:opacity 220ms var(--ta-ease-fluid);
+}
+#pg-att .ta-save-shell.is-holding .ta-save-trace,
+#pg-att .ta-save-shell.is-unwinding .ta-save-trace{opacity:1}
+#pg-att .ta-save-trace-track{fill:none;stroke:rgba(27,94,32,.14);stroke-width:3}
+#pg-att .ta-save-trace-prog{fill:none;stroke-width:3.5;stroke-linecap:round;filter:drop-shadow(0 0 6px rgba(76,175,80,.72))}
+#pg-att .ta-save-ripple{
+  position:absolute;
+  inset:4px;
+  border-radius:999px;
+  border:1.8px solid rgba(46,125,50,.48);
+  opacity:0;
+  pointer-events:none;
+}
+#pg-att .ta-save-ripple.is-ping{animation:taSaveRipple 740ms var(--ta-ease-fluid) forwards}
+@keyframes taSaveRipple{0%{transform:scale(.98);opacity:.72}100%{transform:scale(1.2,1.58);opacity:0}}
+
+#pg-att .ta-save-btn{
+  position:relative;
+  z-index:2;
+  overflow:hidden;
+  appearance:none;
+  border:0;
+  width:222px;
+  height:48px;
+  padding:0;
+  border-radius:999px;
+  background:linear-gradient(135deg,#2e7d32 0%,#1b5e20 100%);
+  color:#fff;
+  font:600 13.5px 'Poppins',sans-serif;
+  letter-spacing:.1px;
+  cursor:pointer;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  box-shadow:0 9px 22px rgba(27,94,32,.28),inset 0 1px 0 rgba(255,255,255,.22);
+  touch-action:none;
+  user-select:none;
+  -webkit-user-select:none;
+  isolation:isolate;
+  transition:width 420ms var(--ta-ease-fluid),transform 300ms var(--ta-ease-spring),box-shadow 340ms var(--ta-ease-fluid),background 400ms var(--ta-ease-fluid),opacity 200ms ease;
+}
+#pg-att .ta-save-btn:hover.state-idle:not(:disabled){
+  transform:translateY(-1.5px);
+  box-shadow:0 14px 28px rgba(27,94,32,.34),inset 0 1px 0 rgba(255,255,255,.28);
+}
+#pg-att .ta-save-btn:focus-visible{outline:2.5px solid #14532d;outline-offset:5px}
+#pg-att .ta-save-btn:disabled:not(.state-saving):not(.state-saved){opacity:.52;cursor:not-allowed;box-shadow:none;transform:none}
+#pg-att .ta-save-btn.state-holding{
+  width:214px;
+  transform:scale(.968);
+  background:linear-gradient(135deg,#216425 0%,#144918 100%);
+  box-shadow:0 6px 18px rgba(27,94,32,.3),inset 0 1px 0 rgba(255,255,255,.18);
+}
+#pg-att .ta-save-btn.state-saving{
+  width:244px;
+  cursor:wait;
+  transform:scale(1);
+  background:radial-gradient(ellipse at 50% 0%,#16441a 0%,#0a240d 100%);
+  box-shadow:0 12px 28px rgba(10,36,13,.34),0 0 0 3px rgba(76,175,80,.18),inset 0 1px 0 rgba(232,245,233,.14);
+}
+#pg-att .ta-save-btn.state-saved{
+  width:176px;
+  transform:scale(1.02);
+  background:linear-gradient(135deg,#2e7d32 0%,#1b5e20 100%);
+  box-shadow:0 12px 28px rgba(27,94,32,.36),0 0 0 5px rgba(76,175,80,.2),inset 0 1px 0 rgba(255,255,255,.26);
+}
+#pg-att .ta-save-btn.is-recoil{animation:taSaveRecoil 360ms var(--ta-ease-fluid)}
+@keyframes taSaveRecoil{0%{transform:scale(.96)}32%{transform:translateX(-4px) scale(.99)}65%{transform:translateX(3px) scale(1)}100%{transform:translateX(0) scale(1)}}
+
+#pg-att .ta-save-aurora{
+  position:absolute;
+  inset:0;
+  z-index:1;
+  opacity:0;
+  pointer-events:none;
+  background:radial-gradient(circle 90px at 22% 50%,rgba(102,187,106,.26),transparent 70%),radial-gradient(circle 90px at 78% 50%,rgba(165,214,167,.22),transparent 70%);
+  transition:opacity 360ms var(--ta-ease-fluid);
+}
+#pg-att .ta-save-btn.state-saving .ta-save-aurora{opacity:1;animation:taSaveAurora 2.1s ease-in-out infinite alternate}
+@keyframes taSaveAurora{0%{transform:translateX(-18px) scale(1)}100%{transform:translateX(18px) scale(1.06)}}
+
+#pg-att .ta-save-edge-track{
+  position:absolute;
+  left:15px;
+  right:15px;
+  bottom:3.5px;
+  height:3px;
+  border-radius:999px;
+  background:rgba(255,255,255,.14);
+  overflow:hidden;
+  z-index:4;
+  opacity:0;
+  transition:opacity 240ms ease;
+  pointer-events:none;
+}
+#pg-att .ta-save-btn.state-saving .ta-save-edge-track{opacity:1}
+#pg-att .ta-save-edge-fill{
+  display:block;
+  height:100%;
+  width:0%;
+  border-radius:999px;
+  background:linear-gradient(90deg,#4caf50,#a5d6a7,#fff);
+  box-shadow:0 0 10px rgba(165,214,167,.85);
+  transition:width 140ms linear;
+}
+#pg-att .ta-save-sheen{
+  position:absolute;
+  inset:0;
+  background:linear-gradient(108deg,transparent 25%,rgba(255,255,255,.44) 50%,transparent 75%);
+  transform:translateX(-120%);
+  z-index:2;
+  pointer-events:none;
+}
+#pg-att .ta-save-btn.is-sheen .ta-save-sheen{animation:taSaveSheen 660ms var(--ta-ease-fluid) forwards}
+@keyframes taSaveSheen{from{transform:translateX(-120%)}to{transform:translateX(130%)}}
+
+#pg-att .ta-save-layer{
+  position:absolute;
+  inset:0;
+  z-index:3;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  padding:0 14px;
+  white-space:nowrap;
+  opacity:0;
+  transform:translateY(10px) scale(.94);
+  filter:blur(3px);
+  pointer-events:none;
+  transition:opacity 280ms var(--ta-ease-fluid),transform 340ms var(--ta-ease-fluid),filter 280ms var(--ta-ease-fluid);
+}
+#pg-att .ta-save-btn.state-idle .ta-layer-idle,
+#pg-att .ta-save-btn.state-holding .ta-layer-hold,
+#pg-att .ta-save-btn.state-saving .ta-layer-save,
+#pg-att .ta-save-btn.state-saved .ta-layer-saved{opacity:1;transform:translateY(0) scale(1);filter:blur(0)}
+#pg-att .ta-save-btn.state-holding .ta-layer-idle,
+#pg-att .ta-save-btn.state-saving .ta-layer-hold,
+#pg-att .ta-save-btn.state-saved .ta-layer-save{transform:translateY(-10px) scale(.95)}
+
+#pg-att .ta-hold-phrase{display:inline-flex;align-items:baseline;font-size:13.5px;font-weight:600;text-shadow:0 1px 6px rgba(10,40,14,.4)}
+#pg-att .ta-sec-window{display:inline-flex;align-items:center;justify-content:center;width:12px;height:18px;margin-left:3px;overflow:hidden;vertical-align:-2px}
+#pg-att .ta-sec-num{display:inline-block;font-weight:700;font-variant-numeric:tabular-nums;line-height:18px}
+#pg-att .ta-sec-num.is-roll{animation:taSaveNumRoll 340ms var(--ta-ease-spring)}
+@keyframes taSaveNumRoll{0%{transform:translateY(14px) scale(.75);opacity:0;filter:blur(2px)}100%{transform:translateY(0) scale(1);opacity:1;filter:blur(0)}}
+
+#pg-att .ta-hold-dots{display:inline-flex;align-items:center;gap:5px;margin-right:2px}
+#pg-att .ta-h-dot{width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,.34);transform:scale(.82);transition:transform 320ms var(--ta-ease-spring),background 240ms ease,box-shadow 240ms ease}
+#pg-att .ta-h-dot.lit{background:#fff;transform:scale(1.22);box-shadow:0 0 8px rgba(255,255,255,.85)}
+
+#pg-att .ta-wave-dots{display:inline-flex;align-items:center;gap:4.5px;height:16px;flex-shrink:0}
+#pg-att .ta-orb-dot{width:6px;height:6px;border-radius:50%;background:#e8f5e9;box-shadow:0 0 9px rgba(165,214,167,.92);animation:taSaveOrb 1.02s cubic-bezier(.45,.05,.55,.95) infinite}
+#pg-att .ta-orb-dot:nth-child(2){animation-delay:150ms}
+#pg-att .ta-orb-dot:nth-child(3){animation-delay:300ms}
+@keyframes taSaveOrb{0%,78%,100%{transform:translateY(0) scale(.76);opacity:.48}38%{transform:translateY(-6px) scale(1.28);opacity:1}}
+
+#pg-att .ta-save-pct{font-variant-numeric:tabular-nums;letter-spacing:.15px;color:#f2fbf3;text-shadow:0 1px 6px rgba(10,40,14,.35)}
+#pg-att .ta-save-check-stroke{stroke-dasharray:28;stroke-dashoffset:28}
+#pg-att .ta-save-btn.state-saved .ta-save-check-stroke{animation:taSaveDrawCheck 420ms var(--ta-ease-fluid) 80ms forwards}
+@keyframes taSaveDrawCheck{to{stroke-dashoffset:0}}
+
+@media(prefers-reduced-motion:reduce){
+  #pg-att .ta-save-shell,#pg-att .ta-save-shell *{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+}
 @keyframes ta-pulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.18);opacity:.72}}
 #pg-att .toast{display:flex;align-items:center;gap:10px;margin-bottom:14px;padding:11px 16px;border-radius:14px;background:#1a2e1a;color:#e8f5e9;font-size:13px}
 #pg-att .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}

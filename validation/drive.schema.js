@@ -72,5 +72,58 @@ module.exports = {
       obj => Object.keys(obj).length > 0,
       'At least one folder assignment field is required'
     )
+  },
+  'GET /oauth/callback': {
+    query: z.object({
+      code: z.string().max(2048).optional(),
+      state: z.string().max(256).optional(),
+      error: z.string().max(256).optional(),
+      error_description: z.string().max(512).optional(),
+      scope: z.string().max(2048).optional(),
+      authuser: z.string().max(64).optional(),
+      prompt: z.string().max(64).optional(),
+      hd: z.string().max(256).optional(),
+      iss: z.string().max(512).optional()
+    }).strict()
+  },
+  'GET /auth/status': {
+    query: z.object({
+      refresh: z.enum(['true', 'false']).optional(),
+      _t: optCacheBuster
+    }).strict()
+  },
+  'PUT /auth/mode': {
+    body: z.object({
+      mode: z.enum(['same', 'separate'])
+    }).strict()
+  },
+  'PUT /auth/credentials': {
+    body: z.object({
+      target: z.enum(['app', 'drive', 'gmail']).optional().default('app'),
+      clientId: z.string().trim().max(240).optional().default(''),
+      clientSecret: z.string().trim().max(240).optional().default(''),
+      clear: z.boolean().optional().default(false)
+    }).strict()
+  },
+  'POST /auth/start': {
+    body: z.object({
+      target: z.enum(['both', 'drive', 'gmail']).optional().default('both'),
+      syncSenderEmail: z.boolean().optional().default(true)
+    }).strict()
+  },
+  'POST /auth/disconnect': {
+    body: z.object({
+      target: z.enum(['both', 'drive', 'gmail']).optional().default('both')
+    }).strict()
+  },
+  'POST /auth/use-env': {
+    body: z.object({
+      target: z.enum(['both', 'drive', 'gmail']).optional().default('both')
+    }).strict()
+  },
+  'PUT /auth/sender-email': {
+    body: z.object({
+      email: z.string().trim().email('Please enter a valid email address').max(254)
+    }).strict()
   }
 };

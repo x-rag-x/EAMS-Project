@@ -712,9 +712,9 @@ textarea.fc2 { resize: vertical; min-height: 80px; }
   position: fixed; inset: 0; background: rgba(0,0,0,.38);
   backdrop-filter: blur(5px); z-index: 700;
   display: flex; align-items: center; justify-content: center;
-  opacity: 0; pointer-events: none; transition: all .25s;
+  opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .25s, visibility 0s linear .25s;
 }
-.modal-bg.open { opacity: 1; pointer-events: all }
+.modal-bg.open { opacity: 1; visibility: visible; pointer-events: all; transition: opacity .25s, visibility 0s linear 0s; }
 .modal {
   background: #fff; border-radius: 20px; width: 94%;
   max-width: 640px; max-height: 88vh; overflow-y: auto;
@@ -1037,102 +1037,363 @@ button.btn-icon.is-error {
 }
 
 /* ── SIGN-OUT SCREEN ────────────────────────────────────
-   js/core/session.js shows it. The two covers of the register close over the page, sheet by sheet; light and dark green
-   change sides while it stands (two seconds); then the dark green of the sign-in page spreads from the middle.
-   Its greens are fixed because the timetable page has other colours. The styles without animations are the closed
-   register, so the screen is complete when nothing may move. */
+   js/core/session.js shows it on logout. Dark atmospheric stage with two angled backside planes
+   matching the two Muster logo pages (#1B5E20 left / #66BB6A right), frosted glass card,
+   animated seal (lock -> checkmark), 3s total wait, zero buttons, auto-redirect to sign-in. */
 .signout {
-  --so-ink: #0c3311; --so-deep: #1b5e20; --so-mid: #2e7d32; --so-moss: #388e3c; --so-leaf: #4caf50;
-  --so-fresh: #66bb6a; --so-mint: #a5d6a7; --so-mist: #f4f7f4;
-  --so-ease: cubic-bezier(.22, 1, .36, 1);
-  --so-dark: linear-gradient(160deg, var(--so-mid), var(--so-deep) 55%, #154a1a);
-  --so-light: linear-gradient(160deg, var(--so-mint), var(--so-fresh) 50%, var(--so-leaf));
-  position: fixed; inset: 0 auto auto 0; z-index: 2147483647;
-  width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
-  display: grid; place-items: center; overflow: hidden;
-  background: none; color: #1a2e1a; font-family: 'Poppins', sans-serif; text-align: center;
-  cursor: default; user-select: none; pointer-events: auto;
+  --so-bg-0: #051107;
+  --so-bg-1: #091d0c;
+  --so-surface: rgba(11, 31, 15, 0.78);
+  --so-surface-border: rgba(165, 214, 167, 0.16);
+  --so-ink: #0c3311;
+  --so-deep: #1b5e20;
+  --so-mid: #2e7d32;
+  --so-leaf: #4caf50;
+  --so-fresh: #66bb6a;
+  --so-mint: #a5d6a7;
+  --so-light: #e8f5e9;
+  --so-text-hi: #f2f8f3;
+  --so-text-mid: #a9c7ad;
+  --so-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --so-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 2147483647;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 24px;
+  border: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse 70% 55% at 50% 42%, rgba(27, 94, 32, 0.28) 0%, rgba(9, 29, 12, 0.72) 55%, var(--so-bg-0) 100%);
+  color: var(--so-text-hi);
+  font-family: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  text-align: center;
+  cursor: default;
+  user-select: none;
+  pointer-events: auto;
+  transition: opacity 380ms var(--so-ease);
 }
 html.signout-shut { overflow: hidden !important; }
 
-/* covers: three sheets a side, round at the front. The right side is the left one mirrored, with light and dark swapped */
-.signout-side { position: absolute; inset: 0 50% 0 0; overflow: hidden; }
-.signout-side--r { inset: 0 0 0 50%; transform: scaleX(-1); }
-.signout-sheet {
-  position: absolute; inset: 0 -30% 0 0; border-radius: 0 23% 23% 0 / 0 50% 50% 0; background: var(--so-mint);
-  animation: signout-shut 560ms var(--so-ease) both;
+/* Backside two angled open-book planes styled in exact Muster logo page colors */
+.signout-plane {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -2;
+  transition: transform 420ms var(--so-ease), opacity 380ms var(--so-ease);
 }
-.signout-sheet:nth-child(2) { background: var(--so-leaf); animation-delay: 90ms; }
-.signout-sheet:nth-child(3) { background: var(--so-dark); animation-delay: 180ms; }
-.signout-side--r .signout-sheet { background: var(--so-deep); }
-.signout-side--r .signout-sheet:nth-child(2) { background: var(--so-mid); }
-.signout-side--r .signout-sheet:nth-child(3) { background: var(--so-light); }
+.signout-plane--left {
+  background: linear-gradient(155deg, #1b5e20 0%, #16501b 58%, #0e3812 100%);
+  clip-path: polygon(0 8%, 49.4% 33%, 49.4% 100%, 0 100%);
+  box-shadow: inset 0 1px 0 rgba(165, 214, 167, 0.28);
+  animation: signout-plane-left-in 760ms var(--so-ease) both;
+}
+.signout-plane--right {
+  background: linear-gradient(205deg, #66bb6a 0%, #4caf50 56%, #2e7d32 100%);
+  clip-path: polygon(100% 8%, 50.6% 33%, 50.6% 100%, 100% 100%);
+  box-shadow: inset 0 1px 0 rgba(232, 245, 233, 0.45);
+  animation: signout-plane-right-in 760ms var(--so-ease) both;
+}
+.signout.is-leaving .signout-plane--left { transform: translateX(-48px) scale(1.03); opacity: 0; }
+.signout.is-leaving .signout-plane--right { transform: translateX(48px) scale(1.03); opacity: 0; }
 
-/* two turns while it stands: light sheets run from the spine over the dark cover and dark ones over the light cover,
-   then both come back from the outside. The hard shadows are the other greens running ahead */
-.signout-turn {
-  position: absolute; inset: 0 0 0 -30%; border-radius: 23% 0 0 23% / 50% 0 0 50%; background: var(--so-light);
-  box-shadow: -3.5vw 0 0 var(--so-leaf), -8vw 0 0 var(--so-moss);
-  animation: signout-out 1000ms cubic-bezier(.6, .05, .25, 1) 860ms both;
+/* Ambient breathing aura */
+.signout-aura {
+  position: fixed;
+  width: 440px;
+  height: 440px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(102, 187, 106, 0.22) 0%, rgba(27, 94, 32, 0.08) 45%, transparent 70%);
+  filter: blur(42px);
+  pointer-events: none;
+  z-index: -1;
+  animation: signout-aura-breathe 5.2s ease-in-out infinite alternate;
+  transition: transform 560ms var(--so-ease), opacity 420ms ease;
 }
-.signout-turn--back {
-  inset: 0 -30% 0 0; border-radius: 0 23% 23% 0 / 0 50% 50% 0; background: var(--so-dark);
-  box-shadow: 3.5vw 0 0 var(--so-moss), 8vw 0 0 var(--so-leaf);
-  animation: signout-back 1000ms cubic-bezier(.6, .05, .25, 1) 1700ms both;
-}
-.signout-side--r .signout-turn { background: var(--so-dark); box-shadow: -3.5vw 0 0 var(--so-moss), -8vw 0 0 var(--so-leaf); }
-.signout-side--r .signout-turn--back { background: var(--so-light); box-shadow: 3.5vw 0 0 var(--so-leaf), 8vw 0 0 var(--so-moss); }
+.signout.is-done .signout-aura { transform: scale(1.16); opacity: 0.96; }
 
-/* the label on the cover */
-.signout-label {
-  position: relative; width: min(360px, calc(100vw - 40px)); padding: 42px 32px 38px; border-radius: 24px; background: var(--so-mist);
-  box-shadow: 0 34px 70px -22px rgba(12, 51, 17, .6), 0 6px 18px rgba(12, 51, 17, .18);
-  animation: signout-label 620ms var(--so-ease) 340ms both;
+/* Floating botanical motes */
+.signout-motes {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  overflow: hidden;
 }
-.signout-label::after { content: ""; position: absolute; inset: 8px; border: 1px solid rgba(46, 125, 50, .2); border-radius: 17px; }
-.signout-mark { position: relative; width: 104px; height: 82px; margin: 0 auto 22px; }
-.signout-mark svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.signout-page { transform-origin: 50% 60%; animation: signout-page 620ms cubic-bezier(.34, 1.4, .64, 1) 520ms both; }
-.signout-page--r { --so-from: -1; animation-delay: 600ms; }
-.signout-rule { stroke-dasharray: 1; animation: signout-draw 320ms ease-out 900ms both; }
-.signout-rule + .signout-rule { animation-delay: 1010ms; }
-.signout-check { stroke-dasharray: 1; animation: signout-draw 420ms var(--so-ease) 1250ms both; }
+.signout-mote {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--so-mint);
+  opacity: 0;
+  box-shadow: 0 0 10px rgba(165, 214, 167, 0.72);
+  animation: signout-mote-drift var(--so-d, 9s) ease-in-out var(--so-delay, 0s) infinite;
+}
+
+/* Minimal dark glass card */
+.signout-card {
+  position: relative;
+  width: min(388px, calc(100vw - 40px));
+  padding: 42px 32px 34px;
+  border-radius: 28px;
+  background: var(--so-surface);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid var(--so-surface-border);
+  box-shadow:
+    0 28px 70px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(232, 245, 233, 0.1);
+  text-align: center;
+  overflow: hidden;
+  opacity: 0;
+  transform: translateY(24px) scale(0.96);
+  animation: signout-card-enter 560ms var(--so-ease) 40ms forwards;
+  transition: transform 360ms var(--so-ease), opacity 320ms var(--so-ease), border-color 420ms ease;
+}
+.signout-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 18%;
+  right: 18%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(165, 214, 167, 0.52), transparent);
+  pointer-events: none;
+}
+.signout.is-done .signout-card { border-color: rgba(102, 187, 106, 0.34); }
+.signout.is-leaving .signout-card { opacity: 0; transform: translateY(-16px) scale(0.95); }
+
+/* Brand wordmark */
+.signout-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 28px;
+  opacity: 0.94;
+}
+.signout-brand-mark {
+  width: 26px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.signout-brand-mark svg { width: 100%; height: 100%; display: block; }
+.signout-brand-label {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--so-light);
+  letter-spacing: 0.2px;
+}
+
+/* Centerpiece animated seal */
+.signout-seal {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  margin: 0 auto 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.signout-ripple {
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(102, 187, 106, 0.6);
+  opacity: 0;
+  pointer-events: none;
+}
+.signout.is-done .signout-ripple--1 { animation: signout-ripple-out 780ms var(--so-ease) forwards; }
+.signout.is-done .signout-ripple--2 { animation: signout-ripple-out 920ms var(--so-ease) 120ms forwards; }
+
+.signout-orbit {
+  position: absolute;
+  inset: 0;
+  width: 112px;
+  height: 112px;
+  transition: opacity 380ms ease, transform 420ms var(--so-ease);
+}
+.signout-orbit-spin {
+  transform-origin: 56px 56px;
+  animation: signout-orbit-rotate 2.4s linear infinite;
+}
+.signout.is-done .signout-orbit { opacity: 0; transform: scale(1.1); }
+
 .signout-ring {
-  position: absolute; left: 50%; top: 50%; width: 148px; height: 148px; margin: -74px 0 0 -74px; border-radius: 50%;
-  border: 2px solid var(--so-fresh); opacity: 0; animation: signout-ring 760ms ease-out 1300ms forwards;
+  position: absolute;
+  inset: 6px;
+  width: 100px;
+  height: 100px;
+  transform: rotate(-90deg);
+  filter: drop-shadow(0 0 8px rgba(102, 187, 106, 0.35));
 }
-.signout-title { display: grid; font-size: 21px; font-weight: 700; line-height: 1.3; letter-spacing: -.01em; }
-.signout-title > * { grid-area: 1 / 1; animation: signout-word-in 320ms var(--so-ease) 1280ms both; }
-.signout-title > :first-child { opacity: 0; animation: signout-word-out 860ms ease 420ms both; }
-.signout-why { margin: 6px 0 0; font-size: 13.5px; line-height: 1.5; color: #4f6b4f; }
-.signout-line { height: 4px; margin: 22px 22px 0; border-radius: 4px; background: #dbe8db; overflow: hidden; }
-.signout-line > i {
-  display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--so-deep), var(--so-leaf) 60%, var(--so-mint));
-  transform-origin: 0 50%; animation: signout-line 2340ms cubic-bezier(.4, .1, .4, 1) 500ms both;
+.signout-ring-track {
+  fill: none;
+  stroke: rgba(165, 214, 167, 0.14);
+  stroke-width: 3;
+}
+.signout-ring-fill {
+  fill: none;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  stroke-dasharray: 289.026;
+  stroke-dashoffset: 289.026;
+  transition: stroke-dashoffset 2000ms cubic-bezier(0.37, 0, 0.22, 1);
+}
+.signout.is-running .signout-ring-fill { stroke-dashoffset: 0; }
+
+.signout-core {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 25%, rgba(46, 125, 50, 0.38), rgba(9, 29, 12, 0.94));
+  border: 1px solid rgba(165, 214, 167, 0.26);
+  box-shadow:
+    inset 0 1px 10px rgba(165, 214, 167, 0.14),
+    0 8px 24px rgba(0, 0, 0, 0.42);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 420ms var(--so-spring), border-color 360ms ease, background 360ms ease;
+}
+.signout.is-done .signout-core {
+  transform: scale(1.06);
+  border-color: rgba(102, 187, 106, 0.58);
+  background: radial-gradient(circle at 30% 25%, rgba(76, 175, 80, 0.38), rgba(14, 42, 19, 0.96));
+}
+.signout-icon-layer {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--so-mint);
+  transition: opacity 280ms var(--so-ease), transform 380ms var(--so-spring);
+}
+.signout-icon-lock { opacity: 1; transform: scale(1); }
+.signout.is-running .signout-icon-lock { animation: signout-lock-pulse 1.35s ease-in-out infinite; }
+.signout.is-done .signout-icon-lock { animation: none; opacity: 0; transform: scale(0.55) rotate(-18deg); }
+
+.signout-icon-check { opacity: 0; transform: scale(0.6); color: var(--so-light); }
+.signout.is-done .signout-icon-check { opacity: 1; transform: scale(1); }
+.signout-check-stroke { stroke-dasharray: 34; stroke-dashoffset: 34; }
+.signout.is-done .signout-check-stroke { animation: signout-draw-check 420ms var(--so-ease) 100ms forwards; }
+
+/* Animated copy */
+.signout-copy {
+  position: relative;
+  min-height: 68px;
+  margin-bottom: 18px;
+}
+.signout-copy-state {
+  transition: opacity 320ms var(--so-ease), transform 360ms var(--so-ease);
+}
+.signout-copy-working { opacity: 1; transform: translateY(0); }
+.signout.is-done .signout-copy-working {
+  opacity: 0;
+  transform: translateY(-10px);
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+}
+.signout-copy-done {
+  opacity: 0;
+  transform: translateY(12px);
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+}
+.signout.is-done .signout-copy-done {
+  position: relative;
+  opacity: 1;
+  transform: translateY(0);
+}
+.signout-heading {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 27px;
+  font-weight: 700;
+  letter-spacing: -0.25px;
+  color: var(--so-text-hi);
+  margin: 0 0 7px;
+  line-height: 1.2;
+}
+.signout-sub {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 400;
+  color: var(--so-text-mid);
+  line-height: 1.5;
 }
 
-/* leaving: the sign-in page starts on this green */
-.signout-ink {
-  position: absolute; left: 50%; top: 50%; width: 150vmax; height: 150vmax; margin: -75vmax 0 0 -75vmax; border-radius: 50%;
-  background: var(--so-ink); transform: scale(0);
+/* Hairline shimmer bar */
+.signout-shimmer {
+  width: 148px;
+  height: 3px;
+  margin: 0 auto;
+  border-radius: 999px;
+  background: rgba(165, 214, 167, 0.14);
+  overflow: hidden;
+  transition: opacity 300ms ease, height 300ms ease;
 }
-.signout.is-leaving .signout-ink { animation: signout-ink 420ms cubic-bezier(.55, 0, .3, 1) both; }
-.signout.is-leaving .signout-label { animation: signout-label-out 260ms ease-in both; z-index: 1; }
+.signout-shimmer-bar {
+  width: 55%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--so-fresh), var(--so-mint), transparent);
+  animation: signout-shimmer-slide 1.2s var(--so-ease) infinite;
+}
+.signout.is-done .signout-shimmer { opacity: 0; height: 0; }
 
-@keyframes signout-shut { from { transform: translateX(-101%); } }
-@keyframes signout-out { from { transform: translateX(calc(100% + 9vw)); } }
-@keyframes signout-back { from { transform: translateX(calc(-100% - 9vw)); } }
-@keyframes signout-label { from { opacity: 0; transform: translateY(26px) scale(.92); } }
-@keyframes signout-label-out { to { opacity: 0; transform: scale(.9); } }
-@keyframes signout-page { from { opacity: 0; transform: scaleX(.12) skewY(calc(16deg * var(--so-from, 1))); } }
-@keyframes signout-draw { from { stroke-dashoffset: 1; opacity: 0; } 12% { opacity: 1; } to { stroke-dashoffset: 0; } }
-@keyframes signout-ring { from { opacity: .9; transform: scale(.55); } to { opacity: 0; transform: scale(1.25); } }
-@keyframes signout-word-in { from { opacity: 0; transform: translateY(10px); } }
-@keyframes signout-word-out { 0% { opacity: 0; transform: translateY(10px); } 32%, 78% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-10px); } }
-@keyframes signout-line { from { transform: scaleX(0); } }
-@keyframes signout-ink { to { transform: scale(1); } }
+/* Dark exit curtain fading into sign-in page */
+.signout-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  background: radial-gradient(circle at 50% 45%, #0c2911 0%, #040e06 100%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 360ms var(--so-ease);
+}
+.signout.is-leaving .signout-curtain { opacity: 1; }
+
+@keyframes signout-plane-left-in { from { transform: translateX(-32px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+@keyframes signout-plane-right-in { from { transform: translateX(32px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+@keyframes signout-aura-breathe { 0% { transform: scale(0.92); opacity: 0.65; } 100% { transform: scale(1.08); opacity: 0.92; } }
+@keyframes signout-mote-drift {
+  0% { transform: translateY(20px) scale(0.6); opacity: 0; }
+  25% { opacity: 0.45; }
+  75% { opacity: 0.25; }
+  100% { transform: translateY(-90px) scale(1.1); opacity: 0; }
+}
+@keyframes signout-card-enter { to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes signout-orbit-rotate { to { transform: rotate(360deg); } }
+@keyframes signout-ripple-out { 0% { transform: scale(0.85); opacity: 0.78; } 100% { transform: scale(1.62); opacity: 0; } }
+@keyframes signout-lock-pulse { 0%, 100% { transform: scale(1); opacity: 0.9; } 50% { transform: scale(0.92); opacity: 1; } }
+@keyframes signout-draw-check { to { stroke-dashoffset: 0; } }
+@keyframes signout-shimmer-slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }
+
+@media (max-width: 440px) {
+  .signout-card { padding: 34px 22px 28px; border-radius: 24px; }
+  .signout-heading { font-size: 24px; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .signout * { animation: none !important; }
+  .signout, .signout * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* ══════════════════════════════════════════════════════════ */

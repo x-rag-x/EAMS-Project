@@ -94,6 +94,71 @@ describe('Controller · today’s dashboard', () => {
     assert.equal(res.status, 200, JSON.stringify(res.body));
   });
 
+  it('marks classes as leave on both TT and controller dashboards when calendar declares a holiday', async () => {
+    const calDate = new Date(`${TODAY}T00:00:00.000Z`);
+    await M.CalendarDay.create({
+      CalendarTrackId: 'CAL-TEST-LEAVE',
+      date: calDate,
+      day: 'Tuesday',
+      details: [{ dayType: 'leave', comments: 'Founder Day' }]
+    });
+    try {
+      const ctrl = await day(principal);
+      assert.equal(ctrl.isLeaveDay, true);
+      assert.equal(ctrl.dayType, 'leave');
+      assert.equal(ctrl.leaveReason, 'Founder Day');
+      assert.ok(ctrl.liveGrid.classes.length > 0);
+      assert.ok(ctrl.liveGrid.classes.every(c => c.isLeave === true && c.dayType === 'leave' && c.leaveReason === 'Founder Day'));
+      assert.ok(ctrl.liveGrid.classes.every(c => Object.values(c.periods).every(p => p.status === 'leave' && p.subject === 'Leave')));
+      assert.equal(ctrl.unmarkedAlerts.length, 0);
+      assert.equal(ctrl.disruptions.uncoveredSlots.length, 0);
+      assert.equal(ctrl.roomsMap.occupiedNow.length, 0);
+
+      const ttRes = await request(app).get(`/api/timetable/dashboard-cockpit?date=${TODAY}`).set(w.sudo.authHeader);
+      assert.equal(ttRes.status, 200, JSON.stringify(ttRes.body));
+      assert.equal(ttRes.body.data.isLeaveDay, true);
+      assert.equal(ttRes.body.data.dayType, 'leave');
+      assert.equal(ttRes.body.data.leaveReason, 'Founder Day');
+      assert.ok(ttRes.body.data.liveGrid.classes.every(c => c.isLeave === true && c.periods.P1.status === 'leave' && c.periods.P1.subject === 'Leave'));
+    } finally {
+      await M.CalendarDay.deleteOne({ date: calDate });
+    }
+  });
+
+  it('marks only the affected class as leave when MXM dayType is leave without a calendar row', async () => {
+    await M.MxmDay.create({
+      trackId: 'MXM-TEST-LEAVE-ECE',
+      classId: eceClass._id,
+      className: eceClass.name,
+      deptId: ece._id,
+      deptCode: ece.code,
+      date: TODAY,
+      month: TODAY.slice(0, 7),
+      env: 'production',
+      dayType: 'leave',
+      notes: 'Department leave',
+      slots: []
+    });
+    try {
+      const ctrl = await day(principal);
+      assert.equal(ctrl.isLeaveDay, false);
+      const eceRow = ctrl.liveGrid.classes.find(c => c.className === 'II ECE A');
+      const cseRow = ctrl.liveGrid.classes.find(c => c.className === 'II CSE A');
+      assert.equal(eceRow.isLeave, true);
+      assert.equal(eceRow.leaveReason, 'Department leave');
+      assert.equal(eceRow.periods.P1.status, 'leave');
+      assert.equal(eceRow.periods.P1.subject, 'Leave');
+      assert.equal(cseRow.isLeave, false);
+      assert.equal(ctrl.roomsMap.occupiedNow.length, 0);
+
+      const actingCtrl = await day(actingEce);
+      assert.equal(actingCtrl.isLeaveDay, true);
+      assert.equal(actingCtrl.leaveReason, 'Department leave');
+    } finally {
+      await M.MxmDay.deleteOne({ trackId: 'MXM-TEST-LEAVE-ECE' });
+    }
+  });
+
   it('refuses teachers, students, unknown queries and people who are not signed in', async () => {
     assert.equal((await get(w.anu)).status, 403);
     assert.equal((await get(w.students[0])).status, 403);

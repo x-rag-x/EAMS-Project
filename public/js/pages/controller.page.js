@@ -2326,6 +2326,10 @@ async function _triggerControllerCsvExport(apiPath, reportType, fileName) {
     var btn = (typeof event !== 'undefined' && event && event.target) ? event.target.closest('button') : null;
     var deptMatch = String(apiPath || '').match(/[?&]deptCode=([^&]+)/i);
     var deptCode = deptMatch ? decodeURIComponent(deptMatch[1]) : '';
+    var effDeptId = (typeof isCtrlPrincipal === 'function' && isCtrlPrincipal() ? (typeof selectedDeptFilter !== 'undefined' ? selectedDeptFilter : '') : (typeof controllerContext !== 'undefined' && controllerContext && controllerContext.deptId || '')) || '';
+    var ctrlFilters = {};
+    if (deptCode) ctrlFilters.deptCode = deptCode;
+    if (effDeptId) ctrlFilters.deptId = String(effDeptId);
     await window.MusterExport.trigger({
       button: btn,
       reportType: reportType,
@@ -2333,7 +2337,7 @@ async function _triggerControllerCsvExport(apiPath, reportType, fileName) {
       sourcePortal: 'controller',
       sourcePage: window.location.pathname,
       title: String(fileName || reportType).replace(/\.csv$/i, ''),
-      filters: deptCode ? { deptCode: deptCode } : {},
+      filters: ctrlFilters,
       options: deptCode ? { deptCode: deptCode } : {}
     });
   } catch (err) {
@@ -3042,8 +3046,10 @@ var _ctrlWlState = {
   tab: 'faculty',
   selectedFaculty: 'all',
   entries: [],
+  classes: [],
   teachers: [],
   staffByName: {},
+  workloadByTeacher: {},
   deptCode: ''
 };
 
@@ -3059,6 +3065,15 @@ function _ctrlWlPeriodNum(p) {
 }
 
 function _ctrlWlBuildWeeklyGrid(entries) {
+  if (typeof TeacherTimetable !== 'undefined' && typeof TeacherTimetable.renderHtml === 'function') {
+    return TeacherTimetable.renderHtml({
+      timingSets: TeacherTimetable.CANONICAL_TIMING_SETS,
+      slots: entries || [],
+      classes: _ctrlWlState.classes || [],
+      timeFormat: '12h',
+      theme: 'light'
+    });
+  }
   var days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var maxP = 8;
   var byDayP = {};
@@ -3120,11 +3135,13 @@ function _ctrlWlBuildCtx() {
       return (t && (t.deptCode || t.department)) || deptCode;
     },
     getTeacherPolicyLimits: function (name) {
-      var t = staffByName[String(name || '').toLowerCase()] || null;
+      var key = String(name || '').trim().toLowerCase();
+      var t = staffByName[key] || null;
+      var canon = (_ctrlWlState.workloadByTeacher && _ctrlWlState.workloadByTeacher[key]) || null;
       var pol = (t && t.policyWorkload) || {};
       var ov = (t && t.workloadOverride) || {};
-      var minW = ov.minPerWeek != null ? Number(ov.minPerWeek) : (pol.minPerWeek != null ? Number(pol.minPerWeek) : 18);
-      var maxW = ov.maxPerWeek != null ? Number(ov.maxPerWeek) : (pol.maxPerWeek != null ? Number(pol.maxPerWeek) : 24);
+      var minW = ov.minPerWeek != null ? Number(ov.minPerWeek) : (canon && canon.minPerWeek != null ? Number(canon.minPerWeek) : (pol.minPerWeek != null ? Number(pol.minPerWeek) : 18));
+      var maxW = ov.maxPerWeek != null ? Number(ov.maxPerWeek) : (canon && canon.allowedMax != null ? Number(canon.allowedMax) : (pol.maxPerWeek != null ? Number(pol.maxPerWeek) : 24));
       return {
         tDoc: t ? {
           _id: t._id,
@@ -3139,13 +3156,15 @@ function _ctrlWlBuildCtx() {
       };
     },
     getTeacherSummaryData: function (facName, annotatedAll) {
-      var t = staffByName[String(facName || '').toLowerCase()] || null;
+      var key = String(facName || '').trim().toLowerCase();
+      var t = staffByName[key] || null;
+      var canon = (_ctrlWlState.workloadByTeacher && _ctrlWlState.workloadByTeacher[key]) || null;
       var pol = (t && t.policyWorkload) || {};
       var ov = (t && t.workloadOverride) || {};
-      var minW = ov.minPerWeek != null ? Number(ov.minPerWeek) : (pol.minPerWeek != null ? Number(pol.minPerWeek) : 18);
-      var maxW = ov.maxPerWeek != null ? Number(ov.maxPerWeek) : (pol.maxPerWeek != null ? Number(pol.maxPerWeek) : 24);
+      var minW = ov.minPerWeek != null ? Number(ov.minPerWeek) : (canon && canon.minPerWeek != null ? Number(canon.minPerWeek) : (pol.minPerWeek != null ? Number(pol.minPerWeek) : 18));
+      var maxW = ov.maxPerWeek != null ? Number(ov.maxPerWeek) : (canon && canon.allowedMax != null ? Number(canon.allowedMax) : (pol.maxPerWeek != null ? Number(pol.maxPerWeek) : 24));
       var mine = (annotatedAll || entries).filter(function (e) {
-        return e && String(e.teacher || '').trim().toLowerCase() === String(facName || '').trim().toLowerCase();
+        return e && String(e.teacher || '').trim().toLowerCase() === key;
       });
       var theory = 0, lab = 0;
       var sections = new Set(), rooms = new Set(), subjects = new Set();
@@ -3157,9 +3176,12 @@ function _ctrlWlBuildCtx() {
         if (e.room) rooms.add(e.room);
         if (e.subject) subjects.add(e.subject);
       });
+      var canonicalHours = (canon && typeof canon.workload === 'number')
+        ? canon.workload
+        : ((t && typeof t.weeklyHours === 'number') ? t.weeklyHours : (theory + lab));
       return {
         entries: mine,
-        workload: theory + lab,
+        workload: canonicalHours,
         theoryHours: theory,
         labHours: lab,
         hasPolicy: Boolean(maxW > 0),
@@ -3354,14 +3376,35 @@ function loadWorkloadSection() {
           teacher: teacherName,
           room: slot.room || '',
           section: clsName,
+          className: clsName,
           classId: st.classId,
-          type: slot.isLab ? 'Lab' : 'Theory'
+          timingSetCode: st.timingSetCode || slot.timingSetCode || '',
+          year: st.year || slot.year || '',
+          type: slot.isLab ? 'Lab' : 'Theory',
+          isLab: Boolean(slot.isLab),
+          isSub: Boolean(slot.isSub || slot.isSubstitute),
+          isCombined: Boolean(slot.isCombined),
+          combinedWith: slot.combinedWith || null,
+          blendTeachers: slot.blendTeachers || null,
+          blendTeachersLabel: slot.blendTeachersLabel || ''
         });
       });
     });
 
     _ctrlWlState.entries = entries;
+    _ctrlWlState.classes = slotSources.map(function (st) {
+      return {
+        _id: st.classId,
+        id: st.classId,
+        name: st.className || 'General',
+        deptId: st.deptId,
+        deptName: st.deptName,
+        timingSetCode: st.timingSetCode || '',
+        year: st.year || ''
+      };
+    });
     _ctrlWlState.staffByName = staffByName;
+    _ctrlWlState.workloadByTeacher = wlJson.workloadByTeacher || {};
     _ctrlWlState.teachers = Array.from(teachersSet).filter(Boolean).sort(function (a, b) { return a.localeCompare(b); });
     _ctrlWlState.deptCode = controllerContext.deptCode || controllerContext.deptName || '';
     _ctrlRenderWl();
@@ -3376,6 +3419,22 @@ var _inboxCounts = {};
 var _inboxFilter = 'all';
 var _inboxSort = 'priority'; // 'priority' | 'newest' | 'oldest'
 var _selectedInboxId = null;
+var _pendingInboxRequestFromUrl = null;
+try {
+  var _ixUrlParams = new URLSearchParams(window.location.search || '');
+  _pendingInboxRequestFromUrl = _ixUrlParams.get('request') || _ixUrlParams.get('item') || _ixUrlParams.get('id') || null;
+} catch (_) {}
+
+// BUG-050: Keep the HOD Inbox in sync with the same live notification socket that updates the bell
+var _inboxLiveRefreshTimer = null;
+window.addEventListener('muster:inbox-update', function () {
+  if (_activePage !== 'inbox' && _activePage !== 'overview') return;
+  if (_inboxMode !== 'pending' && _activePage === 'inbox') return;
+  clearTimeout(_inboxLiveRefreshTimer);
+  _inboxLiveRefreshTimer = setTimeout(function () {
+    loadInboxData();
+  }, 500);
+});
 
 function loadInboxData() {
   var listContainer = document.getElementById('inbox-items-container');
@@ -3460,11 +3519,18 @@ function loadInboxData() {
     renderInboxItems();
     window.CtrlScreens.renderWaiting();
 
-    // Auto-select on desktop if items exist
+    // Auto-select exact requested item from notice link (?request=...), else current selection, else first item on desktop
     var filtered = getFilteredInboxItems();
     if (filtered.length > 0) {
+      var fromUrl = _pendingInboxRequestFromUrl && filtered.find(function (it) {
+        return String(it.id || it._id) === String(_pendingInboxRequestFromUrl) ||
+          (it.context && String(it.context.requestId || '') === String(_pendingInboxRequestFromUrl));
+      });
       var stillSelected = _selectedInboxId && filtered.find(function (it) { return String(it.id || it._id) === String(_selectedInboxId); });
-      if (stillSelected) {
+      if (fromUrl) {
+        _pendingInboxRequestFromUrl = null;
+        selectInboxItem(fromUrl.id || fromUrl._id);
+      } else if (stillSelected) {
         selectInboxItem(_selectedInboxId);
       } else if (window.innerWidth >= 900) {
         selectInboxItem(filtered[0].id || filtered[0]._id);
@@ -3947,20 +4013,43 @@ function selectInboxItem(id) {
 
   if (item.type === 'faculty_leave') {
     var subs = ctx.substitutions || [];
+    var uncoveredList = subs.filter(function (s) {
+      var st = String(s.status || 'none').toLowerCase();
+      return st === 'none' || st === 'rejected' || st === 'declined' || st === 'expired' || s.isUnresolved;
+    });
+    var uncoveredBanner = uncoveredList.length > 0
+      ? '<div style="padding:10px 12px;margin-bottom:12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:12.5px;font-weight:700;">' +
+          '<re-icon icon="alert-triangle" size="13"></re-icon> ' + uncoveredList.length + ' period' + (uncoveredList.length === 1 ? '' : 's') + ' without confirmed cover: ' +
+          escapeHtml(uncoveredList.map(function (s) { return (s.date ? s.date + ' ' : '') + 'P' + (s.periodNumber || s.period || '?'); }).slice(0, 6).join(', ')) +
+        '</div>'
+      : '';
     var subsHtml = subs.length ? subs.map(function (s) {
-      var isCovered = s.status === 'accepted';
+      var st = String(s.status || 'none').toLowerCase();
+      var badgeText = st === 'confirmed' ? 'Confirmed'
+        : (st === 'accepted' ? 'Accepted'
+          : (st === 'rejected' || st === 'declined' ? 'Declined'
+            : (st === 'expired' ? 'Expired'
+              : (st === 'none' ? 'No cover'
+                : (st === 'released' ? 'Released' : 'Asked')))));
+      var badgeStyle = st === 'confirmed' ? 'background:#dcfce7;color:#166534;'
+        : (st === 'accepted' ? 'background:#dbeafe;color:#1d4ed8;'
+          : (st === 'rejected' || st === 'declined' || st === 'none' || st === 'expired' ? 'background:#fef2f2;color:#dc2626;'
+            : 'background:#fef3c7;color:#92400e;'));
+      var subLabel = s.substituteTeacherName ? ('Sub: <b>' + escapeHtml(s.substituteTeacherName) + '</b>') : '<b style="color:#dc2626;">No cover assigned</b>';
+      var reasonNote = s.rejectionReason ? ('<div style="font-size:11px;color:#b91c1c;margin-top:2px;">Reason: ' + escapeHtml(s.rejectionReason) + '</div>') : '';
       return '<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;background:var(--bg2,#f8fafc);border-radius:6px;border:1px solid var(--br);font-size:12px;margin-bottom:6px;">' +
-        '<div><strong>Period ' + escapeHtml(String(s.periodNumber || s.period || '—')) + '</strong> · ' + escapeHtml(s.className || 'Class') + ' (' + escapeHtml(s.subjectName || s.subjectCode || 'Subject') + ')</div>' +
+        '<div><strong>' + (s.date ? escapeHtml(s.date) + ' · ' : '') + 'Period ' + escapeHtml(String(s.periodNumber || s.period || '—')) + '</strong> · ' + escapeHtml(s.className || 'Class') + ' (' + escapeHtml(s.subjectName || s.subjectCode || 'Subject') + ')' + reasonNote + '</div>' +
         '<div style="display:flex;align-items:center;gap:6px;">' +
-          '<span>Sub: <b>' + escapeHtml(s.substituteTeacherName || 'Unassigned') + '</b></span>' +
-          '<span class="badge" style="background:' + (isCovered ? '#f0fdf4;color:#166534' : '#fef2f2;color:#dc2626') + ';font-weight:700;">' + (isCovered ? 'Covered' : 'Unresolved') + '</span>' +
+          '<span>' + subLabel + '</span>' +
+          '<span class="badge" style="' + badgeStyle + 'font-weight:700;">' + badgeText + '</span>' +
         '</div>' +
       '</div>';
     }).join('') : '<div style="font-size:12.5px;color:var(--tmu);">No classroom periods affected by this leave.</div>';
 
-    metaCardsHtml = '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">' +
+    metaCardsHtml = uncoveredBanner +
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">' +
       '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Faculty Applicant</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + escapeHtml(item.requester || 'Faculty') + '</div><div style="font-size:12px;color:var(--tmu);">' + escapeHtml(item.department || '') + '</div></div>' +
-      '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Duration &amp; Days</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + (ctx.daysCount || 1) + ' Day(s) (' + escapeHtml(ctx.leaveType || 'Leave') + ')</div><div style="font-size:12px;color:var(--tmu);">' + escapeHtml(ctx.fromDate || '') + ' → ' + escapeHtml(ctx.toDate || '') + '</div></div>' +
+      '<div class="card" style="padding:14px;"><div style="font-size:11.5px;color:var(--tmu);">Duration &amp; Days</div><div style="font-size:14.5px;font-weight:700;color:var(--td);margin-top:2px;">' + (typeof ctx.daysCount === 'number' ? ctx.daysCount : (ctx.daysCount || 1)) + ' Day(s) (' + escapeHtml(ctx.leaveType || 'Leave') + ')</div><div style="font-size:12px;color:var(--tmu);">' + escapeHtml(ctx.fromDate || '') + ' → ' + escapeHtml(ctx.toDate || '') + '</div></div>' +
     '</div>' +
     '<div class="card" style="padding:14px;margin-bottom:14px;">' +
       '<div style="font-size:11.5px;color:var(--tmu);margin-bottom:4px;">Stated Reason</div>' +
@@ -4209,7 +4298,7 @@ async function executeInboxAction(actionType, id) {
             if (typeof dbToast === 'function') dbToast('Couldn’t approve the leave request', 'error', _dbErr);
           });
       } else if (actionType === 'reject') {
-        var reason = await showPrompt('Enter reason for rejecting student leave:', '', 'Reject Leave');
+        var reason = await showPrompt('Enter reason for rejecting student leave:', '', 'Reject Leave', { required: true, requiredMessage: 'Please enter a reason before rejecting.' });
         if (!reason || !reason.trim()) return;
         var runReject = function () {
           return fetch('/api/controller/leaves/reject', {
@@ -4300,7 +4389,8 @@ document.addEventListener('keydown', function (e) {
   if (document.querySelector('.modal-backdrop.open, .modal-bg.open')) return;
 
   var tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
-  if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable)) return;
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' || tag === 'button' || tag === 'a' || (e.target && e.target.isContentEditable)) return;
+  if (e.target && typeof e.target.closest === 'function' && e.target.closest('button, a[href], [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="option"], [role="checkbox"], [role="radio"]')) return;
 
   var items = getFilteredInboxItems();
   if (!items || items.length === 0) return;
@@ -4373,7 +4463,7 @@ function approveUnlockRequest(id, btnArg) {
 
 async function rejectUnlockRequest(id, btnArg) {
   var btn = btnArg || ((typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest) ? event.target.closest('button') : null);
-  var reason = await showPrompt('Enter reason for rejecting unlock request:', '', 'Reject Unlock');
+  var reason = await showPrompt('Enter reason for rejecting unlock request:', '', 'Reject Unlock', { required: true, requiredMessage: 'Please enter a reason before rejecting.' });
   if (!reason || !reason.trim()) return;
   controllerAction('/api/controller/unlock-requests/' + encodeURIComponent(id) + '/reject', { reason: reason.trim() },
     { busy: 'Rejecting…', done: 'Rejected' },
@@ -4387,7 +4477,7 @@ async function decideTimetable(actionType, trackId, btn) {
     if (!await showConfirm('Approve timetable ' + trackId + '? The coordinator can then publish it.', 'Approve timetable')) return;
     return controllerAction(url, {}, { busy: 'Approving…', done: 'Approved' }, 'Couldn’t approve the timetable. Open Timetable Approvals on the Timetable page to see why.', btn);
   }
-  var reason = await showPrompt('Tell the coordinator what to change:', '', 'Reject timetable');
+  var reason = await showPrompt('Tell the coordinator what to change:', '', 'Reject timetable', { required: true, requiredMessage: 'Please enter a reason before rejecting.' });
   if (!reason || !reason.trim()) return;
   return controllerAction(url, { reason: reason.trim() }, { busy: 'Rejecting…', done: 'Rejected' }, 'Couldn’t reject the timetable. Try again.', btn);
 }
@@ -4398,7 +4488,7 @@ async function decideRetroClaim(actionType, item, btn) {
     if (!await showConfirm('Approve this claim? Absences on these dates change to credit for ' + Number(item.context.studentCount || 0) + ' student(s).', 'Approve credit')) return;
     return controllerAction(url, {}, { busy: 'Approving…', done: 'Approved' }, 'Couldn’t approve the claim. Try again.', btn);
   }
-  var reason = await showPrompt('Reason for rejecting this claim:', '', 'Reject claim');
+  var reason = await showPrompt('Reason for rejecting this claim:', '', 'Reject claim', { required: true, requiredMessage: 'Please enter a reason before rejecting.' });
   if (!reason || !reason.trim()) return;
   return controllerAction(url, { remarks: reason.trim() }, { busy: 'Rejecting…', done: 'Rejected' }, 'Couldn’t reject the claim. Try again.', btn);
 }
@@ -4427,7 +4517,7 @@ async function hodApproveInboxSubAdmin(requestId, btnArg) {
 
 async function hodDenyInboxSubAdmin(requestId, btnArg) {
   var btn = btnArg || ((typeof event !== 'undefined' && event && event.type === 'click' && event.target && event.target.closest) ? event.target.closest('button') : null);
-  var reason = await showPrompt('Enter reason for denying access request ' + requestId + ':', '', 'HOD Denial', { confirmText: 'Deny Request' });
+  var reason = await showPrompt('Enter reason for denying access request ' + requestId + ':', '', 'HOD Denial', { confirmText: 'Deny Request', required: true, requiredMessage: 'Please enter a reason before denying.' });
   if (!reason || !reason.trim()) return;
   controllerAction('/api/access-requests/' + encodeURIComponent(requestId) + '/hod-deny', { reason: reason.trim() },
     { busy: 'Denying…', done: 'Denied' },
@@ -4740,7 +4830,7 @@ async function decideFacultyLeave(id, action, btnArg) {
     endpoint = '/api/leave/faculty/' + id + '/hod-permit';
     bodyData = { comment: 'Permitted and recommended by HOD' };
   } else if (action === 'reject') {
-    var reason = await showPrompt('Enter reason for rejecting leave request:', '', 'Reject Leave');
+    var reason = await showPrompt('Enter reason for rejecting leave request:', '', 'Reject Leave', { required: true, requiredMessage: 'Please enter a reason before rejecting.' });
     if (!reason || !reason.trim()) return;
     endpoint = '/api/leave/faculty/' + id + '/hod-reject';
     bodyData = { reason: reason.trim() };
@@ -5718,9 +5808,24 @@ function approveOD(id) {
       headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
       body: JSON.stringify({ comments: 'Approved by HOD' })
     })
-    .then(function (r) { return r.json(); })
-    .then(function (res) {
-      if (res.error) throw new Error(res.error);
+    .then(function (r) { return r.json().then(function (res) { return { ok: r.ok, status: r.status, res: res }; }); })
+    .then(function (out) {
+      var res = out.res || {};
+      if (!out.ok || res.error) {
+        if (/already\s+approved/i.test(String(res.error || ''))) {
+          _inboxItems = (_inboxItems || []).filter(function (it) { return String(it.id || it._id) !== String(id); });
+          if (String(_selectedInboxId) === String(id)) clearInboxDetail();
+          renderInboxItems();
+          loadInboxData();
+          if (typeof dbToast === 'function') dbToast('This OD request is already approved.', 'info');
+          return res;
+        }
+        throw new Error(res.error || 'Approve failed');
+      }
+      // BUG-060: Remove approved OD immediately from the pending list
+      _inboxItems = (_inboxItems || []).filter(function (it) { return String(it.id || it._id) !== String(id); });
+      if (String(_selectedInboxId) === String(id)) clearInboxDetail();
+      renderInboxItems();
       loadParticipationTracker();
       loadInboxData();
       return res;
@@ -5731,7 +5836,7 @@ function approveOD(id) {
 }
 
 async function rejectOD(id) {
-  var reason = await showPrompt('Enter reason for rejecting OD request:', '', 'Reject OD');
+  var reason = await showPrompt('Enter reason for rejecting OD request:', '', 'Reject OD', { required: true, requiredMessage: 'Please enter a reason before rejecting.' });
   if (!reason || !reason.trim()) return;
 
   var token = getToken();

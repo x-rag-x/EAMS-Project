@@ -322,8 +322,9 @@ describe('Ring 5 · Domain 02 · Combined Class Attendance (single QR/code, per-
     assert.equal(pulseB.body.liveSession.active, true);
     assert.equal(pulseC.body.liveSession.active, false);
 
-    // stuB scans the single QR
-    const wInfo = getQrWindowInfo(start.body.qrSecret, start.body.qrIntervalSec || 60, 2);
+    // stuB scans the single QR (anchored to session startedAt per BUG-098)
+    const qrEpochMs = start.body.startedAt ? new Date(start.body.startedAt).getTime() : 0;
+    const wInfo = getQrWindowInfo(start.body.qrSecret, start.body.qrIntervalSec || 60, 2, Date.now(), qrEpochMs);
     const encSid = encryptSid(trackId);
     const encQid = encryptQid(wInfo.currentQrTrackId);
     const qrSubB = await request(app).post('/api/qr-attendance/submit').set(stuB.authHeader).send({

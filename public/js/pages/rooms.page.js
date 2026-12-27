@@ -760,7 +760,7 @@ function renderBlocksGrid() {
 
         <div class="bc-ft">
           <div class="bc-ip">
-            <span class="bc-ip-label">IP:</span> <code>${esc(b.ip || '192.168.10.1')}</code>
+            <span class="bc-ip-label">IP:</span> <code>${esc(b.ip || 'Not set')}</code>
           </div>
           <div class="bc-actions">
             <button class="btn-out btn-xs" onclick="event.stopPropagation(); openEditBlockModal('${b._id}')">Edit</button>
@@ -950,7 +950,7 @@ function renderUnitsGrid(blockId, floorNumber) {
         </div>
 
         <div class="uc-body">
-          <div><re-icon icon="armchair"></re-icon> <b>${r.capacity}</b> Seats &bull; <re-icon icon="globe"></re-icon> ${esc(r.ipAddress || '192.168.10.' + (r.floor * 10 + 1))}</div>
+          <div><re-icon icon="armchair"></re-icon> <b>${r.capacity}</b> Seats &bull; <re-icon icon="globe"></re-icon> ${esc(r.ipAddress || 'Not set')}</div>
           <div><re-icon icon="wifi"></re-icon> Wi-Fi: <b>${esc(r.wifiSpeed || '150 Mbps')}</b> &bull; <re-icon icon="monitor"></re-icon> <b>${esc(r.mobileSpeed || '5G')}</b></div>
           ${!isLab ? `<div style="margin-top:4px;"><re-icon icon="tv"></re-icon> Smart Board: ${hasBoard ? '<span style="color:var(--gD);font-weight:700;"><span class="status-dot green"></span> Linked (' + esc(hasBoard.deviceId) + ')</span>' : '<span style="color:var(--tmu);"><span class="status-dot gray"></span> Unlinked</span>'}</div>` : ''}
           ${isHall && r.incharge?.name ? `<div style="margin-top:2px;"><re-icon icon="teacher"></re-icon> Incharge: <b>${esc(r.incharge.name)}</b></div>` : ''}
@@ -1008,7 +1008,7 @@ function renderUnitDetail(unitId) {
       <div class="uis-grid">
         <div class="uis-item">
           <div class="uis-item-label">IP Address</div>
-          <div class="uis-item-val"><code>${esc(room.ipAddress || '192.168.10.101')}</code></div>
+          <div class="uis-item-val"><code>${esc(room.ipAddress || 'Not set')}</code></div>
         </div>
         <div class="uis-item">
           <div class="uis-item-label">Wi-Fi Speed Level</div>
@@ -1171,7 +1171,7 @@ function renderUnitDetail(unitId) {
           </div>
           <div class="uis-item">
             <div class="uis-item-label">Lab IP Range</div>
-            <div class="uis-item-val"><code>${esc(room.ipAddress ? room.ipAddress + '/24' : '192.168.10.0/24')}</code></div>
+            <div class="uis-item-val"><code>${esc(room.ipAddress ? room.ipAddress + '/24' : 'Not set')}</code></div>
           </div>
         </div>
       </div>`;
@@ -1286,6 +1286,17 @@ async function saveBlockForm() {
     return;
   }
 
+  const ipRe = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\/(?:3[0-2]|[12]?\d))?$/;
+  if (ip && !ipRe.test(ip)) {
+    const ipInp = document.getElementById('block-input-ip');
+    if (ipInp) {
+      ipInp.focus();
+      ipInp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    customAlert('Enter a valid IP address, for example 192.168.10.1', 'Validation Error');
+    return;
+  }
+
   const payload = { name, subName, code, type, floors, ip, status, campus };
   if (!isNaN(latitude)) payload.latitude = latitude;
   if (!isNaN(longitude)) payload.longitude = longitude;
@@ -1297,18 +1308,47 @@ async function saveBlockForm() {
       doneMs: 700,
       onDone: () => closeModal('modal-block')
     }, async () => {
+      let saved;
       if (editId) {
-        await roomsApi(`/api/timetable/buildings/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
+        saved = await roomsApi(`/api/timetable/buildings/${editId}`, { method: 'PUT', body: JSON.stringify(payload) });
         notify('Block updated successfully', 'success');
       } else {
-        await roomsApi('/api/timetable/buildings', { method: 'POST', body: JSON.stringify(payload) });
+        saved = await roomsApi('/api/timetable/buildings', { method: 'POST', body: JSON.stringify(payload) });
         notify('Block created successfully', 'success');
+      }
+      if (saved && Array.isArray(saved.warnings) && saved.warnings.length) {
+        notify(saved.warnings[0], 'warn');
       }
       await loadAllData();
     });
   } catch (err) {
+    const isValidation = err && err.status === 400 && err.data && Array.isArray(err.data.fields) && err.data.fields.length;
+    if (isValidation) {
+      const fieldInputMap = {
+        name: 'block-input-name',
+        code: 'block-input-code',
+        floors: 'block-input-floors',
+        ip: 'block-input-ip',
+        latitude: 'block-input-latitude',
+        longitude: 'block-input-longitude'
+      };
+      const lines = err.data.fields.map((f) => {
+        const key = String(f.path || '').replace(/^body\./, '');
+        const inp = fieldInputMap[key] ? document.getElementById(fieldInputMap[key]) : null;
+        if (inp) {
+          inp.style.borderColor = '#dc2626';
+          inp.setAttribute('aria-invalid', 'true');
+        }
+        return f.message || `${key}: invalid value`;
+      });
+      const firstKey = String(err.data.fields[0].path || '').replace(/^body\./, '');
+      const firstInp = fieldInputMap[firstKey] ? document.getElementById(fieldInputMap[firstKey]) : null;
+      if (firstInp) firstInp.focus();
+      customAlert(lines.join('\n'), 'Validation Error');
+      return;
+    }
     if (typeof dbToast === 'function') dbToast('Unable to save the building right now', 'error', err);
-    customAlert('Failed to save block: ' + err.message, 'Server Error');
+    customAlert('Failed to save block: ' + err.message, err && err.status === 400 ? 'Validation Error' : 'Server Error');
   }
 }
 
@@ -3072,6 +3112,10 @@ let BOARDS_WALL_MODE = false;
 
 function isBoardStaleOffline(board) {
   if (!board || board.status === 'Awaiting') return false;
+  // BUG-027: Single heartbeat check shared by the offline banner and table status
+  const lastRaw = board.lastSeenAt || board.lastHeartbeatAt || board.lastPingAt;
+  const lastMs = lastRaw ? new Date(lastRaw).getTime() : 0;
+  if (lastMs && (Date.now() - lastMs) > 5 * 60 * 1000) return true;
   if (board.isOnline || board.online || board.status === 'Online') return false;
   const lastSeen = board.lastPingAt || board.lastSeenAt || board.updatedAt;
   if (!lastSeen) return true;
@@ -3106,8 +3150,8 @@ function updateBoardsStaleAlertAndWall() {
   }
 
   wallEl.innerHTML = regularBoards.map(b => {
-    const online = Boolean(b.isOnline || b.online || b.status === 'Online');
     const isStale = isBoardStaleOffline(b);
+    const online = !isStale && Boolean(b.isOnline || b.online || b.status === 'Online');
     const roomLabel = (b.roomId && (b.roomId.hallNo || b.roomId.name)) || b.roomName || 'Unassigned Room';
     const bldgLabel = (b.buildingId && b.buildingId.name) || b.buildingName || '';
     const lastPing = b.lastPingAt || b.lastSeenAt ? new Date(b.lastPingAt || b.lastSeenAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Never';

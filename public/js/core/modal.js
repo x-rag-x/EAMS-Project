@@ -142,6 +142,10 @@ function _applyDraftFields(modalEl, fieldsObj) {
     } else {
       f.value = targetVal == null ? '' : String(targetVal);
     }
+    try {
+      f.dispatchEvent(new Event('input', { bubbles: true }));
+      f.dispatchEvent(new Event('change', { bubbles: true }));
+    } catch (_) {}
   }
 }
 
@@ -171,6 +175,7 @@ function clearModalDraft(modalOrId) {
   }
   _removeDraftBar(modalEl);
 }
+if (typeof window !== 'undefined') window.clearModalDraft = clearModalDraft;
 
 function _showDraftRestoredBar(modalEl, key) {
   _removeDraftBar(modalEl);
@@ -206,7 +211,7 @@ function _showDraftRestoredBar(modalEl, key) {
 }
 
 function _initDraftForModal(modalEl) {
-  if (!modalEl || !modalEl.id || modalEl.dataset.noDraft === 'true' || modalEl.classList.contains('no-escape-close')) return;
+  if (!modalEl || !modalEl.id || modalEl.id === 'slot-modal' || modalEl.dataset.noDraft === 'true' || modalEl.classList.contains('no-escape-close')) return;
   if (!_isFormModal(modalEl)) return;
   _removeDraftBar(modalEl);
 
@@ -580,14 +585,43 @@ function closeModal(id, _force) {
 
   _settleClosed(el);
 
-  // Restore focus to opener element
-  if (el._prevActiveElement && typeof el._prevActiveElement.focus === 'function') {
-    try {
-      el._prevActiveElement.focus();
-    } catch (_) {}
-  }
+  // Restore focus to opener element if still connected and visible; otherwise focus the modal underneath
+  _restoreFocusAfterClose(el._prevActiveElement);
 
   return true;
+}
+
+function _isFocusableVisible(node) {
+  if (!node || !node.isConnected || typeof node.focus !== 'function') return false;
+  if (node.disabled) return false;
+  var closedAncestor = node.closest && node.closest(_MUSTER_OVERLAY_SELECTOR);
+  if (closedAncestor && !_isModalVisible(closedAncestor)) return false;
+  try {
+    var cs = window.getComputedStyle(node);
+    if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+  } catch (_) {}
+  return node.offsetParent !== null || node.getClientRects().length > 0;
+}
+
+function _restoreFocusAfterClose(prev) {
+  if (_isFocusableVisible(prev)) {
+    try {
+      prev.focus();
+      return;
+    } catch (_) {}
+  }
+  var topRemaining = _modalStack[_modalStack.length - 1];
+  if (topRemaining && _isModalVisible(topRemaining)) {
+    var focusables = Array.from(topRemaining.querySelectorAll(
+      'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )).filter(function (node) { return _isFocusableVisible(node); });
+    if (focusables.length > 0) {
+      try { focusables[0].focus({ preventScroll: true }); return; } catch (_) {}
+    }
+    var card = topRemaining.querySelector(_MUSTER_CARD_SELECTOR) || topRemaining;
+    if (!card.hasAttribute('tabindex')) card.setAttribute('tabindex', '-1');
+    try { card.focus({ preventScroll: true }); } catch (_) {}
+  }
 }
 
 /** What follows when a popup is closed, by closeModal or by a page that hid or removed it itself. */
@@ -637,8 +671,8 @@ function _releasePopup(el) {
   if (_modalStack.indexOf(el) === -1) return;
   var inside = document.activeElement === document.body || el.contains(document.activeElement);
   _settleClosed(el);
-  if (inside && el._prevActiveElement && el._prevActiveElement.isConnected) {
-    try { el._prevActiveElement.focus(); } catch (_) {}
+  if (inside) {
+    _restoreFocusAfterClose(el._prevActiveElement);
   }
 }
 
@@ -720,14 +754,16 @@ function closeModalBg(id, force) { return closeModal(id, force); }
 
       var firstEl = focusables[0];
       var lastEl = focusables[focusables.length - 1];
+      var active = document.activeElement;
+      var insideTop = Boolean(active && topModal.contains(active));
 
       if (e.shiftKey) {
-        if (document.activeElement === firstEl) {
+        if (!insideTop || active === firstEl) {
           e.preventDefault();
           lastEl.focus();
         }
       } else {
-        if (document.activeElement === lastEl) {
+        if (!insideTop || active === lastEl) {
           e.preventDefault();
           firstEl.focus();
         }

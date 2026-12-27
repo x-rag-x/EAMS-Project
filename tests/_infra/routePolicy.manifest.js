@@ -20,6 +20,7 @@ const PUBLIC_PATH_PATTERNS = [
   /^\/api\/device\/(register|verify|status|ticket)\b/i,
   /^\/api\/settings\/public\b/i,
   /^\/api\/export\/authorize\b/i,
+  /^\/api\/drive\/oauth\/callback\b/i,
   /^\/api\/qr\b/i,
 ];
 

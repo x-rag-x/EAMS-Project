@@ -575,6 +575,21 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
     ]
   }))) || [] : [];
 
+  // Also load active leave requests where this teacher accepted a substitution (BUG-055: show accepted + confirmed per period)
+  const acceptedLeaveSubs = (isTsQueryable(M.TeacherLeaveRequest, 'find') ? (await execTsQuery(M.TeacherLeaveRequest.find({
+    status: { $nin: ['draft', 'rejected', 'withdrawn', 'cancelled', 'returned', 'Rejected', 'Cancelled', 'Returned'] },
+    substitutions: {
+      $elemMatch: {
+        date: { $in: dateStrings },
+        status: { $in: ['accepted', 'confirmed'] },
+        $or: [
+          { substituteTeacherTrackId: idn.trackId },
+          ...(idn._id ? [{ substituteTeacherId: idn._id }] : [])
+        ]
+      }
+    }
+  }))) || [] : []);
+
   // Query attendance in date range
   const classAttendanceRecords = isTsQueryable(M.ClassAttendance, 'find') ? (await execTsQuery(M.ClassAttendance.find({
     date: { $gte: fromDate, $lte: toDate }
@@ -700,8 +715,13 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
       // Check class-specific holiday / half-day in the college calendar and the department holidays
       const classDay = await calendarForClass(calDay, classDoc, dateStr);
       if (classDay?.details?.length) {
+        const clsDeptId = classDoc?.deptId ? String(classDoc.deptId) : '';
+        const clsDeptCode = classDoc?.deptCode ? String(classDoc.deptCode).trim().toUpperCase() : '';
         const classHol = classDay.details.find(d => {
           if (!['leave', 'holiday', 'vacation', 'exam', 'event'].includes(d.dayType)) return false;
+          // BUG-074: Dept-scoped exam/event entries only block that department
+          if (d.deptId && clsDeptId && String(d.deptId) !== clsDeptId) return false;
+          if (d.deptCode && clsDeptCode && String(d.deptCode).trim().toUpperCase() !== clsDeptCode) return false;
           return !d.year || normalizeYear(d.year) === clsYear;
         });
         if (classHol) {
@@ -835,12 +855,18 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
       const subInfo = readOverrideSlot(ov.newSlot);
       const origInfo = readOverrideSlot(ov.originalSlot);
 
-      // Find original section slot for fallback timings/details if available
+      // Find original section slot for fallback timings/details if available (per-period cover: BUG-055)
       const sectionSlots = TTBlocks.toSlotsObj(sectionDoc?.slots || {});
-      const origRaw = Object.values(sectionSlots).find(s => s && s.day === dayName && parsePeriod(s.period) === ov.period);
+      const origRaw = Object.values(sectionSlots).find(s => {
+        if (!s || s.day !== dayName) return false;
+        const startP = parsePeriod(s.period);
+        const sSpan = Number(s.span || s.duration || 1) || 1;
+        return ov.period >= startP && ov.period < startP + sSpan;
+      });
 
-      const span = Number(origRaw?.span || origRaw?.duration || 1) || 1;
-      const periods = Array.from({ length: span }, (_, i) => ov.period + i);
+      // BUG-055: Each confirmed substitution override covers EXACTLY its own period (never expand to whole lab block)
+      const span = 1;
+      const periods = [ov.period];
 
       let start = '08:30';
       let end = '09:15';
@@ -852,6 +878,9 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
       }
 
       const isLab = Boolean(origRaw?.isLab || origRaw?.type === 'Lab');
+      const origStartP = origRaw ? parsePeriod(origRaw.period) : null;
+      const origBlockSpan = origRaw ? (Number(origRaw.span || origRaw.duration || 1) || 1) : 1;
+      const subBlockKey = (origStartP !== null && origBlockSpan > 1) ? `${String(ov.classId || '')}_${origStartP}_${origBlockSpan}` : null;
 
       const subSlot = {
         key: `${dayName}_${ov.period}`,
@@ -892,7 +921,8 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
         overrideId: ov._id,
         leaveRequestId: null,
         note: ov.reason || `Substitute for ${origInfo.teacher || 'colleague'}`,
-        attendance: { marked: false, finalized: false }
+        attendance: { marked: false, finalized: false },
+        _subBlockKey: subBlockKey
       };
 
       // Check Attendance for substitute slot
@@ -934,8 +964,111 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
       daySlots.push(subSlot);
     }
 
+    // BUG-055: Also include accepted (not yet confirmed-override) substitute duties per period
+    for (const lReq of acceptedLeaveSubs) {
+      for (const s of (lReq.substitutions || [])) {
+        if (s.date !== dateStr || !['accepted', 'confirmed'].includes(s.status)) continue;
+        const isMe = (idn.trackId && s.substituteTeacherTrackId === idn.trackId) || (idn._id && s.substituteTeacherId && String(s.substituteTeacherId) === String(idn._id));
+        if (!isMe) continue;
+        const pNum = Number(s.periodNumber);
+        const cIdStr = s.classId ? String(s.classId) : '';
+        if (daySlots.some(ds => ds.role === 'substitute' && String(ds.classId || '') === cIdStr && Number(ds.periodNumber) === pNum)) continue;
+        const classDoc = classesMap.get(cIdStr);
+        const sectionDoc = sectionsMap.get(cIdStr);
+        const clsTiming = timingForClass(classDoc, weeklyTemplate.timingSets);
+        const sectionSlots = TTBlocks.toSlotsObj(sectionDoc?.slots || {});
+        const origRaw = Object.values(sectionSlots).find(rs => {
+          if (!rs || rs.day !== dayName) return false;
+          const sp = parsePeriod(rs.period);
+          const sSpan = Number(rs.span || rs.duration || 1) || 1;
+          return pNum >= sp && pNum < sp + sSpan;
+        });
+        let start = '08:30';
+        let end = '09:15';
+        if (clsTiming && Array.isArray(clsTiming.periods)) {
+          const pObj = clsTiming.periods.find(p => p.periodNumber === pNum || p.number === pNum);
+          if (pObj?.start) start = pObj.start;
+          if (pObj?.end) end = pObj.end;
+        }
+        const isLab = Boolean(origRaw?.isLab || origRaw?.type === 'Lab');
+        daySlots.push({
+          key: `${dayName}_${pNum}`,
+          date: dateStr,
+          day: dayAbbr(dayName),
+          dayFull: dayName,
+          classId: cIdStr,
+          classTrackId: classDoc?.trackId || sectionDoc?.classTrackId || sectionDoc?.trackId || classDoc?.name || '',
+          className: s.className || sectionDoc?.className || classDoc?.name || 'Class',
+          deptName: sectionDoc?.deptName || classDoc?.deptName || '',
+          periodNumber: pNum,
+          span: 1,
+          periods: [pNum],
+          start,
+          end,
+          timingSetCode: clsTiming?.code || 'SET_1',
+          subject: s.subjectName || origRaw?.subject || 'Subject',
+          subjectName: s.subjectName || origRaw?.subjectName || 'Subject',
+          subjectCode: s.subjectCode || origRaw?.subjectCode || '',
+          teacher: idn.fullName,
+          teacherName: idn.fullName,
+          teacherTrackId: idn.trackId,
+          room: s.hallNo || origRaw?.room || '',
+          type: isLab ? 'Lab' : 'Theory',
+          isLab,
+          combinedWith: [],
+          combinedClassIds: [],
+          role: 'substitute',
+          status: 'scheduled',
+          substituteStatus: s.status,
+          originalTeacher: lReq.teacherName || 'Original Faculty',
+          substituteTeacher: null,
+          overrideId: null,
+          leaveRequestId: lReq._id,
+          note: s.status === 'accepted'
+            ? `Accepted cover for ${lReq.teacherName || 'colleague'} (awaiting final approval)`
+            : `Substitute for ${lReq.teacherName || 'colleague'}`,
+          attendance: { marked: false, finalized: false },
+          attendanceState: 'pending',
+          markAttendanceUrl: `/teacher/attendance?classId=${cIdStr}&period=${pNum}&date=${dateStr}`,
+          _subBlockKey: (origRaw && (Number(origRaw.span || origRaw.duration || 1) || 1) > 1)
+            ? `${cIdStr}_${parsePeriod(origRaw.period)}_${Number(origRaw.span || origRaw.duration || 1) || 1}`
+            : null
+        });
+      }
+    }
+
     // Sort day's slots by period number
     daySlots.sort((a, b) => a.periodNumber - b.periodNumber);
+
+    // Collapse adjacent substitute periods that belong to the same underlying multi-period block (double/lab)
+    // while leaving separate single periods and partial lab covers untouched.
+    const mergedDaySlots = [];
+    for (const sl of daySlots) {
+      const prev = mergedDaySlots.length ? mergedDaySlots[mergedDaySlots.length - 1] : null;
+      const sameBlock = Boolean(
+        prev &&
+        prev.role === 'substitute' &&
+        sl.role === 'substitute' &&
+        prev._subBlockKey &&
+        prev._subBlockKey === sl._subBlockKey &&
+        prev.originalTeacher === sl.originalTeacher &&
+        prev.subject === sl.subject &&
+        prev.room === sl.room &&
+        (prev.substituteStatus || '') === (sl.substituteStatus || '') &&
+        Number(sl.periodNumber) === Number(prev.periodNumber) + Number(prev.span || 1)
+      );
+      if (sameBlock) {
+        const nextPeriods = Array.from(new Set([...(prev.periods || [prev.periodNumber]), ...(sl.periods || [sl.periodNumber])])).sort((a, b) => a - b);
+        prev.periods = nextPeriods;
+        prev.span = nextPeriods.length;
+        prev.end = sl.end;
+      } else {
+        mergedDaySlots.push(sl);
+      }
+    }
+    for (const sl of mergedDaySlots) {
+      if (sl && '_subBlockKey' in sl) delete sl._subBlockKey;
+    }
 
     daysResult.push({
       date: dateStr,
@@ -946,7 +1079,7 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
       saturdayFollows: followedDay,
       onLeave,
       leaveSlot,
-      slots: daySlots
+      slots: mergedDaySlots
     });
   }
 

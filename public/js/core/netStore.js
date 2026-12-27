@@ -1003,13 +1003,14 @@
       else if (secs > 0) msg += ' Reconnecting in ' + secs + 's…';
       lines.push([msg, [button('retry', checking ? 'Checking…' : 'Retry now', { disabled: checking })], true]);
     } else if (state.savedAt) {
-      if (changedReady) {
+      // BUG-064: Do not show a "Back online" banner on a working connection unless a real offline state occurred
+      if (changedReady && state.wasOffline) {
         lines.push([
           'Back online. Newer data is ready (shown from ' + clock(state.savedAt) + ').',
           [button('reload', 'Refresh'), button('dismiss', '×', { aria: 'Dismiss network banner' })],
           true
         ]);
-      } else {
+      } else if (!changedReady) {
         lines.push([
           'Weak network. Showing what was saved at ' + clock(state.savedAt) + '.' + (checking ? ' Checking for updates…' : ''),
           [button('retry', checking ? 'Checking…' : 'Retry now', { disabled: checking })],

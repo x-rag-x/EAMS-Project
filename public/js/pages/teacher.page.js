@@ -1988,8 +1988,10 @@ var _memStore = {};
       window.addEventListener('keydown', function(e) {
         var pgApprovals = document.getElementById('pg-approvals');
         if (!pgApprovals || !pgApprovals.classList.contains('act')) return;
-        var tag = (e.target.tagName || '').toLowerCase();
-        if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        var tag = (e.target && e.target.tagName ? e.target.tagName : '').toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || tag === 'button' || tag === 'a' || (e.target && e.target.isContentEditable)) return;
+        if (e.target && typeof e.target.closest === 'function' && e.target.closest('button, a[href], [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="option"], [role="checkbox"], [role="radio"]')) return;
         if (document.body.classList.contains('modal-open')) return;
 
         var cards = document.querySelectorAll('.appr-card');
@@ -2505,12 +2507,25 @@ var _memStore = {};
   }
   var initDash = initDashboard;
 
+  // BUG-101: Always parse period times in Asia/Kolkata (+05:30), never the computer's local timezone
   function parseSlotTimeToMs(dateISO, timeStr) {
-    if (!timeStr) return 0;
+    if (!dateISO || !timeStr) return 0;
     var parts = String(timeStr).split(':');
-    var d = new Date(dateISO + 'T00:00:00');
-    d.setHours(parseInt(parts[0], 10) || 0, parseInt(parts[1], 10) || 0, 0, 0);
-    return d.getTime();
+    var hh = String(parseInt(parts[0], 10) || 0).padStart(2, '0');
+    var mm = String(parseInt(parts[1], 10) || 0).padStart(2, '0');
+    var parsed = Date.parse(String(dateISO).slice(0, 10) + 'T' + hh + ':' + mm + ':00+05:30');
+    return isNaN(parsed) ? 0 : parsed;
+  }
+  function nowMinutesIST(dateObj) {
+    try {
+      var parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(dateObj || new Date());
+      var hh = parseInt((parts.find(function(p) { return p.type === 'hour'; }) || {}).value || '0', 10) % 24;
+      var mm = parseInt((parts.find(function(p) { return p.type === 'minute'; }) || {}).value || '0', 10);
+      return hh * 60 + mm;
+    } catch (_) {
+      var d = dateObj || new Date();
+      return d.getHours() * 60 + d.getMinutes();
+    }
   }
 
   function renderTodaySchedule(dateISO) {
@@ -2706,10 +2721,13 @@ var _memStore = {};
     // Update Header #todaylbl
     if (dateLabelEl && isToday) {
       if (liveSlot) {
-        dateLabelEl.innerHTML = '<span style="color:#15803d;font-weight:700;"><span class="status-dot green"></span> P' + liveSlot.periodNumber + ' · ' + escapeHtml(liveSlot.className) + ' in session</span>';
+        var lpNum = liveSlot.first != null ? liveSlot.first : (Array.isArray(liveSlot.periodNumbers) && liveSlot.periodNumbers.length ? liveSlot.periodNumbers[0] : (Array.isArray(liveSlot.periods) && liveSlot.periods.length ? liveSlot.periods[0] : liveSlot.periodNumber));
+        dateLabelEl.innerHTML = '<span style="color:#15803d;font-weight:700;"><span class="status-dot green"></span> P' + (lpNum != null ? lpNum : '—') + ' · ' + escapeHtml(liveSlot.className) + ' in session</span>';
       } else if (nextSlot && minUntilNext !== Infinity) {
         var min = Math.ceil(minUntilNext / 60000);
-        dateLabelEl.innerHTML = '<span style="color:var(--td);font-weight:600;">Next: P' + nextSlot.periodNumber + ' · ' + escapeHtml(nextSlot.className) + ' in ' + min + ' min</span>';
+        // BUG-068: Merged blocks may omit periodNumber; fall back to first / periodNumbers[0] / periods[0]
+        var npLbl = nextSlot.first != null ? nextSlot.first : (Array.isArray(nextSlot.periodNumbers) && nextSlot.periodNumbers.length ? nextSlot.periodNumbers[0] : (Array.isArray(nextSlot.periods) && nextSlot.periods.length ? nextSlot.periods[0] : nextSlot.periodNumber));
+        dateLabelEl.innerHTML = '<span style="color:var(--td);font-weight:600;">Next: P' + (npLbl != null ? npLbl : '—') + ' · ' + escapeHtml(nextSlot.className) + ' in ' + min + ' min</span>';
       } else if (allCompleted) {
         dateLabelEl.innerHTML = '<span style="color:#16a34a;font-weight:600;"><re-icon icon="check-circle"></re-icon> All classes completed today</span>';
       } else {
@@ -3042,18 +3060,19 @@ var _memStore = {};
       const hasSubOut = dayData && (dayData.onLeave || (dayData.slots || []).some(function(s) { return s.status === 'substituted' || s.status === 'leave'; }));
       const hasSubIn  = dayData && (dayData.slots || []).some(function(s) { return s.role === 'substitute'; });
       const isHol     = dayData ? dayData.isHoliday : (dayOfWk === 0);
+      const holTitle  = isHol && dayData && dayData.holidayReason ? (' title="' + escapeHtml(dayData.holidayReason) + '"') : '';
 
       const classes = ['cday',
         isToday    ? 'today'   : '',
         isSelected ? 'sel'     : '',
-        hasClass   ? 'hc'      : '',
+        (hasClass && !isHol) ? 'hc' : '',
         isWeekend  ? 'wknd'    : '',
         hasSubOut  ? 'has-sub-out' : '',
         hasSubIn   ? 'has-sub-in'  : '',
         isHol      ? 'has-holiday' : ''
       ].filter(Boolean).join(' ');
 
-      calHTML += '<div class="' + classes + '" onclick="selectCalendarDate(\'' + isoDate + '\')">' + day + '</div>';
+      calHTML += '<div class="' + classes + '"' + holTitle + ' onclick="selectCalendarDate(\'' + isoDate + '\')">' + day + '</div>';
     }
 
     document.getElementById('calgrid').innerHTML = calHTML;
@@ -3899,7 +3918,7 @@ var _memStore = {};
       }
 
       var nowObj = isToday ? new Date() : null;
-      var nowMin = nowObj ? (nowObj.getHours() * 60 + nowObj.getMinutes()) : -1;
+      var nowMin = nowObj ? nowMinutesIST(nowObj) : -1;
       var toMin = function(hhmm) {
         var m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})/);
         return m ? (parseInt(m[1], 10) * 60 + parseInt(m[2], 10)) : null;
@@ -4151,11 +4170,18 @@ var _memStore = {};
     var isHoliday = dayData ? dayData.isHoliday : (target.getDay() === 0);
     var onLeave = dayData ? dayData.onLeave : false;
 
+    var subDutyCount = merged.filter(function(s) { return s.role === 'substitute'; }).length;
+    var subOutCount = merged.filter(function(s) { return s.status === 'substituted'; }).length;
     var statusBadge = '';
     if (isHoliday) {
       statusBadge = '<span class="sched-status-badge" style="background:#fee2e2;color:#991b1b;border-color:#fecaca;"><re-icon icon="tree"></re-icon> ' + escapeHtml(dayData?.holidayReason || 'Holiday') + '</span>';
     } else if (onLeave) {
       statusBadge = '<span class="sched-status-badge" style="background:#fef3c7;color:#92400e;border-color:#fde68a;"><re-icon icon="tree"></re-icon> On Leave</span>';
+    } else if (subDutyCount > 0 || subOutCount > 0) {
+      var parts = [];
+      if (subDutyCount > 0) parts.push(subDutyCount + ' cover ' + (subDutyCount === 1 ? 'duty' : 'duties'));
+      if (subOutCount > 0) parts.push(subOutCount + ' covered');
+      statusBadge = '<span class="sched-status-badge" style="background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe;"><re-icon icon="refresh" size="13"></re-icon> ' + escapeHtml(parts.join(' · ')) + '</span>';
     } else {
       statusBadge = '<span class="sched-status-badge"><re-icon icon="shield-check" size="13"></re-icon> All slots regular &amp; active</span>';
     }
@@ -5344,7 +5370,7 @@ var _memStore = {};
 
       if (!targetSlot && dateVal === todayISO()) {
         var now = new Date();
-        var nowMins = now.getHours() * 60 + now.getMinutes();
+        var nowMins = nowMinutesIST(now);
         var activeSlot = null;
         var upcomingSlot = null;
         var firstPendingSlot = null;
@@ -8099,22 +8125,32 @@ var _memStore = {};
     var btn = _clickedBtn('[onclick*="loadTeacherODData"]');
     var isQueueBtn = btn && btn.textContent && btn.textContent.indexOf('Queue') >= 0;
     return withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, function() {
-      return api('/api/od/pending?type=all', { headers: authHeaders() })
-        .then(function(r) {
+      return Promise.all([
+        api('/api/od/pending?type=all', { headers: authHeaders() }).then(function(r) {
           if (!r.ok) throw new Error('Failed to load OD data');
           return r.json();
-        })
-        .then(function(res) {
+        }),
+        api('/api/od/group-invites/teacher-queue', { headers: authHeaders() }).then(function(r) {
+          return r.ok ? r.json() : { ok: false, invites: [] };
+        }).catch(function() { return { ok: false, invites: [] }; })
+      ])
+        .then(function(pair) {
+          var res = pair[0];
+          var groupRes = pair[1];
           if (!res.ok) throw new Error(res.error || 'Failed to load OD data');
           _teacherODData.pending = Array.isArray(res.pending) ? res.pending : (Array.isArray(res.requests) ? res.requests : []);
           _teacherODData.verify  = Array.isArray(res.verify)  ? res.verify  : [];
           _teacherODData.history = Array.isArray(res.history) ? res.history : [];
+          _teacherODData.groupDrafts = (groupRes && groupRes.ok && Array.isArray(groupRes.invites))
+            ? groupRes.invites.filter(function(i) { return i.status === 'submitted_by_student'; })
+            : [];
 
-          // KPI Counts
-          const pendingCount = _teacherODData.pending.length;
+          // KPI Counts (BUG-109: include waiting group OD teams)
+          const groupCount   = _teacherODData.groupDrafts.length;
+          const pendingCount = _teacherODData.pending.length + groupCount;
           const verifyCount  = _teacherODData.verify.length;
           const approvedCount = res.counts ? res.counts.approved : _teacherODData.history.filter(function(r) { return r.status === 'approved' || r.status === 'completed'; }).length;
-          const totalCount   = res.counts ? res.counts.total : (pendingCount + verifyCount + _teacherODData.history.length);
+          const totalCount   = (res.counts ? res.counts.total : (_teacherODData.pending.length + verifyCount + _teacherODData.history.length)) + groupCount;
 
           if (document.getElementById('od-kpi-pending'))  document.getElementById('od-kpi-pending').textContent  = pendingCount;
           if (document.getElementById('od-kpi-verify'))   document.getElementById('od-kpi-verify').textContent   = verifyCount;
@@ -8250,7 +8286,8 @@ var _memStore = {};
     const tbody = document.getElementById('od-pending-tbody');
     if (!tbody) return;
     let list = (_teacherODData.pending || []).slice();
-    if (!list.length) {
+    const groupDrafts = (_teacherODData.groupDrafts || []).slice();
+    if (!list.length && !groupDrafts.length) {
       tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:36px;color:var(--tdi);"><re-icon icon="check-circle" size="24" style="display:block;margin:0 auto 8px;color:#10b981;"></re-icon>All caught up! No OD requests currently awaiting your approval.</td></tr>';
       return;
     }
@@ -8263,12 +8300,27 @@ var _memStore = {};
 
     // Teacher page strictly displays Mentor & Class Advisor stage ODs (HoD ODs are handled exclusively on Controller page)
     list = list.filter(function(r) { return r && r.currentStage !== 'hod' && r.currentStage !== 'principal'; });
-    if (!list.length) {
+    if (!list.length && !groupDrafts.length) {
       tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:36px;color:var(--tdi);"><re-icon icon="check-circle" size="24" style="display:block;margin:0 auto 8px;color:var(--gD);"></re-icon>All caught up! No Mentor or Advisor OD requests currently awaiting your review.</td></tr>';
       return;
     }
 
-    tbody.innerHTML = list.map(function(r) {
+    var groupRowsHtml = groupDrafts.map(function(d) {
+      var ev = d.eventDetails || {};
+      var memberCount = (d.members || []).length;
+      var dateLabel = ev.startDate ? (ev.endDate && ev.endDate !== ev.startDate ? (formatDDMMYYYY(ev.startDate) + ' → ' + formatDDMMYYYY(ev.endDate)) : formatDDMMYYYY(ev.startDate)) : '—';
+      return '<tr style="background:#f0fdf4;">'
+        + '<td><span style="font-weight:600;color:var(--td);white-space:nowrap;">' + (d.createdAt ? formatDDMMYYYY(d.createdAt) : '—') + '</span></td>'
+        + '<td style="font-size:11.5px;font-weight:600;color:#166534;white-space:nowrap;">' + escapeHtml(d.teamHeadRegNo || 'TEAM') + '</td>'
+        + '<td><div style="font-weight:700;color:#166534;">' + escapeHtml(d.teamHeadName || 'Team Head') + '</div><div style="font-size:11px;color:#15803d;">Group team · ' + memberCount + ' member' + (memberCount === 1 ? '' : 's') + '</div></td>'
+        + '<td><div style="font-weight:700;color:#166534;font-size:12.5px;">' + escapeHtml(ev.name || 'Group OD') + '</div><div style="font-size:11px;color:#15803d;margin-top:2px;">Group OD waiting to finish</div></td>'
+        + '<td><div style="font-size:12px;font-weight:600;color:#166534;white-space:nowrap;">' + escapeHtml(dateLabel) + '</div></td>'
+        + '<td><span style="background:#dcfce7;color:#166534;font-size:11px;font-weight:800;padding:3px 9px;border-radius:8px;">Team Ready</span></td>'
+        + '<td><button type="button" class="btn-pri bxs" style="background:#16a34a;color:#fff;" onclick="finalizeGroupODDraft(\'' + escapeHtml(d.inviteId || '') + '\')"><re-icon icon="check" size="12"></re-icon> Authorize &amp; Submit</button></td>'
+        + '</tr>';
+    }).join('');
+
+    tbody.innerHTML = groupRowsHtml + list.map(function(r) {
       var reqId = String(r._id || r.requestId || '').replace(/'/g, "\'");
       var ev = r.eventDetails || {};
       var eventTitle = ev.name || r.eventName || 'Academic Event';
@@ -9055,17 +9107,18 @@ var _memStore = {};
         body: JSON.stringify({})
       })
       .then(function(r) {
-        if (!r.ok) throw new Error('Failed to finalize Group OD');
-        return r.json();
+        return r.json().catch(function() { return {}; }).then(function(res) {
+          if (!r.ok || !res.ok) throw new Error((res && res.error) || 'Failed to finalize Group OD');
+          return res;
+        });
       })
       .then(function(res) {
-        if (!res.ok) throw new Error(res.error || 'Failed to finalize Group OD');
         loadTeacherGroupODQueue();
         loadTeacherODData();
         return res;
       });
-    }).catch(function() {
-      _dbErr('Something went wrong while submitting the group OD request. Please try again.');
+    }).catch(function(err) {
+      _dbErr((err && err.message) || 'Something went wrong while submitting the group OD request. Please try again.');
     });
   }
   window.finalizeGroupODDraft = finalizeGroupODDraft;
@@ -9906,21 +9959,49 @@ function loadMyTeacherLeaves() {
       });
   }
 
+  function applyLeaveBalanceBanner(data) {
+    if (!data) return;
+    var b = data.balances || {};
+    var clEl = document.getElementById('tl-bal-cl');
+    var mlEl = document.getElementById('tl-bal-ml');
+    var elEl = document.getElementById('tl-bal-el');
+    var pdEl = document.getElementById('tl-bal-periods');
+    if (clEl && b.casualLeave && typeof b.casualLeave.available === 'number') {
+      clEl.textContent = b.casualLeave.available + (typeof b.casualLeave.allowance === 'number' ? ' / ' + b.casualLeave.allowance : '');
+    }
+    if (mlEl && b.medicalLeave && typeof b.medicalLeave.available === 'number') {
+      mlEl.textContent = b.medicalLeave.available + (typeof b.medicalLeave.allowance === 'number' ? ' / ' + b.medicalLeave.allowance : '');
+    }
+    if (elEl && b.earnedLeave && typeof b.earnedLeave.available === 'number') {
+      elEl.textContent = b.earnedLeave.available + (typeof b.earnedLeave.allowance === 'number' ? ' / ' + b.earnedLeave.allowance : '');
+    }
+    if (pdEl && typeof data.periodLeavesThisMonth === 'number') {
+      pdEl.textContent = String(data.periodLeavesThisMonth);
+    }
+  }
+
+  function refreshTeacherLeaveBalanceBanner() {
+    if (window._teacherLeaveBalanceData) applyLeaveBalanceBanner(window._teacherLeaveBalanceData);
+    return api('/api/leave/balance', { headers: authHeaders() })
+      .then(function(r) { return r.json(); })
+      .then(function(bal) {
+        if (bal && bal.ok && bal.data) {
+          window._teacherLeaveBalanceData = bal.data;
+          if (typeof bal.data.annualLeaveQuota === 'number') {
+            window._teacherAnnualLeaveQuota = bal.data.annualLeaveQuota;
+          }
+          if (typeof bal.data.remainingLeaves === 'number') {
+            window._teacherRemainingLeaves = bal.data.remainingLeaves;
+          }
+          applyLeaveBalanceBanner(bal.data);
+          updateTeacherLeaveKPIs();
+        }
+      })
+      .catch(function() {});
+  }
+
   // Fetch real-time balance breakdown if available
-  api('/api/leave/balance', { headers: authHeaders() })
-    .then(function(r) { return r.json(); })
-    .then(function(bal) {
-      if (bal && bal.ok && bal.data) {
-        if (typeof bal.data.annualLeaveQuota === 'number') {
-          window._teacherAnnualLeaveQuota = bal.data.annualLeaveQuota;
-        }
-        if (typeof bal.data.remainingLeaves === 'number') {
-          window._teacherRemainingLeaves = bal.data.remainingLeaves;
-        }
-        updateTeacherLeaveKPIs();
-      }
-    })
-    .catch(function() {});
+  refreshTeacherLeaveBalanceBanner();
 
   return withBtn(btn, { busy: 'Refreshing…', done: 'Refreshed' }, function() {
     return api('/api/leave/teacher/my-requests', { headers: authHeaders() })
@@ -9994,7 +10075,17 @@ function renderTeacherLeavesTable() {
     var subsBadge = '';
     if (l.substitutions && l.substitutions.length > 0) {
       subsBadge = l.substitutions.map(function(s) {
-        return '<span class="tt-slot-badge badge-sub" style="display:inline-block;margin:2px 3px;font-size:11px;">P' + escapeHtml(s.periodNumber) + ': ' + escapeHtml(s.substituteTeacherName) + '</span>';
+        var st = String(s.status || 'pending').toLowerCase();
+        var stLabel = st === 'confirmed' ? 'Confirmed'
+          : (st === 'accepted' ? 'Accepted'
+            : (st === 'rejected' || st === 'declined' ? 'Declined'
+              : (st === 'released' ? 'Released'
+                : (st === 'expired' ? 'Expired' : 'Asked'))));
+        var stStyle = st === 'confirmed' ? 'background:#dcfce7;color:#166534;'
+          : (st === 'accepted' ? 'background:#dbeafe;color:#1d4ed8;'
+            : (st === 'rejected' || st === 'declined' ? 'background:#fee2e2;color:#b91c1c;'
+              : 'background:#fef3c7;color:#92400e;'));
+        return '<span class="tt-slot-badge badge-sub" style="display:inline-block;margin:2px 3px;font-size:11px;' + stStyle + '">P' + escapeHtml(s.periodNumber) + ': ' + escapeHtml(s.substituteTeacherName) + ' · ' + stLabel + '</span>';
       }).join('');
     } else {
       subsBadge = '<span style="color:var(--tdi);font-size:11px;">None</span>';
@@ -10057,7 +10148,7 @@ function renderTeacherLeavesTable() {
       + '<td style="font-weight:600;font-size:12px;">' + appliedDate + (l.requestId ? '<div style="font-size:10.5px;color:var(--tmu);font-family:monospace;font-weight:600;margin-top:2px;">' + escapeHtml(l.requestId) + '</div>' : '') + '</td>'
       + '<td><span class="tt-slot-badge badge-theory">' + escapeHtml(l.category) + '</span><div style="font-size:11px;color:var(--tmu);margin-top:2px;">' + escapeHtml(l.leaveType) + '</div></td>'
       + '<td><div style="font-weight:700;font-size:12px;">' + dateRange + '</div><div style="font-size:11px;color:var(--tdi);">' + (l.slot || 'Full Day') + '</div></td>'
-      + '<td style="font-weight:700;">' + (l.daysCount || 1) + 'd</td>'
+      + '<td style="font-weight:700;">' + (typeof l.daysCount === 'number' ? l.daysCount : (l.daysCount !== undefined && l.daysCount !== null && l.daysCount !== '' ? l.daysCount : 1)) + 'd</td>'
       + '<td style="font-size:12px;max-width:180px;white-space:normal;">' + escapeHtml(l.reason || '—') + '</td>'
       + '<td>' + subsBadge + '</td>'
       + '<td>' + hodStatusHtml + '</td>'
@@ -10236,6 +10327,36 @@ function openTeacherApplyLeaveModal(prefillDate, draftData) {
   openModal('m-teacher-apply-leave');
   fetchTeacherAffectedSlots();
   updateLeavePolicyMeter();
+  // BUG-046: Populate leave balance boxes inside modal from /api/leave/balance
+  if (typeof api === 'function') {
+    if (window._teacherLeaveBalanceData) {
+      var _bd = window._teacherLeaveBalanceData.balances || {};
+      var _cl = document.getElementById('tl-bal-cl');
+      var _ml = document.getElementById('tl-bal-ml');
+      var _el = document.getElementById('tl-bal-el');
+      var _pd = document.getElementById('tl-bal-periods');
+      if (_cl && _bd.casualLeave) _cl.textContent = _bd.casualLeave.available + (typeof _bd.casualLeave.allowance === 'number' ? ' / ' + _bd.casualLeave.allowance : '');
+      if (_ml && _bd.medicalLeave) _ml.textContent = _bd.medicalLeave.available + (typeof _bd.medicalLeave.allowance === 'number' ? ' / ' + _bd.medicalLeave.allowance : '');
+      if (_el && _bd.earnedLeave) _el.textContent = _bd.earnedLeave.available + (typeof _bd.earnedLeave.allowance === 'number' ? ' / ' + _bd.earnedLeave.allowance : '');
+      if (_pd && typeof window._teacherLeaveBalanceData.periodLeavesThisMonth === 'number') _pd.textContent = String(window._teacherLeaveBalanceData.periodLeavesThisMonth);
+    }
+    api('/api/leave/balance', { headers: authHeaders() })
+      .then(function(r) { return r.json(); })
+      .then(function(bal) {
+        if (!bal || !bal.ok || !bal.data) return;
+        window._teacherLeaveBalanceData = bal.data;
+        var b = bal.data.balances || {};
+        var clEl = document.getElementById('tl-bal-cl');
+        var mlEl = document.getElementById('tl-bal-ml');
+        var elEl = document.getElementById('tl-bal-el');
+        var pdEl = document.getElementById('tl-bal-periods');
+        if (clEl && b.casualLeave && typeof b.casualLeave.available === 'number') clEl.textContent = b.casualLeave.available + (typeof b.casualLeave.allowance === 'number' ? ' / ' + b.casualLeave.allowance : '');
+        if (mlEl && b.medicalLeave && typeof b.medicalLeave.available === 'number') mlEl.textContent = b.medicalLeave.available + (typeof b.medicalLeave.allowance === 'number' ? ' / ' + b.medicalLeave.allowance : '');
+        if (elEl && b.earnedLeave && typeof b.earnedLeave.available === 'number') elEl.textContent = b.earnedLeave.available + (typeof b.earnedLeave.allowance === 'number' ? ' / ' + b.earnedLeave.allowance : '');
+        if (pdEl && typeof bal.data.periodLeavesThisMonth === 'number') pdEl.textContent = String(bal.data.periodLeavesThisMonth);
+      })
+      .catch(function() {});
+  }
 }
 window.openTeacherApplyLeaveModal = openTeacherApplyLeaveModal;
 
@@ -10392,9 +10513,11 @@ function renderAffectedSlotsList() {
       : ('<strong>' + escapeHtml(subjName) + '</strong>');
     var roomText = slot.hallNo ? (' · Room: ' + escapeHtml(slot.hallNo)) : '';
     var timeText = timeStr ? (' · ' + escapeHtml(timeStr)) : '';
-    var labBadge = (slot.isLab || span > 1)
-      ? ' <span style="font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:999px;background:#eef2ff;color:#3730a3;margin-left:4px;">Lab · ' + span + 'p</span>'
-      : '';
+    var labBadge = slot.isLab
+      ? ' <span style="font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:999px;background:#eef2ff;color:#3730a3;margin-left:4px;">Lab' + (span > 1 ? ' · ' + span + 'p' : '') + '</span>'
+      : (span > 1
+        ? ' <span style="font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:999px;background:#f1f5f9;color:#475569;margin-left:4px;">Theory · ' + span + 'p</span>'
+        : '');
 
     return '<div style="display:flex;align-items:center;justify-content:space-between;background:#fff;border:1px solid var(--brl);border-radius:10px;padding:10px 14px;flex-wrap:wrap;gap:8px;">'
       + '<div>'
@@ -10556,7 +10679,17 @@ async function submitTeacherLeaveApplication(isDraft) {
   }
 
   var unassignedSlots = _currentAffectedSlots.filter(function(s) { return !s.substituteTeacherTrackId; });
+  var subRequired = !((window._portalPolicy && window._portalPolicy.teachersPolicy && window._portalPolicy.teachersPolicy.requireSubstitution === false));
   if (!isDraft && unassignedSlots.length > 0 && !isEmergency) {
+    if (subRequired) {
+      var missingNames = unassignedSlots.map(function(s) {
+        var p0 = Number(s.periodNumber) || 1;
+        var sp = Math.max(1, Number(s.span) || 1);
+        return (s.className || 'Class') + ' (' + (sp > 1 ? 'P' + p0 + '–P' + (p0 + sp - 1) : 'P' + p0) + ')';
+      }).slice(0, 4).join(', ');
+      dbToast('Assign a substitute for all scheduled classes before submitting. Missing cover: ' + missingNames + (unassignedSlots.length > 4 ? '…' : ''), 'warning');
+      return;
+    }
     const ok = await showConfirm(
       'You have ' + unassignedSlots.length + ' scheduled class(es) without an assigned substitute teacher. Would you like to proceed anyway?',
       'Unassigned Substitutes Warning',
@@ -10566,6 +10699,29 @@ async function submitTeacherLeaveApplication(isDraft) {
     );
     if (!ok) return;
   }
+
+  // BUG-049: Expand multi-period blocks (e.g. 3-period lab P3–P5) into one entry per period
+  var expandedSubs = [];
+  _currentAffectedSlots
+    .filter(function(s) { return !!s.substituteTeacherTrackId; })
+    .forEach(function(s) {
+      var pStart = Number(s.periodNumber) || 1;
+      var span = Math.max(1, Number(s.span) || 1);
+      for (var offset = 0; offset < span; offset++) {
+        expandedSubs.push({
+          date: s.date,
+          day: s.day,
+          periodNumber: pStart + offset,
+          classId: s.classId,
+          className: s.className,
+          subjectName: s.subjectName,
+          hallNo: s.hallNo,
+          substituteTeacherTrackId: s.substituteTeacherTrackId,
+          substituteTeacherName: s.substituteTeacherName,
+          substituteTeacherId: s.substituteTeacherId
+        });
+      }
+    });
 
   var payload = {
     draftId: _currentEditingDraftId || undefined,
@@ -10578,22 +10734,7 @@ async function submitTeacherLeaveApplication(isDraft) {
     toDate: toDate,
     reason: (reason || (isDraft ? 'Draft' : '')).trim(),
     isEmergency: isEmergency,
-    substitutions: _currentAffectedSlots
-      .filter(function(s) { return !!s.substituteTeacherTrackId; })
-      .map(function(s) {
-        return {
-          date: s.date,
-          day: s.day,
-          periodNumber: s.periodNumber,
-          classId: s.classId,
-          className: s.className,
-          subjectName: s.subjectName,
-          hallNo: s.hallNo,
-          substituteTeacherTrackId: s.substituteTeacherTrackId,
-          substituteTeacherName: s.substituteTeacherName,
-          substituteTeacherId: s.substituteTeacherId
-        };
-      })
+    substitutions: expandedSubs
   };
 
   var btn = _clickedBtn('[onclick*="submitTeacherLeaveApplication"]');

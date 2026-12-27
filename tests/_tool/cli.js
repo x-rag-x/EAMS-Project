@@ -74,10 +74,14 @@ async function cmdRun(flags, positionals, { commandName = 'run', defaultRings = 
     return 0;
   }
 
+  let done = 0;
+  const nonPw = tests.filter((t) => t.runner !== 'playwright').length;
+  const total = nonPw + (tests.length > nonPw ? 1 : 0);
   const orch = new TestOrchestrator();
   orch.on('test:end', ({ workerId, result }) => {
+    done += 1;
     const mark = result.ok ? '\x1b[32mPASS\x1b[0m' : '\x1b[31mFAIL\x1b[0m';
-    console.log(`  [W${workerId}] ${mark} R${result.ring} ${result.relPath} (${(result.durationMs / 1000).toFixed(2)}s)`);
+    console.log(`  [${done}/${total}] W${workerId} ${mark} R${result.ring} ${result.relPath} (${(result.durationMs / 1000).toFixed(2)}s)`);
   });
 
   const result = await orch.execute(tests, {

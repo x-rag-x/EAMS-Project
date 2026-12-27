@@ -15,6 +15,7 @@
 
   function fresh(opts) {
     return { rows: [], pctById: {}, q: '', f: 'all', classTab: (opts && opts.classTab) || 'all', view: 'list', undo: [], loading: true, error: '', msg: '', saving: false, saveJustSaved: false, savePct: 0, saveStage: '', saveTimer: null, saveDoneTimer: null, saveErr: '',
+      holdPhase: 'idle', holdStart: 0, holdLastSec: 0, holdCancelTimer: null, traceLevel: 0, traceTarget: 0, traceVel: 0, tracePerim: 540, traceRaf: 0, traceLastTs: 0,
       saved: false, savedAt: null, queued: null, savedByClass: {}, savedAtByClass: {}, queuedByClass: {}, readOnlyByClass: {}, lockReasonByClass: {}, editUntilByClass: {},
       notes: (opts && opts.notes) || null, readOnly: false, lockReason: '', editUntil: null, extra: (opts && opts.extra) || {}, method: (opts && opts.method) || '', preset: (opts && opts.preset) || null, built: false };
   }
@@ -36,6 +37,8 @@
     if (!S) return;
     if (S.saveTimer) { clearInterval(S.saveTimer); S.saveTimer = null; }
     if (S.saveDoneTimer) { clearTimeout(S.saveDoneTimer); S.saveDoneTimer = null; }
+    if (S.holdCancelTimer) { clearTimeout(S.holdCancelTimer); S.holdCancelTimer = null; }
+    if (S.traceRaf && typeof cancelAnimationFrame === 'function') { cancelAnimationFrame(S.traceRaf); S.traceRaf = 0; }
   }
 
   function open(opts) {
@@ -313,17 +316,281 @@
     else { title = c.u ? c.u + ' student' + (c.u === 1 ? '' : 's') + ' still unmarked' : 'Ready to save · ' + c.present + ' present, ' + c.a + ' absent'; sub = st.canSave ? (isComb && !activeCls ? 'Saves each class normally (' + TA.classesOf(TA.sel).map(function (x) { return x.className; }).join(', ') + ').' : 'Nothing is recorded until you save.') : st.reason; }
     var pct = Math.max(0, Math.min(100, Math.round(S.savePct || 0)));
     var saveLbl = activeCls ? (activeSaved ? 'Save ' + esc(activeCls.className) + ' changes' : 'Save ' + esc(activeCls.className)) : (activeSaved ? 'Save changes' : 'Save attendance');
+    var mode = S.saving ? 'saving' : (S.saveJustSaved ? 'saved' : (S.holdPhase === 'holding' ? 'holding' : 'idle'));
+    var existingBtn = document.getElementById('rc-save-btn');
+    var canKeepBtn = !S.readOnly && existingBtn && existingBtn.isConnected;
+
+    if (canKeepBtn) {
+      var barEl = host.querySelector('.sbar');
+      if (barEl) barEl.classList.toggle('is-saving', Boolean(S.saving));
+      var dotEl = host.querySelector('.sbar .dot');
+      if (dotEl) dotEl.className = 'dot ' + dot;
+      var titleEl = host.querySelector('.sbar b');
+      if (titleEl) titleEl.textContent = title;
+      var subEl = document.getElementById('rc-save-sub');
+      if (subEl && S.holdPhase !== 'holding') subEl.textContent = S.saveErr || sub;
+      var doneWrap = document.getElementById('rc-done-slot');
+      if (doneWrap) {
+        doneWrap.innerHTML = (!S.saving && (activeSaved || activeQueued || S.readOnly)) ? '<button class="bt" type="button" data-ta="done">Done</button>' : '';
+      }
+      var idleTxt = document.getElementById('rc-save-idle-lbl');
+      if (idleTxt) idleTxt.textContent = saveLbl;
+      existingBtn.disabled = (!st.canSave || S.saving);
+      if (S.saving) existingBtn.setAttribute('aria-busy', 'true');
+      else existingBtn.removeAttribute('aria-busy');
+      setSaveBtnMode(mode);
+      updateSaveProgressText();
+      return;
+    }
+
+    var saveBtnHtml = S.readOnly ? '' :
+      '<div class="ta-save-shell' + (mode === 'holding' ? ' is-holding' : '') + '" id="rc-save-shell">' +
+        '<div class="ta-save-halo" aria-hidden="true"></div>' +
+        '<div class="ta-save-ripple" id="rc-save-ripple" aria-hidden="true"></div>' +
+        '<svg class="ta-save-trace" id="rc-save-trace" aria-hidden="true">' +
+          '<defs><linearGradient id="taSaveTraceGrad" x1="0%" y1="0%" x2="100%" y2="0%">' +
+            '<stop offset="0%" stop-color="#1b5e20"/>' +
+            '<stop offset="55%" stop-color="#4caf50"/>' +
+            '<stop offset="100%" stop-color="#a5d6a7"/>' +
+          '</linearGradient></defs>' +
+          '<rect class="ta-save-trace-track" id="rc-trace-track" x="2" y="2" rx="28" ry="28"></rect>' +
+          '<rect class="ta-save-trace-prog" id="rc-trace-prog" x="2" y="2" rx="28" ry="28" stroke="url(#taSaveTraceGrad)"></rect>' +
+        '</svg>' +
+        '<button type="button" id="rc-save-btn" class="ta-save-btn state-' + mode + '" aria-live="polite" aria-label="Hold for 3 seconds to save attendance"' + (!st.canSave || S.saving ? ' disabled' : '') + (S.saving ? ' aria-busy="true"' : '') + '>' +
+          '<span class="ta-save-aurora" aria-hidden="true"></span>' +
+          '<span class="ta-save-edge-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '" id="rc-save-edge-track">' +
+            '<span class="ta-save-edge-fill" id="rc-save-edge-fill" style="width:' + pct + '%;"></span>' +
+          '</span>' +
+          '<span class="ta-save-sheen" aria-hidden="true"></span>' +
+          '<span class="ta-save-layer ta-layer-idle">' + TA.icon('save', 15) + ' <span id="rc-save-idle-lbl">' + saveLbl + '</span></span>' +
+          '<span class="ta-save-layer ta-layer-hold">' +
+            '<span class="ta-hold-dots" aria-hidden="true">' +
+              '<span class="ta-h-dot" id="rc-hdot-1"></span>' +
+              '<span class="ta-h-dot" id="rc-hdot-2"></span>' +
+              '<span class="ta-h-dot" id="rc-hdot-3"></span>' +
+            '</span>' +
+            '<span class="ta-hold-phrase"><span>Hold for</span><span class="ta-sec-window"><span class="ta-sec-num" id="rc-sec-num">3</span></span><span>s</span></span>' +
+          '</span>' +
+          '<span class="ta-save-layer ta-layer-save">' +
+            '<span class="ta-wave-dots" aria-hidden="true"><span class="ta-orb-dot"></span><span class="ta-orb-dot"></span><span class="ta-orb-dot"></span></span>' +
+            '<span class="ta-save-pct" id="rc-save-lbl">Saving… ' + pct + '%</span>' +
+          '</span>' +
+          '<span class="ta-save-layer ta-layer-saved">' +
+            '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline class="ta-save-check-stroke" id="rc-check-stroke" points="20 6 9 17 4 12"/></svg>' +
+            '<span>Saved</span>' +
+          '</span>' +
+        '</button>' +
+      '</div>';
+
     host.innerHTML = '<div class="sbar' + (S.saving ? ' is-saving' : '') + '"><span class="dot ' + dot + '" aria-hidden="true"></span><div><b>' + esc(title) + '</b><small id="rc-save-sub">' + esc(S.saveErr || sub) + '</small></div><span class="sp">' +
-      (!S.saving && (activeSaved || activeQueued || S.readOnly) ? '<button class="bt" type="button" data-ta="done">Done</button>' : '') +
-      (S.readOnly ? '' : '<button class="bt pri" type="button" data-ta="save"' + (!st.canSave || S.saving || S.saveJustSaved ? ' disabled' : '') + '>' + (S.saving ? '<span class="ta-spin" aria-hidden="true"></span> <span id="rc-save-lbl">Saving… ' + pct + '%</span>' : (S.saveJustSaved ? TA.icon('check', 16) + ' Saved' : TA.icon('save', 16) + ' ' + saveLbl)) + '</button>') + '</span></div>';
+      '<span id="rc-done-slot">' + (!S.saving && (activeSaved || activeQueued || S.readOnly) ? '<button class="bt" type="button" data-ta="done">Done</button>' : '') + '</span>' +
+      saveBtnHtml + '</span></div>';
+
+    if (!S.readOnly) bindSaveHoldBtn();
+  }
+
+  var HOLD_MS = 3000;
+
+  function setSaveBtnMode(mode) {
+    var btn = document.getElementById('rc-save-btn');
+    var shellEl = document.getElementById('rc-save-shell');
+    if (btn) {
+      btn.classList.remove('state-idle', 'state-holding', 'state-saving', 'state-saved');
+      btn.classList.add('state-' + mode);
+    }
+    if (shellEl) shellEl.classList.toggle('is-holding', mode === 'holding');
+  }
+
+  function pingSaveRipple() {
+    var r = document.getElementById('rc-save-ripple');
+    if (!r) return;
+    r.classList.remove('is-ping');
+    void r.offsetWidth;
+    r.classList.add('is-ping');
+  }
+
+  function triggerSaveSheen() {
+    var btn = document.getElementById('rc-save-btn');
+    if (!btn) return;
+    btn.classList.remove('is-sheen');
+    void btn.offsetWidth;
+    btn.classList.add('is-sheen');
+  }
+
+  function syncTraceGeometry() {
+    var shellEl = document.getElementById('rc-save-shell');
+    var track = document.getElementById('rc-trace-track');
+    var prog = document.getElementById('rc-trace-prog');
+    if (!shellEl || !track || !prog) return false;
+    var sw = shellEl.clientWidth || 232;
+    var sh = shellEl.clientHeight || 58;
+    var rw = Math.max(20, sw - 4);
+    var rh = Math.max(20, sh - 4);
+    var rx = Math.round(rh / 2);
+    track.setAttribute('width', String(rw));
+    track.setAttribute('height', String(rh));
+    track.setAttribute('rx', String(rx));
+    track.setAttribute('ry', String(rx));
+    prog.setAttribute('width', String(rw));
+    prog.setAttribute('height', String(rh));
+    prog.setAttribute('rx', String(rx));
+    prog.setAttribute('ry', String(rx));
+    S.tracePerim = 2 * (rw - rh) + Math.PI * rh;
+    prog.style.strokeDasharray = String(S.tracePerim.toFixed(1));
+    return true;
+  }
+
+  function ensureTraceLoop() {
+    if (!S || S.traceRaf || typeof requestAnimationFrame !== 'function') return;
+    S.traceLastTs = performance.now();
+    var step = function (now) {
+      if (!S) return;
+      S.traceRaf = 0;
+      var dt = Math.min(0.04, Math.max(0.001, (now - S.traceLastTs) / 1000));
+      S.traceLastTs = now;
+      var shellEl = document.getElementById('rc-save-shell');
+      var prog = document.getElementById('rc-trace-prog');
+      if (!shellEl || !prog) return;
+
+      if (S.holdPhase === 'holding') {
+        var elapsed = now - S.holdStart;
+        var frac = Math.min(1, elapsed / HOLD_MS);
+        S.traceTarget = frac;
+        var remSec = Math.max(1, Math.ceil((HOLD_MS - elapsed) / 1000));
+        if (remSec !== S.holdLastSec) {
+          S.holdLastSec = remSec;
+          var secEl = document.getElementById('rc-sec-num');
+          if (secEl) {
+            secEl.textContent = String(remSec);
+            secEl.classList.remove('is-roll');
+            void secEl.offsetWidth;
+            secEl.classList.add('is-roll');
+          }
+          var litCount = 4 - remSec;
+          [1, 2, 3].forEach(function (n, idx) {
+            var d = document.getElementById('rc-hdot-' + n);
+            if (d) d.classList.toggle('lit', idx < litCount);
+          });
+          pingSaveRipple();
+        }
+        if (frac >= 1) {
+          S.holdPhase = 'idle';
+          S.holdLastSec = 0;
+          S.traceTarget = 0;
+          S.traceLevel = 0;
+          S.traceVel = 0;
+          shellEl.classList.remove('is-holding', 'is-unwinding');
+          pingSaveRipple();
+          triggerSaveSheen();
+          handlers.save();
+          return;
+        }
+      }
+
+      var stiff = S.holdPhase === 'holding' ? 180 : 110;
+      var damp = S.holdPhase === 'holding' ? 20 : 15;
+      var force = (S.traceTarget - S.traceLevel) * stiff;
+      S.traceVel = (S.traceVel + force * dt) * Math.exp(-damp * dt);
+      S.traceLevel = Math.max(0, Math.min(1, S.traceLevel + S.traceVel * dt));
+
+      syncTraceGeometry();
+      prog.style.strokeDashoffset = String((S.tracePerim * (1 - S.traceLevel)).toFixed(1));
+
+      if (S.holdPhase === 'holding' || S.traceLevel > 0.004 || Math.abs(S.traceVel) > 0.004) {
+        S.traceRaf = requestAnimationFrame(step);
+      } else {
+        S.traceLevel = 0;
+        S.traceVel = 0;
+        shellEl.classList.remove('is-unwinding');
+      }
+    };
+    S.traceRaf = requestAnimationFrame(step);
+  }
+
+  function startHoldSave(e) {
+    if (!S || S.saving || S.saveJustSaved || S.readOnly) return;
+    if (e && e.type === 'pointerdown' && e.button !== 0) return;
+    var btn = document.getElementById('rc-save-btn');
+    if (!btn || btn.disabled) return;
+    var vRows = visibleRows();
+    var st = L.saveState(vRows, TA.topic, { readOnly: S.readOnly, topicRequired: !!(TA.policy && TA.policy.remarkRequired) });
+    if (!st.canSave) return;
+
+    if (S.holdCancelTimer) { clearTimeout(S.holdCancelTimer); S.holdCancelTimer = null; }
+    S.holdPhase = 'holding';
+    S.holdStart = performance.now();
+    S.holdLastSec = 0;
+    btn.classList.remove('is-recoil');
+    var shellEl = document.getElementById('rc-save-shell');
+    if (shellEl) shellEl.classList.remove('is-unwinding');
+    setSaveBtnMode('holding');
+    var sub = document.getElementById('rc-save-sub');
+    if (sub) sub.textContent = 'Nothing is recorded until you save.';
+    ensureTraceLoop();
+  }
+
+  function cancelHoldSave() {
+    if (!S || S.holdPhase !== 'holding') return;
+    S.holdPhase = 'idle';
+    S.holdLastSec = 0;
+    S.traceTarget = 0;
+    var btn = document.getElementById('rc-save-btn');
+    var shellEl = document.getElementById('rc-save-shell');
+    if (shellEl) shellEl.classList.add('is-unwinding');
+    setSaveBtnMode('idle');
+    if (btn) btn.classList.add('is-recoil');
+    [1, 2, 3].forEach(function (n) {
+      var d = document.getElementById('rc-hdot-' + n);
+      if (d) d.classList.remove('lit');
+    });
+    var sub = document.getElementById('rc-save-sub');
+    if (sub) sub.textContent = 'Keep holding for 3 seconds';
+    if (S.holdCancelTimer) clearTimeout(S.holdCancelTimer);
+    S.holdCancelTimer = setTimeout(function () {
+      var b2 = document.getElementById('rc-save-btn');
+      if (b2) b2.classList.remove('is-recoil');
+      if (S && !S.saving && !S.saveJustSaved && S.holdPhase === 'idle' && S.built) {
+        bar(L.counts(visibleRows()));
+      }
+    }, 1100);
+    ensureTraceLoop();
+  }
+
+  function bindSaveHoldBtn() {
+    var btn = document.getElementById('rc-save-btn');
+    if (!btn || btn.dataset.holdBound === '1') return;
+    btn.dataset.holdBound = '1';
+    btn.addEventListener('pointerdown', function (e) {
+      if (btn.setPointerCapture && e.pointerId !== undefined) {
+        try { btn.setPointerCapture(e.pointerId); } catch (_) {}
+      }
+      startHoldSave(e);
+    });
+    btn.addEventListener('pointerup', cancelHoldSave);
+    btn.addEventListener('pointercancel', cancelHoldSave);
+    btn.addEventListener('lostpointercapture', cancelHoldSave);
+    btn.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    btn.addEventListener('keydown', function (e) {
+      if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
+        e.preventDefault();
+        startHoldSave(e);
+      }
+    });
+    btn.addEventListener('keyup', function (e) {
+      if (e.key === ' ' || e.key === 'Enter') cancelHoldSave();
+    });
   }
 
   function updateSaveProgressText() {
     var pct = Math.max(0, Math.min(100, Math.round(S.savePct || 0)));
     var lbl = document.getElementById('rc-save-lbl');
-    if (lbl) lbl.textContent = 'Saving… ' + pct + '%';
+    if (lbl && S.saving) lbl.textContent = 'Saving… ' + pct + '%';
+    var edgeFill = document.getElementById('rc-save-edge-fill');
+    if (edgeFill) edgeFill.style.width = pct + '%';
+    var edgeTrack = document.getElementById('rc-save-edge-track');
+    if (edgeTrack) edgeTrack.setAttribute('aria-valuenow', String(pct));
     var sub = document.getElementById('rc-save-sub');
-    if (sub && S.saveStage) sub.textContent = S.saveStage;
+    if (sub && S.saving && S.saveStage) sub.textContent = S.saveStage;
   }
 
   // ── actions ──
@@ -445,10 +712,20 @@
             ? (res.saved.length ? res.saved[0].className + ' saved.' : '')
             : (TA.isCombined(TA.sel) ? 'Saved ' + res.saved.map(function (x) { return x.className; }).join(', ') + '.' : '');
           S.saveJustSaved = true;
+          S.savePct = 100;
+          pingSaveRipple();
+          triggerSaveSheen();
+          var chkEl = document.getElementById('rc-check-stroke');
+          if (chkEl) {
+            chkEl.style.animation = 'none';
+            void chkEl.getBoundingClientRect();
+            chkEl.style.animation = '';
+          }
           S.saveDoneTimer = setTimeout(function () {
             S.saveJustSaved = false;
+            S.savePct = 0;
             if (S.built) bar(L.counts(visibleRows()));
-          }, 2000);
+          }, 2200);
         }
       }).catch(function (e) {
         stopSaveTimers();

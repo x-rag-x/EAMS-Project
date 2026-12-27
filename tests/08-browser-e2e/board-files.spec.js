@@ -50,7 +50,12 @@ async function signInBoard(page) {
   const res = await fetch(`${server.baseUrl}/api/board-materials/boards/${seed.boardId}/temp-code`, {
     method: 'POST', headers: { Authorization: `Bearer ${seed.token}`, 'Content-Type': 'application/json' }, body: '{}',
   });
-  await page.locator('#awaitingApprovalOverlay [data-act="setup"]').click();
+  const setupBtn = page.locator('#awaitingApprovalOverlay [data-act="setup"]');
+  if (await setupBtn.isVisible().catch(() => false)) {
+    await setupBtn.click();
+  } else {
+    await expect(page.locator('#setupModal')).toBeVisible();
+  }
   await page.locator('#setupDeviceId').fill(seed.deviceId);
   await page.locator('#setupPin0').click();
   await page.keyboard.type((await res.json()).data.code);
@@ -243,9 +248,11 @@ test('two pages of the same board do not throw each other out', async ({ browser
 
 test('an answer that comes late does not change which board was signed in', async ({ browser, viewport }) => {
   const board = await newPage(browser, viewport);
+  // BUG-038: only a previously registered board resumes awaiting-approval polling automatically
+  await board.addInitScript(() => { if (!localStorage.getItem('eams_board_deviceId')) localStorage.setItem('eams_board_deviceId', 'TR-BOD-WAIT'); });
   const answers = await holdAnswers(board, '**/boards/self-status');
   await board.goto(`${server.baseUrl}/board.html`);
-  await expect(board.locator('#awaitingApprovalOverlay')).toBeVisible(); // a new board asks every 4 s whether it is approved
+  await expect(board.locator('#awaitingApprovalOverlay')).toBeVisible(); // a resuming board asks every 4 s whether it is approved
   await board.clock.runFor(5 * 1000);
   await expect.poll(() => answers.length).toBeGreaterThan(0);
 
@@ -286,12 +293,17 @@ test('a Word file is refused before it is sent, and the teacher reads what to do
 test('the sign-in window leaves the cursor in the field where somebody types', async ({ browser, viewport }) => {
   const board = await newPage(browser, viewport);
   await board.goto(`${server.baseUrl}/board.html`);
-  await expect(board.locator('#awaitingApprovalOverlay')).toBeVisible();
+  await expect(board.locator('#setupModal')).toBeVisible();
   await board.evaluate(() => { window.openSetupModal(); document.getElementById('setupDeviceId').focus(); });
   await board.clock.runFor(200);
   await expect(board.locator('#setupDeviceId')).toBeFocused();
 
-  await board.evaluate(() => { window.closeSetupModal(); document.activeElement.blur(); window.openSetupModal(); });
+  await board.evaluate((id) => {
+    window.closeSetupModal();
+    document.activeElement.blur();
+    localStorage.setItem('eams_board_deviceId', id);
+    window.openSetupModal();
+  }, seed.deviceId);
   await board.clock.runFor(200);
   await expect(board.locator('#setupPin0')).toBeFocused();
 });

@@ -886,9 +886,14 @@ html:not(.msb-collapsed) .msb .msb-brand {
   background: var(--wf-coral);
   color: var(--wf-navy);
 }
-.rb-rail-item.is-active {
+.rb-rail:not(.has-spy-pill) .rb-rail-item.is-active {
   background: linear-gradient(90deg, #fff0ec 0%, #ecebf7 100%);
   border-color: rgba(255, 107, 74, 0.42);
+  color: var(--wf-navy);
+}
+.rb-rail.has-spy-pill .rb-rail-item.is-active {
+  background: transparent;
+  border-color: transparent;
   color: var(--wf-navy);
 }
 .rb-rail-item.is-active .rb-rail-prefix {

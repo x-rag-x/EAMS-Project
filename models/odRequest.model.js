@@ -175,7 +175,7 @@ const GroupODInviteSchema = new mongoose.Schema({
   teamHeadClass:      { type: String, default: '', maxlength: 120, trim: true },
   status: {
     type: String,
-    enum: ['invited', 'submitted_by_student', 'completed', 'cancelled'],
+    enum: ['invited', 'submitted_by_student', 'finalizing', 'completed', 'cancelled'],
     default: 'invited', maxlength: 64, trim: true
   },
   eventDetails: {

@@ -115,6 +115,42 @@
     };
 
     function notPublishedCard(label) {
+      if (state.portal === 'student') {
+        setTimeout(function () {
+          var host = container.querySelector('[data-ro-weekly-fallback="1"]');
+          if (!host || host.dataset.loaded) return;
+          host.dataset.loaded = '1';
+          apiGet('/student/timetable').then(function (tt) {
+            var slots = Array.isArray(tt && tt.slots) ? tt.slots : (Array.isArray(tt && tt.weekSlots) ? tt.weekSlots : (Array.isArray(tt && tt.timetable) ? tt.timetable : []));
+            if (!slots.length) return;
+            var byDay = {};
+            slots.forEach(function (s) {
+              var dy = s.day || 'Other';
+              if (!byDay[dy]) byDay[dy] = [];
+              byDay[dy].push(s);
+            });
+            var html = '<div style="margin-top:12px;text-align:left;width:100%;max-width:720px;display:grid;gap:8px;">'
+              + '<div style="font-size:12px;color:#475569;font-weight:700;">Showing your live weekly timetable (month view is not published yet):</div>';
+            Object.keys(byDay).forEach(function (dy) {
+              var row = byDay[dy].sort(function (a, b) { return Number(a.period || a.periodNumber || 0) - Number(b.period || b.periodNumber || 0); });
+              html += '<div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:8px 12px;">'
+                + '<div style="font-weight:700;font-size:12.5px;margin-bottom:4px;">' + esc(dy) + '</div>'
+                + '<div style="display:flex;flex-wrap:wrap;gap:6px;">'
+                + row.map(function (s) {
+                  return '<span style="font-size:11.5px;background:#eef2ff;color:#3730a3;padding:2px 8px;border-radius:999px;">P' + esc(s.period || s.periodNumber || '') + ' · ' + esc(s.subject || s.subjectName || '') + '</span>';
+                }).join('')
+                + '</div></div>';
+            });
+            html += '</div>';
+            host.innerHTML = html;
+          }).catch(function () {});
+        }, 0);
+        return '<div style="border:1.5px dashed #d3d0ee;border-radius:18px;padding:24px 20px;text-align:center;background:#faf9fe;display:flex;flex-direction:column;align-items:center;gap:8px;">'
+          + '<b style="font-size:15px;color:var(--ink,#1d1b3a);">Published month not available for ' + esc(label) + '</b>'
+          + '<div data-ro-weekly-fallback="1" style="width:100%;display:flex;justify-content:center;">'
+          + '<p style="margin:0;max-width:440px;font-size:13px;color:var(--mut,#6b698a);line-height:1.5;">Loading your weekly timetable…</p>'
+          + '</div></div>';
+      }
       return '<div style="border:1.5px dashed #d3d0ee;border-radius:18px;padding:34px 22px;text-align:center;background:#faf9fe;display:flex;flex-direction:column;align-items:center;gap:8px;">'
         + '<b style="font-size:15.5px;color:var(--ink,#1d1b3a);">Timetable not published yet</b>'
         + '<p style="margin:0;max-width:440px;font-size:13px;color:var(--mut,#6b698a);line-height:1.5;">'

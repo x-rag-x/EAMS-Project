@@ -29,6 +29,8 @@ const { broadcastBoardBroadcast } = require('../services/board.socket');
 const { overview: buildStudentOverview } = require('../services/students/overview');
 const { buildOdFullDetails } = require('../utils/odWorkflow');
 const { getStudentRequestSummary } = require('../utils/studentRequestSummary');
+const { getTeacherIdentity, resolveTeacherRange } = require('../utils/teacherSchedule');
+const { expandPeriodNumbers } = require('../utils/teacherMatch');
 
 async function getControllerAttendancePolicy() {
   const s = await getSettings(['controller', 'academic']);
@@ -3646,8 +3648,8 @@ router.get('/workload', validate(S['GET /workload']), scopeMiddleware, controlle
     const deptId = !isPrincipal ? ctx.deptId : (reqDeptId && mongoose.isValidObjectId(reqDeptId) ? reqDeptId : null);
 
     const candidateClasses = deptId
-      ? await M.Class.find({ deptId }).select('_id name deptId deptName').lean()
-      : await M.Class.find({}).select('_id name deptId deptName').lean();
+      ? await M.Class.find({ deptId }).select('_id name deptId deptName timingSetCode year').lean()
+      : await M.Class.find({}).select('_id name deptId deptName timingSetCode year').lean();
 
     const resolvedDocs = await Promise.all(
       candidateClasses.map(async c => {
@@ -3658,6 +3660,8 @@ router.get('/workload', validate(S['GET /workload']), scopeMiddleware, controlle
           className: tt.className || c.name,
           deptId: tt.deptId || c.deptId,
           deptName: tt.deptName || c.deptName,
+          timingSetCode: tt.timingSetCode || c.timingSetCode || '',
+          year: tt.year || c.year || '',
           slots: tt.slots
         };
       })
@@ -3704,10 +3708,39 @@ router.get('/workload', validate(S['GET /workload']), scopeMiddleware, controlle
       departments = await M.Department.find({}).select('_id name code').sort({ name: 1 }).lean();
     }
 
-    // Active teachers list in this scope
+    // Active teachers list in this scope (BUG-031: Teacher schema uses deptId, not departmentId)
     let tchQuery = {};
-    if (deptId) tchQuery.departmentId = deptId;
-    const teachersList = await M.Teacher.find(tchQuery).select('fullName email departmentId trackId').lean();
+    if (deptId) tchQuery.deptId = deptId;
+    const teachersList = await M.Teacher.find(tchQuery).select('fullName email deptId trackId designation workloadOverride').lean();
+
+    // Canonical Rule-Book workload across ALL departments (same source as /staff/management)
+    let workloadByTeacher = {};
+    try {
+      const trackIds = teachersList.map(t => t.trackId).filter(Boolean);
+      const load = await findFreeTeachersByClock(
+        {
+          env: 'production',
+          date: getTodayIST(),
+          teacherFilter: trackIds.length ? { trackId: { $in: trackIds } } : {}
+        },
+        { loadSlotSource: () => getEffective({ env: 'production' }) }
+      );
+      for (const item of (load && Array.isArray(load.teachers) ? load.teachers : [])) {
+        const entry = {
+          trackId: item.trackId || '',
+          fullName: item.fullName || '',
+          workload: Number(item.workload || 0),
+          prepLoad: Number(item.prepLoad || 0),
+          totalLoad: Number(item.totalLoad || 0),
+          allowedMax: item.allowedMax != null ? Number(item.allowedMax) : null,
+          minPerWeek: item.minPerWeek != null ? Number(item.minPerWeek) : null
+        };
+        if (entry.trackId) workloadByTeacher[String(entry.trackId)] = entry;
+        if (entry.fullName) workloadByTeacher[String(entry.fullName).trim().toLowerCase()] = entry;
+      }
+    } catch (wlErr) {
+      console.error('[Controller Workload Canonical Error]:', wlErr.message);
+    }
 
     return res.json({
       ok: true,
@@ -3718,6 +3751,7 @@ router.get('/workload', validate(S['GET /workload']), scopeMiddleware, controlle
       selectedDeptId: deptId,
       departments,
       teachers: teachersList.map(t => t.fullName || t.name).filter(Boolean).sort(),
+      workloadByTeacher,
       data: slotSources
     });
   } catch (err) {
@@ -3790,13 +3824,73 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
       .lean();
     await countType('faculty_leave', M.TeacherLeaveRequest, flQuery, { escalates: true, urgentWhen: { isEmergency: true } });
 
-    facultyLeaves.forEach(fl => {
+    await Promise.all(facultyLeaves.map(async (fl) => {
       const age = now - new Date(fl.createdAt).getTime();
+      const subs = Array.isArray(fl.substitutions) ? fl.substitutions : [];
+      // BUG-052: Build per-period coverage list from the teacher's actual schedule, not just saved substitutions
+      let affectedRows = [];
+      try {
+        const idn = fl.teacherTrackId ? await getTeacherIdentity({ _id: fl.teacherId, trackId: fl.teacherTrackId }, fl.teacherTrackId) : null;
+        if (idn && fl.fromDate) {
+          const days = await resolveTeacherRange(idn, fl.fromDate, fl.toDate || fl.fromDate);
+          for (const d of days) {
+            if (d.isHoliday) continue;
+            for (const sl of (d.slots || [])) {
+              if (sl.role !== 'owner' || sl.status !== 'scheduled') continue;
+              const pList = expandPeriodNumbers(sl.periodNumber, sl.span, sl.periods);
+              for (const p of pList) {
+                if (fl.coverage === 'periods' && Array.isArray(fl.periods) && fl.periods.length && !fl.periods.map(Number).includes(p)) continue;
+                const matchSub = subs.find(s => s.date === sl.date && Number(s.periodNumber) === p && (!s.classId || String(s.classId) === String(sl.classId || '')));
+                affectedRows.push({
+                  date: sl.date,
+                  day: d.dayFull || sl.day,
+                  periodNumber: p,
+                  classId: sl.classId || '',
+                  className: sl.className || '',
+                  subjectName: sl.subjectName || sl.subject || '',
+                  hallNo: sl.room || '',
+                  substituteTeacherName: matchSub ? matchSub.substituteTeacherName : '',
+                  substituteTeacherTrackId: matchSub ? matchSub.substituteTeacherTrackId : '',
+                  status: matchSub ? (matchSub.status || 'pending') : 'none',
+                  rejectionReason: matchSub ? (matchSub.rejectionReason || '') : '',
+                  isUnresolved: !matchSub || matchSub.isUnresolved || matchSub.status === 'rejected'
+                });
+              }
+            }
+          }
+        }
+      } catch (_) {}
+      // Merge any saved sub rows that weren't matched by schedule resolution
+      for (const s of subs) {
+        const exists = affectedRows.some(r => r.date === s.date && Number(r.periodNumber) === Number(s.periodNumber));
+        if (!exists) {
+          affectedRows.push({
+            date: s.date,
+            day: s.day || '',
+            periodNumber: Number(s.periodNumber),
+            classId: s.classId || '',
+            className: s.className || '',
+            subjectName: s.subjectName || '',
+            hallNo: s.hallNo || '',
+            substituteTeacherName: s.substituteTeacherName || '',
+            substituteTeacherTrackId: s.substituteTeacherTrackId || '',
+            status: s.status || 'pending',
+            rejectionReason: s.rejectionReason || '',
+            isUnresolved: Boolean(s.isUnresolved || s.status === 'rejected')
+          });
+        }
+      }
+      affectedRows.sort((a, b) => String(a.date).localeCompare(String(b.date)) || Number(a.periodNumber) - Number(b.periodNumber));
+      const uncoveredCount = affectedRows.filter(r => r.status === 'none' || r.status === 'rejected' || r.status === 'declined' || r.status === 'expired' || r.isUnresolved).length;
+      const unresolvedCount = Math.max(
+        uncoveredCount,
+        subs.filter(s => s.isUnresolved || s.status === 'rejected').length
+      );
       items.push({
         id: fl._id,
         type: 'faculty_leave',
         title: `Faculty Leave: ${fl.teacherName || 'Faculty'}`,
-        subtitle: `${fl.leaveType || 'Leave'} · ${fl.dates?.length || 1} day(s) · ${fl.fromDate} to ${fl.toDate}`,
+        subtitle: `${fl.leaveType || 'Leave'} · ${fl.daysCount ?? (fl.dates?.length || 1)} day(s) · ${fl.fromDate} to ${fl.toDate}`,
         badge: fl.isEmergency ? 'Urgent' : 'Leave',
         badgeClass: fl.isEmergency ? 'danger' : 'warning',
         createdAt: fl.createdAt,
@@ -3811,13 +3905,15 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
           toDate: fl.toDate,
           daysCount: fl.daysCount,
           reason: fl.reason,
-          substitutionsCount: fl.substitutions?.length || 0,
-          unresolvedCount: fl.substitutions?.filter(s => s.isUnresolved || s.status === 'rejected')?.length || 0,
-          substitutions: fl.substitutions || []
+          substitutionsCount: subs.length,
+          affectedCount: affectedRows.length,
+          uncoveredCount,
+          unresolvedCount,
+          substitutions: affectedRows.length ? affectedRows : subs
         },
         actions: ['approve', 'return', 'reject']
       });
-    });
+    }));
 
     // Student Leaves awaiting approval
     const slFilter = { status: 'Pending', ...deptIdFilter };
@@ -6112,17 +6208,28 @@ router.get('/timetable-overview', validate(S['GET /timetable-overview']), scopeM
     : req.controllerContext.deptId;
   const commitDept = ttDeptId && ttDeptId !== 'all' ? { 'approvals.deptId': ttDeptId } : {};
 
+  // BUG-088: Match /inbox pending commit filter so withdrawn/rejected/approved commits are never counted
+  const pendingCommitQuery = {
+    status: 'pending_approval',
+    approvals: {
+      $elemMatch: {
+        status: 'pending',
+        ...(ttDeptId && ttDeptId !== 'all' ? { deptId: ttDeptId } : {})
+      }
+    }
+  };
+  if (req.user?._id) {
+    pendingCommitQuery['author.id'] = { $ne: req.user._id };
+  }
+
   const [pendingCommits, upcomingCommits, activeWorkspaces, hallClashCount] = await Promise.all([
     M.TimetableCommit
-      ? safeQuery(() => M.TimetableCommit.find({
-          ...commitDept,
-          committedAt: null,
-          'approver.at': null
-        }).sort({ createdAt: -1 }).limit(10).select('trackId type workspaceName classNames message author goLiveAt effectiveDateKey createdAt').lean(), [])
+      ? safeQuery(() => M.TimetableCommit.find(pendingCommitQuery).sort({ createdAt: -1 }).limit(10).select('trackId type workspaceName classNames message author goLiveAt effectiveDateKey createdAt').lean(), [])
       : [],
     M.TimetableCommit
       ? safeQuery(() => M.TimetableCommit.find({
           ...commitDept,
+          status: { $nin: ['withdrawn', 'rejected'] },
           $or: [
             { goLiveAt: { $gt: now } },
             { 'viewRun.status': 'scheduled' }

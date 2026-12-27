@@ -144,6 +144,38 @@
    * @param {boolean} result - true if confirmed, false if cancelled/dismissed
    */
   function closePopup(result) {
+    if (result && _activePopup && _activePopup.isPrompt && _activePopup.required) {
+      var reqInput = document.getElementById('eams-popup-input');
+      var reqText = document.getElementById('eams-popup-textarea');
+      var reqMultiline = _activePopup.multiline || _activePopup.inputType === 'textarea';
+      var activeField = (reqMultiline && reqText) ? reqText : reqInput;
+      var rawVal = activeField ? String(activeField.value || '').trim() : '';
+      if (!rawVal) {
+        var reqMsg = _activePopup.requiredMessage || 'Please enter a reason before continuing.';
+        if (activeField) {
+          activeField.style.borderColor = '#dc2626';
+          activeField.setAttribute('aria-invalid', 'true');
+          activeField.focus();
+        }
+        var errNode = document.getElementById('eams-popup-prompt-err');
+        if (!errNode && activeField && activeField.parentNode) {
+          errNode = document.createElement('div');
+          errNode.id = 'eams-popup-prompt-err';
+          errNode.setAttribute('role', 'alert');
+          errNode.style.cssText = 'margin-top:6px;font-size:12px;font-weight:500;color:#dc2626;';
+          activeField.parentNode.appendChild(errNode);
+        }
+        if (errNode) errNode.textContent = reqMsg;
+        return;
+      }
+    }
+    var oldErr = document.getElementById('eams-popup-prompt-err');
+    if (oldErr && oldErr.parentNode) oldErr.parentNode.removeChild(oldErr);
+    var clrInp = document.getElementById('eams-popup-input');
+    var clrTxt = document.getElementById('eams-popup-textarea');
+    if (clrInp) { clrInp.style.borderColor = ''; clrInp.removeAttribute('aria-invalid'); }
+    if (clrTxt) { clrTxt.style.borderColor = ''; clrTxt.removeAttribute('aria-invalid'); }
+
     var bg = document.getElementById('eams-popup-window-bg');
     if (bg) {
       var closeBtnEl = document.getElementById('eams-popup-close-btn');

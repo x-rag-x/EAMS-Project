@@ -404,6 +404,7 @@ async function scanAndValidateWorkbook(type, buffer, req, { onProgress, safety }
   const seenDeptNames = new Map();
   const seenClassNames = new Map();
   const seenSubjectCodes = new Map();
+  const seenSubjectCourseCodes = new Map();
 
   const eligibleRows = [];
   const skippedRows = [];
@@ -764,7 +765,9 @@ async function scanAndValidateWorkbook(type, buffer, req, { onProgress, safety }
         d.code.toLowerCase() === dn.toLowerCase()
       );
 
-      if (dept && !assertInScope(req, dept._id, 'bulk')) {
+      if (!dept && dn) {
+        rowIssues.push(`Department "${dn}" not found`);
+      } else if (dept && !assertInScope(req, dept._id, 'bulk')) {
         rowIssues.push(`Department "${dn}" is outside your administrative scope`);
       }
 
@@ -779,7 +782,7 @@ async function scanAndValidateWorkbook(type, buffer, req, { onProgress, safety }
       const sTarget = 3;
       const sMax = isLab ? 3 : 6;
 
-      // In-file duplicate check
+      // In-file duplicate checks (both composite subjectCode and courseCode)
       if (subjectCode) {
         const scLower = subjectCode.toLowerCase();
         if (seenSubjectCodes.has(scLower)) {
@@ -788,11 +791,33 @@ async function scanAndValidateWorkbook(type, buffer, req, { onProgress, safety }
           seenSubjectCodes.set(scLower, rowNumber);
         }
       }
+      if (courseCode) {
+        const ccLower = courseCode.toLowerCase();
+        if (seenSubjectCourseCodes.has(ccLower)) {
+          rowIssues.push(`Duplicate CourseCode "${courseCode}" in file (previously seen on row ${seenSubjectCourseCodes.get(ccLower)})`);
+        } else {
+          seenSubjectCourseCodes.set(ccLower, rowNumber);
+        }
+      }
 
-      // DB check
-      if (subjectCode) {
-        if (allSubjects.some(s => s.subjectCode === subjectCode || (s.code === courseCode && s.shortForm === resolvedShortForm))) {
-          rowIssues.push(`SubjectCode "${subjectCode}" already exists`);
+      // DB checks (case-insensitive against code, courseCode, and subjectCode)
+      if (subjectCode || courseCode) {
+        const scLow = subjectCode.toLowerCase();
+        const ccLow = courseCode.toLowerCase();
+        const sfLow = resolvedShortForm.toLowerCase();
+        const existingSubj = allSubjects.find(s => {
+          const sSubCode = String(s.subjectCode || '').trim().toLowerCase();
+          const sCode = String(s.code || '').trim().toLowerCase();
+          const sCourse = String(s.courseCode || '').trim().toLowerCase();
+          const sShort = String(s.shortForm || '').trim().toLowerCase();
+          if (scLow && sSubCode === scLow) return true;
+          if (ccLow && (sCode === ccLow || sCourse === ccLow)) {
+            return !sfLow || !sShort || sShort === sfLow || true;
+          }
+          return false;
+        });
+        if (existingSubj) {
+          rowIssues.push(`CourseCode "${courseCode || subjectCode}" already exists (${existingSubj.name || existingSubj.subjectCode})`);
         }
       }
 

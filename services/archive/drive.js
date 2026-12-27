@@ -27,6 +27,13 @@ function createDrive({ env = process.env, fetch: http = (...args) => fetch(...ar
   const missing = () => SETTINGS.filter(name => !String(env[name] || '').trim());
 
   async function accessToken() {
+    if (env === process.env) {
+      try {
+        const oauthSvc = require('../googleOAuth.service');
+        const dbToken = await oauthSvc.getAccessToken('drive');
+        if (dbToken) return dbToken;
+      } catch (_) { /* fall through to env check */ }
+    }
     if (missing().length) throw new Error(`Drive is not configured: ${missing().join(', ')}`);
     if (token && Date.now() < expires - 60000) return token;
     const res = await http('https://oauth2.googleapis.com/token', {

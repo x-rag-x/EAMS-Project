@@ -26,6 +26,13 @@ const deviceInfoSchema = z.object({
   touchPoints: z.coerce.number().int().min(0).max(64).optional()
 }).passthrough().optional();
 
+const windowDateTime = z.string().trim().refine(
+  v => /^\d{4}-\d{2}-\d{2}$/.test(v) || /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?$/.test(v),
+  { message: 'Must be a valid date (YYYY-MM-DD) or date and time (YYYY-MM-DDTHH:mm)' }
+).refine(v => !Number.isNaN(Date.parse(/^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(v) ? v + '+05:30' : v)), {
+  message: 'Must be a valid calendar date and time'
+});
+
 module.exports = {
   'GET /advisor-classes': {
     query: z.object({ _t: optCacheBuster }).strict()
@@ -79,8 +86,8 @@ module.exports = {
       scope: z.enum(['institution', 'all', 'department', 'class']),
       deptId: f.ref.nullable().optional(),
       classId: f.ref.nullable().optional(),
-      from: f.dateYmd,
-      to: f.dateYmd,
+      from: windowDateTime,
+      to: windowDateTime,
       note: f.note.optional()
     }).strict()
   },

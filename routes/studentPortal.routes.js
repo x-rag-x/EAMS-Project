@@ -25,11 +25,11 @@ const YEAR_ROMAN = ['I', 'II', 'III', 'IV'];
 const SEM_ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
 
 function parseYearIndex(val) {
-  const s = String(val == null ? '' : val).trim().toUpperCase();
-  if (s === 'I' || s === '1') return 1;
-  if (s === 'II' || s === '2') return 2;
-  if (s === 'III' || s === '3') return 3;
-  if (s === 'IV' || s === '4') return 4;
+  const s = String(val == null ? '' : val).trim().toUpperCase().replace(/^YEAR\s+/, '');
+  if (s === 'IV' || s === '4' || s === '4TH' || s === 'FINAL') return 4;
+  if (s === 'III' || s === '3' || s === '3RD' || s === 'THIRD') return 3;
+  if (s === 'II' || s === '2' || s === '2ND' || s === 'SECOND') return 2;
+  if (s === 'I' || s === '1' || s === '1ST' || s === 'FIRST') return 1;
   return null;
 }
 

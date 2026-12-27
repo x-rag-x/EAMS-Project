@@ -349,6 +349,7 @@ const RepShareSessionSchema = new mongoose.Schema({
     draft: { type: [{
         studentTrackId: { type: String, required: true, maxlength: 64, trim: true },
         status: { type: String, enum: ['Present', 'Absent'], required: true, maxlength: 64, trim: true },
+        remarks: { type: String, default: '', maxlength: 500, trim: true },
         markedBy: { type: String, default: '', maxlength: 120, trim: true },
         updatedBy: { type: String, default: '', maxlength: 64, trim: true },
         updatedAt: { type: Date, default: Date.now }

@@ -9,6 +9,7 @@
  *   MusterNotifications.watchBell({ badgeId })  keep a portal's bell count current
  *
  * A page without its own Notifications screen only needs <a data-muster-bell>: the link finds the reader's portal.
+ * A portal marks its own bell with data-ntf-bell: while the page is open the bell is green and leads back.
  */
 (function (global) {
   'use strict';
@@ -383,6 +384,7 @@
       t.count.textContent = counts[t.id] ? String(counts[t.id]) : '';
       t.count.hidden = !counts[t.id];
     });
+    ui.leave.hidden = s.settings; // the Settings button is the way back there
     ui.readAll.disabled = !sum.unread;
     ui.readAll.hidden = s.settings || s.tab === 'circulars';
     ui.settingsBtn.replaceChildren(icon(s.settings ? 'arrow-left' : 'settings', 15), s.settings ? 'Back to notices' : 'Settings');
@@ -607,6 +609,69 @@
         p.quietHours.on ? h('div', { class: 'nt-hours' }, 'From', timeInput('Quiet from', p.quietHours.from, function (v) { quiet({ from: v }); }), 'to', timeInput('Quiet to', p.quietHours.to, function (v) { quiet({ to: v }); })) : null));
   }
 
+  // ── the way back ──
+  var LEFT = 'muster_pages_left'; // where in this tab's history the pages before this one stand
+  function isPlace(path) { return !/\/notifications\/?$/.test(path) && !/^\/(index\.html|signin\/?)?$/.test(path); }
+  function pagesLeft() {
+    try { return JSON.parse(global.sessionStorage.getItem(LEFT)) || []; } catch (_) { return []; }
+  }
+  /** The browser hides the address of an earlier page (our pages send no referrer), so each page notes its place as it is left. */
+  function noteLeaving() {
+    var entry = global.navigation && global.navigation.currentEntry;
+    if (!entry || !isPlace(global.location.pathname)) return;
+    var keys = pagesLeft().filter(function (key) { return key !== entry.key; }).concat(entry.key).slice(-30);
+    try { global.sessionStorage.setItem(LEFT, JSON.stringify(keys)); } catch (_) { /* Back then leads to the portal's first screen */ }
+  }
+  /** Steps back to the last address that was not this page (or the sign-in page); without one, to the portal's first screen. */
+  function goBack() {
+    var nav = global.navigation;
+    var home = '/' + global.location.pathname.split('/')[1];
+    if (!nav || typeof nav.entries !== 'function' || !nav.currentEntry) { // a browser that does not tell where it has been
+      if (global.history.length > 1) global.history.back(); else global.location.assign(home);
+      return;
+    }
+    var at = nav.currentEntry.index;
+    var past = nav.entries().slice(0, at);
+    var left = pagesLeft();
+    for (var i = at - 1; i >= 0; i--) {
+      if (past[i].url ? isPlace(new URL(past[i].url).pathname) : left.indexOf(past[i].key) !== -1) { global.history.go(i - at); return; }
+    }
+    global.location.assign(home);
+  }
+  function setAttr(el, name, value) {
+    if (value) el.setAttribute(name, value); else el.removeAttribute(name);
+  }
+  /** While the page is open the portal's bell stays green, shows a back arrow under the pointer, and leads back. */
+  function markOpen(open) {
+    [].forEach.call(doc.querySelectorAll('[data-ntf-bell]'), function (el) {
+      var arrow = el.querySelector('.ntf-bk');
+      if (open === Boolean(arrow)) return;
+      el.classList.toggle('ntf-on', open);
+      if (open) {
+        el._ntfWas = { label: el.getAttribute('aria-label'), title: el.getAttribute('title') };
+        arrow = icon('arrow-left', 18);
+        arrow.className = 'ntf-bk';
+        el.appendChild(arrow);
+      } else {
+        arrow.remove();
+      }
+      setAttr(el, 'aria-label', open ? 'Go back' : el._ntfWas.label);
+      setAttr(el, 'title', open ? 'Go back' : el._ntfWas.title);
+    });
+    [].forEach.call(doc.querySelectorAll('[data-msb="notifications"]'), function (el) { setAttr(el, 'aria-current', open && 'page'); });
+  }
+  /** Runs before the portal's own handler, which would open the page once more. */
+  function onOpenBell(event) {
+    var el = event.target.closest && event.target.closest('.ntf-on');
+    if (!el || (event.type === 'keydown' && (el.tagName === 'BUTTON' || (event.key !== 'Enter' && event.key !== ' ')))) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.detail > 1 || event.repeat) return; // the second half of a double click that opened the page
+    goBack();
+  }
+  doc.addEventListener('click', onOpenBell, true);
+  doc.addEventListener('keydown', onOpenBell, true);
+
   // ── the page ──
   /** The list and the pane scroll on their own, so the card fills what is left of the window. */
   function fit() {
@@ -633,10 +698,11 @@
       var count = h('em', { hidden: true });
       return { id: t[0], count: count, el: h('button', { type: 'button', onclick: function () { goTab(t[0]); } }, t[1], count) };
     });
+    ui.leave = button('nt-btn nt-leave', 'Back', goBack, 'arrow-left');
     ui.readAll = button('nt-btn', 'Mark all read', readAll, 'check');
     ui.settingsBtn = button('nt-btn', 'Settings', toggleSettings);
     ui.tabBar = h('div', { class: 'nt-tabs', role: 'group', 'aria-label': 'Show' },
-      ui.tabs.map(function (t) { return t.el; }), h('span', { class: 'nt-fill' }), ui.readAll, ui.settingsBtn);
+      ui.tabs.map(function (t) { return t.el; }), ui.leave, h('span', { class: 'nt-fill' }), ui.readAll, ui.settingsBtn);
     ui.search = h('input', { type: 'search', maxlength: '80', placeholder: 'Search notices', 'aria-label': 'Search notices' });
     ui.search.addEventListener('input', function () {
       var s = state;
@@ -676,6 +742,7 @@
     next = null;
     if (wanted && /^[a-f0-9]{24}$/.test(wanted)) state.wanted = wanted;
     build();
+    markOpen(true);
     drawHead();
     drawList();
     drawPane();
@@ -687,6 +754,7 @@
     if (ui.observer) ui.observer.disconnect();
     global.removeEventListener('resize', fit);
     state.el.replaceChildren();
+    markOpen(false);
     state = null;
     ui = null;
   }
@@ -739,6 +807,9 @@
         }
       } catch (_) {}
       refreshBell();
+      try {
+        global.dispatchEvent(new CustomEvent('muster:inbox-update', { detail: msg || {} }));
+      } catch (_) {}
     };
     ws.onclose = function (event) {
       if (bell.socket !== ws) return;
@@ -757,6 +828,7 @@
     connect();
   }
   global.addEventListener('pagehide', function () {
+    noteLeaving();
     if (bell.socket) { var ws = bell.socket; bell.socket = null; ws.close(); }
   });
   function wireLinks() {

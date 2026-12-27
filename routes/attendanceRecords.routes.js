@@ -214,6 +214,14 @@ router.get('/roster/options', validate(S['GET /roster/options']), asyncHandler(a
   }
 }));
 
+function findRosterClass(qClassId) {
+  const classQueries = [{ trackId: qClassId }, { name: qClassId }];
+  if (mongoose.isValidObjectId(qClassId)) {
+    classQueries.unshift({ _id: new mongoose.Types.ObjectId(qClassId) });
+  }
+  return M.Class.findOne({ $or: classQueries }).lean();
+}
+
 /**
  * GET /api/attendance-records/roster
  * Day matrix (light) or Period Forensic Details
@@ -235,11 +243,7 @@ router.get('/roster', validate(S['GET /roster']), asyncHandler(async (req, res, 
     const nextDate = new Date(qDate + 'T23:59:59.999Z');
 
     // Resolve Class
-    const classQueries = [{ trackId: qClassId }, { name: qClassId }];
-    if (mongoose.isValidObjectId(qClassId)) {
-      classQueries.unshift({ _id: new mongoose.Types.ObjectId(qClassId) });
-    }
-    const cls = await M.Class.findOne({ $or: classQueries }).lean();
+    const cls = await findRosterClass(qClassId);
     if (!cls) return res.status(404).json({ error: 'Class not found' });
 
     const isAllowed = await checkAdvisorAccess(req.user, cls, req);
@@ -591,7 +595,7 @@ router.get('/roster', validate(S['GET /roster']), asyncHandler(async (req, res, 
           cellStr += glyph;
         }
 
-        const dayPct = recordedCount > 0 ? Math.round((presentCount / recordedCount) * 100) : 100;
+        const dayPct = recordedCount > 0 ? Math.round((presentCount / recordedCount) * 100) : null;
 
         return {
           trackId: st.trackId,
@@ -863,7 +867,7 @@ router.get('/roster/student', validate(S['GET /roster/student']), asyncHandler(a
     const nextDate = new Date(qDate + 'T23:59:59.999Z');
 
     const [cls, student] = await Promise.all([
-      M.Class.findOne({ $or: [{ _id: mongoose.isValidObjectId(qClassId) ? qClassId : null }, { trackId: qClassId }] }).lean(),
+      findRosterClass(qClassId),
       M.Student.findOne({ trackId: qStudentTrackId }).lean()
     ]);
 

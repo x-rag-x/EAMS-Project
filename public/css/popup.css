@@ -15,9 +15,9 @@
 [data-pop]:not(#_#_) {
   position: fixed; inset: 0; box-sizing: border-box; align-items: center; justify-content: center; margin: 0; padding: 24px; overflow: hidden;
   background: var(--mp-veil); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
-  opacity: 0; pointer-events: none; transition: opacity .2s ease; animation: none;
+  opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .2s ease, visibility 0s linear .2s; animation: none;
 }
-[data-pop].open:not(#_#_) { opacity: 1; pointer-events: auto; }
+[data-pop].open:not(#_#_) { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .2s ease, visibility 0s linear 0s; }
 
 [data-pop]:not(#_#_) > .mp-card {
   position: relative; box-sizing: border-box; display: flex; flex-direction: column; width: 100%; min-width: 0; max-width: 640px; height: auto; min-height: 0; max-height: min(860px, 100%);

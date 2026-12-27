@@ -21,8 +21,13 @@ const CLASS_YEAR_VALUES = [
 ];
 const ROMAN_SEMESTER_VALUES = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
 
+const safeName = (max, label) => noControl(max, label).refine(
+  v => !/[<>]/.test(v),
+  { message: `${label} cannot contain < or > characters` }
+);
+
 const classBodyFields = {
-  name: noControl(80, 'name'),
+  name: safeName(80, 'Class name'),
   deptId: f.ref.nullable().optional(),
   deptName: optText(100, 'deptName').optional(),
   deptCode: f.deptCode.optional(),
@@ -72,7 +77,7 @@ module.exports = {
     params: z.object({ id: f.ref }).strict(),
     body: z.object({
       ...classBodyFields,
-      name: noControl(80, 'name').optional()
+      name: safeName(80, 'Class name').optional()
     }).strict()
   },
   'PUT /:id/advisor': {

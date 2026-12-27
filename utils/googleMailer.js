@@ -10,68 +10,21 @@ const os = require('os');
 
 const escH = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
-const GMAIL_KEYS_PATH = path.join(os.homedir(), '.gmail-mcp', 'gcp-oauth.keys.json');
-const GMAIL_CREDS_PATH = path.join(os.homedir(), '.gmail-mcp', 'credentials.json');
+const googleOAuthService = require('../services/googleOAuth.service');
 
-let _cachedAccessToken = null;
-let _tokenExpiresAt = 0;
+/**
+ * Clears cached Gmail access token (called after OAuth relink/disconnect/mode switch).
+ */
+function resetGmailTokenCache() {
+  googleOAuthService.invalidateTokenCache('gmail');
+}
 
 /**
  * Retrieves or refreshes the Google OAuth2 access token for Gmail API.
+ * Uses encrypted DB OAuth vault (same or separate mode) with .env fallback.
  */
 async function getGmailAccessToken() {
-  if (_cachedAccessToken && Date.now() < _tokenExpiresAt - 60000) {
-    return _cachedAccessToken;
-  }
-
-  let clientId = process.env.GMAIL_CLIENT_ID;
-  let clientSecret = process.env.GMAIL_CLIENT_SECRET;
-  let refreshToken = process.env.GMAIL_REFRESH_TOKEN;
-
-  // Fallback to local credential files only in explicit dev opt-in
-  if ((!clientId || !clientSecret || !refreshToken) && process.env.NODE_ENV === 'development' && process.env.ALLOW_MCP_FALLBACK === 'true') {
-    if (fs.existsSync(GMAIL_KEYS_PATH) && fs.existsSync(GMAIL_CREDS_PATH)) {
-      try {
-        const keysRaw = JSON.parse(fs.readFileSync(GMAIL_KEYS_PATH, 'utf8'));
-        const credsRaw = JSON.parse(fs.readFileSync(GMAIL_CREDS_PATH, 'utf8'));
-        const installed = keysRaw.installed || keysRaw.web;
-        clientId = clientId || installed?.client_id;
-        clientSecret = clientSecret || installed?.client_secret;
-        refreshToken = refreshToken || credsRaw?.refresh_token;
-      } catch (e) {
-        // ignore JSON parse error
-      }
-    }
-  }
-
-  if (!clientId || !clientSecret || !refreshToken) {
-    return null;
-  }
-
-  try {
-    const res = await fetch('https://oauth2.googleapis.com/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        client_id: clientId,
-        client_secret: clientSecret,
-        refresh_token: refreshToken,
-        grant_type: 'refresh_token'
-      })
-    });
-
-    const data = await res.json();
-    if (data.access_token) {
-      _cachedAccessToken = data.access_token;
-      _tokenExpiresAt = Date.now() + (parseInt(data.expires_in, 10) || 3600) * 1000;
-      return _cachedAccessToken;
-    }
-    console.warn('[GoogleMailer] Failed to refresh Gmail access token:', data);
-    return null;
-  } catch (err) {
-    console.warn('[GoogleMailer] Error refreshing Gmail access token:', err.message);
-    return null;
-  }
+  return googleOAuthService.getAccessToken('gmail');
 }
 
 /**

@@ -11,6 +11,8 @@ const { assignClassReps } = require('../services/classReps');
 const countService = require('../services/countService');
 const { sanitizeToString, escapeRegex } = require('../utils/sanitizeQuery');
 const { normalizeYearRange } = require('../utils/yearFormat');
+const { timingSetCodeForYear } = require('../utils/timingSet');
+const { toRomanYear, toRomanSem, syncYearFromClass } = require('../services/batchSemesterSync');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/classes.schema');
 
@@ -234,6 +236,51 @@ router.get('/:id', authMiddleware, validate(S['GET /:id']), asyncHandler(async (
   res.json(cls);
 }));
 
+const YEAR_NUM_FROM_ROMAN = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6 };
+const SEM_NUM_FROM_ROMAN = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8 };
+const ROMAN_YEARS = ['', 'I', 'II', 'III', 'IV', 'V', 'VI'];
+
+function parseYearNumber(val) {
+  if (val === undefined || val === null || val === '') return null;
+  if (typeof val === 'number' && Number.isInteger(val)) return val;
+  const s = String(val).trim().toUpperCase().replace(/\s*YEAR$/i, '');
+  if (/^\d+$/.test(s)) return parseInt(s, 10);
+  return YEAR_NUM_FROM_ROMAN[s] || null;
+}
+
+function parseSemNumber(val) {
+  if (val === undefined || val === null || val === '') return null;
+  if (typeof val === 'number' && Number.isInteger(val)) return val;
+  const s = String(val).trim().toUpperCase().replace(/^SEM(?:ESTER)?\s*/i, '');
+  if (/^\d+$/.test(s)) return parseInt(s, 10);
+  return SEM_NUM_FROM_ROMAN[s] || null;
+}
+
+async function checkBatchYearSemester(batch, year, sem) {
+  const yearNum = parseYearNumber(year);
+  const semNum = parseSemNumber(sem);
+  if (yearNum && semNum) {
+    const minSem = (yearNum - 1) * 2 + 1;
+    const maxSem = yearNum * 2;
+    if (semNum < minSem || semNum > maxSem) {
+      return `Semester ${sem} does not belong to ${ROMAN_YEARS[yearNum] || yearNum} Year (expected Semester ${minSem} or ${maxSem}).`;
+    }
+  }
+  if (batch && yearNum) {
+    const bm = /^(\d{4})-(\d{4})$/.exec(normalizeYearRange(batch));
+    const curYearDoc = await M.Year.findOne({ isCurrent: true }).select('academicYear').lean();
+    const am = curYearDoc && /^(\d{4})-(\d{4})$/.exec(normalizeYearRange(curYearDoc.academicYear));
+    if (bm && am) {
+      const expectedYear = parseInt(am[1], 10) - parseInt(bm[1], 10) + 1;
+      const maxSpan = parseInt(bm[2], 10) - parseInt(bm[1], 10);
+      if (expectedYear >= 1 && expectedYear <= maxSpan && yearNum !== expectedYear) {
+        return `Batch ${normalizeYearRange(batch)} is in ${ROMAN_YEARS[expectedYear] || expectedYear} Year for academic year ${normalizeYearRange(curYearDoc.academicYear)}, not ${ROMAN_YEARS[yearNum] || yearNum} Year.`;
+      }
+    }
+  }
+  return null;
+}
+
 const allowedClassFields = [
   'name', 'deptId', 'deptName', 'deptCode', 'year', 'batch',
   'section', 'sem', 'roomId', 'hallNo', 'advisorTeacherId',
@@ -269,6 +316,10 @@ router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'struct' 
       if (rm) safeData.hallNo = rm.hallNo;
     }
     if (safeData.batch) safeData.batch = normalizeYearRange(safeData.batch);
+    const bysErr = await checkBatchYearSemester(safeData.batch, safeData.year, safeData.sem);
+    if (bysErr) {
+      return res.status(400).json({ error: bysErr });
+    }
     if (!safeData.section && safeData.name) {
       const m = safeData.name.match(/(?:SEC\s*|[- ])([A-Za-z0-9]{1,3})$/i);
       if (m) safeData.section = m[1].toUpperCase();
@@ -348,6 +399,28 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'struct' 
       if (rm) safeUpdate.hallNo = rm.hallNo;
     }
     if (safeUpdate.batch) safeUpdate.batch = normalizeYearRange(safeUpdate.batch);
+    const effBatch = safeUpdate.batch !== undefined ? safeUpdate.batch : before?.batch;
+    const effYear = safeUpdate.year !== undefined ? safeUpdate.year : before?.year;
+    const effSem = safeUpdate.sem !== undefined ? safeUpdate.sem : before?.sem;
+    if (safeUpdate.batch !== undefined || safeUpdate.year !== undefined || safeUpdate.sem !== undefined) {
+      const bysErr = await checkBatchYearSemester(effBatch, effYear, effSem);
+      if (bysErr) {
+        return res.status(400).json({ error: bysErr });
+      }
+      if (safeUpdate.year !== undefined) {
+        const ry = toRomanYear(safeUpdate.year);
+        if (ry) {
+          safeUpdate.year = ry;
+          const prevYear = toRomanYear(before?.year);
+          const ts = timingSetCodeForYear(ry);
+          if (ts && prevYear !== ry) safeUpdate.timingSetCode = ts;
+        }
+      }
+      if (safeUpdate.sem !== undefined) {
+        const rs = toRomanSem(safeUpdate.sem);
+        if (rs) safeUpdate.sem = rs;
+      }
+    }
     if (!safeUpdate.section && safeUpdate.name) {
       const m = safeUpdate.name.match(/(?:SEC\s*|[- ])([A-Za-z0-9]{1,3})$/i);
       if (m) safeUpdate.section = m[1].toUpperCase();
@@ -409,6 +482,22 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'struct' 
     const cls = await M.Class.findByIdAndUpdate(req.params.id, safeUpdate, { returnDocument: 'after' })
       .populate({ path: 'roomId', populate: { path: 'buildingId' } })
       .lean();
+    let batchSync = { yearUpdated: false, siblingClassesUpdated: 0 };
+    if (
+      before &&
+      cls &&
+      cls.status !== 'archived' &&
+      (safeUpdate.year !== undefined || safeUpdate.sem !== undefined) &&
+      (toRomanYear(before.year) !== toRomanYear(cls.year) || toRomanSem(before.sem) !== toRomanSem(cls.sem))
+    ) {
+      batchSync = await syncYearFromClass({
+        batch: cls.batch,
+        year: cls.year,
+        sem: cls.sem,
+        updatedBy: req.user.trackId || req.user.name,
+        excludeClassId: cls._id
+      });
+    }
     if (cls && cls.roomId) {
       const board = await M.SmartBoard.findOne({ roomId: cls.roomId._id, status: { $ne: 'Inactive' } }).lean();
       if (board) cls.roomId.board = board;
@@ -438,6 +527,7 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'struct' 
         subType: 'field-edit',
         trackId: req.user.trackId,
         actingWithAdminRights: req.user.actingWithAdminRights,
+        batchSync,
         changes: { before, after: cls }
       }
     );

@@ -23,6 +23,10 @@
   var CONTROL_TAGS = { BUTTON: 1, INPUT: 1, SELECT: 1, TEXTAREA: 1, A: 1 };
   var CONTROL_ROLES = { button: 1, tab: 1, menuitem: 1, switch: 1, option: 1, checkbox: 1, radio: 1, link: 1 };
   var CONTROL_CLASSES = ['btn', 'btn-pri', 'btn-sec', 'btn-out', 'btn-ghost', 'cs-tab-btn', 't-pill', 'tab', 'sb-item', 'msb-item', 'is-locked', 'muster-feature-locked-tab'];
+  var BUSY_CLASSES = ['is-busy', 'is-loading', 'is-saving', 'btn-loading', 'muster-export-btn-loading'];
+  var BUSY_SPINNER_SEL = '.db-spin, .btn-spinner, .muster-export-spinner, .rp-spinner, .dev-spinner';
+  var BUSY_LABEL_RE = /^(?:please\s+)?(?:[a-z]+\s+){0,2}[a-z][a-z-]*ing(?:\s+[a-z0-9-]+){0,3}\s*(?:\.\.\.|…)\s*$/i;
+  var NON_ACTION_ING_RE = /\b(?:waiting|missing|pending|nothing|something|anything|everything|existing|remaining|upcoming|morning|evening|outgoing|incoming|during|string)\b/i;
   var GAP = 10;
   var EDGE = 8;
   var SHOW_DELAY_MS = 110;
@@ -33,6 +37,7 @@
   var bodyEl = null;
   var footEl = null;
   var anchor = null;
+  var anchorObserver = null;
   var pendingEl = null;
   var timer = 0;
   var rafId = 0;
@@ -120,8 +125,43 @@
     return false;
   }
 
+  function isButtonLike(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.tagName === 'BUTTON') return true;
+    if (el.tagName === 'INPUT') {
+      var t = String(el.getAttribute('type') || '').toLowerCase();
+      return t === 'submit' || t === 'button' || t === 'reset';
+    }
+    return el.getAttribute('role') === 'button';
+  }
+
+  function isBusyEl(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.getAttribute('aria-busy') === 'true' || el.getAttribute('data-loading') === 'true') return true;
+    if (el.classList) {
+      for (var i = 0; i < BUSY_CLASSES.length; i++) {
+        if (el.classList.contains(BUSY_CLASSES[i])) return true;
+      }
+      if (el.classList.contains('is-done') && isButtonLike(el)) return true;
+    }
+    if (el.querySelector && el.querySelector(BUSY_SPINNER_SEL)) return true;
+    var hasExplicitLock = el.hasAttribute('data-disabled-reason') ||
+      (el.classList && (el.classList.contains('is-locked') || el.classList.contains('muster-feature-locked-tab')));
+    if (!hasExplicitLock && isButtonLike(el)) {
+      var cs = window.getComputedStyle(el);
+      if (cs && cs.cursor === 'wait') return true;
+      var rawLabel = el.tagName === 'INPUT' ? el.value : el.textContent;
+      var label = cleanText(rawLabel || el.getAttribute('aria-label'));
+      if (label && label.length <= 48 && BUSY_LABEL_RE.test(label) && !NON_ACTION_ING_RE.test(label)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function isDisabledEl(el) {
     if (isExcluded(el)) return false;
+    if (isBusyEl(el)) return false;
     try {
       if (el.matches(':disabled')) return true;
     } catch (_) { /* ignore */ }
@@ -300,7 +340,7 @@
     }
     return {
       title: explicitTitle || 'Currently unavailable',
-      body: 'This option is disabled right now. Complete any required fields or wait for the current action to finish.',
+      body: 'This option is currently disabled and cannot be used right now.',
       foot: ''
     };
   }
@@ -342,9 +382,43 @@
     if (prevDesc.split(/\s+/).indexOf(TIP_ID) === -1) {
       el.setAttribute('aria-describedby', (prevDesc ? prevDesc + ' ' : '') + TIP_ID);
     }
+    watchAnchor(el);
+  }
+
+  function disconnectAnchorObserver() {
+    if (anchorObserver) {
+      anchorObserver.disconnect();
+      anchorObserver = null;
+    }
+  }
+
+  function watchAnchor(el) {
+    disconnectAnchorObserver();
+    if (typeof MutationObserver === 'undefined' || !el) return;
+    anchorObserver = new MutationObserver(function () {
+      if (!anchor || !anchor.isConnected || !isDisabledEl(anchor) || !isVisibleEl(anchor)) {
+        hide();
+      } else {
+        positionTip(anchor);
+      }
+    });
+    anchorObserver.observe(el, {
+      attributes: true,
+      attributeFilter: ['disabled', 'aria-disabled', 'class', 'style', 'data-disabled-reason', 'hidden']
+    });
+    var container = el.parentElement;
+    while (container && container !== document.documentElement) {
+      anchorObserver.observe(container, { childList: true });
+      if (container === document.body) break;
+      if (container.classList && container.classList.contains('modal-bg')) {
+        anchorObserver.observe(container, { attributes: true, attributeFilter: ['class', 'style'] });
+      }
+      container = container.parentElement;
+    }
   }
 
   function hide() {
+    disconnectAnchorObserver();
     clearTimeout(timer);
     timer = 0;
     pendingEl = null;

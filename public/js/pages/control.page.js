@@ -975,7 +975,39 @@ function showProgress(label, pct) {
 // Removed orphaned legacy pingServer() and checkDB() (referenced deleted #ping-result)
 // Toast
 // — — Health stats (for Overview live strip)
-function loadHealth() {
+var _healthReqSeq = 0;
+
+function renderErrorsSkeleton(count) {
+  var list = document.getElementById("health-errors-list");
+  if (!list) return;
+  var n = count || 5;
+  var widths = ["62%", "78%", "54%", "70%", "48%"];
+  var metaWidths = ["44%", "52%", "38%", "48%", "40%"];
+  var rows = [];
+  for (var i = 0; i < n; i++) {
+    rows.push(
+      '<div class="ov-err-row ov-err-skel-row" aria-hidden="true">' +
+        '<span class="ui-skeleton" style="width:74px;height:22px;border-radius:999px;"></span>' +
+        '<div style="min-width:0;display:flex;flex-direction:column;gap:6px;">' +
+          '<span class="ui-skeleton" style="width:' + widths[i % widths.length] + ';height:13px;border-radius:5px;"></span>' +
+          '<span class="ui-skeleton" style="width:' + metaWidths[i % metaWidths.length] + ';height:10px;border-radius:4px;"></span>' +
+        '</div>' +
+        '<span class="ui-skeleton" style="width:20px;height:20px;border-radius:6px;"></span>' +
+      '</div>'
+    );
+  }
+  list.setAttribute("aria-busy", "true");
+  list.setAttribute("aria-label", "Loading recent errors and warnings");
+  list.innerHTML = rows.join("");
+}
+
+function loadHealth(opts) {
+  var options = opts || {};
+  var listEl = document.getElementById("health-errors-list");
+  if (listEl && (options.showSkeleton || !listEl.children.length)) {
+    renderErrorsSkeleton();
+  }
+  var reqSeq = ++_healthReqSeq;
   var tok = sessionStorage.getItem("eams_token") || TOKEN || "";
   var url =
     _errorsMode === "week"
@@ -990,6 +1022,7 @@ function loadHealth() {
       return r.json();
     })
     .then(function (d) {
+      if (reqSeq !== _healthReqSeq) return;
       if (d && Number.isFinite(Number(d.errorsCount)) && Number(d.errorsCount) > 0) {
         _errorsCount = Number(d.errorsCount);
         var nDisp = document.getElementById("err-n-disp");
@@ -1043,6 +1076,8 @@ function loadHealth() {
       // Recent errors card (always stays visible for layout stability)
       var list = document.getElementById("health-errors-list");
       if (list) {
+        list.removeAttribute("aria-busy");
+        list.removeAttribute("aria-label");
         var errList = Array.isArray(d.recentErrors) ? d.recentErrors.slice() : [];
         if (_errorsMode === "week" && errList.length) {
           var weekAgo = Date.now() - 7 * 86400 * 1000;
@@ -1103,6 +1138,13 @@ function loadHealth() {
       );
     })
     .catch(function (err) {
+      if (reqSeq !== _healthReqSeq) return;
+      var errListEl = document.getElementById("health-errors-list");
+      if (errListEl && errListEl.getAttribute("aria-busy") === "true") {
+        errListEl.removeAttribute("aria-busy");
+        errListEl.removeAttribute("aria-label");
+        errListEl.innerHTML = '<div class="ov-err-empty">Could not load recent errors right now.</div>';
+      }
       var dbVal = document.getElementById("hc-db-val");
       if (dbVal) dbVal.textContent = "Unreachable";
       var dbDot = document.getElementById("hc-db-dot");
@@ -1124,9 +1166,9 @@ function setErrorsMode(mode) {
   var bWeek = document.getElementById("err-btn-week");
   var bN = document.getElementById("err-btn-n");
 
-  if (bAll) bAll.classList.toggle("act", mode === "all");
-  if (bWeek) bWeek.classList.toggle("act", mode === "week");
-  if (bN) bN.classList.toggle("act", mode === "n");
+  if (bAll) { bAll.classList.toggle("act", mode === "all"); bAll.setAttribute("aria-pressed", String(mode === "all")); }
+  if (bWeek) { bWeek.classList.toggle("act", mode === "week"); bWeek.setAttribute("aria-pressed", String(mode === "week")); }
+  if (bN) { bN.classList.toggle("act", mode === "n"); bN.setAttribute("aria-pressed", String(mode === "n")); }
 
   // Update description text
   var descEl = document.getElementById("errors-card-desc");
@@ -1140,7 +1182,7 @@ function setErrorsMode(mode) {
     }
   }
 
-  loadHealth();
+  loadHealth({ showSkeleton: true });
 }
 
 function deleteSingleErrorLog(id, btn) {

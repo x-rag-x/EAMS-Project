@@ -12,30 +12,30 @@
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js" defer></script>
-  <script src="/js/shared/disabledTip.shared.js?v=3.11.3" defer></script>
+  <script src="/js/shared/disabledTip.shared.js?v=3.11.4" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/icons/teacher.js" defer></script>
   <script src="/js/core/btnState.js" defer></script>
-  <link rel="stylesheet" href="/css/base.css?v=20261223">
+  <link rel="stylesheet" href="/css/base.css?v=20261227">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
   <link rel="stylesheet" href="/css/teacher.css?v=3.11.4">
   <link rel="stylesheet" href="/css/od-detail-view.css?v=20261217b">
   <link rel="stylesheet" href="/css/mxm.css?v=3.11.4">
   <link rel="stylesheet" href="/css/control.attendance.css?v=3.11.4">
-  <link rel="stylesheet" href="/css/teacher.attendance.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/teacher.attendance.css?v=3.11.5">
 
   <link rel="stylesheet" href="/css/requestTracker.css">
   <link rel="stylesheet" href="/css/profile.shared.css?v=3.0.0-sb1">
   <link rel="stylesheet" href="/css/sidebar.css?v=3.11.4">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
   <link rel="stylesheet" href="/css/role-colours.css">
-  <link rel="stylesheet" href="/css/notifications.css?v=20261224c">
+  <link rel="stylesheet" href="/css/notifications.css?v=20261226a">
   <link rel="stylesheet" href="/css/accountSecurity.css?v=3.11.0">
   <link rel="stylesheet" href="/css/teacher.materials.css?v=3.11.4">
   <link rel="stylesheet" href="/css/teacher.insights.css?v=1.0.0">
   <link rel="stylesheet" href="/css/teacher.grievance.css?v=3.11.4">
   <!-- Phone layout (768px and narrower). Last, so it wins over the desktop rules -->
-  <link rel="stylesheet" href="/css/popup.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/popup.css?v=3.12.1">
   <link rel="stylesheet" href="/css/mobile.shell.css?v=3.11.4" media="(max-width:768px)">
   <link rel="stylesheet" href="/css/teacher.mobile.css?v=3.11.4" media="(max-width:768px)">
   <script src="/js/shared/mobileShell.shared.js"></script>
@@ -196,7 +196,7 @@
         <div class="bd-list" id="bd-list"></div>
       </section>
     </div>
-    <div class="tb-icon" style="position:relative;" onclick="togNotif(event)" role="button" tabindex="0" aria-label="Open notifications panel" onkeydown="if(event.key==='Enter'||event.key===' '){togNotif(event);event.preventDefault();}">
+    <div class="tb-icon" data-ntf-bell style="position:relative;" onclick="togNotif(event)" role="button" tabindex="0" aria-label="Open notifications panel" onkeydown="if(event.key==='Enter'||event.key===' '){togNotif(event);event.preventDefault();}">
       <re-icon icon="bell"></re-icon>
       <div class="tb-badge" id="nbadge">0</div>
     </div>
@@ -1377,19 +1377,19 @@
   <div class="t-stat-grid" style="margin-bottom:18px;">
     <div class="t-stat-mini">
       <div class="t-stat-icon amber"><re-icon icon="trend-up"></re-icon></div>
-      <div><div class="t-stat-val" id="tl-stat-total">0</div><div class="t-stat-label">Total Applied</div></div>
+      <div><div class="t-stat-val" id="tl-stat-total">—</div><div class="t-stat-label">Total Applied</div></div>
     </div>
     <div class="t-stat-mini">
       <div class="t-stat-icon green"><re-icon icon="calendar"></re-icon></div>
-      <div><div class="t-stat-val" id="tl-stat-remaining">0</div><div class="t-stat-label">Remaining Leaves</div></div>
+      <div><div class="t-stat-val" id="tl-stat-remaining">—</div><div class="t-stat-label">Remaining Leaves</div></div>
     </div>
     <div class="t-stat-mini">
       <div class="t-stat-icon orange"><re-icon icon="hourglass"></re-icon></div>
-      <div><div class="t-stat-val" id="tl-stat-pending">0</div><div class="t-stat-label">Pending Action</div></div>
+      <div><div class="t-stat-val" id="tl-stat-pending">—</div><div class="t-stat-label">Pending Action</div></div>
     </div>
     <div class="t-stat-mini">
       <div class="t-stat-icon purple"><re-icon icon="refresh"></re-icon></div>
-      <div><div class="t-stat-val" id="tl-stat-subs">0</div><div class="t-stat-label">Substitutions</div></div>
+      <div><div class="t-stat-val" id="tl-stat-subs">—</div><div class="t-stat-label">Substitutions</div></div>
     </div>
   </div>
 
@@ -2973,7 +2973,7 @@
   </div>
 </div>
 
-<script src="/js/core/session.js?v=3.0.0-sb1" defer></script>
+<script src="/js/core/session.js?v=3.12.0" defer></script>
 <script src="/js/shared/fieldRules.js"></script>
 <script src="/js/core/api.js" defer></script>
 <script src="/js/shared/exportTrigger.shared.js?v=3.8.2" defer></script>
@@ -3004,17 +3004,17 @@
 <script src="/js/pages/teacher.materials.js?v=2.3.1" defer></script>
 <script src="/js/pages/teacher.boardDock.js?v=1.1.0" defer></script>
 <script src="/js/pages/teacher/insights.js?v=3.11.4" defer></script>
-<script src="/js/core/notifications.page.js?v=20261224b" defer></script>
+<script src="/js/core/notifications.page.js?v=20261226a" defer></script>
 <script src="/js/shared/subPicker.shared.js?v=3.11.4" defer></script>
 <script src="/js/pages/teacher.page.js?v=20261226" defer></script>
 <script src="/js/pages/teacher/ta.start.js?v=20261225a" defer></script>
-<script src="/js/pages/teacher/ta.rollcall.js?v=20261222a" defer></script>
+<script src="/js/pages/teacher/ta.rollcall.js?v=20261227" defer></script>
 <script src="/js/pages/teacher/ta.quickpass.js" defer></script>
 <script src="/js/shared/qrTiny.shared.js" defer></script>
 <script src="/js/pages/teacher/ta.scanlive.js" defer></script>
 <script src="/js/pages/teacher/ta.repshare.js" defer></script>
 <script src="/js/pages/deviceVerification.teacher.js?v=3.11.4" defer></script>
-<script src="/js/shared/studentDayView.shared.js?v=3.11.4" defer></script>
+<script src="/js/shared/studentDayView.shared.js?v=3.11.5" defer></script>
 <script src="/js/pages/control.roster.js?v=3.11.4" defer></script>
 <script src="/js/pages/control.registry.js" defer></script>
 <script src="/js/pages/teacher.mobile.js" defer></script>

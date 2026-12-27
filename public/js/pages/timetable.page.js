@@ -13771,7 +13771,7 @@ function renderProductionClassResultsHtml() {
           const countVal = hasCount ? c.slotCount : '—';
           const badgeHtml = hasCount
             ? (c.slotCount > 0 ? '<span class="tt-hub-badge is-ok">Live Production</span>' : '<span class="tt-hub-badge">Not published</span>')
-            : '<span class="tt-hub-badge is-ok">Production</span>';
+            : '<span class="tt-hub-badge">No timetable</span>';
           return `
             <article class="tt-hub-draft is-entering" style="--tt-card-i:${Number(cardIdx++)};" data-open-prod-class="${esc(c.name)}" tabindex="0" role="button" aria-label="Open Production timetable for ${esc(c.name)}">
               <div class="tt-hub-draft-r1">
@@ -17111,6 +17111,7 @@ async function saveEntry() {
     if (saveRes && saveRes.ok === false) {
       throw new Error(saveRes.error || 'Failed to update slot');
     }
+    if (typeof window.clearModalDraft === 'function') window.clearModalDraft('slot-modal');
   };
   try {
     if (typeof withBtn === 'function') {
@@ -17254,6 +17255,11 @@ async function exportCurrent() {
     return;
   }
   const cleanRows = csvRows.map(line => line.split(',').map(v => String(v).replace(/^"|"$/g, '').replace(/""/g, '"')));
+  const csvCls = ((_masterData && _masterData.classes) || []).find(c => String(c.name || '').toLowerCase() === String(state.filterSection || '').toLowerCase());
+  const csvCurUser = state.user || (typeof getUser === 'function' ? getUser() : null) || {};
+  const csvDeptId = String((csvCls && (csvCls.deptId?._id || csvCls.deptId)) || (csvCurUser.deptId && (csvCurUser.deptId._id || csvCurUser.deptId)) || csvCurUser.deptId || '').trim();
+  const csvFilters = { section: state.filterSection || 'All', env: state.env };
+  if (csvDeptId) csvFilters.deptId = csvDeptId;
   return window.MusterExport.triggerRows({
     button: btn,
     reportType: 'timetable-csv',
@@ -17262,7 +17268,7 @@ async function exportCurrent() {
     sourcePage: window.location.pathname,
     title: `Timetable ${state.filterSection || 'All'}`,
     fileName,
-    filters: { section: state.filterSection || 'All', env: state.env },
+    filters: csvFilters,
     headers: cleanRows[0] || [],
     rows: cleanRows.slice(1)
   });
@@ -17473,6 +17479,7 @@ function buildTimetableExportData(kind, targetName) {
       title: (tDoc && (tDoc.fullName || tDoc.name)) || teacherName,
       facultyDisplayName: (tDoc && tDoc.displayName) || '',
       designation,
+      deptId: String((deptDoc && (deptDoc._id || deptDoc.id)) || (tDoc && (tDoc.deptId?._id || tDoc.deptId)) || '').trim(),
       deptCode,
       department: (deptDoc && deptDoc.name) || (tDoc && tDoc.department) || '',
       semester: acad.semester || '',
@@ -17566,6 +17573,7 @@ function buildTimetableExportData(kind, targetName) {
     return {
       kind: 'room',
       title: (rDoc && (rDoc.hallNo || rDoc.name)) || roomName,
+      deptId: String((rDoc && (rDoc.deptId?._id || rDoc.deptId)) || (curUser.deptId && (curUser.deptId._id || curUser.deptId)) || curUser.deptId || '').trim(),
       department: building,
       roomBuilding: building,
       roomType,
@@ -17618,6 +17626,7 @@ function buildTimetableExportData(kind, targetName) {
     title: secName,
     section: secName,
     classId,
+    deptId: String((deptDoc && (deptDoc._id || deptDoc.id)) || (classDoc && (classDoc.deptId?._id || classDoc.deptId)) || '').trim(),
     department: (deptDoc && deptDoc.name) || (classDoc && classDoc.department) || '',
     year: (classDoc && (classDoc.yearLabel || classDoc.year)) || '',
     semester: (classDoc && (classDoc.sem || classDoc.semester)) || acad.semester || '',
@@ -17916,6 +17925,7 @@ async function exportWorkspaceTimetable({ workspaceId, workspaceName = '', isDef
         title: secName,
         section: secName,
         classId: cId,
+        deptId: String((deptDoc && (deptDoc._id || deptDoc.id)) || (classDoc && (classDoc.deptId?._id || classDoc.deptId)) || (ws.deptId && (ws.deptId._id || ws.deptId)) || ws.deptId || '').trim(),
         department: (deptDoc && deptDoc.name) || ws.deptName || (classDoc && classDoc.department) || '',
         year: (classDoc && (classDoc.yearLabel || classDoc.year)) || '',
         semester: (classDoc && (classDoc.sem || classDoc.semester)) || ws.semester || acad.semester || '',
@@ -17937,6 +17947,9 @@ async function exportWorkspaceTimetable({ workspaceId, workspaceName = '', isDef
     });
 
     const resolvedName = (isDefault ? 'Default_Workspace' : (ws.name || workspaceName || 'Workspace')).trim();
+    const wsDeptId = String((ws.deptId && (ws.deptId._id || ws.deptId)) || ws.deptId || '').trim();
+    const itemDeptIds = Array.from(new Set(items.map(it => String(it.deptId || '').trim()).filter(Boolean)));
+    const resolvedWsDeptId = wsDeptId || (itemDeptIds.length === 1 ? itemDeptIds[0] : '') || String((curUser.deptId && (curUser.deptId._id || curUser.deptId)) || curUser.deptId || '').trim();
     return await window.TimetableExport.exportBulkTimetable({
       bulkType: 'batch',
       copy: 'sharable',
@@ -17944,6 +17957,7 @@ async function exportWorkspaceTimetable({ workspaceId, workspaceName = '', isDef
       items,
       title: resolvedName,
       department: ws.deptName || '',
+      deptId: resolvedWsDeptId,
       button,
       settings: pub,
     });
@@ -17975,6 +17989,7 @@ async function runMusterBulkTimetableExport({ bulkType = 'batch', copy = 'sharab
   let facultyItems = [];
   let title = '';
   let department = '';
+  let deptId = '';
   let sheetName = '';
 
   const matchDept = (doc, deptSel, deptDoc) => {
@@ -18048,6 +18063,7 @@ async function runMusterBulkTimetableExport({ bulkType = 'batch', copy = 'sharab
       ? allDepts.find(d => String(d._id || d.id || '') === deptSel || String(d.name || '') === deptSel)
       : null;
     department = (deptDoc && deptDoc.name) || (deptSel !== '__all__' ? deptSel : 'All Departments');
+    deptId = String((deptDoc && (deptDoc._id || deptDoc.id)) || (deptSel !== '__all__' && /^[a-f0-9]{24}$/i.test(deptSel) ? deptSel : '')).trim();
 
     // 1) All classes in the department
     const secPool = (SECTIONS && SECTIONS.length) ? SECTIONS.slice() : allClasses.map(c => c.name).filter(Boolean);
@@ -18089,6 +18105,7 @@ async function runMusterBulkTimetableExport({ bulkType = 'batch', copy = 'sharab
       ? allDepts.find(d => String(d._id || d.id || '') === facDeptSel || String(d.name || '') === facDeptSel)
       : null;
     department = (facDeptDoc && facDeptDoc.name) || (facDeptSel !== '__all__' ? facDeptSel : 'All Departments');
+    deptId = String((facDeptDoc && (facDeptDoc._id || facDeptDoc.id)) || (facDeptSel !== '__all__' && /^[a-f0-9]{24}$/i.test(facDeptSel) ? facDeptSel : '')).trim();
 
     const masterTeachers = (_masterData && _masterData.teachers) || [];
     const allFacByKey = new Map();
@@ -18124,6 +18141,8 @@ async function runMusterBulkTimetableExport({ bulkType = 'batch', copy = 'sharab
   }
 
   try {
+    const bulkUniqueDepts = Array.from(new Set(allExportItems.map(it => String((it && it.deptId) || '').trim()).filter(Boolean)));
+    const resolvedExportDeptId = deptId || (bulkUniqueDepts.length === 1 ? bulkUniqueDepts[0] : '');
     const result = await window.TimetableExport.exportBulkTimetable({
       bulkType: resolvedBulkType,
       copy,
@@ -18133,6 +18152,7 @@ async function runMusterBulkTimetableExport({ bulkType = 'batch', copy = 'sharab
       facultyItems,
       title,
       department,
+      deptId: resolvedExportDeptId,
       sheetName,
       settings: _publicSettings || window._publicSettings || {},
     });

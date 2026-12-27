@@ -2045,7 +2045,9 @@
           const k = p.dataset.k;
           const active = k === 'pick'
             ? calOpen
-            : (!calOpen && selectedDate === (k === 'tom' ? qd.tomKey : qd.wkKey));
+            : (!calOpen && (k === 'tom'
+              ? selectedDate === qd.tomKey
+              : (qd.wkKey !== qd.tomKey && selectedDate === qd.wkKey)));
           p.classList.toggle('on', active);
         });
 

@@ -46,6 +46,8 @@ const SettingsSchema = new mongoose.Schema({
       'Hostel Settings',
       'Trust & Devices',
       'Google Drive Sync',
+      'Google OAuth Vault',
+      'Google OAuth Pending States',
       'Mail Notifications',
       'Grievances',
       'Data & Safety',
