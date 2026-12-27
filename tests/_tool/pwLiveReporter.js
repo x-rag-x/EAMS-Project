@@ -58,8 +58,13 @@ class MusterLiveReporter {
     const durSec = ((result.duration || 0) / 1000).toFixed(2);
     console.log(`  [${this.done}/${this.total}] ${mark} R8 ${shortFile} :: ${test.title} [${shortProj}] (${durSec}s)`);
     if (status === 'fail' && result.error) {
-      const firstLine = stripAnsi(result.error.message || String(result.error)).split(/\r?\n/).find(Boolean) || '';
-      if (firstLine) console.log(`         -> ${firstLine.slice(0, 180)}`);
+      const lines = stripAnsi(result.error.message || String(result.error))
+        .split(/\r?\n/)
+        .filter((l) => l.trim())
+        .slice(0, 12);
+      for (const l of lines) {
+        console.log(`         -> ${l.slice(0, 200)}`);
+      }
     }
     this.cases.push({
       testId: `${relFile}::${test.title} [${projectName}]`,

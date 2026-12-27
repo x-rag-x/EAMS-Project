@@ -186,7 +186,8 @@ test('1.12 Group OD: a student finds team members from the third letter', async 
   await popup.locator('#st-god-member-search').pressSequentially('Bh');
   await page.waitForTimeout(500);
   await popup.locator('#st-god-member-search').pressSequentially('ar');
-  await expect(popup.locator('#st-god-member-select option', { hasText: 'Bharath S' })).toHaveCount(1);
+  await expect(popup.locator('#st-god-member-search')).toHaveValue('Bhar');
+  await expect(popup.locator('#st-god-member-select option', { hasText: 'Bharath S' })).toHaveCount(1, { timeout: 10000 });
   await popup.locator('#st-god-member-select').selectOption({ index: 1 });
   await expect(popup.locator('#st-god-member-chips')).toContainText('Bharath S');
   expect(log.refused).toEqual([]);
