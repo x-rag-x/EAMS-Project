@@ -32,8 +32,8 @@ function expandDateRange(startDate, endDate) {
 }
 
 function generateRetroClaimId() {
-  const token = crypto.randomBytes(3).toString('hex').toUpperCase();
-  return `TR-RETRO-${token}`;
+  const { nextTrackId } = require('../utils/requestIds');
+  return nextTrackId('RET');
 }
 
 /**

@@ -48,7 +48,23 @@ router.get('/next-emp-id', authMiddleware, validate(S['GET /next-emp-id']), asyn
       }
     }
   }
-  const nextNum = maxNum + 1;
+  // Atomic counter seeded above highest existing numeric EMP number (never regresses below seeded TR-EMP-001)
+  const counterKey = 'TR-EMP';
+  const existingCounter = await M.Counter.findById(counterKey).lean();
+  const seedBase = Math.max(maxNum, existingCounter ? Number(existingCounter.seq) || 0 : 0);
+  if (!existingCounter || seedBase > Number(existingCounter.seq || 0)) {
+    await M.Counter.findByIdAndUpdate(
+      counterKey,
+      { $max: { seq: seedBase } },
+      { upsert: true, returnDocument: 'after' }
+    );
+  }
+  const counterDoc = await M.Counter.findByIdAndUpdate(
+    counterKey,
+    { $inc: { seq: 1 } },
+    { upsert: true, returnDocument: 'after' }
+  );
+  const nextNum = counterDoc.seq;
   const nextEmpId = `TR-EMP-${String(nextNum).padStart(3, '0')}`;
   const nextTrackId = nextEmpId;
   return res.json({ ok: true, data: { nextEmpId, nextTrackId, maxNum, nextNum } });

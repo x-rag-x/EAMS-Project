@@ -36,15 +36,11 @@ function holderOf(batch, rowNumber) {
 }
 
 /**
- * Generates an 8-character uppercase alphanumeric track ID (e.g. TR-BATCH-MVDFA9BM)
+ * Generates an atomic bulk import batch track ID (e.g. BIM-26-000001)
  */
-function generateBatchTrackId() {
-  const chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-  let rand = '';
-  for (let i = 0; i < 8; i++) {
-    rand += chars[crypto.randomInt(0, chars.length)];
-  }
-  return `TR-BATCH-${rand}`;
+async function generateBatchTrackId() {
+  const { nextTrackId } = require('../../utils/requestIds');
+  return nextTrackId('BIM');
 }
 
 /**
@@ -265,7 +261,7 @@ router.post('/batches', authMiddleware, validate(S['POST /batches']), requireBul
       title = `${cls.name} students${startYear ? ` · ${startYear} batch` : ''}`;
     }
 
-    const batchTrackId = generateBatchTrackId();
+    const batchTrackId = await generateBatchTrackId();
     const typeLabel = type.charAt(0).toUpperCase() + type.slice(1);
     if (!title) title = (req.body.title && String(req.body.title).trim()) || `${typeLabel} Import · ${batchTrackId.slice(-6)}`;
 
@@ -480,7 +476,7 @@ router.post('/batches/:id/seen', authMiddleware, validate(S['POST /batches/:id/s
 // ── CLONE BATCH (AFTER REJECTION) ──
 router.post('/batches/:id/clone', authMiddleware, validate(S['POST /batches/:id/clone']), requireBulk('create'), loadBatch('ownerOrSudo'), asyncHandler(async (req, res) => {
   const type = req.batch.type;
-  const batchTrackId = generateBatchTrackId();
+  const batchTrackId = await generateBatchTrackId();
   const typeLabel = type.charAt(0).toUpperCase() + type.slice(1);
   const title = `${typeLabel} Import · ${batchTrackId.slice(-6)} (Retry)`;
 

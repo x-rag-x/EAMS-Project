@@ -4,15 +4,12 @@ const { actorRole } = require('./access');
 
 async function getNextLogTrackId() {
   try {
-    const counter = await M.Counter.findByIdAndUpdate(
-      'logTrackId',
-      { $inc: { seq: 1 } },
-      { returnDocument: 'after', upsert: true }
-    );
-    return `TR-LOG-${String(counter.seq).padStart(6, '0')}`;
+    const { nextTrackId } = require('./requestIds');
+    return await nextTrackId('AUD');
   } catch (err) {
+    const yy = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Kolkata', year: '2-digit' }).format(new Date());
     const fallbackSeq = Date.now().toString().slice(-6);
-    return `TR-LOG-${fallbackSeq}`;
+    return `AUD-${yy}-${fallbackSeq}`;
   }
 }
 

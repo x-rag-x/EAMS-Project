@@ -2015,6 +2015,7 @@ window.openDeptAddTeacher = openDeptAddTeacher;
 
 // ─── UNIFIED DEPARTMENT MANAGEMENT MODULE (Overview, Classes, Curriculum, Faculty, Edit) ───
 var currentDeptId = null;
+var _deptListsFailed = false;
 
 function _updateDeptUnifiedModalHeader(dept) {
   var titleEl = document.getElementById('dm-ttl');
@@ -2080,6 +2081,7 @@ function _renderDeptUnifiedOverview(dept) {
   var deptSubjects = _getDeptSubjects(dept);
 
   var allTch = _teacherData && _teacherData.length ? _teacherData : (DB.get('users') || []);
+  var teachersLoading = !_loaded.users && !_deptListsFailed && !(_teacherData && _teacherData.length);
   var deptTeachers = allTch.filter(function (t) {
     return (t.role === 'teacher' || !t.role) &&
       (String(t.deptId) === deptIdStr || (t.dept && (t.dept === deptName || t.dept === deptCode)));
@@ -2098,7 +2100,7 @@ function _renderDeptUnifiedOverview(dept) {
   var badgeSubj = document.getElementById('dm-badge-subj');
   if (badgeSubj) badgeSubj.textContent = deptSubjects.length;
   var badgeTchr = document.getElementById('dm-badge-tchr');
-  if (badgeTchr) badgeTchr.textContent = deptTeachers.length;
+  if (badgeTchr) badgeTchr.textContent = teachersLoading ? '—' : deptTeachers.length;
 
   // Classes quick preview list (programme departments only)
   var classesPreviewHtml = '';
@@ -2140,7 +2142,8 @@ function _renderDeptUnifiedOverview(dept) {
       }).join('')
       + '</div>';
   } else {
-    teachersPreviewHtml = '<div style="text-align:center;padding:16px;color:var(--tmu);font-size:12px;background:var(--bg2,#f8faf8);border-radius:8px;">No faculty members registered in this department yet.</div>';
+    teachersPreviewHtml = '<div style="text-align:center;padding:16px;color:var(--tmu);font-size:12px;background:var(--bg2,#f8faf8);border-radius:8px;">'
+      + (teachersLoading ? 'Loading faculty…' : 'No faculty members registered in this department yet.') + '</div>';
   }
 
   var classesPreviewCardHtml = '';
@@ -2449,9 +2452,10 @@ function _renderDeptFacultyTab(dept) {
   });
 
   if (!deptTeachers.length) {
+    var facultyLoading = !_loaded.users && !_deptListsFailed && !(_teacherData && _teacherData.length);
     container.innerHTML = '<div style="text-align:center;padding:32px 18px;color:var(--tmu);font-size:13px;background:var(--bg2,#f8faf8);">'
       + '<re-icon icon="teacher" size="24" style="color:var(--tdi);margin-bottom:6px;"></re-icon>'
-      + '<div>No teaching faculty members registered under this department yet.</div>'
+      + '<div>' + (facultyLoading ? 'Loading faculty…' : 'No teaching faculty members registered under this department yet.') + '</div>'
       + '</div>';
     return;
   }
@@ -2514,9 +2518,11 @@ function openDeptModal(deptId, initialTab) {
 
   // Opened before the lists have arrived: load what is missing and draw the tabs again
   var needed = ['classes', 'subjects', 'users'].concat(_isServiceDeptCategory(dept.category) ? 'assignments' : []);
+  _deptListsFailed = false;
   if (needed.some(function (c) { return !_loaded[c]; })) {
     ensureLoaded(needed).then(function () {
       if (String(currentDeptId) !== String(deptId)) return; // another department is open by now
+      _deptListsFailed = needed.some(function (c) { return !_loaded[c]; });
       var curDept = (DB.get('depts') || []).find(function (x) { return String(x._id) === String(deptId); }) || dept;
       _renderDeptUnifiedOverview(curDept);
       _renderDeptClassesTab(curDept);

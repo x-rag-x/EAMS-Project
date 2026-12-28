@@ -623,6 +623,7 @@ router.post('/', checkModuleGuard('modelStudentLeave', 'Student Leave'), validat
     const newRequest = await M.StudentLeaveRequest.create({
       ...substituteFields,
       requestId,
+      source: 'portal',
       studentId: student._id,
       studentTrackId: student.trackId,
       studentName: resolvedStudentName,
@@ -989,6 +990,7 @@ router.post('/advisor/file-for-student', checkModuleGuard('modelStudentLeave', '
 
     const newRequest = await M.StudentLeaveRequest.create({
       requestId,
+      source: 'advisor',
       studentId: student._id,
       studentTrackId: student.trackId,
       studentName: resolvedStudentName,

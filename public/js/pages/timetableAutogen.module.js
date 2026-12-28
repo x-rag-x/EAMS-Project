@@ -190,12 +190,13 @@
   function formatSubjectSetTrackId(raw) {
     var s = String(raw || '').trim().toUpperCase();
     if (!s) return '';
+    if (/^SBS-\d{2}-\d{6,}$/.test(s)) return s;
     if (s.indexOf('TR-SBST-') === 0) return s;
-    if (s.indexOf('TR-SUBS-') === 0) return 'TR-SBST-' + s.slice(8);
+    if (s.indexOf('TR-SUBS-') === 0) return 'SBS-' + s.slice(8);
     var leg = s.match(/^TR-SET-\d+-([A-Z0-9]+)$/);
-    if (leg) return 'TR-SBST-' + leg[1];
-    if (s.indexOf('TR-SET-') === 0) return 'TR-SBST-' + s.slice(7);
-    return 'TR-SBST-' + s.replace(/^TR-/, '');
+    if (leg) return 'SBS-' + leg[1];
+    if (s.indexOf('TR-SET-') === 0) return 'SBS-' + s.slice(7);
+    return s;
   }
 
   function shortClassLabel(cls, batch) {

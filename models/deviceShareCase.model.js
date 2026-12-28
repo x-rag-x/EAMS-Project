@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 
 /**
@@ -13,9 +14,7 @@ const DeviceShareCaseSchema = new mongoose.Schema({
     required: true,
     unique: true,
     trim: true,
-    default: function () {
-      return 'DSC-' + Math.random().toString(36).substring(2, 8).toUpperCase() + Date.now().toString(36).toUpperCase();
-    }, maxlength: 64
+    maxlength: 64
   },
   students: { type: [{
     studentId: { type: mongoose.Schema.Types.ObjectId, ref: 'Student', required: true },
@@ -71,6 +70,17 @@ const DeviceShareCaseSchema = new mongoose.Schema({
     appliedAt: { type: Date, default: null }
   }
 }, { timestamps: true });
+
+DeviceShareCaseSchema.pre('validate', async function () {
+  if (this.caseId) return;
+  try {
+    const { nextTrackId } = require('../utils/requestIds');
+    this.caseId = await nextTrackId('DSC');
+  } catch (_) {
+    const yy = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Kolkata', year: '2-digit' }).format(new Date());
+    this.caseId = `DSC-${yy}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  }
+});
 
 DeviceShareCaseSchema.index({ deptId: 1, status: 1 });
 DeviceShareCaseSchema.index({ 'students.studentId': 1, status: 1 });

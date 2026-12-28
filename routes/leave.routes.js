@@ -34,7 +34,7 @@ const { todayInInstitutionTz } = require('../utils/institutionTime');
 const { buildLeaveTracker } = require('../utils/requestTracker');
 const { getStudentRequestSummary } = require('../utils/studentRequestSummary');
 const { getTimetable, getBatchTimetables } = require('../services/timetableEffective');
-const { releaseSubstitutionsFromMatrices } = require('../services/substitutionSyncService');
+const { releaseSubstitutionsFromMatrices, syncAcceptedSubstitutionToMatrices } = require('../services/substitutionSyncService');
 const { coverCounts } = require('../services/coverDuties');
 const { covers: leaveCovers, forenoonPeriods } = require('../utils/staffLeave');
 const TTTime = require('../public/js/shared/ttTime.shared');
@@ -182,6 +182,11 @@ async function confirmSubstitutes(leaveReq, { title, sourceType, approvedBy, ass
       },
       { upsert: true, returnDocument: 'after' }
     );
+    await syncAcceptedSubstitutionToMatrices({
+      leaveReq,
+      slot: sub,
+      actor: assignedBy || { name: approvedBy }
+    }).catch(err => console.warn('[confirmSubstitutes] matrix sync failed:', err.message));
     written++;
   }
   return written;
@@ -1167,12 +1172,18 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
     if (Array.isArray(substitutions) && substitutions.length > 0) {
       if (!idn) return res.status(404).json({ error: 'Teacher identity not resolved' });
 
+      const subTrackIds = [...new Set(substitutions.map(s => s && s.substituteTeacherTrackId).filter(Boolean))];
+      const subDocs = subTrackIds.length
+        ? await M.Teacher.find({ trackId: { $in: subTrackIds }, status: { $ne: 'Inactive' } }).select('_id trackId').lean()
+        : [];
+      const subDocByTrack = new Map(subDocs.map(d => [String(d.trackId), d]));
+
       for (const s of substitutions) {
         if (!s.substituteTeacherTrackId || !s.substituteTeacherName) continue;
         if (String(s.substituteTeacherTrackId) === String(teacher.trackId)) {
           return res.status(400).json({ error: 'You cannot assign yourself as a substitute teacher.' });
         }
-        const subDoc = await M.Teacher.findOne({ trackId: s.substituteTeacherTrackId, status: { $ne: 'Inactive' } }).select('_id trackId').lean();
+        const subDoc = subDocByTrack.get(String(s.substituteTeacherTrackId));
         if (!subDoc) {
           return res.status(400).json({ error: `Substitute teacher ${s.substituteTeacherTrackId} not found or inactive.` });
         }
@@ -1188,9 +1199,17 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
 
         // Expand multi-period blocks ONLY when caller passed a single start entry without explicit per-period entries
         const hasBlockSpan = Number(s.span) > 1 || (Array.isArray(s.periods) && s.periods.length > 1);
+        const blockPeriods = ownedSlotPeriodsMap.get(keyExact) || ownedSlotPeriodsMap.get(keyGeneric) || [pNum];
+        const hasExplicitSplit = !hasBlockSpan && blockPeriods.length > 1 && substitutions.some(other =>
+          other !== s &&
+          other &&
+          other.date === s.date &&
+          blockPeriods.includes(Number(other.periodNumber)) &&
+          (!s.classId || !other.classId || String(other.classId) === String(s.classId))
+        );
         const targetPeriods = hasBlockSpan
           ? expandPeriodNumbers(pNum, s.span, s.periods)
-          : (ownedSlotPeriodsMap.get(keyExact) || ownedSlotPeriodsMap.get(keyGeneric) || [pNum]);
+          : ((Number(s.span) === 1 || hasExplicitSplit) ? [pNum] : blockPeriods);
 
         for (const tp of targetPeriods) {
           if (!isAway(tp)) continue; // the teacher takes this period
@@ -1349,11 +1368,12 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
       });
     }
 
-    // Regular submission — Notify approver
+    // Regular submission — Notify approver, substitutes, and audit log concurrently
+    const notifyTasks = [];
     if (isHod) {
       const principalUser = await findPrincipalUser();
       if (principalUser) {
-        await tell('leave.requested', {
+        notifyTasks.push(tell('leave.requested', {
           type: 'leave-request',
           leaveRequestId: leaveReq._id,
           from: nameOf(teacher),
@@ -1361,7 +1381,7 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
           toUserId: principalUser._id,
           message: `HOD ${teacher.fullName} submitted a leave request [${leaveReq.requestId}] (${fromDate} to ${effectiveEndDate}) awaiting your final approval.`,
           priority: isEmergency ? 'High' : 'Normal'
-        }, { reason: 'chosen', subject: { kind: 'facultyLeavePrincipal', id: leaveReq._id } });
+        }, { reason: 'chosen', subject: { kind: 'facultyLeavePrincipal', id: leaveReq._id } }));
       }
     } else {
       // Notify HOD
@@ -1376,7 +1396,7 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
 
       if (hodTeacher) {
         const msgPrefix = isEmergency ? 'EMERGENCY Leave: ' : '';
-        await tell('leave.requested', {
+        notifyTasks.push(tell('leave.requested', {
           type: 'leave-request',
           leaveRequestId: leaveReq._id,
           from: nameOf(teacher),
@@ -1386,19 +1406,21 @@ router.post('/teacher/apply', authMiddleware, staffLeaveGuard, validate(S['POST 
           toTeacherName: nameOf(hodTeacher),
           message: `${msgPrefix}${teacher.fullName} submitted a ${leaveReq.category} request [${leaveReq.requestId}] (${fromDate} to ${effectiveEndDate}) with ${validSubs.length} substitutions.`,
           priority: isEmergency ? 'High' : 'Normal'
-        }, { reason: 'hod_of', subject: { kind: 'facultyLeaveHod', id: leaveReq._id } });
+        }, { reason: 'hod_of', subject: { kind: 'facultyLeaveHod', id: leaveReq._id } }));
       }
     }
 
-    await requestNotices.askSubstitutes(leaveReq);
-
-    await logLeave(req, nameOf(teacher), 'teacher', 'info', 'Teacher Leave Applied', `Applied for ${leaveReq.category} [${leaveReq.requestId}] from ${fromDate} to ${effectiveEndDate} with ${validSubs.length} substitutions`, {
-      module: 'teacher',
-      subType: 'leave-apply',
-      leaveRequestId: leaveReq._id,
-      requestId: leaveReq.requestId,
-      substitutionsCount: validSubs.length
-    });
+    notifyTasks.push(
+      requestNotices.askSubstitutes(leaveReq).catch(err => console.warn('[notify] askSubstitutes failed', err.name)),
+      logLeave(req, nameOf(teacher), 'teacher', 'info', 'Teacher Leave Applied', `Applied for ${leaveReq.category} [${leaveReq.requestId}] from ${fromDate} to ${effectiveEndDate} with ${validSubs.length} substitutions`, {
+        module: 'teacher',
+        subType: 'leave-apply',
+        leaveRequestId: leaveReq._id,
+        requestId: leaveReq.requestId,
+        substitutionsCount: validSubs.length
+      }).catch(err => console.warn('[logLeave] failed', err.name))
+    );
+    await Promise.allSettled(notifyTasks);
 
     res.status(201).json({
       success: true,
@@ -1457,6 +1479,15 @@ router.put('/teacher/cancel/:id', authMiddleware, staffLeaveGuard, validate(S['P
   }
 
   leaveReq.status = 'Cancelled';
+  if (Array.isArray(leaveReq.substitutions)) {
+    for (const sub of leaveReq.substitutions) {
+      const st = String(sub.status || '').toLowerCase();
+      if (['pending', 'requested', 'accepted', 'confirmed'].includes(st)) {
+        sub.status = 'released';
+      }
+    }
+    leaveReq.markModified('substitutions');
+  }
   await leaveReq.save();
   await releaseSubstitutionsFromMatrices({ leaveReq, actor: req.user });
   await requestNotices.facultyLeaveClosed(leaveReq, { archive: true, off: true });

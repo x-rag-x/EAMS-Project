@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const M = require('../models');
-const { logAction, getNextLogTrackId } = require('../utils/logAction');
+const { logAction } = require('../utils/logAction');
+const { nextTrackId } = require('../utils/requestIds');
 const { DEFAULT_TIMINGS, timesOverlap, getSlotClockTimes } = require('./clashDetector');
 
 const DOW_MAP = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -88,9 +89,9 @@ async function detectHallShifts(examOrId) {
             });
 
             if (!existing) {
-              const trackId = await getNextLogTrackId();
+              const trackId = await nextTrackId('HSH');
               const shift = new M.HallShift({
-                trackId: `HS-${trackId}`,
+                trackId,
                 examId: exam._id,
                 date: session.date,
                 session: session.session || 'FN',
@@ -155,8 +156,6 @@ async function acceptHallShift(shiftId, acceptedBy, chosenHallId = null, ctx = {
   shift.acceptedAt = new Date();
   await shift.save();
 
-  const { getNextLogTrackId } = require('../utils/logAction');
-  const nextLogTrackId = await getNextLogTrackId().catch(() => null);
   const actorUser = ctx.user || {};
   await logAction(
     actorUser.trackId || actorUser._id || acceptedBy || 'TTC',
@@ -171,7 +170,6 @@ async function acceptHallShift(shiftId, acceptedBy, chosenHallId = null, ctx = {
     {
       module: 'timetable',
       shiftId: shift._id,
-      trackId: nextLogTrackId || shift.trackId,
       newHall: targetHallName,
       date: shift.date
     }

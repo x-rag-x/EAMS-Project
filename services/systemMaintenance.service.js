@@ -81,17 +81,14 @@ function istMidnightUtc(dateKey) {
 }
 
 async function nextWindowTrackId() {
+  const yy = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Kolkata', year: '2-digit' }).format(new Date());
   try {
     if (M.Counter && isDbConnected(M.Counter)) {
-      const c = await M.Counter.findByIdAndUpdate(
-        'sysMaintWindowId',
-        { $inc: { seq: 1 } },
-        { returnDocument: 'after', upsert: true }
-      );
-      return `SMW-${new Date().getFullYear()}-${String(c.seq).padStart(4, '0')}`;
+      const { nextTrackId } = require('../utils/requestIds');
+      return await nextTrackId('SMW');
     }
   } catch (_) {}
-  return `SMW-${new Date().getFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  return `SMW-${yy}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 }
 
 async function findOverlappingWindows(startTime, endTime, excludeTrackId = null) {

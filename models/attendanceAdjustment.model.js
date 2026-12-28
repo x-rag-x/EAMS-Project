@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 
 /**
@@ -13,9 +14,7 @@ const AttendanceAdjustmentSchema = new mongoose.Schema({
     required: true,
     unique: true,
     trim: true,
-    default: function () {
-      return 'ADJ-' + Math.random().toString(36).substring(2, 8).toUpperCase() + Date.now().toString(36).toUpperCase();
-    }, maxlength: 64
+    maxlength: 64
   },
   studentId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -69,6 +68,17 @@ const AttendanceAdjustmentSchema = new mongoose.Schema({
     default: Date.now
   }
 }, { timestamps: true });
+
+AttendanceAdjustmentSchema.pre('validate', async function () {
+  if (this.adjustmentTrackId) return;
+  try {
+    const { nextTrackId } = require('../utils/requestIds');
+    this.adjustmentTrackId = await nextTrackId('ADJ');
+  } catch (_) {
+    const yy = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Kolkata', year: '2-digit' }).format(new Date());
+    this.adjustmentTrackId = `ADJ-${yy}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  }
+});
 
 AttendanceAdjustmentSchema.index({ studentId: 1, semester: 1, kind: 1 });
 AttendanceAdjustmentSchema.index({ studentTrackId: 1, createdAt: -1 });

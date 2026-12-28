@@ -105,18 +105,13 @@ function deriveDraftAllocations(classResults, optionNumber) {
 }
 
 async function generateWsTrackId() {
-  try {
-    if (ttAccess.isModelQueryable(M.Counter, 'findByIdAndUpdate')) {
-      const counter = await M.Counter.findByIdAndUpdate(
-        'TR-AGOP',
-        { $inc: { seq: 1 } },
-        { returnDocument: 'after', upsert: true }
-      );
-      return `TR-AGOP-${String(counter.seq).padStart(5, '0')}`;
-    }
-  } catch (_) {}
-  const num = String(Math.floor(10000 + (crypto.randomBytes(2).readUInt16BE(0) % 90000)));
-  return `TR-AGOP-${num}`;
+  if (ttAccess.isModelQueryable(M.Counter, 'findByIdAndUpdate')) {
+    const { nextTrackId } = require('../../utils/requestIds');
+    return await nextTrackId('AGO');
+  }
+  const yy = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Kolkata', year: '2-digit' }).format(new Date());
+  const num = String(crypto.randomInt(100000, 1000000));
+  return `AGO-${yy}-${num}`;
 }
 
 function canWriteWorkspaces() {

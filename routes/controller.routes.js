@@ -110,7 +110,7 @@ const commitApproval = require('../services/commitApproval');
 const controllerDesk = require('../services/controllerDesk');
 const unavailable = require('../services/unavailableSlots');
 const { getTimetable, getEffective } = require('../services/timetableEffective');
-const { releaseSubstitutionsFromMatrices } = require('../services/substitutionSyncService');
+const { releaseSubstitutionsFromMatrices, syncAcceptedSubstitutionToMatrices } = require('../services/substitutionSyncService');
 const { findFreeTeachersByClock } = require('../services/freeTeachersClock');
 const { buildAttendanceBoard } = require('../services/attendanceBoard');
 const { isFacultyLeaveOwner, canHodActOnFacultyLeave, cancelLeaveOverridesAndActing } = require('../utils/leaveAuth');
@@ -1652,9 +1652,12 @@ router.post('/leaves/approve', validate(S['POST /leaves/approve']), scopeMiddlew
           updatedCount++;
 
           if (Array.isArray(tLeave.substitutions) && tLeave.substitutions.length > 0) {
+            let subConfirmedAny = false;
             for (const sub of tLeave.substitutions) {
               // A2: Write overrides ONLY for substitutes that actually accepted
               if (!sub.classId || !sub.date || !sub.periodNumber || !sub.substituteTeacherTrackId || sub.status !== 'accepted') continue;
+              sub.status = 'confirmed';
+              subConfirmedAny = true;
               try {
                 const subDate = new Date(sub.date + (String(sub.date).includes('T') ? '' : 'T00:00:00.000Z'));
                 const pNum = Number(sub.periodNumber);
@@ -1712,6 +1715,12 @@ router.post('/leaves/approve', validate(S['POST /leaves/approve']), scopeMiddlew
                   { upsert: true, returnDocument: 'after' }
                 );
 
+                await syncAcceptedSubstitutionToMatrices({
+                  leaveReq: tLeave,
+                  slot: sub,
+                  actor: { name: ctx.name, trackId: ctx.trackId, role: 'principal' }
+                }).catch(err => console.warn('[controller approve] matrix sync failed:', err.message));
+
               // Notify the substitute teacher
               await sendNotice('sub.assigned', {
                 type: 'leave-approval',
@@ -1726,6 +1735,9 @@ router.post('/leaves/approve', validate(S['POST /leaves/approve']), scopeMiddlew
             } catch (ovErr) {
               console.error('[Substitution DayOverride Error]:', ovErr);
             }
+          }
+          if (subConfirmedAny) {
+            await tLeave.save();
           }
         }
       }
@@ -2339,7 +2351,8 @@ router.post('/students/warning-letter', validate(S['POST /students/warning-lette
       remainingClasses: 30
     });
 
-    const refNo = `WL-${new Date().getFullYear()}-${student.registerNo || student.trackId}`;
+    const { nextTrackId } = require('../utils/requestIds');
+    const refNo = await nextTrackId('WLR');
     const condonationStatus = band === 'condonation' 
       ? `Eligible for Condonation Consideration (${condonationMin}%–${minThreshold}% Band)` 
       : `Critical Shortage: Below Condonation Limit (<${condonationMin}%)`;

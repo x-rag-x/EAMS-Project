@@ -39,7 +39,7 @@
   const POP_RE = SLUG_RE;
   const NAME_RE = /^[a-z0-9][a-z0-9-]{0,79}$/;
   const OBJECT_ID_RE = /^[0-9a-f]{24}$/i;
-  const TRACK_ID_RE = /^TR-[A-Z]+-\d{4,6}$/; // TR-WKSP-0001 format
+  const TRACK_ID_RE = /^(?:TR-[A-Z]+-\d{4,6}|[A-Z]{2,5}-\d{2}-\d{6,})$/; // CODE-YY-NNNNNN and legacy TR-WKSP-0001
   const MONTH_RE = /^\d{4}-(?:0[1-9]|1[0-2])$/;
   const DATE_RE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
   const ROUTING_KEYS = ['tab', 'page', 'pop', 'pt'];
@@ -108,7 +108,7 @@
         schedule: 'timetable:tt week:week day:day library:library',
         classes: 'students:stu attendance:att defaulters:def insights:insights',
         approvals: 'leaves:leaves od:od devices:devices timetable:timetable',
-        leaves: 'applications:apps duties:duties substitutes:sub-inbox hod-pending:hod-pending',
+        leaves: 'applications:apps duties:duties substitutes:duties hod-pending:hod-pending',
         registry: 'forensic:forensic roster:roster',
         reports: 'attendance:rep-att defaulters:rep-def students:rep-stu insights:rep-insights'
       },

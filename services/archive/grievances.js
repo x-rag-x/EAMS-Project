@@ -38,7 +38,7 @@ function createGrievanceArchive({ drive, store = mongoStore, now = () => new Dat
     const ids = rows.map(g => g._id);
     const messages = await M.GrievanceMessage.find(entryOf('GrievanceMessage').select({ grievanceIds: ids })).lean();
 
-    const archiveId = await nextArchiveId('MSTR-GRV');
+    const archiveId = await nextArchiveId('ARG');
     const byTicket = new Map();
     for (const m of messages) byTicket.set(String(m.grievanceId), [...(byTicket.get(String(m.grievanceId)) || []), m]);
     const roster = rows.map(g => ({

@@ -2371,7 +2371,7 @@ var _memStore = {};
       return myIds.indexOf(String(a.teacherId)) !== -1 ||
              (currentUser.name && a.teacherName && a.teacherName.toLowerCase() === currentUser.name.toLowerCase());
     });
-    return filtered.length > 0 ? filtered : list;
+    return filtered;
   }
 
   function toClassTrackId(classIdOrObj) {
@@ -9850,8 +9850,43 @@ function loadFacultyDepartmentsForFinder() {
         return "<option value=\"" + escapeHtml(d.code || d.name || d._id) + "\">" + escapeHtml(label) + "</option>";
       }).join("");
       select.innerHTML = opts;
+      if (typeof SearchableDropdown !== 'undefined') {
+        if (SearchableDropdown.get('fsf-dept')) SearchableDropdown.sync('fsf-dept');
+        else initFsfSearchableDropdowns();
+      }
     })
     .catch(function() {});
+}
+
+function initFsfSearchableDropdowns() {
+  if (typeof SearchableDropdown === 'undefined') return;
+  var deptEl = document.getElementById('fsf-dept');
+  if (deptEl) {
+    if (!SearchableDropdown.get('fsf-dept')) {
+      SearchableDropdown.attach('fsf-dept', {
+        kind: 'department',
+        placeholder: 'All Departments',
+        searchPlaceholder: 'Search department…',
+        search: true,
+        showIcon: false
+      });
+    } else {
+      SearchableDropdown.sync('fsf-dept');
+    }
+  }
+  var periodEl = document.getElementById('fsf-period');
+  if (periodEl) {
+    if (!SearchableDropdown.get('fsf-period')) {
+      SearchableDropdown.attach('fsf-period', {
+        kind: 'period',
+        placeholder: 'Choose a period',
+        search: false,
+        showIcon: false
+      });
+    } else {
+      SearchableDropdown.sync('fsf-period');
+    }
+  }
 }
 
 function initMyLeavesPage() {
@@ -9869,6 +9904,8 @@ function initMyLeavesPage() {
 
 var _tlIndicatorInit = false;
 function switchTeacherLeaveSubTab(subTab) {
+  // Substitution Requests tab was removed; route any legacy link straight to My Substitution Duties
+  if (subTab === 'sub-inbox') subTab = 'duties';
   // HODs decide faculty leave in the Controller Inbox. Admins, who have no Controller page, still decide here.
   if (subTab === 'hod-pending' && getUserRoleCategory(currentUser) === 'hod') {
     window.location.href = '/controller/inbox';
@@ -9877,27 +9914,23 @@ function switchTeacherLeaveSubTab(subTab) {
   _tlCurrentSubTab = subTab;
   var btnApps = document.getElementById('tab-tl-apps');
   var btnDuties = document.getElementById('tab-tl-duties');
-  var btnSubInbox = document.getElementById('tab-tl-sub-inbox');
   var btnHod = document.getElementById('tab-tl-hod-pending');
   var contApps = document.getElementById('cont-tl-apps');
   var contDuties = document.getElementById('cont-tl-duties');
-  var contSubInbox = document.getElementById('cont-tl-sub-inbox');
   var contHod = document.getElementById('cont-tl-hod-pending');
 
   if (btnApps) btnApps.classList.toggle('act', subTab === 'apps');
   if (btnDuties) btnDuties.classList.toggle('act', subTab === 'duties');
-  if (btnSubInbox) btnSubInbox.classList.toggle('act', subTab === 'sub-inbox');
   if (btnHod) btnHod.classList.toggle('act', subTab === 'hod-pending');
   if (contApps) contApps.style.display = subTab === 'apps' ? '' : 'none';
   if (contDuties) contDuties.style.display = subTab === 'duties' ? '' : 'none';
-  if (contSubInbox) contSubInbox.style.display = subTab === 'sub-inbox' ? '' : 'none';
   if (contHod) contHod.style.display = subTab === 'hod-pending' ? '' : 'none';
 
   updateExecTabIndicator('tl-tabs-bar', 'tl-tab-ind', _tlIndicatorInit);
   _tlIndicatorInit = true;
 
-  if (subTab === 'sub-inbox') {
-    loadMySubstitutionRequests();
+  if (subTab === 'duties') {
+    renderTeacherSubstituteDuties();
   } else if (subTab === 'hod-pending') {
     loadHodTeacherLeaves();
   }
@@ -9953,7 +9986,7 @@ async function acceptSubRequest(slotId, leaveId) {
         body: JSON.stringify({ leaveId: leaveId })
       });
       var data = await answerOrReason(res);
-      loadMySubstitutionRequests();
+      renderTeacherSubstituteDuties();
       return data;
     });
   } catch (e) {
@@ -9974,7 +10007,7 @@ async function rejectSubRequest(slotId, leaveId) {
         body: JSON.stringify({ leaveId: leaveId, reason: String(reason).trim() })
       });
       var data = await answerOrReason(res);
-      loadMySubstitutionRequests();
+      renderTeacherSubstituteDuties();
       return data;
     });
   } catch (e) {
@@ -10180,12 +10213,64 @@ function loadMyTeacherLeaves() {
   });
 }
 
+var _incomingActiveDutiesCount = 0;
+
+function getPeriodTimeRange(periodNum, timingSetCode) {
+  var pNum = Number(periodNum);
+  if (!Number.isFinite(pNum) || pNum <= 0) return null;
+  var sets = (typeof DB !== 'undefined' && DB.get) ? (DB.get('timing-sets') || []) : [];
+  var chosen = null;
+  if (timingSetCode && sets.length) {
+    var codeU = String(timingSetCode).toUpperCase();
+    chosen = sets.find(function(ts) { return ts && String(ts.code || ts.setCode || '').toUpperCase() === codeU; }) || null;
+  }
+  if (!chosen && sets.length) chosen = sets[0];
+  if (chosen && Array.isArray(chosen.periods)) {
+    var hit = chosen.periods.find(function(p) {
+      return p && !p.isBreak && Number(p.periodNumber || p.number || p.num) === pNum;
+    });
+    if (hit && hit.start && hit.end) return { start: String(hit.start), end: String(hit.end) };
+  }
+  if (Array.isArray(TEACHER_PERIODS)) {
+    var fb = TEACHER_PERIODS.find(function(p) { return p && !p.isBreak && Number(p.num) === pNum; });
+    if (fb && fb.start && fb.end) return { start: String(fb.start), end: String(fb.end) };
+  }
+  return null;
+}
+
+function formatSubjectDisplay(name, code) {
+  var n = String(name || '').trim();
+  var c = String(code || '').trim();
+  if (!n && !c) return '—';
+  if (!n) return '<strong>' + escapeHtml(c) + '</strong>';
+  if (!c || c.toUpperCase() === n.toUpperCase()) return '<strong>' + escapeHtml(n) + '</strong>';
+  return '<strong>' + escapeHtml(n) + '</strong> <span style="font-size:11px;color:var(--tmu);">(' + escapeHtml(c) + ')</span>';
+}
+
+function normalizeFinderDeptLabel(dept) {
+  return String(dept || '').replace(/\band\b/gi, '').replace(/\s+/g, ' ').trim();
+}
+
 function updateTeacherLeaveKPIs() {
-  var total = _myTeacherLeaves.length;
-  var pending = _myTeacherLeaves.filter(function(l) {
-    return ['Pending', 'pending', 'pending_hod', 'pending_principal'].includes(l.status);
+  var activeLeaves = _myTeacherLeaves.filter(function(l) {
+    var st = String(l.status || '').toLowerCase();
+    return st !== 'cancelled' && st !== 'withdrawn' && st !== 'draft';
+  });
+  var total = activeLeaves.length;
+  var pending = activeLeaves.filter(function(l) {
+    return ['pending', 'pending_hod', 'pending_principal'].indexOf(String(l.status || '').toLowerCase()) !== -1;
   }).length;
-  var subs = _myTeacherLeaves.reduce(function(acc, l) { return acc + (l.substitutions ? l.substitutions.length : 0); }, 0);
+  var ownActiveSubs = activeLeaves.reduce(function(acc, l) {
+    var lSt = String(l.status || '').toLowerCase();
+    if (lSt === 'rejected') return acc;
+    var list = Array.isArray(l.substitutions) ? l.substitutions : [];
+    var activeCount = list.filter(function(s) {
+      var sst = String((s && s.status) || 'pending').toLowerCase();
+      return sst === 'confirmed' || sst === 'accepted' || sst === 'pending' || sst === 'requested';
+    }).length;
+    return acc + activeCount;
+  }, 0);
+  var subs = ownActiveSubs + (Number(_incomingActiveDutiesCount) || 0);
 
   // Calculate approved leave days taken
   var approvedDays = _myTeacherLeaves
@@ -10214,7 +10299,10 @@ function updateTeacherLeaveKPIs() {
   if (elRem) elRem.textContent = remainingLeaves;
   if (elApp && elApp !== elRem) elApp.textContent = remainingLeaves;
   if (elPen) elPen.textContent = pending;
-  if (elSub) elSub.textContent = subs;
+  if (elSub) {
+    elSub.textContent = subs;
+    elSub.setAttribute('title', ownActiveSubs + ' arranged on your active leaves + ' + (Number(_incomingActiveDutiesCount) || 0) + ' incoming substitution duties');
+  }
 }
 
 function renderTeacherLeavesTable() {
@@ -10229,11 +10317,22 @@ function renderTeacherLeavesTable() {
   tbody.innerHTML = _myTeacherLeaves.map(function(l) {
     var appliedDate = l.createdAt ? formatDDMMYYYY(l.createdAt) : '—';
     var dateRange = l.fromDate === l.toDate ? formatDDMMYYYY(l.fromDate) : (formatDDMMYYYY(l.fromDate) + ' to ' + formatDDMMYYYY(l.toDate));
+    var lStatusLow = String(l.status || '').toLowerCase();
+    var isDraft = lStatusLow === 'draft';
+    var isCancelled = lStatusLow === 'cancelled' || lStatusLow === 'withdrawn';
+    var isApproved = lStatusLow === 'approved';
+    var isRejected = lStatusLow === 'rejected';
+    var isClosedInactive = isCancelled || isRejected;
+    var isPendingHod = !isClosedInactive && (lStatusLow === 'pending_hod' || (lStatusLow === 'pending' && (l.hodStatus === 'Pending' || !l.hodStatus)));
+    var isPendingPrincipal = !isClosedInactive && (lStatusLow === 'pending_principal' || (l.hodStatus === 'Approved' && l.principalStatus === 'Pending'));
 
     var subsBadge = '';
     if (l.substitutions && l.substitutions.length > 0) {
       subsBadge = l.substitutions.map(function(s) {
         var st = String(s.status || 'pending').toLowerCase();
+        if (isClosedInactive && (st === 'pending' || st === 'requested' || st === 'accepted' || st === 'confirmed')) {
+          st = 'released';
+        }
         var stLabel = st === 'confirmed' ? 'Confirmed'
           : (st === 'accepted' ? 'Accepted'
             : (st === 'rejected' || st === 'declined' ? 'Declined'
@@ -10242,18 +10341,13 @@ function renderTeacherLeavesTable() {
         var stStyle = st === 'confirmed' ? 'background:#dcfce7;color:#166534;'
           : (st === 'accepted' ? 'background:#dbeafe;color:#1d4ed8;'
             : (st === 'rejected' || st === 'declined' ? 'background:#fee2e2;color:#b91c1c;'
-              : 'background:#fef3c7;color:#92400e;'));
+              : (st === 'released' || st === 'expired' ? 'background:#f1f5f9;color:#64748b;'
+                : 'background:#fef3c7;color:#92400e;')));
         return '<span class="tt-slot-badge badge-sub" style="display:inline-block;margin:2px 3px;font-size:11px;' + stStyle + '">P' + escapeHtml(s.periodNumber) + ': ' + escapeHtml(s.substituteTeacherName) + ' · ' + stLabel + '</span>';
       }).join('');
     } else {
       subsBadge = '<span style="color:var(--tdi);font-size:11px;">None</span>';
     }
-
-    var isDraft = l.status === 'draft';
-    var isPendingHod = l.status === 'pending_hod' || (l.status === 'Pending' && (l.hodStatus === 'Pending' || !l.hodStatus));
-    var isPendingPrincipal = l.status === 'pending_principal' || (l.hodStatus === 'Approved' && l.principalStatus === 'Pending');
-    var isApproved = String(l.status).toLowerCase() === 'approved';
-    var isRejected = String(l.status).toLowerCase() === 'rejected';
 
     var statusColor = '#d97706';
     var statusBg = 'rgba(217,119,6,0.1)';
@@ -10263,6 +10357,10 @@ function renderTeacherLeavesTable() {
       statusColor = '#475569';
       statusBg = 'rgba(100,116,139,0.12)';
       statusText = 'Draft';
+    } else if (isCancelled) {
+      statusColor = '#64748b';
+      statusBg = 'rgba(100,116,139,0.14)';
+      statusText = lStatusLow === 'withdrawn' ? 'Withdrawn' : 'Cancelled';
     } else if (isApproved) {
       statusColor = '#16a34a';
       statusBg = 'rgba(22,163,74,0.12)';
@@ -10281,8 +10379,8 @@ function renderTeacherLeavesTable() {
       statusText = l.isEmergency ? 'Pending HOD (Urgent)' : 'Pending HOD';
     }
 
-    var hodStatusHtml = '—';
-    if (!isDraft) {
+    var hodStatusHtml = '<span style="color:var(--tmu);">—</span>';
+    if (!isDraft && !isCancelled) {
       if (l.hodStatus === 'Approved' || l.hodStatus === 'Permitted') {
         hodStatusHtml = '<span style="color:#16a34a;font-weight:700;"><re-icon icon="check" size="12"></re-icon> Approved</span>';
       } else if (l.hodStatus === 'Rejected') {
@@ -10302,12 +10400,12 @@ function renderTeacherLeavesTable() {
       actionHtml = '<button class="btno bsm" style="color:#dc2626;border-color:rgba(220,38,38,0.3);" onclick="cancelTeacherLeaveReq(\'' + (l.requestId || l._id) + '\')">Cancel</button>';
     }
 
-    return '<tr>'
+    return '<tr' + (isCancelled ? ' class="tl-row-cancelled"' : '') + '>'
       + '<td style="font-weight:600;font-size:12px;">' + appliedDate + (l.requestId ? '<div style="font-size:10.5px;color:var(--tmu);font-family:monospace;font-weight:600;margin-top:2px;">' + escapeHtml(l.requestId) + '</div>' : '') + '</td>'
       + '<td><span class="tt-slot-badge badge-theory">' + escapeHtml(l.category) + '</span><div style="font-size:11px;color:var(--tmu);margin-top:2px;">' + escapeHtml(l.leaveType) + '</div></td>'
-      + '<td><div style="font-weight:700;font-size:12px;">' + dateRange + '</div><div style="font-size:11px;color:var(--tdi);">' + (l.slot || 'Full Day') + '</div></td>'
+      + '<td><div style="font-weight:700;font-size:12px;">' + dateRange + '</div><div style="font-size:11px;color:var(--tdi);">' + escapeHtml(l.slot || 'Full Day') + '</div></td>'
       + '<td style="font-weight:700;">' + (typeof l.daysCount === 'number' ? l.daysCount : (l.daysCount !== undefined && l.daysCount !== null && l.daysCount !== '' ? l.daysCount : 1)) + 'd</td>'
-      + '<td style="font-size:12px;max-width:180px;white-space:normal;">' + escapeHtml(l.reason || '—') + '</td>'
+      + '<td style="font-size:12px;white-space:normal;">' + escapeHtml(l.reason || '—') + '</td>'
       + '<td>' + subsBadge + '</td>'
       + '<td>' + hodStatusHtml + '</td>'
       + '<td><span style="display:inline-block;padding:3px 9px;border-radius:10px;font-size:11px;font-weight:800;background:' + statusBg + ';color:' + statusColor + ';">' + statusText + '</span></td>'
@@ -10332,10 +10430,12 @@ function renderTeacherSubstituteDuties() {
   var nextWeekStr = localISO(nextWDate);
 
   Promise.all([
-    api('/api/mxm/published/faculty/week?date=' + encodeURIComponent(fromDate), { headers: authHeaders() }).then(function(r) { if (!r.ok) throw new Error('Failed'); return r.json(); }),
-    api('/api/mxm/published/faculty/week?date=' + encodeURIComponent(nextWeekStr), { headers: authHeaders() }).then(function(r) { if (!r.ok) throw new Error('Failed'); return r.json(); })
+    api('/api/mxm/published/faculty/week?date=' + encodeURIComponent(fromDate), { headers: authHeaders() }).then(function(r) { return r.ok ? r.json() : {}; }).catch(function() { return {}; }),
+    api('/api/mxm/published/faculty/week?date=' + encodeURIComponent(nextWeekStr), { headers: authHeaders() }).then(function(r) { return r.ok ? r.json() : {}; }).catch(function() { return {}; }),
+    api('/api/substitution/mine?_t=' + Date.now(), { headers: authHeaders() }).then(function(r) { return r.ok ? r.json() : {}; }).catch(function() { return {}; })
   ])
     .then(function(results) {
+      var dutyMap = {};
       var days = [].concat((results[0]?.data?.days) || [], (results[1]?.data?.days) || []);
       var seenDates = {};
       days = days.filter(function(d) {
@@ -10344,21 +10444,97 @@ function renderTeacherSubstituteDuties() {
         seenDates[d.date] = true;
         return true;
       });
-      var duties = [];
       days.forEach(function(day) {
         (day.slots || []).forEach(function(slot) {
           if (slot.role === 'substitute') {
-            duties.push(Object.assign({}, slot, {
+            var pNum = Number(slot.periodNumber || slot.period || 0);
+            var key = day.date + '_' + pNum;
+            dutyMap[key] = Object.assign({}, slot, {
               date: day.date,
+              periodNumber: pNum,
               dayName: day.dayFull || day.day
-            }));
+            });
           }
         });
       });
 
-      duties.sort(function(a, b) {
-        return (a.date || '').localeCompare(b.date || '') || (a.periodNumber || 0) - (b.periodNumber || 0);
+      // Also include approved/confirmed/accepted substitution duties and collect pending requests needing response
+      var mine = Array.isArray(results[2]?.substitutions) ? results[2].substitutions : [];
+      var pendingRequests = [];
+      mine.forEach(function(s) {
+        if (!s || !s.date) return;
+        var st = String(s.status || '').toLowerCase();
+        var lSt = String(s.leaveStatus || '').toLowerCase();
+        if (st === 'released' || st === 'rejected' || st === 'declined' || lSt === 'rejected' || lSt === 'cancelled' || lSt === 'withdrawn' || lSt === 'draft') return;
+        if (st === 'pending' || st === 'requested') {
+          pendingRequests.push(s);
+          return;
+        }
+        var isApprovedDuty = (lSt === 'approved') || st === 'confirmed' || st === 'accepted';
+        if (!isApprovedDuty) return;
+        var pNum = Number(s.periodNumber || 0);
+        var key = String(s.date).slice(0, 10) + '_' + pNum;
+        if (!dutyMap[key]) {
+          dutyMap[key] = {
+            date: String(s.date).slice(0, 10),
+            dayName: s.day || '',
+            periodNumber: pNum,
+            classId: s.classId || '',
+            className: s.className || '',
+            subjectId: s.subjectId || '',
+            subjectName: s.subjectName || '',
+            subjectCode: s.subjectCode || '',
+            room: s.hallNo || '',
+            originalTeacher: s.teacherName || 'Faculty',
+            role: 'substitute'
+          };
+        }
       });
+
+      // Render pending requests requiring response directly inside My Substitution Duties
+      var pendingWrap = document.getElementById('tl-pending-subs-wrap');
+      var dutiesBadge = document.getElementById('tl-duties-badge');
+      if (dutiesBadge) {
+        dutiesBadge.textContent = String(pendingRequests.length);
+        dutiesBadge.style.display = pendingRequests.length > 0 ? '' : 'none';
+      }
+      if (pendingWrap) {
+        if (pendingRequests.length > 0) {
+          pendingWrap.style.display = 'block';
+          pendingWrap.innerHTML = '<div class="tl-pending-subs-hd">'
+            + '<span class="tl-pending-subs-title"><re-icon icon="alert-triangle" size="14"></re-icon> Substitution Requests Waiting for Your Response (' + pendingRequests.length + ')</span>'
+            + '</div>'
+            + pendingRequests.map(function(s) {
+              var slotId = escapeHtml(String(s.slotId || ''));
+              var leaveId = escapeHtml(String(s.leaveId || ''));
+              var pNum = Number(s.periodNumber || 0);
+              var tRange = getPeriodTimeRange(pNum);
+              var tStr = tRange ? (' (' + tRange.start + '–' + tRange.end + ')') : '';
+              var subjPlain = (s.subjectName || s.subjectCode || 'Subject');
+              return '<div class="tl-pending-sub-card">'
+                + '<div class="tl-pending-sub-info">'
+                + '  <div class="tl-pending-sub-title">' + escapeHtml(s.className || 'Class') + ' · Period ' + pNum + escapeHtml(tStr) + ' on ' + escapeHtml(formatDDMMYYYY(s.date)) + '</div>'
+                + '  <div class="tl-pending-sub-meta">For <strong>' + escapeHtml(s.teacherName || 'Faculty') + '</strong> · ' + escapeHtml(subjPlain) + (s.hallNo ? ' · Room ' + escapeHtml(s.hallNo) : '') + '</div>'
+                + '</div>'
+                + '<div class="tl-pending-sub-actions">'
+                + '  <button type="button" class="btn-pri btn-xs" onclick="acceptSubRequest(\'' + slotId + '\', \'' + leaveId + '\')">Accept</button>'
+                + '  <button type="button" class="btn-out btn-xs" style="color:#dc2626;border-color:#fca5a5;" onclick="rejectSubRequest(\'' + slotId + '\', \'' + leaveId + '\')">Decline</button>'
+                + '</div>'
+                + '</div>';
+            }).join('');
+        } else {
+          pendingWrap.style.display = 'none';
+          pendingWrap.innerHTML = '';
+        }
+      }
+
+      var duties = Object.keys(dutyMap).map(function(k) { return dutyMap[k]; });
+      duties.sort(function(a, b) {
+        return (a.date || '').localeCompare(b.date || '') || (Number(a.periodNumber) || 0) - (Number(b.periodNumber) || 0);
+      });
+
+      _incomingActiveDutiesCount = duties.length;
+      updateTeacherLeaveKPIs();
 
       if (duties.length === 0) {
         tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--tdi);">No upcoming substitution duties assigned.</td></tr>';
@@ -10385,12 +10561,13 @@ function renderTeacherSubstituteDuties() {
             : '<span style="color:var(--tdi);font-size:12px;">Past</span>';
         }
 
-        var timeDisplay = (s.start && s.end) ? ' (' + s.start + '–' + s.end + ')' : '';
+        var tRange = (s.start && s.end) ? { start: s.start, end: s.end } : getPeriodTimeRange(s.periodNumber);
+        var timeDisplay = tRange ? ' (' + escapeHtml(tRange.start) + '–' + escapeHtml(tRange.end) + ')' : '';
         return '<tr>'
           + '<td style="font-weight:700;">' + escapeHtml(s.date) + '</td>'
-          + '<td><strong>Period ' + s.periodNumber + '</strong>' + timeDisplay + '</td>'
+          + '<td><strong>Period ' + escapeHtml(String(s.periodNumber || '')) + '</strong>' + timeDisplay + '</td>'
           + '<td><span class="tt-slot-badge badge-comb">' + escapeHtml(s.className || '—') + '</span></td>'
-          + '<td><strong>' + escapeHtml(s.subjectName || '—') + '</strong>' + (s.subjectCode ? ' <span style="font-size:11px;color:var(--tmu);">(' + escapeHtml(s.subjectCode) + ')</span>' : '') + '</td>'
+          + '<td>' + formatSubjectDisplay(s.subjectName, s.subjectCode) + '</td>'
           + '<td>' + escapeHtml(s.room || '—') + '</td>'
           + '<td><span class="tt-slot-badge badge-sub">Substitute for ' + escapeHtml(s.originalTeacher || 'Faculty') + '</span></td>'
           + '<td>' + actionCol + '</td>'
@@ -10398,6 +10575,7 @@ function renderTeacherSubstituteDuties() {
       }).join('');
     })
     .catch(function() {
+      _incomingActiveDutiesCount = 0;
       tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--tdi);">No upcoming substitution duties assigned.</td></tr>';
     });
 }
@@ -10664,6 +10842,11 @@ function fetchTeacherAffectedSlots() {
 
 function renderAffectedSlotsList() {
   var cont = document.getElementById('tl-affected-slots-container');
+  var badge = document.getElementById('tl-slots-count-badge');
+  if (badge) {
+    var hasSplit = _currentAffectedSlots.some(function(s) { return Boolean(s && s.splitGroupId); });
+    badge.textContent = _currentAffectedSlots.length + ' class slot(s)' + (hasSplit ? ' · split' : '');
+  }
   if (!cont) return;
 
   if (_currentAffectedSlots.length === 0) {
@@ -10694,13 +10877,28 @@ function renderAffectedSlotsList() {
         ? ' <span style="font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:999px;background:#f1f5f9;color:#475569;margin-left:4px;">Theory · ' + span + 'p</span>'
         : '');
 
+    var splitBtnHtml = '';
+    if (span > 1) {
+      splitBtnHtml = '  <button type="button" class="btn-out bsm" onclick="splitAffectedSlot(' + idx + ')" style="padding:4px 10px;font-size:11.5px;display:inline-flex;align-items:center;gap:4px;" title="Assign a different substitute for each period">'
+        + '    <re-icon icon="columns" size="13"></re-icon> Split'
+        + '  </button>';
+    } else if (slot.splitGroupId) {
+      var isFirstInGroup = idx === 0 || !_currentAffectedSlots[idx - 1] || _currentAffectedSlots[idx - 1].splitGroupId !== slot.splitGroupId;
+      if (isFirstInGroup) {
+        splitBtnHtml = '  <button type="button" class="btn-out bsm" onclick="mergeAffectedSlot(\'' + escapeHtml(slot.splitGroupId) + '\')" style="padding:4px 10px;font-size:11.5px;display:inline-flex;align-items:center;gap:4px;" title="Combine back into one multi-period slot">'
+          + '    <re-icon icon="git-merge" size="13"></re-icon> Merge'
+          + '  </button>';
+      }
+    }
+
     return '<div style="display:flex;align-items:center;justify-content:space-between;background:#fff;border:1px solid var(--brl);border-radius:10px;padding:10px 14px;flex-wrap:wrap;gap:8px;">'
       + '<div>'
       + '  <div style="font-size:13px;font-weight:800;color:var(--td);">' + escapeHtml(slot.className || 'Class') + ' · ' + escapeHtml(periodLabel) + ' (' + escapeHtml(slot.day || '') + ', ' + formatDDMMYYYY(slot.date) + ')' + labBadge + '</div>'
       + '  <div style="font-size:11.5px;color:var(--tmu);margin-top:2px;">Subject: ' + subjText + roomText + timeText + '</div>'
       + '</div>'
-      + '<div style="display:flex;align-items:center;gap:8px;">'
+      + '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">'
       + subDisplay
+      + splitBtnHtml
       + '  <button type="button" class="btn-out bsm" onclick="openSubstituteFinderModal(' + idx + ')" style="padding:4px 10px;font-size:11.5px;display:inline-flex;align-items:center;gap:4px;">'
       + '    <re-icon icon="user-plus" size="13"></re-icon> ' + (subAssigned ? 'Change' : 'Find Substitute')
       + '  </button>'
@@ -10709,11 +10907,159 @@ function renderAffectedSlotsList() {
   }).join('');
 }
 
+function splitAffectedSlot(slotIdx) {
+  var slot = _currentAffectedSlots[slotIdx];
+  if (!slot) return;
+  var periods = slotPeriods(slot);
+  if (periods.length <= 1) return;
+  var groupId = 'sg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+  var splitItems = periods.map(function (p) {
+    var tRange = getPeriodTimeRange(p, slot.timingSetCode);
+    return Object.assign({}, slot, {
+      periodNumber: p,
+      span: 1,
+      periods: [p],
+      start: tRange ? tRange.start : '',
+      end: tRange ? tRange.end : '',
+      splitGroupId: groupId,
+      origSpan: periods.length,
+      origPeriodStart: periods[0],
+      origStart: slot.start || '',
+      origEnd: slot.end || ''
+    });
+  });
+  _currentAffectedSlots.splice.apply(_currentAffectedSlots, [slotIdx, 1].concat(splitItems));
+  renderAffectedSlotsList();
+  return splitItems.length;
+}
+window.splitAffectedSlot = splitAffectedSlot;
+
+function mergeAffectedSlot(groupId) {
+  if (!groupId) return;
+  var firstIdx = -1;
+  var group = [];
+  for (var i = 0; i < _currentAffectedSlots.length; i++) {
+    if (_currentAffectedSlots[i] && _currentAffectedSlots[i].splitGroupId === groupId) {
+      if (firstIdx === -1) firstIdx = i;
+      group.push(_currentAffectedSlots[i]);
+    }
+  }
+  if (firstIdx === -1 || !group.length) return;
+  group.sort(function (a, b) { return Number(a.periodNumber) - Number(b.periodNumber); });
+  var base = group[0];
+  var periods = group.map(function (g) { return Number(g.periodNumber); });
+  var merged = Object.assign({}, base, {
+    periodNumber: base.origPeriodStart || periods[0],
+    span: periods.length,
+    periods: periods,
+    start: base.origStart || '',
+    end: base.origEnd || ''
+  });
+  delete merged.splitGroupId;
+  delete merged.origSpan;
+  delete merged.origPeriodStart;
+  delete merged.origStart;
+  delete merged.origEnd;
+  var sameSub = group.every(function (g) { return g.substituteTeacherTrackId && g.substituteTeacherTrackId === base.substituteTeacherTrackId; });
+  if (!sameSub) {
+    delete merged.substituteTeacherTrackId;
+    delete merged.substituteTeacherName;
+    delete merged.substituteTeacherId;
+  }
+  _currentAffectedSlots.splice(firstIdx, group.length, merged);
+  renderAffectedSlotsList();
+}
+window.mergeAffectedSlot = mergeAffectedSlot;
+
 var _targetSlotForSubstitute = null;
+var _fsfSplitGroupId = null;
+
+function renderFsfSplitBar() {
+  var bar = document.getElementById('fsf-split-bar');
+  if (!bar) return;
+  var slot = (_targetSlotForSubstitute !== null) ? _currentAffectedSlots[_targetSlotForSubstitute] : null;
+  if (!slot) {
+    bar.style.display = 'none';
+    bar.innerHTML = '';
+    return;
+  }
+  var periods = slotPeriods(slot);
+  if (periods.length > 1) {
+    bar.style.display = 'block';
+    bar.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:9px 12px;border-radius:10px;background:#f4f8f3;border:1px solid #cfe6d2;">'
+      + '<span style="font-size:12px;color:var(--td);font-weight:600;">Need different teachers for ' + escapeHtml(periodsInWords(periods)) + '?</span>'
+      + '<button type="button" class="btn-out bsm" onclick="splitCurrentFsfSlot()" style="padding:4px 10px;font-size:11.5px;display:inline-flex;align-items:center;gap:5px;border-color:var(--gM);color:var(--gD);background:#fff;">'
+      + '<re-icon icon="columns" size="13"></re-icon> Split &amp; assign per period</button>'
+      + '</div>';
+    return;
+  }
+  if (slot.splitGroupId) {
+    var groupIndices = [];
+    for (var i = 0; i < _currentAffectedSlots.length; i++) {
+      if (_currentAffectedSlots[i] && _currentAffectedSlots[i].splitGroupId === slot.splitGroupId) {
+        groupIndices.push(i);
+      }
+    }
+    if (groupIndices.length > 1) {
+      bar.style.display = 'block';
+      var chips = groupIndices.map(function (gi) {
+        var gs = _currentAffectedSlots[gi];
+        var isAct = gi === _targetSlotForSubstitute;
+        var hasSub = Boolean(gs.substituteTeacherName);
+        var style = isAct
+          ? 'background:var(--gD);color:#fff;border:1.5px solid var(--gD);'
+          : (hasSub ? 'background:#ecfdf5;color:#065f46;border:1.5px solid #86efac;' : 'background:#fff;color:var(--td);border:1.5px solid var(--br);');
+        return '<button type="button" onclick="focusFsfSplitSlot(' + gi + ')" style="padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:5px;' + style + '">'
+          + 'P' + escapeHtml(String(gs.periodNumber))
+          + (hasSub ? (' · ' + escapeHtml(gs.substituteTeacherName)) : ' · Needs sub')
+          + '</button>';
+      }).join('');
+      bar.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 12px;border-radius:10px;background:#f4f8f3;border:1px solid #cfe6d2;">'
+        + '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' + chips + '</div>'
+        + '<button type="button" class="btn-out bsm" onclick="mergeCurrentFsfSlot()" style="padding:3px 9px;font-size:11px;">All together</button>'
+        + '</div>';
+      return;
+    }
+  }
+  bar.style.display = 'none';
+  bar.innerHTML = '';
+}
+
+function splitCurrentFsfSlot() {
+  if (_targetSlotForSubstitute === null) return;
+  var idx = _targetSlotForSubstitute;
+  var slot = _currentAffectedSlots[idx];
+  if (!slot || slotPeriods(slot).length <= 1) return;
+  splitAffectedSlot(idx);
+  _fsfSplitGroupId = _currentAffectedSlots[idx] ? _currentAffectedSlots[idx].splitGroupId : null;
+  openSubstituteFinderModal(idx);
+}
+window.splitCurrentFsfSlot = splitCurrentFsfSlot;
+
+function focusFsfSplitSlot(slotIdx) {
+  if (!_currentAffectedSlots[slotIdx]) return;
+  openSubstituteFinderModal(slotIdx);
+}
+window.focusFsfSplitSlot = focusFsfSplitSlot;
+
+function mergeCurrentFsfSlot() {
+  var slot = (_targetSlotForSubstitute !== null) ? _currentAffectedSlots[_targetSlotForSubstitute] : null;
+  if (!slot || !slot.splitGroupId) return;
+  var gid = slot.splitGroupId;
+  var firstIdx = _currentAffectedSlots.findIndex(function (s) { return s && s.splitGroupId === gid; });
+  mergeAffectedSlot(gid);
+  _fsfSplitGroupId = null;
+  if (firstIdx !== -1 && _currentAffectedSlots[firstIdx]) {
+    openSubstituteFinderModal(firstIdx);
+  }
+}
+window.mergeCurrentFsfSlot = mergeCurrentFsfSlot;
+
 function openSubstituteFinderModal(slotIdx) {
   _targetSlotForSubstitute = slotIdx;
   var slot = _currentAffectedSlots[slotIdx];
   if (!slot) return;
+  _fsfSplitGroupId = slot.splitGroupId || null;
 
   var subHeader = document.getElementById('fsf-header-sub');
   if (subHeader) {
@@ -10725,18 +11071,29 @@ function openSubstituteFinderModal(slotIdx) {
 
   var pInput = document.getElementById('fsf-period');
   if (pInput) {
-    // A double class or a lab gets its own choice: a substitute must be free in all its periods
+    // Refresh single-period options from active timing set (consistent 24h times)
     var periods = slotPeriods(slot);
-    pInput.querySelectorAll('[data-block]').forEach(function (o) { o.remove(); });
+    var optsHtml = '<option value="">Choose a period</option>';
     if (periods.length > 1) {
       var words = periodsInWords(periods);
-      var opt = new Option(words.charAt(0).toUpperCase() + words.slice(1), periods.join(','));
-      opt.dataset.block = '';
-      pInput.add(opt, 1);
+      var blockLabel = words.charAt(0).toUpperCase() + words.slice(1) + ((slot.start && slot.end) ? (' (' + slot.start + '–' + slot.end + ')') : '');
+      optsHtml += '<option value="' + escapeHtml(periods.join(',')) + '" data-block="">' + escapeHtml(blockLabel) + '</option>';
     }
+    for (var pn = 1; pn <= 9; pn++) {
+      var tr = getPeriodTimeRange(pn, slot.timingSetCode);
+      var pTxt = 'Period ' + pn + (tr ? (' (' + tr.start + '–' + tr.end + ')') : '');
+      optsHtml += '<option value="' + pn + '">' + escapeHtml(pTxt) + '</option>';
+    }
+    pInput.innerHTML = optsHtml;
     pInput.value = periods.join(',');
   }
 
+  initFsfSearchableDropdowns();
+  if (typeof SearchableDropdown !== 'undefined') {
+    SearchableDropdown.sync('fsf-period');
+    SearchableDropdown.sync('fsf-dept');
+  }
+  renderFsfSplitBar();
   openModal('m-free-slot-finder');
   runFreeSlotSearch();
 }
@@ -10813,7 +11170,7 @@ function runFreeSlotSearch() {
     }
 
     cont.innerHTML = MusterSubPicker.rows(teachers.map(function(t, idx) {
-      return { id: idx, name: t.name || t.fullName || 'Teacher', detail: t.department || t.deptCode || '', today: Number(t.workloadToday || 0) };
+      return { id: idx, name: t.name || t.fullName || 'Teacher', detail: normalizeFinderDeptLabel(t.department || t.deptCode || ''), today: Number(t.workloadToday || 0) };
     }), { label: 'Choose' });
     cont.querySelectorAll('.sub-go[data-sub]').forEach(function(btn) {
       btn.addEventListener('click', function() {
@@ -10831,13 +11188,45 @@ function runFreeSlotSearch() {
 
 function selectSubstituteTeacher(trackId, name, teacherId) {
   if (_targetSlotForSubstitute === null || !_currentAffectedSlots[_targetSlotForSubstitute]) return;
+  var slot = _currentAffectedSlots[_targetSlotForSubstitute];
+  var selectedPeriodVal = String((document.getElementById('fsf-period') && document.getElementById('fsf-period').value) || '');
+  var selectedPeriods = selectedPeriodVal.split(',').map(function (n) { return Number(n); }).filter(function (n) { return Number.isFinite(n) && n > 0; });
+  var blockPeriods = slotPeriods(slot);
 
-  _currentAffectedSlots[_targetSlotForSubstitute].substituteTeacherTrackId = trackId;
-  _currentAffectedSlots[_targetSlotForSubstitute].substituteTeacherName = name;
-  _currentAffectedSlots[_targetSlotForSubstitute].substituteTeacherId = teacherId;
+  // If the user switched the Period dropdown to a single period of a multi-period block, split automatically
+  if (blockPeriods.length > 1 && selectedPeriods.length === 1 && blockPeriods.indexOf(selectedPeriods[0]) !== -1) {
+    var targetP = selectedPeriods[0];
+    var origIdx = _targetSlotForSubstitute;
+    splitAffectedSlot(origIdx);
+    var newIdx = _currentAffectedSlots.findIndex(function (s, i) {
+      return i >= origIdx && i < origIdx + blockPeriods.length && Number(s.periodNumber) === targetP;
+    });
+    if (newIdx !== -1) {
+      _targetSlotForSubstitute = newIdx;
+      slot = _currentAffectedSlots[newIdx];
+      _fsfSplitGroupId = slot.splitGroupId || null;
+    }
+  }
 
-  closeModalBg('m-free-slot-finder', true);
+  slot.substituteTeacherTrackId = trackId;
+  slot.substituteTeacherName = name;
+  slot.substituteTeacherId = teacherId;
   renderAffectedSlotsList();
+
+  // If working through a split block, auto-advance to the next period that still needs a substitute
+  if (slot.splitGroupId) {
+    var gid = slot.splitGroupId;
+    var nextUnassigned = _currentAffectedSlots.findIndex(function (s) {
+      return s && s.splitGroupId === gid && !s.substituteTeacherTrackId;
+    });
+    if (nextUnassigned !== -1) {
+      openSubstituteFinderModal(nextUnassigned);
+      return;
+    }
+  }
+
+  _fsfSplitGroupId = null;
+  closeModalBg('m-free-slot-finder', true);
 }
 
 async function submitTeacherLeaveApplication(isDraft) {
@@ -10896,6 +11285,7 @@ async function submitTeacherLeaveApplication(isDraft) {
           date: s.date,
           day: s.day,
           periodNumber: period,
+          span: 1,
           classId: s.classId,
           className: s.className,
           subjectName: s.subjectName,
@@ -10926,10 +11316,12 @@ async function submitTeacherLeaveApplication(isDraft) {
     busy: isDraft ? 'Saving…' : 'Submitting…',
     done: isDraft ? 'Saved' : 'Submitted',
     doneMs: 700,
+    maxBusyMs: 25000,
     onDone: function() { closeModalBg('m-teacher-apply-leave', true); }
   }, function() {
     return api('/api/leave/teacher/apply', {
       method: 'POST',
+      timeout: 20000,
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload)
     })
@@ -10942,7 +11334,7 @@ async function submitTeacherLeaveApplication(isDraft) {
     })
     .then(function(data) {
       _currentEditingDraftId = null;
-      loadMyTeacherLeaves();
+      try { loadMyTeacherLeaves(); } catch (_) {}
       return data;
     });
   }).catch(function(err) {
@@ -11668,33 +12060,256 @@ window.HardOverduePrompt = HardOverduePrompt;
   var _mcPagination = { stu: 1, att: 1, def: 1, pageSize: 20 };
   var _mcCachedData = { stu: [], att: [], def: [] };
 
+  function getMyTeachingPairs() {
+    var pairs = [];
+    var seenPair = {};
+    var allClasses = (typeof DB !== 'undefined' && DB.get) ? (DB.get('all-classes') || DB.get('classes') || []) : [];
+
+    function resolveClassMeta(classId, classTrackId, className) {
+      var rawId = classId ? String(classId) : '';
+      var found = allClasses.find(function(c) {
+        if (!c) return false;
+        if (rawId && (String(c._id) === rawId || String(c.id) === rawId)) return true;
+        if (classTrackId && (String(c.trackId || '') === String(classTrackId) || String(c.classTrackId || '') === String(classTrackId))) return true;
+        if (className && c.name && String(c.name).toLowerCase() === String(className).toLowerCase()) return true;
+        return false;
+      });
+      var trk = classTrackId || (found && (found.trackId || found.classTrackId || found.name)) || className || rawId;
+      var name = className || (found && found.name) || trk || 'Class';
+      var key = String(trk || rawId || name);
+      return { id: key, rawId: rawId || String((found && (found._id || found.id)) || ''), trackId: String(trk || ''), name: name };
+    }
+
+    function pushPair(classId, classTrackId, className, subjectId, subjectName) {
+      if (!classId && !classTrackId && !className) return;
+      var cls = resolveClassMeta(classId, classTrackId, className);
+      var subId = subjectId ? String(subjectId) : '';
+      var subName = subjectName ? String(subjectName).trim() : '';
+      if (!subId && !subName) {
+        var cOnlyKey = cls.id + '|__none__';
+        if (!seenPair[cOnlyKey]) {
+          seenPair[cOnlyKey] = true;
+          pairs.push({ cls: cls, subjectId: '', subjectName: '' });
+        }
+        return;
+      }
+      var pKey = cls.id + '|' + (subId || subName.toLowerCase());
+      if (seenPair[pKey]) return;
+      seenPair[pKey] = true;
+      pairs.push({ cls: cls, subjectId: subId, subjectName: subName || 'Subject' });
+    }
+
+    getMyAssignments().forEach(function(a) {
+      if (!a) return;
+      pushPair(a.classId, a.classTrackId || a.trackId, a.className, a.subjectId, a.subjectName || a.subject);
+    });
+
+    getMyTimetable().forEach(function(slot) {
+      if (!slot || slot.isSpanContinuation) return;
+      if (slot.role && String(slot.role).toLowerCase() === 'substitute') return;
+      if (!slot.classId && !slot.classTrackId && !slot.className) return;
+      if (!slot.subjectId && !slot.subjectName) return;
+      pushPair(slot.classId, slot.classTrackId || slot.trackId, slot.className, slot.subjectId, slot.subjectName);
+    });
+
+    return pairs;
+  }
+
+  function getMyTeachingClasses() {
+    var seen = {};
+    var out = [];
+    getMyTeachingPairs().forEach(function(p) {
+      if (!p.cls || !p.cls.id || seen[p.cls.id]) return;
+      seen[p.cls.id] = true;
+      out.push(p.cls);
+    });
+    out.sort(function(a, b) {
+      return String(a.name || '').localeCompare(String(b.name || ''), undefined, { numeric: true, sensitivity: 'base' });
+    });
+    return out;
+  }
+
+  function getMySubjectsForClass(classKey) {
+    var target = String(classKey || '').trim();
+    var seen = {};
+    var out = [];
+    getMyTeachingPairs().forEach(function(p) {
+      if (!p.subjectId && !p.subjectName) return;
+      if (target) {
+        var matches = (String(p.cls.id) === target) ||
+          (p.cls.rawId && String(p.cls.rawId) === target) ||
+          (p.cls.trackId && String(p.cls.trackId) === target) ||
+          (p.cls.name && String(p.cls.name).toLowerCase() === target.toLowerCase());
+        if (!matches) return;
+      }
+      var sid = p.subjectId || p.subjectName;
+      if (!sid || seen[sid]) return;
+      seen[sid] = true;
+      out.push({ id: sid, name: p.subjectName || 'Subject' });
+    });
+    out.sort(function(a, b) {
+      return String(a.name || '').localeCompare(String(b.name || ''), undefined, { numeric: true, sensitivity: 'base' });
+    });
+    return out;
+  }
+
+  function populateMyClassesSubjectFilter(classKey) {
+    var subSelect = document.getElementById('mc-filter-subject');
+    if (!subSelect) return;
+    var curSub = subSelect.value;
+    var subjects = getMySubjectsForClass(classKey);
+    var opts = '<option value="">' + (subjects.length ? 'All Subjects' : 'No Subjects Assigned') + '</option>';
+    subjects.forEach(function(s) {
+      opts += '<option value="' + escapeHtml(s.id) + '">' + escapeHtml(s.name) + '</option>';
+    });
+    subSelect.innerHTML = opts;
+    if (curSub && subjects.some(function(s) { return String(s.id) === String(curSub); })) {
+      subSelect.value = curSub;
+    } else {
+      subSelect.value = '';
+    }
+    subSelect.setAttribute('data-mc-count', String(subjects.length));
+  }
+
+  var _mcFilterTipEl = null;
+  var _mcFilterTipTimer = 0;
+
+  function hideMcFilterTip(anchor) {
+    if (_mcFilterTipTimer) {
+      clearTimeout(_mcFilterTipTimer);
+      _mcFilterTipTimer = 0;
+    }
+    if (_mcFilterTipEl) _mcFilterTipEl.classList.remove('is-open');
+    if (anchor && anchor.getAttribute) {
+      var prev = anchor.getAttribute('aria-describedby') || '';
+      if (prev.indexOf('mc-filter-tip') !== -1) {
+        var next = prev.split(/\s+/).filter(function(id) { return id && id !== 'mc-filter-tip'; }).join(' ');
+        if (next) anchor.setAttribute('aria-describedby', next);
+        else anchor.removeAttribute('aria-describedby');
+      }
+    }
+  }
+
+  function ensureMcFilterTip() {
+    if (_mcFilterTipEl && _mcFilterTipEl.isConnected) return _mcFilterTipEl;
+    var el = document.createElement('div');
+    el.id = 'mc-filter-tip';
+    el.className = 'cs-tip';
+    el.setAttribute('role', 'tooltip');
+    el.dataset.tone = 'info';
+
+    var hd = document.createElement('span');
+    hd.className = 'cs-tip-hd';
+    var ic = document.createElement('span');
+    ic.className = 'cs-tip-lock';
+    ic.setAttribute('aria-hidden', 'true');
+    ic.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>';
+    var title = document.createElement('strong');
+    hd.appendChild(ic);
+    hd.appendChild(title);
+
+    var body = document.createElement('span');
+    body.className = 'cs-tip-body';
+    var foot = document.createElement('span');
+    foot.className = 'cs-tip-foot';
+
+    el.appendChild(hd);
+    el.appendChild(body);
+    el.appendChild(foot);
+    document.body.appendChild(el);
+    _mcFilterTipEl = el;
+    return el;
+  }
+
+  function showMcFilterTip(anchor, kind) {
+    if (!anchor || anchor.disabled || !anchor.isConnected) return;
+    var tip = ensureMcFilterTip();
+    var titleEl = tip.querySelector('strong');
+    var bodyEl = tip.querySelector('.cs-tip-body');
+    var footEl = tip.querySelector('.cs-tip-foot');
+    var count = Number(anchor.getAttribute('data-mc-count') || 0);
+
+    if (kind === 'class') {
+      if (titleEl) titleEl.textContent = 'Classes You Teach';
+      if (bodyEl) bodyEl.textContent = 'Only classes where you are assigned to take subjects are listed here.';
+      if (footEl) footEl.textContent = count > 0 ? (count + (count === 1 ? ' class assigned' : ' classes assigned')) : 'No classes assigned';
+    } else {
+      var clsSel = document.getElementById('mc-filter-class');
+      var clsLabel = (clsSel && clsSel.value && clsSel.selectedIndex >= 0 && clsSel.options[clsSel.selectedIndex])
+        ? clsSel.options[clsSel.selectedIndex].textContent
+        : '';
+      if (titleEl) titleEl.textContent = 'Subjects You Teach';
+      if (bodyEl) {
+        bodyEl.textContent = clsLabel
+          ? ('Only subjects you teach in ' + clsLabel + ' are listed here.')
+          : 'Only subjects you teach are listed here. Select a class to narrow this list.';
+      }
+      if (footEl) footEl.textContent = count > 0 ? (count + (count === 1 ? ' subject available' : ' subjects available')) : 'No subjects assigned';
+    }
+
+    var r = anchor.getBoundingClientRect();
+    if (!r.width || !r.height) return hideMcFilterTip(anchor);
+    var gap = 10, edge = 8;
+    var vw = document.documentElement.clientWidth;
+    var vh = document.documentElement.clientHeight;
+    var centre = r.left + r.width / 2;
+    var tipW = tip.offsetWidth || 280;
+    var tipH = tip.offsetHeight || 82;
+    var left = Math.max(edge, Math.min(centre - tipW / 2, vw - tipW - edge));
+    var showAbove = r.bottom + gap + tipH > vh - edge && r.top - gap - tipH >= edge;
+    var top = showAbove ? (r.top - tipH - gap) : (r.bottom + gap);
+    tip.classList.toggle('is-above', showAbove);
+    tip.style.left = left + 'px';
+    tip.style.top = Math.max(edge, top) + 'px';
+    tip.style.setProperty('--cs-tip-arrow', Math.max(14, Math.min(tipW - 14, centre - left)) + 'px');
+    tip.classList.add('is-open');
+
+    var prev = anchor.getAttribute('aria-describedby') || '';
+    if (prev.split(/\s+/).indexOf('mc-filter-tip') === -1) {
+      anchor.setAttribute('aria-describedby', (prev ? prev + ' ' : '') + 'mc-filter-tip');
+    }
+  }
+
+  function bindMcFilterHoverTip(el, kind) {
+    if (!el || el._mcTipBound) return;
+    el._mcTipBound = true;
+    el.addEventListener('mouseenter', function() {
+      if (el.disabled) return;
+      if (_mcFilterTipTimer) clearTimeout(_mcFilterTipTimer);
+      _mcFilterTipTimer = setTimeout(function() {
+        _mcFilterTipTimer = 0;
+        showMcFilterTip(el, kind);
+      }, 110);
+    });
+    el.addEventListener('mouseleave', function() { hideMcFilterTip(el); });
+    el.addEventListener('mousedown', function() { hideMcFilterTip(el); });
+    el.addEventListener('change', function() { hideMcFilterTip(el); });
+    el.addEventListener('blur', function() { hideMcFilterTip(el); });
+    window.addEventListener('scroll', function() { hideMcFilterTip(el); }, true);
+    window.addEventListener('resize', function() { hideMcFilterTip(el); });
+  }
+
   function initMyClassesPage() {
     var clsSelect = document.getElementById('mc-filter-class');
+    var activeClass = '';
     if (clsSelect) {
-      var myClasses = getMyClasses();
+      var myClasses = getMyTeachingClasses();
       var curVal = clsSelect.value;
-      clsSelect.innerHTML = '<option value="">All My Assigned Classes</option>' + myClasses.map(function(c) {
-        return '<option value="' + c.id + '">' + escapeHtml(c.name) + '</option>';
+      clsSelect.innerHTML = '<option value="">' + (myClasses.length ? 'All My Assigned Classes' : 'No Assigned Classes') + '</option>' + myClasses.map(function(c) {
+        return '<option value="' + escapeHtml(c.id) + '">' + escapeHtml(c.name) + '</option>';
       }).join('');
       if (curVal && myClasses.some(function(c) { return String(c.id) === String(curVal); })) {
         clsSelect.value = curVal;
+        activeClass = curVal;
       }
+      clsSelect.setAttribute('data-mc-count', String(myClasses.length));
+      bindMcFilterHoverTip(clsSelect, 'class');
     }
 
     var subSelect = document.getElementById('mc-filter-subject');
     if (subSelect) {
-      var curSub = subSelect.value;
-      var assignments = getMyAssignments();
-      var seenSub = {};
-      var opts = '<option value="">All Subjects</option>';
-      assignments.forEach(function(a) {
-        if (a.subjectId && !seenSub[a.subjectId]) {
-          seenSub[a.subjectId] = true;
-          opts += '<option value="' + a.subjectId + '">' + escapeHtml(a.subjectName || a.subject || 'Subject') + '</option>';
-        }
-      });
-      subSelect.innerHTML = opts;
-      if (curSub && seenSub[curSub]) subSelect.value = curSub;
+      populateMyClassesSubjectFilter(activeClass);
+      bindMcFilterHoverTip(subSelect, 'subject');
     }
 
     var fromEl = document.getElementById('mc-filter-from');
@@ -11817,6 +12432,10 @@ window.HardOverduePrompt = HardOverduePrompt;
   window.switchMyClassesTab = switchMyClassesTab;
 
   function syncMyClassesFilter(changedField) {
+    if (changedField === 'class') {
+      var clsSel = document.getElementById('mc-filter-class');
+      populateMyClassesSubjectFilter(clsSel ? clsSel.value : '');
+    }
     _mcPagination[_myClassesActiveTab] = 1;
     if (_myClassesActiveTab === 'stu') renderStudentListMC();
     else if (_myClassesActiveTab === 'att') renderAttendanceRecordMC();

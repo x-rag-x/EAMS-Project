@@ -145,7 +145,6 @@ router.put('/:deptId', authMiddleware, validate(S['PUT /:deptId']), asyncHandler
 
   invalidateSettingsCache('timetableWorkload');
 
-  const nextLogTrackId = await getNextLogTrackId();
   await logAction(
     req.user.trackId,
     actorName,
@@ -156,7 +155,7 @@ router.put('/:deptId', authMiddleware, validate(S['PUT /:deptId']), asyncHandler
     'info',
     req.ip,
     req.user.sessionId,
-    { deptId, policyId: policy._id, trackId: nextLogTrackId }
+    { deptId, policyId: policy._id }
   );
 
   res.json({ ok: true, message: 'Workload policy updated', data: policy });
@@ -276,7 +275,6 @@ router.put('/:deptId/staff', authMiddleware, validate(S['PUT /:deptId/staff']), 
 
   invalidateSettingsCache('timetableWorkload');
 
-  const nextLogTrackId = await getNextLogTrackId();
   await logAction(
     req.user.trackId,
     actorName,
@@ -287,7 +285,7 @@ router.put('/:deptId/staff', authMiddleware, validate(S['PUT /:deptId/staff']), 
     'info',
     req.ip,
     req.user.sessionId,
-    { deptId, updatedCount: bulkOps.length, trackId: nextLogTrackId }
+    { deptId, updatedCount: bulkOps.length }
   );
 
   res.json({ ok: true, message: 'Staff workloads updated', data: { updatedCount: bulkOps.length } });

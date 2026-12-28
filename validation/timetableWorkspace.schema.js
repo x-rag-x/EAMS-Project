@@ -361,7 +361,7 @@ module.exports = {
   'GET /main-drafts': { query: z.object({ _t: optCacheBuster }).strict() },
   'POST /main-drafts/:classId/activate': {
     params: z.object({ classId: f.ref }).strict(),
-    body: z.object({ trackId: z.string().trim().regex(/^TR-DDTT-\d{4,10}$/) }).strict()
+    body: z.object({ trackId: z.string().trim().regex(/^(?:TR-DDTT-\d{4,10}|DDR-\d{2}-\d{6,})$/) }).strict()
   },
   'GET /workspaces/:id/publish-plan': {
     params: z.object({ id: f.ref }).strict(),

@@ -1,3 +1,31 @@
+## 🔹 `v3.15` — 27 December 2026 *(Unified Tracking IDs & Release Fixes)*
+
+This release unifies request, workflow, and audit tracking IDs across Muster into one year-scoped `CODE-YY-NNNNNN` format with legacy compatibility, adds split-period substitution controls and improved leave and class screens for teachers, refines Class Roster holiday views and button feedback, and closes the Trust band enum mismatch and remaining Ring 8 desktop and phone issues.
+
+### **Unified Tracking IDs & Data Integrity**
+- **One Atomic ID Format (`CODE-YY-NNNNNN`)**: Standardized generated business, request, and audit IDs across leaves, On-Duty, substitutions, grievances, exports, Smart Boards, room bookings, bulk imports, access requests, AutoGen, `MxM`, maintenance windows, trust/device records, archive vaults, and audit logs (`AUD-YY-NNNNNN`), using atomic yearly counters in India time via `utils/requestIds.js`. Calendar day IDs now follow `CAL-YYYYMMDD`.
+- **Legacy ID Compatibility**: Kept existing `TR-*`, `MSTR-*`, and older request prefixes working across portal routes, links, URL validation, draft activation, archive vault lookups, and student request deep-links.
+- **Unique Department 2-Letter Code**: Added a partial unique index on `Department.twoLetterCode` so two active departments cannot share the same short code.
+
+### **Teacher Leave, Substitutions & My Classes**
+- **Split & Merge Multi-Period Cover**: Allowed teachers to split multi-period lab or double-class blocks into individual periods (and merge them back) directly inside the affected-slots list and *Find a Substitute* popup, so different substitutes can cover separate periods with matching server-side validation.
+- **Searchable Substitute Finder & Live Matrix Sync**: Combined the department picker and name search into one searchable control with 24-hour period timings, clearer subject labels, and shorter duration labels. Accepted substitutions now sync automatically into the daily `MxM` matrix from both Teacher Leave and Controller approvals, and submission notifications run concurrently.
+- **My Leaves, My Classes & Mobile Clarity**: Aligned *My Leaves & Subs* tab routing and desktop/mobile tables (restoring the refresh button on phones), added class and subject filters with hover helper tips on *My Classes*, and added advisor class-picker hover tips in Class Roster.
+
+### **Class Roster, Registry, Student Timetable & Core UI**
+- **Off-Day Roster View & Sticky Registry Footer**: Showed a full-panel *Holiday / Vacation / Leave* screen in Class Roster when an off-day has no attendance marks (and an amber notice banner when recorded marks exist on a calendar off-day), strengthened absent-cell contrast, and kept the *Class Present* footer cell sticky in Class Registry.
+- **Button Watchdog & Select Polish**: Added a 30-second safety timeout in `btnState.js` so buttons never stay stuck on hung requests, isolated `onDone` callback errors, improved green/red done and error states, and hid duplicate native dropdown arrows on `select` inputs.
+- **Full Period Ranges on Student Timetables**: Displayed multi-period spans (such as `P1–P2`) in student monthly and daily timetable views instead of only the starting period.
+
+### **Trust, Popups, Navigation & Phone Fixes**
+- **Trust Band Enum Fix**: Fixed Trust & Devices sending invalid `band=high_risk` (HTTP 400) by switching the client filter and stats queries to the backend `'disabled'` band while keeping the *High risk* label.
+- **Early Department Load, Control Drive X & `/home` Notifications**: Restored the `Loading faculty…` message and `—` badge when opening a department before teacher records finish loading, wired Control Drive popup close/cancel buttons on page load so `X` works before opening the Drive tab, and made the `/home` profile menu *Notifications* link open Notifications directly instead of the quick-preview popup.
+- **Trust Phone Layout & E2E Alignment**: Added Trust tables (`table.tr-table`) to phone card mode with auto-height rows and stacked Trust band tiles (`.tr-bands`) two per row on phones, and updated Ring 8 assertions for the redesigned Trust queue and Teacher detail menu.
+
+### `Total 78 Files changed and updated in v3.15`
+
+---
+
 ## 🔹 `v3.14` — 28 December 2026 *(Bugs Fixes & Stability)*
 
 This release closes the 34 bugs that were still open after `v3.13` across popups and saving, half-day leave and class cover, teacher numbers and workload, logs, Smart Boards, backups, settings, and the college calendar, brings the attendance lists by student and by department back to Admin, and consolidates CI onto Node.js 24 with concurrency fixes for Smart Boards and counts. Each fix was checked in the running page, in development and in production mode.
@@ -7,7 +35,6 @@ This release closes the 34 bugs that were still open after `v3.13` across popups
 - **First Focus on Slow Computers**: Waited until a popup is really on the screen before giving it the keyboard, so a question such as *Delete all logs?* always starts on *Cancel* and never leaves the button behind it active.
 - **Hold to Save**: *Save attendance* has to be held for 3 seconds (new in `v3.13`, not mentioned there). The button now says so, a short click explains it, `Enter` or `Space` can be held as well, and screen readers save with one press.
 - **Open Roll Call Stays Open**: Stopped the Teacher page from returning to the class list, and dropping the unsaved marks from view, when the rest of the page finished loading after a roll call or live session had been opened.
-- **Development Mode Label**: Removed the *Development mode* label that covered the account name.
 
 ### **Leave, Class Cover & Approvals**
 - **Half-Day Leave**: A forenoon or afternoon leave now asks for cover in its own half only, by the *forenoon periods* setting. The leave form, the substitute search, the HOD inbox, the timetable dashboard, and the class timetable by date follow the same rule, and a student on half-day leave is no longer counted as on leave all day.

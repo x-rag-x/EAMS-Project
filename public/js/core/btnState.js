@@ -86,11 +86,41 @@ async function withBtn(btn, options, task) {
     btn.insertBefore(spinner, btn.firstChild);
   }
 
+  // Safety watchdog: never leave a button permanently frozen on a hung promise
+  var maxBusyMs = typeof opts.maxBusyMs === 'number' ? opts.maxBusyMs : 30000;
+  var settled = false;
+  var busyTimer = maxBusyMs > 0 ? setTimeout(function() {
+    if (settled) return;
+    settled = true;
+    if (btn.isConnected === false) return;
+    btn.classList.remove('is-busy');
+    btn.classList.add('is-error');
+    btn.disabled = false;
+    btn.removeAttribute('aria-busy');
+    if (iconOnly) {
+      btn.innerHTML = '<re-icon icon="alert-circle" size="14"></re-icon>';
+      btn.setAttribute('title', fail);
+      btn.setAttribute('aria-label', fail);
+    } else {
+      btn.innerHTML = fail;
+    }
+    if (opts.stickyError !== true) {
+      btn._btnRevertTimer = setTimeout(function() {
+        btn._btnRevertTimer = null;
+        restoreIdle();
+      }, failMs);
+    }
+  }, maxBusyMs) : null;
+
   try {
     var result = await task();
+    if (busyTimer) { clearTimeout(busyTimer); busyTimer = null; }
+    settled = true;
 
     if (btn.isConnected === false) {
-      if (hasOnDone) opts.onDone(result);
+      if (hasOnDone) {
+        try { opts.onDone(result); } catch (_) {}
+      }
       return result;
     }
 
@@ -110,12 +140,14 @@ async function withBtn(btn, options, task) {
       btn._btnRevertTimer = null;
       restoreIdle();
       if (hasOnDone) {
-        opts.onDone(result);
+        try { opts.onDone(result); } catch (_) {}
       }
     }, doneMs);
 
     return result;
   } catch (err) {
+    if (busyTimer) { clearTimeout(busyTimer); busyTimer = null; }
+    settled = true;
     if (btn.isConnected === false) throw err;
 
     // The server said no for a reason that another click does not change: the caller shows the reason, the button is itself again

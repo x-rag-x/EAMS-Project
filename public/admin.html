@@ -729,7 +729,7 @@
                 <span class="tr-band-n" id="tr-tile-verify">—</span>Teacher check, 40–59
                 <span class="tr-band-line"></span>
               </button>
-              <button type="button" class="tr-band-tile" data-band="high_risk" aria-pressed="false" style="--tb-ink:var(--danger);" onclick="selectTrustBandTile('high_risk')">
+              <button type="button" class="tr-band-tile" data-band="disabled" aria-pressed="false" style="--tb-ink:var(--danger);" onclick="selectTrustBandTile('disabled')">
                 <span class="tr-band-n" id="tr-tile-risk">—</span>High risk, under 40
                 <span class="tr-band-line"></span>
               </button>
@@ -754,7 +754,7 @@
                 <option value="normal">Normal</option>
                 <option value="monitor">Monitor</option>
                 <option value="verify">Verify</option>
-                <option value="high_risk">High Risk</option>
+                <option value="disabled">High Risk</option>
               </select>
               <label class="tr-chk-lbl">
                 <input type="checkbox" id="trust-filter-locked" onchange="loadTrustStudents()">

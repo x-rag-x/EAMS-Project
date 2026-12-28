@@ -85,7 +85,7 @@ router.post('/', authMiddleware, requirePage('manage', 'edit', { tab: 'calendar'
     $or: [{ date: dateObj }, { date: localDateObj }]
   });
   if (existing) { trackId = existing.CalendarTrackId; }
-  else { trackId = `TR-CAL${year}${month}${String(dateObj.getUTCDate()).padStart(2, '0')}-${Date.now()}`; }
+  else { trackId = `CAL-${year}${month}${String(dateObj.getUTCDate()).padStart(2, '0')}`; }
   
   const updateData = { CalendarTrackId: trackId, date: dateObj, month, year, day, details, createdBy: req.user.name};
   if (isFinalized) { updateData.isFinalized = true; updateData.finalizedBy = req.user.name; updateData.finalizedAt = new Date();}
@@ -157,7 +157,7 @@ router.post('/month/save', authMiddleware, requirePage('manage', 'edit', { tab: 
     const day = dateToDow(dateStr);
     const details = d.details || [{ year: 'I', dayType: 'working', comments: '', timing: { start: '08:30', end: '16:30' } }];
     const dayNum = dateStr.split('-')[2] || String(dateObj.getUTCDate()).padStart(2, '0');
-    const trackId = `TR-CAL${yyyy}${mm}${dayNum}-${Date.now()}-${parseInt(dayNum, 10)}`;
+    const trackId = `CAL-${yyyy}${mm}${dayNum}`;
     
     const updateData = {
       date: dateObj,
@@ -321,7 +321,7 @@ router.post('/bulk-generate', authMiddleware, requirePage('manage', 'create', { 
       if (existing) { skipped++; continue; }
     }
     
-    const trackId = `TR-CAL${yyyy}${mm}${String(day).padStart(2, '0')}-${Date.now()}-${day}`;
+    const trackId = `CAL-${yyyy}${mm}${String(day).padStart(2, '0')}`;
     
     // Create details for all years
     const details = ['I', 'II', 'III', 'IV'].map(yr => ({year: yr, dayType, comments: '', timing: { start: '08:30', end: '16:30' } }));

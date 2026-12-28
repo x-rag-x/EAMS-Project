@@ -1,105 +1,185 @@
 const M = require('../models');
 
+const ID_CODE_RE = /^[A-Z][A-Z0-9]{1,5}$/;
+
+// Canonical mapping from legacy prefixes to unified CODE-YY-NNNNNN codes.
+const PREFIX_TO_CODE = {
+  FL: 'FLV',
+  FLV: 'FLV',
+  LV: 'SLV',
+  LEAVE: 'SLV',
+  'TR-LEV': 'SLV',
+  SLV: 'SLV',
+  OD: 'ODR',
+  'TR-OD': 'ODR',
+  ODR: 'ODR',
+  GOD: 'GOD',
+  'TR-GOD': 'GOD',
+  EVT: 'EVT',
+  LOG: 'PLG',
+  PLG: 'PLG',
+  TT: 'TTC',
+  TTC: 'TTC',
+  MW: 'MWT',
+  MWT: 'MWT',
+  SMW: 'SMW',
+  WS: 'WSP',
+  'TR-WS': 'WSP',
+  WKSP: 'WSP',
+  'TR-WKSP': 'WSP',
+  WSP: 'WSP',
+  DDTT: 'DDR',
+  'TR-DDTT': 'DDR',
+  DDR: 'DDR',
+  PTT: 'PTT',
+  'TR-PTT': 'PTT',
+  SBST: 'SBS',
+  'TR-SBST': 'SBS',
+  SBS: 'SBS',
+  TTAG: 'AGR',
+  'TR-TTAG': 'AGR',
+  AGR: 'AGR',
+  AGOP: 'AGO',
+  'TR-AGOP': 'AGO',
+  AGO: 'AGO',
+  AGSN: 'AGS',
+  'TR-AGSN': 'AGS',
+  AGS: 'AGS',
+  BOD: 'SBD',
+  'TR-BOD': 'SBD',
+  SBD: 'SBD',
+  AUD: 'AUD',
+  HSH: 'HSH',
+  EXP: 'EXP',
+  TTX: 'TTX',
+  GRV: 'GRV',
+  ARB: 'ARB',
+  ARG: 'ARG',
+  BIM: 'BIM',
+  ARQ: 'ARQ',
+  RET: 'RET',
+  EXM: 'EXM',
+  RBK: 'RBK',
+  WLR: 'WLR',
+  MXM: 'MXM',
+  MXD: 'MXD',
+  MXO: 'MXO',
+  MXV: 'MXV',
+  MAT: 'MAT',
+  DRT: 'DRT',
+  DVC: 'DVC',
+  DRR: 'DRR',
+  DRW: 'DRW',
+  DSC: 'DSC',
+  TEV: 'TEV',
+  DSP: 'DSP',
+  ADJ: 'ADJ',
+  SWP: 'SWP'
+};
+
+function resolveCanonicalCode(rawPrefix) {
+  const norm = String(rawPrefix || '').trim().toUpperCase();
+  if (PREFIX_TO_CODE[norm]) return PREFIX_TO_CODE[norm];
+  const stripped = norm.replace(/^TR-/, '');
+  if (PREFIX_TO_CODE[stripped]) return PREFIX_TO_CODE[stripped];
+  if (ID_CODE_RE.test(stripped)) return stripped;
+  return 'TR';
+}
+
 /**
- * Generate sequential, human-readable atomic request IDs.
- * Format: <PREFIX>-<YEAR>-<6-DIGIT-SEQUENCE>
- * Example: LV-2026-000124, TR-OD-00001, EVT-2026-000087, FL-2026-000073, SUB-2026-000318
- * @param {'LV'|'OD'|'EVT'|'FL'|'SUB'|'HL'|'GOD'} prefix
+ * Current 2-digit calendar year in IST (Asia/Kolkata).
+ * @param {Date|string} [date]
+ * @returns {string} e.g. '26'
+ */
+function istYearYY(date = new Date()) {
+  return new Intl.DateTimeFormat('en', {
+    timeZone: 'Asia/Kolkata',
+    year: '2-digit'
+  }).format(new Date(date));
+}
+
+/**
+ * Canonical atomic ID generator for all Muster business records.
+ * Format: <CODE>-<YY>-<6-DIGIT-SEQ>  (e.g. ODR-26-000042, FLV-26-000009)
+ * Counter key: <CODE>-<YY> (resets each IST calendar year).
+ * @param {string} code
+ * @param {{ date?: Date|string, yy?: string, counter?: object }} [opts]
+ * @returns {Promise<string>}
+ */
+async function nextTrackId(code, opts = {}) {
+  const norm = String(code || '').trim().toUpperCase();
+  if (!ID_CODE_RE.test(norm)) {
+    throw new Error(`nextTrackId: invalid code "${code}"`);
+  }
+  const yy = opts.yy || istYearYY(opts.date || new Date());
+  const counter = opts.counter || M.Counter;
+  const key = `${norm}-${yy}`;
+  const doc = await counter.findByIdAndUpdate(
+    key,
+    { $inc: { seq: 1 } },
+    { upsert: true, returnDocument: 'after' }
+  );
+  return `${key}-${String(doc.seq).padStart(6, '0')}`;
+}
+
+/**
+ * Reserve several consecutive canonical IDs in one atomic counter increment.
+ * @param {string} code
+ * @param {number} count
+ * @param {{ date?: Date|string, yy?: string, counter?: object }} [opts]
+ * @returns {Promise<string[]>}
+ */
+async function nextTrackIds(code, count, opts = {}) {
+  const n = Math.max(0, Math.floor(Number(count) || 0));
+  if (!n) return [];
+  const norm = String(code || '').trim().toUpperCase();
+  if (!ID_CODE_RE.test(norm)) {
+    throw new Error(`nextTrackIds: invalid code "${code}"`);
+  }
+  const yy = opts.yy || istYearYY(opts.date || new Date());
+  const counter = opts.counter || M.Counter;
+  const key = `${norm}-${yy}`;
+  const doc = await counter.findByIdAndUpdate(
+    key,
+    { $inc: { seq: n } },
+    { upsert: true, returnDocument: 'after' }
+  );
+  const first = doc.seq - n + 1;
+  return Array.from({ length: n }, (_, i) => `${key}-${String(first + i).padStart(6, '0')}`);
+}
+
+/**
+ * Generate sequential, human-readable atomic request IDs in unified CODE-YY-NNNNNN format.
+ * Legacy prefixes ('FL', 'LV', 'OD', 'GOD', 'EVT', 'LOG', 'TT', 'MW', 'WS') map to canonical codes.
+ * @param {string} prefix
  * @param {Date|string} [date]
  * @returns {Promise<string>}
  */
 async function getNextRequestId(prefix, date = new Date()) {
-  const normPrefix = String(prefix || '').toUpperCase();
-
-  // Special trackId format for On-Duty (OD): TR-OD-00000 (kept unique - same trackid used everywhere)
-  if (normPrefix === 'OD' || normPrefix === 'TR-OD') {
-    const counterKey = 'TR-OD';
-    const counter = await M.Counter.findByIdAndUpdate(
-      counterKey,
-      { $inc: { seq: 1 } },
-      { returnDocument: 'after', upsert: true }
-    );
-    const seqStr = String(counter.seq).padStart(5, '0');
-    return `TR-OD-${seqStr}`;
-  }
-
-  // Special trackId format for Group OD Invites: TR-GOD-00000
-  if (normPrefix === 'GOD' || normPrefix === 'TR-GOD') {
-    const counterKey = 'TR-GOD';
-    const counter = await M.Counter.findByIdAndUpdate(
-      counterKey,
-      { $inc: { seq: 1 } },
-      { returnDocument: 'after', upsert: true }
-    );
-    const seqStr = String(counter.seq).padStart(5, '0');
-    return `TR-GOD-${seqStr}`;
-  }
-
-  // Special trackId format for Timetable Workspaces: TR-WKSP-0000
-  if (normPrefix === 'WS' || normPrefix === 'TR-WS' || normPrefix === 'WKSP' || normPrefix === 'TR-WKSP') {
-    return getNextTrackId('TR-WKSP');
-  }
-
-  const d = new Date(date);
-  // Get IST calendar year
-  const istFormatter = new Intl.DateTimeFormat('en-IN', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric'
-  });
-  const year = istFormatter.format(d);
-  const counterKey = `${normPrefix}-${year}`;
-
-  const counter = await M.Counter.findByIdAndUpdate(
-    counterKey,
-    { $inc: { seq: 1 } },
-    { returnDocument: 'after', upsert: true }
-  );
-
-  const seqStr = String(counter.seq).padStart(6, '0');
-  return `${counterKey}-${seqStr}`;
+  const code = resolveCanonicalCode(prefix);
+  return nextTrackId(code, { date });
 }
 
 /**
- * Atomic Track ID Generator for Timetable entities (Workspaces, Drafts, Templates).
- * Format: <PREFIX>-<4+ digits>
- * Example: TR-WKSP-0001, TR-DR-0001, TR-TT-0001
- * Uses non-yearly M.Counter key.
- * @param {string} prefix e.g. 'TR-WKSP', 'TR-DR', 'TR-TT' or 'WKSP', 'DR', 'TT'
+ * Atomic Track ID Generator for Timetable & domain entities.
+ * Emits unified CODE-YY-NNNNNN format via nextTrackId().
+ * @param {string} prefix e.g. 'TR-WKSP', 'TR-DDTT', 'TR-PTT', 'WSP', 'DDR', 'SBS'
  * @returns {Promise<string>}
  */
 async function getNextTrackId(prefix) {
-  let norm = String(prefix || 'TR').trim().toUpperCase();
-  if (!norm.startsWith('TR-') && norm !== 'TR') {
-    norm = `TR-${norm}`;
-  }
-  const counterKey = norm;
-  const counter = await M.Counter.findByIdAndUpdate(
-    counterKey,
-    { $inc: { seq: 1 } },
-    { returnDocument: 'after', upsert: true }
-  );
-  const seqStr = String(counter.seq).padStart(4, '0');
-  return `${counterKey}-${seqStr}`;
+  const code = resolveCanonicalCode(prefix);
+  return nextTrackId(code);
 }
 
 /**
- * Several consecutive track ids in one counter step, e.g. TR-DDTT-0007, TR-DDTT-0008.
- * @param {string} prefix e.g. 'TR-DDTT'
+ * Several consecutive track ids in one counter step, e.g. DDR-26-000007, DDR-26-000008.
+ * @param {string} prefix e.g. 'TR-DDTT' or 'DDR'
  * @param {number} count
  * @returns {Promise<string[]>}
  */
 async function getNextTrackIds(prefix, count) {
-  const n = Math.max(0, Math.floor(Number(count) || 0));
-  if (!n) return [];
-  const raw = String(prefix || 'TR').trim().toUpperCase();
-  const key = raw.startsWith('TR-') ? raw : `TR-${raw}`;
-  const counter = await M.Counter.findByIdAndUpdate(
-    key,
-    { $inc: { seq: n } },
-    { returnDocument: 'after', upsert: true }
-  );
-  const first = counter.seq - n + 1;
-  return Array.from({ length: n }, (_, i) => `${key}-${String(first + i).padStart(4, '0')}`);
+  const code = resolveCanonicalCode(prefix);
+  return nextTrackIds(code, count);
 }
 
 /**
@@ -118,34 +198,30 @@ function academicYearYY(label) {
 }
 
 /**
- * Student Leave / OD request ids: TR-LEAVE{YY}-{NNNNNN} and TR-OD{YY}-{NNNNNN}.
- * YY comes from the academic-year setting. The sequence is kept per type and per
- * academic year (one Counter document each) and is incremented atomically.
+ * Student Leave / OD request ids in unified format: SLV-YY-NNNNNN and ODR-YY-NNNNNN.
  * @param {'LEAVE'|'OD'} type
- * @param {{ academicYear?: string, counter?: object }} [deps]  injectable for tests
+ * @param {{ academicYear?: string, counter?: object, date?: Date|string }} [deps]
  * @returns {Promise<string>}
  */
 async function getNextAcademicRequestId(type, deps = {}) {
   const t = String(type || '').toUpperCase();
   if (t !== 'LEAVE' && t !== 'OD') throw new Error('getNextAcademicRequestId: type must be LEAVE or OD');
 
-  let label = deps.academicYear;
-  if (label === undefined) {
-    const { getSettings } = require('./settingsCache');
-    const s = await getSettings(['academic']);
-    label = s && s.academic && s.academic.academicYear;
+  // If caller passes an explicit academicYear label (e.g. unit tests), validate it.
+  if (deps.academicYear !== undefined && !academicYearYY(deps.academicYear)) {
+    throw new Error('Academic year is not configured correctly (expected a value like 2026-2027)');
   }
-  const yy = academicYearYY(label);
-  if (!yy) throw new Error('Academic year is not configured correctly (expected a value like 2026-2027)');
-
-  const prefix = t === 'LEAVE' ? 'TR-LEV' : 'TR-' + t + yy;
-  const key = t === 'LEAVE' ? 'TR-LEV' + yy : prefix;
-  const counter = deps.counter || M.Counter;
-  const doc = await counter.findByIdAndUpdate(key, { $inc: { seq: 1 } }, { returnDocument: 'after', upsert: true });
-  return prefix + '-' + String(doc.seq).padStart(6, '0');
+  const code = t === 'LEAVE' ? 'SLV' : 'ODR';
+  const yy = deps.academicYear !== undefined ? academicYearYY(deps.academicYear) : istYearYY(deps.date || new Date());
+  return nextTrackId(code, { yy, counter: deps.counter });
 }
 
 module.exports = {
+  nextTrackId,
+  nextTrackIds,
+  istYearYY,
+  resolveCanonicalCode,
+  PREFIX_TO_CODE,
   getNextAcademicRequestId,
   academicYearYY,
   getNextRequestId,

@@ -20,14 +20,11 @@ const { logAction } = require('../utils/logAction');
 const { sanitizeToString, sanitizeToObjectId } = require('../utils/sanitizeQuery');
 
 /**
- * Generate unique, sequential-formatted Request ID: AR-000001
+ * Generate unique atomic Request ID: ARQ-YY-NNNNNN
  */
 async function generateRequestId() {
-  const count = await M.AccessRequest.countDocuments();
-  const candidate = `AR-${String(count + 1).padStart(6, '0')}`;
-  const exists = await M.AccessRequest.findOne({ requestId: candidate });
-  if (!exists) return candidate;
-  return `AR-${Date.now().toString().slice(-6)}`;
+  const { nextTrackId } = require('../utils/requestIds');
+  return nextTrackId('ARQ');
 }
 
 const callerName = user => user.fullName || user.name || user.username;

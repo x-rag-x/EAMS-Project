@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 
 /**
@@ -13,9 +14,7 @@ const TrustEventSchema = new mongoose.Schema({
     required: true,
     unique: true,
     trim: true,
-    default: function () {
-      return 'TE-' + Math.random().toString(36).substring(2, 9).toUpperCase() + Date.now().toString(36).toUpperCase();
-    }, maxlength: 64
+    maxlength: 64
   },
   studentId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -91,6 +90,17 @@ const TrustEventSchema = new mongoose.Schema({
   }
 }, {
   timestamps: { createdAt: 'at', updatedAt: false }
+});
+
+TrustEventSchema.pre('validate', async function () {
+  if (this.eventId) return;
+  try {
+    const { nextTrackId } = require('../utils/requestIds');
+    this.eventId = await nextTrackId('TEV');
+  } catch (_) {
+    const yy = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Kolkata', year: '2-digit' }).format(new Date());
+    this.eventId = `TEV-${yy}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  }
 });
 
 // Idempotency compound unique index: one event per refKey per student

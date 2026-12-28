@@ -9,7 +9,7 @@ const noQuery = { query: z.object({ _t: optCacheBuster }).strict() };
 const stepUpId = z.string().regex(/^[a-f0-9]{24}$/, 'Expected a step-up id');
 const batch = noControl(32, 'batch');
 const jobParams = z.object({ id: f.objectId }).strict();
-const archiveParams = z.object({ trackId: z.string().regex(/^MSTR-(ARC|GRV)-\d{4,}$/, 'Expected an archive id') }).strict();
+const archiveParams = z.object({ trackId: z.string().regex(/^(?:MSTR-(?:ARC|GRV)-\d{4,}|(?:ARB|ARG)-\d{2}-\d{6,})$/, 'Expected an archive id') }).strict();
 const recordParams = z.object({ trackId: archiveParams.shape.trackId, docId: f.objectId }).strict();
 const page = z.coerce.number().int().min(1).max(1000).optional();
 

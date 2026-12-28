@@ -73,7 +73,7 @@ test('BUG-107 after Escape at the password question the keyboard is back in the 
   await page.waitForFunction((id) => (window.openTeacherModal(id), document.getElementById('m-tch-detail').classList.contains('open')), seed.meena.user.trackId, { timeout: 20000 });
   const popup = page.locator('#m-tch-detail');
   await popup.locator('details > summary').first().click();
-  await popup.locator('#td-del').click();
+  await popup.locator('[data-rec="delete"]').click();
   await expect(page.locator('#m-special-pw')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('#m-special-pw')).toBeHidden();

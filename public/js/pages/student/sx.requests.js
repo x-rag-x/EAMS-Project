@@ -697,7 +697,7 @@
       if (!built) build();
       applyRequestPolicyAndLock();
       focusReq = focusId || '';
-      var kind = /^TR-OD/i.test(focusReq) ? 'od' : /^TR-(?:LEAVE|LEV)/i.test(focusReq) ? 'leave' : which;
+      var kind = /^(?:TR-OD|ODR-)/i.test(focusReq) ? 'od' : /^(?:TR-(?:LEAVE|LEV)|SLV-)/i.test(focusReq) ? 'leave' : which;
       setTab(kind);
       // always refresh when the page is opened, so a request approved elsewhere shows its new step
       if (kind === 'od') { loadOd(); loadLeave(); } else { loadLeave(); loadOd(); }

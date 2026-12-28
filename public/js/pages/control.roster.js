@@ -238,6 +238,137 @@
       updateUrlParams();
       fetchRoster();
     };
+
+    bindAdvisorClassHoverTip(sel, filtered.length);
+  }
+
+  var _advisorTipEl = null;
+  var _advisorTipTimer = 0;
+
+  function isTeacherPortalView() {
+    return Boolean(
+      typeof window !== 'undefined' &&
+      window.location &&
+      window.location.pathname &&
+      (window.MusterRoute ? window.MusterRoute.isTeacherPortal(window.location.pathname) : /(^|\/)teacher(\.html)?$/i.test(window.location.pathname))
+    );
+  }
+
+  function hideAdvisorClassTip(anchor) {
+    if (_advisorTipTimer) {
+      clearTimeout(_advisorTipTimer);
+      _advisorTipTimer = 0;
+    }
+    if (_advisorTipEl) {
+      _advisorTipEl.classList.remove('is-open');
+    }
+    if (anchor && anchor.getAttribute) {
+      var prev = anchor.getAttribute('aria-describedby') || '';
+      if (prev.indexOf('roster-class-tip') !== -1) {
+        var next = prev.split(/\s+/).filter(function (id) { return id && id !== 'roster-class-tip'; }).join(' ');
+        if (next) anchor.setAttribute('aria-describedby', next);
+        else anchor.removeAttribute('aria-describedby');
+      }
+    }
+  }
+
+  function ensureAdvisorClassTip() {
+    if (_advisorTipEl && _advisorTipEl.isConnected) return _advisorTipEl;
+    var el = document.createElement('div');
+    el.id = 'roster-class-tip';
+    el.className = 'cs-tip';
+    el.setAttribute('role', 'tooltip');
+    el.dataset.tone = 'info';
+
+    var hd = document.createElement('span');
+    hd.className = 'cs-tip-hd';
+    var ic = document.createElement('span');
+    ic.className = 'cs-tip-lock';
+    ic.setAttribute('aria-hidden', 'true');
+    ic.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>';
+    var title = document.createElement('strong');
+    title.textContent = 'Class Advisor Classes';
+    hd.appendChild(ic);
+    hd.appendChild(title);
+
+    var body = document.createElement('span');
+    body.className = 'cs-tip-body';
+    body.textContent = 'Only your class (class advisor) classes are listed here.';
+
+    var foot = document.createElement('span');
+    foot.className = 'cs-tip-foot';
+
+    el.appendChild(hd);
+    el.appendChild(body);
+    el.appendChild(foot);
+    document.body.appendChild(el);
+    _advisorTipEl = el;
+    return el;
+  }
+
+  function positionAdvisorClassTip(anchor) {
+    if (!_advisorTipEl || !anchor || !anchor.isConnected) return;
+    var r = anchor.getBoundingClientRect();
+    if (!r.width || !r.height) return hideAdvisorClassTip(anchor);
+    var gap = 10;
+    var edge = 8;
+    var vw = document.documentElement.clientWidth;
+    var vh = document.documentElement.clientHeight;
+    var centre = r.left + r.width / 2;
+    var tipW = _advisorTipEl.offsetWidth || 280;
+    var tipH = _advisorTipEl.offsetHeight || 78;
+    var left = Math.max(edge, Math.min(centre - tipW / 2, vw - tipW - edge));
+    var showAbove = r.bottom + gap + tipH > vh - edge && r.top - gap - tipH >= edge;
+    var top = showAbove ? (r.top - tipH - gap) : (r.bottom + gap);
+    _advisorTipEl.classList.toggle('is-above', showAbove);
+    _advisorTipEl.style.left = left + 'px';
+    _advisorTipEl.style.top = Math.max(edge, top) + 'px';
+    _advisorTipEl.style.setProperty('--cs-tip-arrow', Math.max(14, Math.min(tipW - 14, centre - left)) + 'px');
+  }
+
+  function showAdvisorClassTip(anchor) {
+    if (!isTeacherPortalView() || !anchor || anchor.disabled || !anchor.isConnected) return;
+    var tip = ensureAdvisorClassTip();
+    var count = Number(anchor.getAttribute('data-advisor-count') || 0);
+    var foot = tip.querySelector('.cs-tip-foot');
+    if (foot) {
+      foot.textContent = count > 0
+        ? (count + (count === 1 ? ' class assigned to you' : ' classes assigned to you'))
+        : '';
+    }
+    positionAdvisorClassTip(anchor);
+    tip.classList.add('is-open');
+    var prev = anchor.getAttribute('aria-describedby') || '';
+    if (prev.split(/\s+/).indexOf('roster-class-tip') === -1) {
+      anchor.setAttribute('aria-describedby', (prev ? prev + ' ' : '') + 'roster-class-tip');
+    }
+  }
+
+  function bindAdvisorClassHoverTip(sel, count) {
+    if (!sel) return;
+    if (!isTeacherPortalView()) {
+      sel.removeAttribute('data-advisor-count');
+      hideAdvisorClassTip(sel);
+      return;
+    }
+    sel.setAttribute('data-advisor-count', String(count || 0));
+    if (sel._advisorTipBound) return;
+    sel._advisorTipBound = true;
+
+    sel.addEventListener('mouseenter', function () {
+      if (sel.disabled) return;
+      if (_advisorTipTimer) clearTimeout(_advisorTipTimer);
+      _advisorTipTimer = setTimeout(function () {
+        _advisorTipTimer = 0;
+        showAdvisorClassTip(sel);
+      }, 110);
+    });
+    sel.addEventListener('mouseleave', function () { hideAdvisorClassTip(sel); });
+    sel.addEventListener('mousedown', function () { hideAdvisorClassTip(sel); });
+    sel.addEventListener('change', function () { hideAdvisorClassTip(sel); });
+    sel.addEventListener('blur', function () { hideAdvisorClassTip(sel); });
+    window.addEventListener('scroll', function () { hideAdvisorClassTip(sel); }, true);
+    window.addEventListener('resize', function () { hideAdvisorClassTip(sel); });
   }
 
   function fetchRoster() {
@@ -310,49 +441,145 @@
       ? new Date(data.lastSaved).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
       : 'Not recorded';
 
-    html += '<div class="att-kpi-strip">';
-    html += '<div class="att-kpi-card highlight"><span class="att-kpi-lbl">Class Strength</span><span class="att-kpi-val">' + enrolled;
-    if (hasDiscrepancy) {
-      html += ' <span style="font-size:11px;color:#b45309;font-weight:600;" title="Attendance was marked for ' + markedMax + ' students (snapshot differs from current roster)">⚠ Marked ' + markedMax + '</span>';
-    }
-    html += '</span><span class="att-kpi-sub">' + escapeHtml(data.class.name) + ' (' + escapeHtml(data.class.dept) + ')</span></div>';
-
-    html += '<div class="att-kpi-card"><span class="att-kpi-lbl">Avg Present</span><span class="att-kpi-val" style="color:#16a34a;">' + avgPresent + '</span><span class="att-kpi-sub">' + (enrolled > 0 ? Math.round((avgPresent / enrolled) * 100) : 0) + '% attendance</span></div>';
-    html += '<div class="att-kpi-card warn"><span class="att-kpi-lbl">Avg Absent</span><span class="att-kpi-val" style="color:#dc2626;">' + avgAbsent + '</span><span class="att-kpi-sub">' + (enrolled > 0 ? Math.round((avgAbsent / enrolled) * 100) : 0) + '% absence</span></div>';
     var cal = data.calendar || { dayType: 'working', isHoliday: false };
     var dayTypeStr = cal.dayType || 'working';
-    html += '<div class="att-kpi-card"><span class="att-kpi-lbl">Day Status</span><span class="att-kpi-val" style="font-size:16px;text-transform:capitalize;">' + escapeHtml(dayTypeStr) + '</span><span class="att-kpi-sub">' + (cal.isHoliday ? 'Academic Holiday' : 'Regular Timetable') + '</span></div>';
-    html += '<div class="att-kpi-card"><span class="att-kpi-lbl">Last Saved</span><span class="att-kpi-val" style="font-size:16px;font-family:\'JetBrains Mono\',monospace;">' + lastSavedStr + '</span><span class="att-kpi-sub">IST Clock</span></div>';
+    var dayTypeKey = String(dayTypeStr).toLowerCase();
+    var isOffDay = Boolean(cal.isHoliday || ['holiday', 'vacation', 'leave', 'declared_holiday'].indexOf(dayTypeKey) !== -1);
+    var hasAnyMarks = Boolean(data.lastSaved) || presentTotal > 0 || absentTotal > 0 || leaveTotal > 0;
+    var offLabel = dayTypeKey === 'vacation' ? 'Vacation' : (dayTypeKey === 'leave' ? 'Leave' : 'Holiday');
+    var dateDisplay = data.date || rosterState.date || '';
+    try {
+      if (dateDisplay) {
+        var dObj = new Date(dateDisplay + 'T00:00:00');
+        if (!isNaN(dObj.getTime())) {
+          dateDisplay = dObj.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+        }
+      }
+    } catch (_) {}
+
+    if (isOffDay && !hasAnyMarks) {
+      var offDesc = dayTypeKey === 'working'
+        ? 'No classes or attendance are scheduled for this day.'
+        : ('Marked as ' + offLabel + ' in the academic calendar. No classes or attendance are scheduled.');
+      html += '<div class="att-leave-page" role="status" aria-live="polite">';
+      html += '<div class="att-leave-icon" aria-hidden="true"><re-icon icon="calendar-x" size="36"></re-icon></div>';
+      html += '<span class="att-leave-pill">Academic ' + escapeHtml(offLabel) + '</span>';
+      html += '<h2 class="att-leave-title">' + escapeHtml(offLabel) + '</h2>';
+      if (dateDisplay) {
+        html += '<div class="att-leave-date">' + escapeHtml(dateDisplay) + '</div>';
+      }
+      html += '<p class="att-leave-sub">' + escapeHtml(offDesc) + '</p>';
+      html += '<div class="att-leave-meta">';
+      html += '<span><re-icon icon="users" size="13"></re-icon> ' + escapeHtml(data.class.name) + (data.class.dept ? ' · ' + escapeHtml(data.class.dept) : '') + ' (' + enrolled + ' students)</span>';
+      html += '</div>';
+      html += '</div>';
+      bodyEl.innerHTML = html;
+      return;
+    }
+
+    // ── Modern Muster KPI Strip ──
+    var attPct = enrolled > 0 ? Math.round((avgPresent / enrolled) * 100) : 0;
+    var absPct = enrolled > 0 ? Math.round((avgAbsent / enrolled) * 100) : 0;
+    var isWorking = !cal.isHoliday;
+    var activePeriodsCount = (data.periods || []).filter(function (p) { return p && p.method !== 'Unscheduled'; }).length;
+
+    html += '<div class="att-kpi-strip ro-kpi-grid">';
+
+    html += '<div class="ro-kpi-card">';
+    html += '  <div class="ro-kpi-ic is-green" aria-hidden="true"><re-icon icon="users" size="18"></re-icon></div>';
+    html += '  <div class="ro-kpi-meta">';
+    html += '    <span class="ro-kpi-val">' + enrolled + (hasDiscrepancy ? ' <span class="ro-kpi-warn" title="Attendance was marked for ' + markedMax + ' students (snapshot differs from current roster)">⚠ ' + markedMax + '</span>' : '') + '</span>';
+    html += '    <span class="ro-kpi-lbl">Class Strength</span>';
+    html += '    <span class="ro-kpi-sub" title="' + escapeHtml(data.class.name + (data.class.dept ? ' · ' + data.class.dept : '')) + '">' + escapeHtml(data.class.name) + '</span>';
+    html += '  </div>';
     html += '</div>';
 
-    // Period Strip (Tabs to toggle between full day matrix and period forensics)
-    html += '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">';
-    html += '<div style="font-size:12px;font-weight:700;color:var(--td);text-transform:uppercase;letter-spacing:0.5px;">Schedule & Period Sessions</div>';
-    html += '<button class="btn btn-sm btn-out" onclick="window.toggleRosterPeriod(null)" style="' + (rosterState.selectedPeriod === null ? 'background:var(--gD);color:#fff;border-color:var(--gD);' : '') + '">● Full-Day Matrix</button>';
+    html += '<div class="ro-kpi-card">';
+    html += '  <div class="ro-kpi-ic is-ok" aria-hidden="true"><re-icon icon="check-circle" size="18"></re-icon></div>';
+    html += '  <div class="ro-kpi-meta">';
+    html += '    <span class="ro-kpi-val is-ok">' + avgPresent + '</span>';
+    html += '    <span class="ro-kpi-lbl">Avg Present</span>';
+    html += '    <span class="ro-kpi-sub">' + attPct + '% attendance</span>';
+    html += '  </div>';
     html += '</div>';
 
-    html += '<div class="att-period-strip">';
+    html += '<div class="ro-kpi-card">';
+    html += '  <div class="ro-kpi-ic is-red" aria-hidden="true"><re-icon icon="x-circle" size="18"></re-icon></div>';
+    html += '  <div class="ro-kpi-meta">';
+    html += '    <span class="ro-kpi-val is-red">' + avgAbsent + '</span>';
+    html += '    <span class="ro-kpi-lbl">Avg Absent</span>';
+    html += '    <span class="ro-kpi-sub">' + absPct + '% absence</span>';
+    html += '  </div>';
+    html += '</div>';
+
+    html += '<div class="ro-kpi-card">';
+    html += '  <div class="ro-kpi-ic is-blue" aria-hidden="true"><re-icon icon="calendar" size="18"></re-icon></div>';
+    html += '  <div class="ro-kpi-meta">';
+    html += '    <span class="ro-kpi-val is-text">' + escapeHtml(dayTypeStr) + '</span>';
+    html += '    <span class="ro-kpi-lbl">Day Status</span>';
+    html += '    <span class="ro-kpi-sub">' + (isWorking ? 'Regular Timetable' : 'Academic Holiday') + '</span>';
+    html += '  </div>';
+    html += '</div>';
+
+    html += '<div class="ro-kpi-card">';
+    html += '  <div class="ro-kpi-ic is-sage" aria-hidden="true"><re-icon icon="clock" size="18"></re-icon></div>';
+    html += '  <div class="ro-kpi-meta">';
+    html += '    <span class="ro-kpi-val is-mono">' + escapeHtml(lastSavedStr) + '</span>';
+    html += '    <span class="ro-kpi-lbl">Last Saved</span>';
+    html += '    <span class="ro-kpi-sub">IST Clock</span>';
+    html += '  </div>';
+    html += '</div>';
+
+    html += '</div>';
+
+    if (isOffDay && hasAnyMarks) {
+      html += '<div class="att-leave-banner" role="status"><re-icon icon="calendar-x" size="15"></re-icon><span>This date is marked as <strong>' + escapeHtml(offLabel) + '</strong> in the calendar, but recorded attendance exists below.</span></div>';
+    }
+
+    // ── Schedule & Period Sessions Card ──
+    html += '<section class="ro-section-card">';
+    html += '  <div class="ro-section-hd">';
+    html += '    <div class="ro-section-title-wrap">';
+    html += '      <span class="ro-section-title">Schedule &amp; Period Sessions</span>';
+    html += '      <span class="ro-count-pill">' + activePeriodsCount + ' / ' + (data.periods || []).length + ' scheduled</span>';
+    html += '    </div>';
+    html += '    <button type="button" class="ro-matrix-btn' + (rosterState.selectedPeriod === null ? ' act' : '') + '" onclick="window.toggleRosterPeriod(null)">';
+    html += '      <span class="ro-dot" aria-hidden="true"></span> Full-Day Matrix';
+    html += '    </button>';
+    html += '  </div>';
+
+    html += '  <div class="att-period-strip ro-period-grid">';
     (data.periods || []).forEach(function (p) {
       var isAct = rosterState.selectedPeriod === p.number;
       var methodClass = 'method-' + (p.method || 'manual').toLowerCase().replace(/[^a-z0-9]/g, '-');
-      html += '<div class="att-period-chip ' + (isAct ? 'act' : '') + '" onclick="window.toggleRosterPeriod(' + p.number + ')">';
-      html += '<span class="att-pchip-num">P' + p.number + '</span>';
-      html += '<span class="att-pchip-method ' + methodClass + '">' + escapeHtml(p.method) + '</span>';
-      html += '<div><div class="att-pchip-sub" title="' + escapeHtml(p.subject.name || '') + '">' + escapeHtml(p.subject.name || 'Period ' + p.number) + '</div>';
-      var teacherInfo = escapeHtml(p.teacher.name || '—') + (p.room ? ' · Rm ' + escapeHtml(p.room) : '');
+      var isSpanCont = Boolean(p.span > 1 && p.isSpanContinuation);
+      var metaParts = [];
+      if (p.teacher && p.teacher.name) metaParts.push(escapeHtml(p.teacher.name));
+      if (p.room) metaParts.push('Rm ' + escapeHtml(p.room));
       if (p.markedAt) {
-        teacherInfo += ' · ' + new Date(p.markedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+        metaParts.push(new Date(p.markedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }));
       } else if (p.span > 1) {
-        teacherInfo += p.isSpanContinuation ? ' · Cont. of P' + p.spanRootPeriod : ' · ' + p.span + ' Periods';
+        metaParts.push(isSpanCont ? ('Cont. of P' + p.spanRootPeriod) : (p.span + ' Periods'));
       }
-      html += '<div class="att-pchip-teacher" title="' + escapeHtml(teacherInfo) + '">' + teacherInfo + '</div></div>';
-      html += '</div>';
-    });
-    html += '</div>';
+      var teacherInfo = metaParts.length ? metaParts.join(' · ') : '—';
+      var subjName = (p.subject && p.subject.name) ? p.subject.name : ('Period ' + p.number);
 
-    // Filter Chips
-    html += '<div class="att-filter-chips">';
-    html += '<span style="font-size:11px;font-weight:700;color:var(--tmu);margin-right:4px;">FILTER:</span>';
+      html += '<button type="button" class="att-period-chip ro-pcard' + (isAct ? ' act' : '') + (p.method === 'Unscheduled' ? ' is-idle' : '') + '" onclick="window.toggleRosterPeriod(' + p.number + ')">';
+      html += '  <div class="ro-pcard-top">';
+      html += '    <span class="ro-pnum">P' + p.number + '</span>';
+      html += '    <span class="att-pchip-method ro-pmethod ' + methodClass + '">' + escapeHtml(p.method) + '</span>';
+      html += '  </div>';
+      html += '  <div class="att-pchip-sub ro-psub" title="' + escapeHtml(subjName) + '">' + escapeHtml(subjName) + '</div>';
+      html += '  <div class="att-pchip-teacher ro-pmeta" title="' + escapeHtml(teacherInfo) + '">' + teacherInfo + '</div>';
+      html += '</button>';
+    });
+    html += '  </div>';
+    html += '</section>';
+
+    // ── Filter Toolbar + Matrix Card ──
+    html += '<section class="ro-table-card">';
+    html += '  <div class="ro-table-toolbar">';
+    html += '    <div class="ro-seg-filters" role="tablist" aria-label="Filter students">';
     var chips = [
       { id: 'all', label: 'All Students' },
       { id: 'absent', label: 'Absent' },
@@ -362,12 +589,18 @@
     ];
     chips.forEach(function (c) {
       var isAct = rosterState.activeFilter === c.id;
-      html += '<button class="att-fchip ' + (isAct ? 'act' : '') + '" onclick="window.setRosterFilter(\'' + c.id + '\')">' + escapeHtml(c.label) + '</button>';
+      html += '<button type="button" role="tab" aria-selected="' + (isAct ? 'true' : 'false') + '" class="ro-seg-btn' + (isAct ? ' act' : '') + '" onclick="window.setRosterFilter(\'' + c.id + '\')">' + escapeHtml(c.label) + '</button>';
     });
-    html += '</div>';
-
-    // Main Table Placeholder
-    html += '<div id="roster-table-container"></div>';
+    html += '    </div>';
+    html += '    <div class="ro-legend" aria-hidden="true">';
+    html += '      <span><i class="ro-lg is-p">P</i> Present</span>';
+    html += '      <span><i class="ro-lg is-a">A</i> Absent</span>';
+    html += '      <span><i class="ro-lg is-l">L</i> Leave/OD</span>';
+    html += '      <span><i class="ro-lg is-d">–</i> Unmarked</span>';
+    html += '    </div>';
+    html += '  </div>';
+    html += '  <div id="roster-table-container"></div>';
+    html += '</section>';
 
     bodyEl.innerHTML = html;
     renderRosterTable();
@@ -449,19 +682,20 @@
         for (var c = 0; c < cells.length; c++) {
           var glyph = cells[c];
           var cellClass = 'att-glyph-dash';
-          if (glyph === 'P') cellClass = 'att-glyph-p';
-          else if (glyph === 'A') cellClass = 'att-glyph-ab';
-          else if (glyph === 'L' || glyph === 'O') cellClass = 'att-glyph-l';
-          html += '<td class="' + cellClass + '">' + glyph + '</td>';
+          var pillCls = 'is-d';
+          if (glyph === 'P') { cellClass = 'att-glyph-p'; pillCls = 'is-p'; }
+          else if (glyph === 'A') { cellClass = 'att-glyph-ab'; pillCls = 'is-a'; }
+          else if (glyph === 'L' || glyph === 'O') { cellClass = 'att-glyph-l'; pillCls = 'is-l'; }
+          html += '<td class="' + cellClass + '"><span class="ro-cell-pill ' + pillCls + '">' + escapeHtml(glyph) + '</span></td>';
         }
         var pctHtml = (st.dayPct === null || st.dayPct === undefined || !isFinite(st.dayPct))
-          ? '<td style="font-weight:600;color:var(--tmu);">—</td>'
-          : '<td style="font-weight:700;color:' + (st.dayPct < 75 ? '#dc2626' : (st.dayPct < 85 ? '#d97706' : '#16a34a')) + ';">' + st.dayPct + '%</td>';
+          ? '<td><span class="ro-pct is-na">—</span></td>'
+          : '<td><span class="ro-pct ' + (st.dayPct < 75 ? 'is-low' : (st.dayPct < 85 ? 'is-mid' : 'is-ok')) + '">' + st.dayPct + '%</span></td>';
         html += pctHtml;
       } else {
         // Forensic Details Cells
-        var statusColor = st.status === 'P' ? '#16a34a' : (st.status === 'AB' ? '#dc2626' : '#64748b');
-        html += '<td style="font-weight:800;color:' + statusColor + ';">' + escapeHtml(st.status) + '</td>';
+        var stPillCls = st.status === 'P' ? 'is-p' : ((st.status === 'AB' || st.status === 'A') ? 'is-a' : 'is-d');
+        html += '<td><span class="ro-cell-pill ' + stPillCls + '">' + escapeHtml(st.status) + '</span></td>';
 
         var timeStr = st.markedAt
           ? new Date(st.markedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })

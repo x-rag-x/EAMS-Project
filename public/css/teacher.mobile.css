@@ -241,8 +241,9 @@ html.mob .page-hd > div:not(.page-actions) { display: none !important; }
 html.mob .page-hd { display: block; margin: 0; }
 html.mob .page-hd .page-actions { display: flex; gap: 8px; width: 100%; margin: 0 0 12px; }
 html.mob .page-hd .page-actions > * { flex: 1 1 0; }
-html.mob .page-hd .page-actions :is([onclick*="refresh"], [onclick*="Refresh"], [onclick*="loadMyTeacherLeaves"], [onclick*="renderGrievances"], [onclick*="export"], [onclick*="print"], [onclick*="Print"]) { display: none; }
-html.mob .page-hd .page-actions:not(:has(> :not([onclick*="refresh"], [onclick*="Refresh"], [onclick*="loadMyTeacherLeaves"], [onclick*="renderGrievances"], [onclick*="export"], [onclick*="print"], [onclick*="Print"]))) { display: none; }
+html.mob .page-hd .page-actions :is([onclick*="refresh"], [onclick*="Refresh"], [onclick*="renderGrievances"], [onclick*="export"], [onclick*="print"], [onclick*="Print"]) { display: none; }
+html.mob .page-hd .page-actions:not(:has(> :not([onclick*="refresh"], [onclick*="Refresh"], [onclick*="renderGrievances"], [onclick*="export"], [onclick*="print"], [onclick*="Print"]))) { display: none; }
+html.mob #pg-my-leaves .page-hd .page-actions [onclick*="loadMyTeacherLeaves"] { flex: 0 0 auto; display: inline-flex; }
 html.mob .pg :is(.btn-pri, .btn-out, .btno) { min-height: 46px; border-radius: 15px; font-size: 14px; }
 html.mob .pg .btn-pri { background: var(--gD); box-shadow: none; }
 html.mob .pg .card { border: 0; border-radius: 20px; box-shadow: var(--mob-shadow); }
@@ -327,9 +328,10 @@ html.mob .t-stat-mini { display: block; min-width: 0; padding: 0 4px; border: 0;
 html.mob .t-stat-mini + .t-stat-mini { box-shadow: -1px 0 0 var(--mob-line); }
 html.mob .t-stat-icon { display: none; }
 html.mob .t-stat-val { font-size: 20px; line-height: 1.2; }
-html.mob .t-stat-label { margin-top: 2px; font-size: 12px; font-weight: 500; line-height: 1.3; letter-spacing: 0; text-transform: none; color: var(--mob-soft); overflow-wrap: anywhere; }
+html.mob .t-stat-label { margin-top: 2px; font-size: 10.5px; font-weight: 500; line-height: 1.25; letter-spacing: 0; text-transform: none; color: var(--mob-soft); overflow-wrap: normal; word-break: keep-all; }
 html.mob #pg-my-leaves .card > div:first-child:has(strong):not(:has(table)) { display: none !important; }
-html.mob #tl-apps-tbody tr > td { grid-column: 1 / -1; }
+html.mob #tl-apps-tbody tr > td { grid-column: 1 / -1; background: transparent !important; }
+html.mob #tl-apps-tbody tr.tl-row-cancelled { opacity: 0.88; }
 html.mob #tl-apps-tbody td:nth-child(2) { grid-area: 1 / 1; font-weight: 600; color: var(--td); }
 html.mob #tl-apps-tbody td:nth-child(8) { grid-area: 1 / 2; }
 html.mob #tl-apps-tbody td:nth-child(3) { grid-area: 2 / 1; font-size: 14px; color: var(--td); }

@@ -6,7 +6,7 @@
 
 <p> <strong>Electronic Attendance, Weft Timetable Studio &amp; Campus Operations Platform</strong><br /> <em>One unified, zero-framework institutional platform for students, faculty, coordinators, HODs, principals, smart boards, and admins.</em> </p>
 
-<p> <a href="https://github.com/x-rag-x/EAMS-Project/actions/workflows/ci.yml"><img src="https://github.com/x-rag-x/EAMS-Project/actions/workflows/ci.yml/badge.svg" alt="CI" /></a> <img src="https://img.shields.io/badge/release-v3.14-1b5e20?style=flat-square" alt="Release v3.14" /> <img src="https://img.shields.io/badge/runtime-Node.js%2024%20%2B%20Express%204-2e7d32?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 24 and Express 4" /> <img src="https://img.shields.io/badge/database-MongoDB%20%C2%B7%20Mongoose%209-388e3c?style=flat-square&logo=mongodb&logoColor=white" alt="MongoDB Mongoose 9" /> <img src="https://img.shields.io/badge/realtime-4%20WebSocket%20Channels-388e3c?style=flat-square" alt="4 WebSocket Channels" /> <img src="https://img.shields.io/badge/frontend-Zero--Framework%20HTML%2FCSS%2FJS-4caf50?style=flat-square" alt="Zero-Framework Frontend" /> <img src="https://img.shields.io/badge/qa-10--Ring%20Audit%20%2B%20Playwright-1b5e20?style=flat-square" alt="10-Ring QA" /> </p>
+<p> <a href="https://github.com/x-rag-x/EAMS-Project/actions/workflows/ci.yml"><img src="https://github.com/x-rag-x/EAMS-Project/actions/workflows/ci.yml/badge.svg" alt="CI" /></a> <img src="https://img.shields.io/badge/release-v3.15-1b5e20?style=flat-square" alt="Release v3.15" /> <img src="https://img.shields.io/badge/runtime-Node.js%2024%20%2B%20Express%204-2e7d32?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 24 and Express 4" /> <img src="https://img.shields.io/badge/database-MongoDB%20%C2%B7%20Mongoose%209-388e3c?style=flat-square&logo=mongodb&logoColor=white" alt="MongoDB Mongoose 9" /> <img src="https://img.shields.io/badge/realtime-4%20WebSocket%20Channels-388e3c?style=flat-square" alt="4 WebSocket Channels" /> <img src="https://img.shields.io/badge/frontend-Zero--Framework%20HTML%2FCSS%2FJS-4caf50?style=flat-square" alt="Zero-Framework Frontend" /> <img src="https://img.shields.io/badge/qa-10--Ring%20Audit%20%2B%20Playwright-1b5e20?style=flat-square" alt="10-Ring QA" /> </p>
 
 <p> <a href="#core-pillars">Highlights</a> &nbsp;&bull;&nbsp; <a href="#system-architecture">Architecture</a> &nbsp;&bull;&nbsp; <a href="#deep-engineering">Engineering</a> &nbsp;&bull;&nbsp; <a href="#portals--role-matrix">19 Portals</a> &nbsp;&bull;&nbsp; <a href="#security--defense-in-depth">Security</a> &nbsp;&bull;&nbsp; <a href="#10-ring-audit--qa-architecture">10-Ring QA</a> &nbsp;&bull;&nbsp; <a href="#codebase-anatomy">Codebase</a> &nbsp;&bull;&nbsp; <a href="#design-system">Design System</a> &nbsp;&bull;&nbsp; <a href="#release-history">Releases</a> &nbsp;&bull;&nbsp; <a href="#author">Author</a> </p>
 
@@ -17,7 +17,7 @@
 </div>
 
 > [!NOTE]
-> This repository is published as a **view-only architectural and codebase showcase** of **Muster (`v3.14`)**. Browse the source tree, engineering notes, and 10-Ring audit architecture below to explore how the platform is built.
+> This repository is published as a **view-only architectural and codebase showcase** of **Muster (`v3.15`)**. Browse the source tree, engineering notes, and 10-Ring audit architecture below to explore how the platform is built.
 
 ---
 
@@ -311,11 +311,11 @@ See [CHANGELOG.md](CHANGELOG.md) for the complete version log.
 
 | Version | Date | Highlights |
 | :---: | :--- | :--- |
-| **`v3.14`** | 27 Dec 2026 | Closed all 34 open `v3.13` bugs (popups & hold-to-save, half-day leave & class cover, teacher/workload counts, logs, Smart Boards, backups & calendar), restored Admin *Attendance* lists with unified percentage & minimum rules, and consolidated CI on Node.js 24 |
+| **`v3.15`** | 27 Dec 2026 | Unified atomic `CODE-YY-NNNNNN` tracking IDs (with legacy support), split/merge multi-period teacher cover & searchable substitute finder, Roster off-day views, button watchdog, Trust `'disabled'` enum fix, and Ring 8 phone/popup fixes |
+| **`v3.14`** | 28 Dec 2026 | Closed all 34 open `v3.13` bugs (popups & hold-to-save, half-day leave & class cover, teacher/workload counts, logs, Smart Boards, backups & calendar), restored Admin *Attendance* lists with unified percentage & minimum rules, and consolidated CI on Node.js 24 |
 | **`v3.13`** | 27 Dec 2026 | Fixed all 100 `v3.12` audit bugs (leave/cover, drafts, calendar & working Saturdays, official counts, Rep Share/QR, backups & Smart Boards), added in-app Google Drive/Gmail linking & batch-semester sync, bell back-navigation, and go-live readiness |
 | **`v3.12`** | 26 Dec 2026 | Frontend improvements: cross-portal UI repairs, phone layouts & card tables for staff pages, unified popup frame (`popup.css`) & keyboard focus handling, hover-only tooltips |
 | **`v3.11`** | 25 Dec 2026 | Smart Board class materials & live cast, Forgot Password & session security, Controller Hub & 17 rights overhaul, 5-step Weft AutoGen (141 rules), combined-class attendance & weak-network mode, export safety, Node 22 & `/livez` |
-| **`v3.10`** | 20 Dec 2026 | Recursive settings merge, Hostel outing/home-leave enforcement, 138-rule Rulebook consolidation & locked go-live gates, portal XSS/DOM hardening |
 
 ---
 

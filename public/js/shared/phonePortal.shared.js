@@ -135,7 +135,7 @@
   }
 
   // ── Tables ──
-  var TABLES = 'table.tbl, table.data-table, table.stx-table, table.ug-table, table.yr-tbl, table.sm-table, table.pa-tbl, table.arc-table, table.bc-hist-table, table.ec-history-table, table.ss-table';
+  var TABLES = 'table.tbl, table.data-table, table.stx-table, table.ug-table, table.yr-tbl, table.sm-table, table.pa-tbl, table.arc-table, table.bc-hist-table, table.ec-history-table, table.ss-table, table.tr-table';
   // Real grids and tables that are as narrow as a phone already; popups are phase 3 of the plan
   var NOT = '.modal-bg table, .modal-backdrop table, .drawer table, .mg-rights table, .lv-matrix, .stx-skel-table, #pg-dash table, .mob table';
   /** Table id, or id of its body: "name on the card | fact | fact | fact", by the start of the table's own headings. A table
@@ -174,7 +174,7 @@
     'arb-dept': 'Class | Subject | %',
     'arb-overall': 'Department | Students | Overall',
     'arb-student': 'Name | Reg No | Overall',
-    'trust-students-tbody': 'Student | Class | Trust Score | Device',
+    'trust-students-tbody': 'Student | Class | Trust score | Phone',
     'trust-windows-tbody': 'Target | Start | End',
     'trust-queues-tbody': 'Student | Type | Submitted',
     'trust-disputes-tbody': 'Student | Event | Penalty',

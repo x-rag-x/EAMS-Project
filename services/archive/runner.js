@@ -80,9 +80,10 @@ async function releaseLock(jobId) {
   }
 }
 
-async function nextArchiveId(prefix = 'MSTR-ARC') {
-  const counter = await M.Counter.findByIdAndUpdate('archiveNo', { $inc: { seq: 1 } }, { returnDocument: 'after', upsert: true });
-  return `${prefix}-${String(counter.seq).padStart(4, '0')}`;
+async function nextArchiveId(prefix = 'ARB') {
+  const { nextTrackId } = require('../../utils/requestIds');
+  const norm = prefix === 'MSTR-ARC' ? 'ARB' : prefix === 'MSTR-GRV' ? 'ARG' : prefix;
+  return nextTrackId(norm);
 }
 
 function createRunner({ drive, store = mongoStore, now = () => new Date(), backoffMs = 2000 } = {}) {

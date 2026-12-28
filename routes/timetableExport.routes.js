@@ -11,8 +11,10 @@ const { escapeRegex } = require('../utils/search');
 const { getClientIp } = require('../utils/clientIp');
 const { logAction } = require('../utils/logAction');
 
-const PREFIX = 'TR-EPTT';
-const TRACK_ID_RE = /^TR-EPTT-\d+$/i;
+const { nextTrackId: allocTrackId } = require('../utils/requestIds');
+
+const PREFIX = 'TTX';
+const TRACK_ID_RE = /^(?:TR-EPTT-\d+|TTX-\d{2}-\d{6,})$/i;
 
 function canViewAll(user) {
   if (!user) return false;
@@ -36,13 +38,8 @@ function resolveUserRole(user) {
   return String(user.role || '');
 }
 
-async function nextTrackId(CounterModel = M.ExportCounter) {
-  const counter = await CounterModel.findOneAndUpdate(
-    { _id: PREFIX },
-    { $inc: { seq: 1 } },
-    { new: true, upsert: true }
-  );
-  return `${PREFIX}-${String(counter.seq).padStart(4, '0')}`;
+async function nextTrackId(CounterModel = M.Counter) {
+  return allocTrackId(PREFIX, { counter: CounterModel });
 }
 
 function pickFields(obj, keys) {
@@ -58,7 +55,7 @@ function createTimetableExportRouter(opts = {}) {
   const router = express.Router();
   const auth = opts.auth === undefined ? authMiddleware : opts.auth;
   const ExportModel = opts.ExportModel || M.TimetableExport;
-  const CounterModel = opts.CounterModel || M.ExportCounter;
+  const CounterModel = opts.CounterModel || M.Counter;
   const logFn = opts.logAction || logAction;
 
   router.use(express.json({ limit: '100kb' }));

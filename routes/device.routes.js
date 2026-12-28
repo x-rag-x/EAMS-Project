@@ -187,10 +187,11 @@ async function newCredential(student) {
   const devCfg = (await getSettings(['device']))?.device || {};
   const credTtlMin = devCfg.credentialTtlMin || 10;
   const cred = generate12CharCredential();
+  const { nextTrackId } = require('../utils/requestIds');
   return {
     cred,
     credHash: sha256(cred.raw),
-    ticketId: 'TKT-' + crypto.randomBytes(4).toString('hex').toUpperCase(),
+    ticketId: await nextTrackId('DRT'),
     expiresAt: new Date(Date.now() + credTtlMin * 60 * 1000),
     credTtlMin,
     maxAttempts: devCfg.credentialMaxAttempts || 5
@@ -243,9 +244,9 @@ router.get('/advisor-classes', authMiddleware, validate(S['GET /advisor-classes'
   if (!isSudoUser && !isSuper) {
     const openClasses = classResults.filter(c => c.windowOpen);
     if (openClasses.length === 0) {
-      return res.status(403).json({
-        error: 'Registration window is closed. Access denied.',
-        code: 'WINDOW_CLOSED',
+      return res.json({
+        ok: true,
+        windowClosed: true,
         classes: [],
         isAdvisor: classResults.length > 0,
         isAdmin: false
@@ -658,7 +659,8 @@ router.post('/register/key', validate(S['POST /register/key']), deviceClaimIpLim
   // Create or update pending device
   let deviceTrackId = ticket.deviceTrackId;
   if (!deviceTrackId) {
-    deviceTrackId = 'DV-' + crypto.randomBytes(5).toString('hex').toUpperCase();
+    const { nextTrackId } = require('../utils/requestIds');
+    deviceTrackId = await nextTrackId('DVC');
   }
 
   await M.StudentDevice.findOneAndUpdate(
@@ -940,7 +942,8 @@ router.post('/queue-request', authMiddleware, validate(S['POST /queue-request'])
     });
   }
 
-  const requestId = 'REQ-' + crypto.randomBytes(4).toString('hex').toUpperCase();
+  const { nextTrackId } = require('../utils/requestIds');
+  const requestId = await nextTrackId('DRR');
   await M.DeviceReplacementRequest.create({
     requestId,
     studentId: student._id,
@@ -1014,7 +1017,8 @@ router.post('/windows', authMiddleware, validate(S['POST /windows']), asyncHandl
     return res.status(400).json({ error: 'scope, from, and to dates are required' });
   }
 
-  const windowTrackId = 'RW-' + crypto.randomBytes(4).toString('hex').toUpperCase();
+  const { nextTrackId } = require('../utils/requestIds');
+  const windowTrackId = await nextTrackId('DRW');
   const targetDeptId = isSudoUser ? (deptId || null) : req.user.deptId;
   if (!isSudoUser && !targetDeptId) {
     return res.status(403).json({ error: 'Super Admin must belong to a department to create a registration window' });
@@ -1294,7 +1298,8 @@ router.post('/replacement-requests', authMiddleware, validate(S['POST /replaceme
     return res.status(429).json({ error: `Daily replacement request limit reached (max ${maxPerDay} per day).` });
   }
 
-  const requestId = 'RR-' + crypto.randomBytes(4).toString('hex').toUpperCase();
+  const { nextTrackId } = require('../utils/requestIds');
+  const requestId = await nextTrackId('DRR');
   const reqDoc = await M.DeviceReplacementRequest.create({
     requestId,
     studentId: student._id,

@@ -27,10 +27,10 @@ html, body { overflow-x: clip; }
 .ehc-actions { flex: 1 1 100%; flex-wrap: wrap; }
 
 /* ── Counters: two in a row ── */
-.prof-hero-stats { display: grid !important; }
+.prof-hero-stats, .tr-bands { display: grid !important; }
 .stats-grid { display: grid; }
-:is(.stats-row, .stats-grid, .ec-stats-row, .ug-stats-strip, .trust-kpis, #ov-stats-bar, #cal-stats-bar, .stx-kpis, .grv .kpis, .wf-dash .kpis, .prof-hero-stats) { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px !important; }
-:is(.stats-row, .stats-grid, .ec-stats-row, .ug-stats-strip, .trust-kpis, #ov-stats-bar, #cal-stats-bar, .stx-kpis, .grv .kpis, .wf-dash .kpis, .prof-hero-stats) > * { min-width: 0; }
+:is(.stats-row, .stats-grid, .ec-stats-row, .ug-stats-strip, .trust-kpis, .tr-bands, #ov-stats-bar, #cal-stats-bar, .stx-kpis, .grv .kpis, .wf-dash .kpis, .prof-hero-stats) { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px !important; }
+:is(.stats-row, .stats-grid, .ec-stats-row, .ug-stats-strip, .trust-kpis, .tr-bands, #ov-stats-bar, #cal-stats-bar, .stx-kpis, .grv .kpis, .wf-dash .kpis, .prof-hero-stats) > * { min-width: 0; }
 
 /* ── Table rows as cards ── */
 .phn-cards { display: block; width: 100% !important; min-width: 0 !important; background: none; }
@@ -50,7 +50,7 @@ html, body { overflow-x: clip; }
 .phn-cards > thead .phn-pick:has(input)::after { content: "Select all"; margin-left: 8px; }
 
 .phn-cards > tbody > tr {
-  position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px 10px; padding: 14px; border: 0 !important;
+  position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px 10px; height: auto !important; padding: 14px; border: 0 !important;
   border-top: 1px solid var(--br) !important; background: none; box-shadow: none; transform: none !important;
 }
 .phn-cards > tbody > tr:first-child { border-top: 0 !important; }
@@ -84,7 +84,7 @@ html, body { overflow-x: clip; }
 .phn-cards > tbody > tr.phn-note { display: block; }
 .phn-cards > tbody > tr.phn-note > td { text-align: center !important; padding: 18px 4px !important; }
 .phn-cards > tbody > tr.ui-skeleton-tr > td:nth-child(n + 4) { display: none; }
-:is(.tw, .tbl-wrap, .table-responsive, .table-wrap, .ss-wrap, .bc-hist-table-wrap, .sm-table-wrap, .arc-scroll, .stx-panel):has(> .phn-cards) { padding: 0; overflow: visible; }
+:is(.tw, .tbl-wrap, .table-responsive, .table-wrap, .ss-wrap, .bc-hist-table-wrap, .sm-table-wrap, .arc-scroll, .stx-panel, .tr-table-card):has(> .phn-cards) { padding: 0; overflow: visible; }
 
 /* ── Single pages ── */
 /* blocks that stand side by side on a computer */

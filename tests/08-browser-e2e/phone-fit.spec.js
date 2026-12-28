@@ -154,21 +154,21 @@ test('2.3 a table row is a card with its main facts, and the rest behind Details
   const card = page.locator('#trust-students-tbody tr', { hasText: 'Asha K' });
   await expect(card).toBeVisible({ timeout: 20000 });
   expect((await card.boundingBox()).width).toBeLessThanOrEqual(390);
-  await expect(card.locator('td[data-phn="Class / Dept"]')).toBeVisible();
-  await expect(card.locator('td[data-phn="Trust Score"]')).toBeVisible();
-  await expect(card.locator('td[data-phn="Advisor Consent"]')).toBeHidden();
+  await expect(card.locator('td[data-phn="Class"]')).toBeVisible();
+  await expect(card.locator('td[data-phn="Trust score"]')).toBeVisible();
+  await expect(card.locator('td[data-phn="Advisor consent"]')).toBeHidden();
   await card.getByRole('button', { name: 'Details' }).click();
-  await expect(card.locator('td[data-phn="Advisor Consent"]')).toBeVisible();
+  await expect(card.locator('td[data-phn="Advisor consent"]')).toBeVisible();
   await expect(card.getByRole('button', { name: 'Less' })).toHaveAttribute('aria-expanded', 'true');
   await expect(page.locator('#m-trust-drawer')).not.toHaveClass(/open/);
 
   await page.setViewportSize({ width: 1366, height: 768 });
-  await expect(card.locator('td')).toHaveCount(8);
+  await expect(card.locator('td')).toHaveCount(7);
   await expect(card.locator('td').last()).toHaveCSS('display', 'table-cell');
 });
 
 test('2.4 counters stand two in a row', async ({ page }) => {
-  for (const [address, card] of [['/admin/department', '#stats-dept > *'], ['/rooms/explorer', '.facilities-kpi-row > *'], ['/control/users/students', '#ug-stats-strip > *'], ['/admin/trust/students', '.trust-kpis > *']]) {
+  for (const [address, card] of [['/admin/department', '#stats-dept > *'], ['/rooms/explorer', '.facilities-kpi-row > *'], ['/control/users/students', '#ug-stats-strip > *'], ['/admin/trust/students', '.tr-bands > *']]) {
     await open(page, 'sudo', address);
     await expect(page.locator(card).nth(1), address).toBeVisible({ timeout: 20000 });
     await expect(async () => { // a page may draw its counters again while they are measured

@@ -725,8 +725,9 @@ router.post('/upload', authMiddleware, teacherOnly, fileUploadLimiter, uploadGat
     deduplicated = true; // the copy that was just stored is removed when the response closes
   } else {
     const needsNorm = (meta.kind === 'ppt') || (meta.kind === 'video' && ext === '.mkv');
+    const { nextTrackId } = require('../utils/requestIds');
     material = await M.SessionMaterial.create({
-      trackId: 'MAT-' + crypto.randomBytes(4).toString('hex').toUpperCase(),
+      trackId: await nextTrackId('MAT'),
       ownerTeacherTrackId: tid,
       ownerTeacherName: req.user.fullName || req.user.name || tid,
       deptCode: String(req.user.deptCode || '').toUpperCase(),
@@ -782,8 +783,9 @@ router.post('/link', authMiddleware, teacherOnly, validate(S['POST /link']), asy
   const visibility = req.body.visibility === 'class_students' ? 'class_students' : 'board_only';
   const sessionIds = Array.isArray(req.body.sessionIds) ? req.body.sessionIds.filter(isValidSlotRefOrId) : [];
 
+  const { nextTrackId } = require('../utils/requestIds');
   const material = await M.SessionMaterial.create({
-    trackId: 'MAT-' + crypto.randomBytes(4).toString('hex').toUpperCase(),
+    trackId: await nextTrackId('MAT'),
     ownerTeacherTrackId: tid,
     ownerTeacherName: req.user.fullName || req.user.name || tid,
     deptCode: String(req.user.deptCode || '').toUpperCase(),

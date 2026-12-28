@@ -44,12 +44,8 @@ function timingSafeHexEqual(a, b) {
 }
 
 async function nextUnifiedExportTrackId() {
-  const counter = await M.Counter.findByIdAndUpdate(
-    'exportId',
-    { $inc: { seq: 1 } },
-    { returnDocument: 'after', upsert: true }
-  );
-  return `TR-EXP-${String(counter.seq).padStart(6, '0')}`;
+  const { nextTrackId } = require('../utils/requestIds');
+  return nextTrackId('EXP');
 }
 
 function isStudentUser(user) {

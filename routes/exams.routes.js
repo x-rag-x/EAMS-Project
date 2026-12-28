@@ -128,7 +128,7 @@ async function markExamDatesInCalendar(dates, sem, yr, title, isFinalized, examT
             timing: yearsToMark.includes(y) ? examTiming : { start: '08:30', end: '16:30' },
             examTrackId: yearsToMark.includes(y) ? (examTrackId || '') : ''
           }));
-      const trackId = `TR-CAL${year}${month}${String(d.getUTCDate()).padStart(2, '0')}-${Date.now()}`;
+      const trackId = `CAL-${year}${month}${String(d.getUTCDate()).padStart(2, '0')}`;
       await M.CalendarDay.create({
         CalendarTrackId: trackId,
         date: d,
@@ -271,7 +271,8 @@ router.post('/', authMiddleware, requirePage('manage', 'create', { tab: 'exam' }
     return res.status(400).json({ error: 'At least one exam date or session is required' });
   }
 
-  const trackId = `TR-EXM${Date.now()}-${Math.random().toString(36).substr(2, 9).toUpperCase()}`;
+  const { nextTrackId } = require('../utils/requestIds');
+  const trackId = await nextTrackId('EXM');
   const actorName = (req.user && (req.user.name || req.user.fullName || req.user.username)) || 'Admin';
 
   const examData = {
@@ -309,7 +310,6 @@ router.post('/', authMiddleware, requirePage('manage', 'create', { tab: 'exam' }
   });
 
   const adderId = (req.user && (req.user.trackId || req.user._id)) || null;
-  const nextLogTrackId = await getNextLogTrackId();
   await logAction(
     adderId,
     actorName,
@@ -323,7 +323,6 @@ router.post('/', authMiddleware, requirePage('manage', 'create', { tab: 'exam' }
     {
       module: 'manage',
       subType: 'entry-create',
-      trackId: nextLogTrackId,
       changes: { before: null, after: exam.toObject ? exam.toObject() : exam }
     }
   );
@@ -445,7 +444,6 @@ router.put('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'exam' }
   }
 
   const actorId = (req.user && (req.user.trackId || req.user._id)) || null;
-  const nextLogTrackId = await getNextLogTrackId();
   await logAction(
     actorId,
     actorName,
@@ -459,7 +457,6 @@ router.put('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'exam' }
     {
       module: 'manage',
       subType: 'field-edit',
-      trackId: nextLogTrackId,
       changes: { before: prevExam, after: exam }
     }
   );
@@ -560,7 +557,6 @@ router.post('/:id/cancel', authMiddleware, requirePage('manage', 'edit', { tab: 
   await unmarkExamDatesInCalendar(exam.Dates, exam.semester, exam.year, exam.ExamTrackId, exam.title);
 
   const actorId = (req.user && (req.user.trackId || req.user._id)) || null;
-  const nextLogTrackId = await getNextLogTrackId();
   await logAction(
     actorId,
     actorName,
@@ -571,7 +567,7 @@ router.post('/:id/cancel', authMiddleware, requirePage('manage', 'edit', { tab: 
     'warning',
     req.ip,
     req.user.sessionId,
-    { trackId: nextLogTrackId, examId: exam.ExamTrackId }
+    { examId: exam.ExamTrackId }
   );
 
   res.json({ ok: true, message: 'Exam cancelled and calendar marks released', data: exam });
@@ -597,7 +593,6 @@ router.delete('/:id', authMiddleware, requirePage('manage', 'delete', { tab: 'ex
 
   const actorName = (req.user && (req.user.name || req.user.fullName || req.user.username)) || 'Admin';
   const actorId   = (req.user && (req.user.trackId || req.user._id)) || null;
-  const nextLogTrackId = await getNextLogTrackId();
   await logAction(
     actorId,
     actorName,
@@ -611,7 +606,6 @@ router.delete('/:id', authMiddleware, requirePage('manage', 'delete', { tab: 'ex
     {
       module: 'manage',
       subType: 'entry-delete',
-      trackId: nextLogTrackId,
       changes: { before: exam, after: null }
     }
   );

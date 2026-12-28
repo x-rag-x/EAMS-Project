@@ -1584,6 +1584,23 @@
     }
   }
 
+  // Wire Drive modal close/cancel buttons on script load so the X works even before visiting the Drive tab
+  function bindModalCloseButtons() {
+    var pairs = [
+      ['drv-oauth-modal-close', 'drv-oauth-modal'],
+      ['drv-oauth-modal-cancel', 'drv-oauth-modal'],
+      ['drv-change-close', 'drv-change-modal'],
+      ['drv-change-cancel', 'drv-change-modal']
+    ];
+    pairs.forEach(function (pair) {
+      var btn = el(pair[0]);
+      if (!btn || btn._drvCloseBound) return;
+      btn._drvCloseBound = true;
+      btn.addEventListener('click', function () { closeModal(el(pair[1])); });
+    });
+  }
+  bindModalCloseButtons();
+
   window.driveMgr = {
     init: function () {
       bindOnce();

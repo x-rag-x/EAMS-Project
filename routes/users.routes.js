@@ -357,7 +357,7 @@ router.get('/restriction-history', authMiddleware, requirePage('control', 'view'
     if (l.action === 'EXPORT_ACCESS_DENIED_RESTRICTED' || l.action === 'Login Failed (Locked)' || l.action === 'Location Access Denied / Timed Out (Account Locked)') {
       if (!targetName && l.userName) targetName = l.userName;
       const rawTid = l.trackId ? String(l.trackId) : '';
-      if (!targetTrackId && rawTid && !/^[a-f0-9]{24}$/i.test(rawTid) && !/^TR-EXP-/i.test(rawTid)) {
+      if (!targetTrackId && rawTid && !/^[a-f0-9]{24}$/i.test(rawTid) && !/^(?:TR-EXP-|EXP-\d{2}-)/i.test(rawTid)) {
         targetTrackId = rawTid;
       }
       if (!targetRole && l.role) targetRole = String(l.role).toLowerCase();

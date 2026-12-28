@@ -1,7 +1,8 @@
 const mongoose = require('mongoose');
 
 const LeaveRequestSchema = new mongoose.Schema({
-  requestId:      { type: String, maxlength: 64, trim: true }, // LV-YYYY-XXXXXX
+  requestId:      { type: String, maxlength: 64, trim: true }, // SLV-YY-NNNNNN (legacy: TR-LEV- / LV- / SA-)
+  source:         { type: String, enum: ['portal', 'hostel', 'self_absent', 'advisor', ''], default: '', maxlength: 32, trim: true },
   // Optional: a class rep applying for leave names the classmate who may mark Rep Share attendance on these dates only.
   substituteRepId:      { type: mongoose.Schema.Types.ObjectId, ref: 'Student', default: null },
   substituteRepTrackId: { type: String, default: '', maxlength: 64, trim: true },
@@ -76,7 +77,7 @@ LeaveRequestSchema.index({ studentTrackId: 1, dates: 1, status: 1 });
 LeaveRequestSchema.index({ studentTrackId: 1, fromDate: 1, toDate: 1 });
 
 const TeacherLeaveRequestSchema = new mongoose.Schema({
-  requestId:        { type: String, maxlength: 64, trim: true }, // FL-YYYY-XXXXXX
+  requestId:        { type: String, maxlength: 64, trim: true }, // FLV-YY-NNNNNN (legacy: FL-YYYY-NNNNNN)
   teacherId:        { type: mongoose.Schema.Types.ObjectId, ref: 'Teacher', required: true },
   teacherTrackId:   { type: String, required: true, maxlength: 64, trim: true },
   teacherName:      { type: String, required: true, maxlength: 120, trim: true },
@@ -138,6 +139,7 @@ const TeacherLeaveRequestSchema = new mongoose.Schema({
   substituteTeacherTrackId: { type: String, default: '', maxlength: 64, trim: true },
   substituteTeacherName:    { type: String, default: '', maxlength: 120, trim: true },
   substitutions: { type: [{
+    slotTrackId:              { type: String, default: '', maxlength: 64, trim: true }, // FLV-YY-NNNNNN-S01
     date:                     { type: String, required: true, maxlength: 64, trim: true }, // YYYY-MM-DD
     day:                      { type: String, required: true, maxlength: 64, trim: true }, // 'Monday', 'Tuesday', etc.
     periodNumber:             { type: Number, required: true },
@@ -177,8 +179,15 @@ TeacherLeaveRequestSchema.index({ 'substitutions.substituteTeacherTrackId': 1, '
 
 TeacherLeaveRequestSchema.pre('save', async function() {
   if (!this.requestId) {
-    const { getNextRequestId } = require('../utils/requestIds');
-    this.requestId = await getNextRequestId('FL');
+    const { nextTrackId } = require('../utils/requestIds');
+    this.requestId = await nextTrackId('FLV');
+  }
+  if (Array.isArray(this.substitutions) && this.requestId) {
+    this.substitutions.forEach((s, i) => {
+      if (s && !s.slotTrackId) {
+        s.slotTrackId = `${this.requestId}-S${String(i + 1).padStart(2, '0')}`;
+      }
+    });
   }
 });
 

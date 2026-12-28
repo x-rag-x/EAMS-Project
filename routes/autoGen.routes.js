@@ -779,13 +779,11 @@ const sessionView = (doc) => ({
 });
 
 async function generateSessionTrackId() {
-  try {
-    if (ttAccess.isModelQueryable(M.Counter, 'findByIdAndUpdate')) {
-      return await getNextTrackId('TR-AGSN');
-    }
-  } catch (_) {}
-  const num = String(Math.floor(1000 + (crypto.randomBytes(2).readUInt16BE(0) % 9000)));
-  return `TR-AGSN-${num}`;
+  if (ttAccess.isModelQueryable(M.Counter, 'findByIdAndUpdate')) {
+    return await getNextTrackId('AGS');
+  }
+  const yy = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Kolkata', year: '2-digit' }).format(new Date());
+  return `AGS-${yy}-${String(crypto.randomInt(100000, 1000000))}`;
 }
 
 // POST /api/autogen/sessions — Upsert normal DB progress snapshot per trackId (+ SHA-256 integrity hash)

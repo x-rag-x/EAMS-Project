@@ -55,7 +55,7 @@ describe('3.14: bugs left open by 3.13', () => {
     const r = await get(sudo, '/api/timetable/facility-logs?limit=30');
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const row = r.body.data.find((l) => l.action === 'Room Updated');
-    assert.match(row.logId, /^TR-LOG-/);
+    assert.match(row.logId, /^(?:AUD-\d{2}-\d{6,}|TR-LOG-)/);
     assert.equal(row.performedBy, 'QA Sudo');
     assert.equal(row.ip, '127.0.0.1');
   });

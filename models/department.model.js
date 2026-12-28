@@ -38,6 +38,10 @@ DepartmentSchema.pre('save', function () {
 });
 
 DepartmentSchema.index({ category: 1 });
+DepartmentSchema.index(
+  { twoLetterCode: 1 },
+  { unique: true, partialFilterExpression: { twoLetterCode: { $type: 'string', $gt: '' } } }
+);
 
 module.exports = {
   Department: mongoose.model('Department', DepartmentSchema),

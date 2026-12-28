@@ -74,7 +74,7 @@ async function studentRecord(drive, archiveId, ref) {
 /** Turns a search box into keyed tokens (A-S7). */
 function searchTokens(q, keys) {
   const text = String(q || '').trim();
-  if (/^GRV-\d+$/i.test(text)) return [C.token(`ticket:${text.toUpperCase()}`, keys)];
+  if (/^GRV-(?:\d+|\d{2}-\d{6,})$/i.test(text)) return [C.token(`ticket:${text.toUpperCase()}`, keys)];
   const compact = text.replace(/\s+/g, '').toUpperCase();
   if (/\d/.test(compact) && /^[A-Z0-9]+$/.test(compact) && /\d{3,}/.test(compact)) {
     if (compact.length < MIN_DIGITS) throw new ArchiveError(400, 'TOO_SHORT', `Type at least ${MIN_DIGITS} characters of the register number`);

@@ -1078,7 +1078,7 @@ router.post('/retro-claims', validate(S['POST /retro-claims']), odCreateLimiter,
   const primaryClassName = normalizedStudents[0]?.className || '';
 
   const claim = await M.OdRetroClaim.create({
-    claimId: generateRetroClaimId(),
+    claimId: await generateRetroClaimId(),
     claimType,
     title: sanitizeToString(title),
     organizerOrDoctor: sanitizeToString(organizerOrDoctor),

@@ -112,7 +112,6 @@ router.post('/:id/release', authMiddleware, validate(S['POST /:id/release']), as
   shift.status = 'released';
   await shift.save();
 
-  const nextLogTrackId = await getNextLogTrackId();
   await logAction(
     req.user.trackId || req.user._id,
     req.user.name || req.user.fullName || req.user.username || 'TTC',
@@ -123,7 +122,7 @@ router.post('/:id/release', authMiddleware, validate(S['POST /:id/release']), as
     'info',
     req.ip,
     req.user.sessionId,
-    { module: 'timetable', shiftId: shift._id, date: shift.date, trackId: nextLogTrackId }
+    { module: 'timetable', shiftId: shift._id, date: shift.date }
   );
 
   return res.json({ ok: true, message: 'Hall shift released.' });

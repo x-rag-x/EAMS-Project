@@ -497,7 +497,7 @@
 
     // ── Footer Row: Class Present Counts ──
     html += '<tr style="background:#f8fafc;font-weight:800;">';
-    html += '<td colspan="3" class="att-col-sticky-3" style="text-align:right;padding-right:12px;background:#f1f5f9;">Class Present</td>';
+    html += '<td colspan="3" class="att-col-sticky-span" style="text-align:right;padding-right:12px;background:#f1f5f9;">Class Present</td>';
 
     if (isDayView) {
       days.forEach(function (day, dIdx) {

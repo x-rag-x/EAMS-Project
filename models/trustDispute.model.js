@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 
 /**
@@ -13,9 +14,7 @@ const TrustDisputeSchema = new mongoose.Schema({
     required: true,
     unique: true,
     trim: true,
-    default: function () {
-      return 'DISP-' + Math.random().toString(36).substring(2, 8).toUpperCase() + Date.now().toString(36).toUpperCase();
-    }, maxlength: 64
+    maxlength: 64
   },
   studentId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -169,6 +168,17 @@ const TrustDisputeSchema = new mongoose.Schema({
     resolvedAt: { type: Date, default: null }
   }
 }, { timestamps: true });
+
+TrustDisputeSchema.pre('validate', async function () {
+  if (this.disputeTrackId) return;
+  try {
+    const { nextTrackId } = require('../utils/requestIds');
+    this.disputeTrackId = await nextTrackId('DSP');
+  } catch (_) {
+    const yy = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Kolkata', year: '2-digit' }).format(new Date());
+    this.disputeTrackId = `DSP-${yy}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  }
+});
 
 TrustDisputeSchema.index({ studentId: 1, eventId: 1 });
 TrustDisputeSchema.index({ deptId: 1, status: 1 });

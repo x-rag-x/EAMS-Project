@@ -1568,6 +1568,7 @@ router.post('/leaves', validate(S['POST /leaves']), asyncHandler(async (req, res
           const LeaveModel = M.StudentLeaveRequest || M.StudentLeave;
           const acadLeave = await LeaveModel.create({
             requestId,
+            source: 'hostel',
             studentId: student._id,
             studentTrackId: student.trackId,
             studentName: student.fullName || student.name || 'Student',

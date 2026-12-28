@@ -100,7 +100,15 @@ async function applyTrustEvent(params) {
   let currentLockReason = student.trust?.lockReason || '';
   let currentLockEventId = student.trust?.lockEventId || '';
 
-  const eventId = 'TE-' + Math.random().toString(36).substring(2, 9).toUpperCase() + Date.now().toString(36).toUpperCase();
+  let eventId;
+  try {
+    const { nextTrackId } = require('./requestIds');
+    eventId = await nextTrackId('TEV');
+  } catch (_) {
+    const crypto = require('crypto');
+    const yy = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Kolkata', year: '2-digit' }).format(new Date());
+    eventId = `TEV-${yy}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  }
 
   if (lockDays && lockDays > 0) {
     lockedUntil = new Date(Date.now() + lockDays * 24 * 60 * 60 * 1000);

@@ -1122,9 +1122,9 @@ if (window.MusterSidebar) window.MusterSidebar.configure({ profile: openUserProf
     bellBtn.focus();
   }
 
-  // Intercept left-clicks on selector header bell & account-menu Notifications link (capture phase beats notifications.page.js)
+  // Intercept left-clicks on selector header bell (capture phase beats notifications.page.js); profile menu link navigates directly to Notifications
   document.addEventListener('click', function (e) {
-    var target = e.target.closest && e.target.closest('#hb-bell, #msb-menu [data-msb="notifications"]');
+    var target = e.target.closest && e.target.closest('#hb-bell');
     if (!target) return;
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
     e.preventDefault();

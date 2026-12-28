@@ -371,14 +371,8 @@ async function bookMaintenanceWindow({ commitTrackId, startTime, durationMinutes
         };
       }
 
-      // Generate window trackId e.g. MW-2026-000001
-      let windowTrackId = '';
-      try {
-        windowTrackId = await getNextRequestId('MW');
-      } catch (_) {
-        const count = await M.MaintenanceWindow.countDocuments({});
-        windowTrackId = `MW-${new Date().getFullYear()}-${String(count + 1).padStart(4, '0')}`;
-      }
+      // Generate window trackId e.g. MWT-26-000001
+      const windowTrackId = await getNextRequestId('MWT');
 
       const coordUser = req?.user || actor || commit.author;
       const coordId = coordUser?._id || coordUser?.id || commit.author?.id;

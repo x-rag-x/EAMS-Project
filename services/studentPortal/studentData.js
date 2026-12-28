@@ -351,10 +351,11 @@ async function createSelfAbsent(reqUser, body, nowP, deps) {
     record.daysCount = Math.round((n / cfg.periodsPerDay) * 100) / 100;
     await record.save();
   } else {
-    const { generateNumericCode } = require('../../utils/codeGenerator');
+    const { nextTrackId } = require('../../utils/requestIds');
     const n = check.toAdd.length;
     record = await M.LeaveRequest.create({
-      requestId: 'SA-' + nowP.dateStr.replace(/-/g, '') + '-' + generateNumericCode(6),
+      requestId: await nextTrackId('SLV'),
+      source: 'self_absent',
       studentId: student._id, studentTrackId: student.trackId,
       studentName: student.fullName || student.name || reqUser.name, studentRegNo: student.registerNo || student.regNo || '',
       classId: student.classId || plan.cls._id, className: student.class || plan.cls.name || 'Class',

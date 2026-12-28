@@ -111,15 +111,14 @@ test('1.6 Rooms: Broadcast Notice opens, lists the blocks, sends and closes', as
 
 test('1.7 Trust & Devices: the requests and the sharing cases load', async ({ page }) => {
   const log = await open(page, seed.sudo, '/admin/trust/queues');
-  const requests = page.locator('#trust-queues-tbody');
-  await expect(requests).toContainText('RR-0001', { timeout: 20000 });
-  await page.locator('#trust-queue-filter-status').selectOption('PENDING_ADVISOR');
-  await expect(requests).toContainText('RR-0002');
-  const cases = page.locator('#trust-cases-tbody');
-  await expect(cases).toContainText('DSC-TEST1');
-  await expect(cases).toContainText('Same app install');
-  await expect(cases).toContainText('Same network address');
-  await expect(cases).not.toContainText('Same class session'); // that signal has no value
+  const list = page.locator('#trust-decision-list');
+  await expect(list).toContainText('RR-0001', { timeout: 20000 });
+  await expect(list).toContainText('DSC-TEST1');
+  await expect(list).toContainText('Same app install');
+  await expect(list).toContainText('Same network address');
+  await expect(list).not.toContainText('Same class session'); // that signal has no value
+  await page.locator('#trust-decision-stage').selectOption('advisor');
+  await expect(list).toContainText('RR-0002');
   await page.evaluate(() => window.openDeviceShareCaseDrawer('DSC-TEST1'));
   await expect(page.locator('#admin-case-body')).toContainText('Same app install');
   expect(log.errors).toEqual([]);

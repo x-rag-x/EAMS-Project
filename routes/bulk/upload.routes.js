@@ -265,7 +265,7 @@ router.post('/stage', authMiddleware, requireBulk('create'), upload.single('file
     }
 
     // Create draft
-    const batchTrackId = require('./batches.routes').generateBatchTrackId();
+    const batchTrackId = await require('./batches.routes').generateBatchTrackId();
     const batch = await M.BulkImportBatch.create({
       batchTrackId,
       title: `${type.toUpperCase()} Import · Legacy`,

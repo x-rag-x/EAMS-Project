@@ -1,11 +1,9 @@
 'use strict';
 
-const M = require('../../models');
-const { formatTicketNo } = require('./constants');
+const { nextTrackId } = require('../../utils/requestIds');
 
 async function nextTicketNo() {
-  const counter = await M.Counter.findByIdAndUpdate('grievanceNo', { $inc: { seq: 1 } }, { returnDocument: 'after', upsert: true });
-  return formatTicketNo(counter.seq);
+  return nextTrackId('GRV');
 }
 
 module.exports = { nextTicketNo };

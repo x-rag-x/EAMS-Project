@@ -484,7 +484,7 @@ async function saveDayWithHistory(dayDoc, { classDoc, period, action, summary, d
     await Promise.all([
       M.MxmOp.create({
         ...key,
-        trackId: mxmService.makeTrackId('TR-MXMO'),
+        trackId: await mxmService.makeTrackId('MXO'),
         dayId: dayDoc._id,
         className: classDoc.name || '',
         period,
@@ -497,7 +497,7 @@ async function saveDayWithHistory(dayDoc, { classDoc, period, action, summary, d
       }),
       M.MxmVersion.create({
         ...key,
-        trackId: mxmService.makeTrackId('TR-MXMV'),
+        trackId: await mxmService.makeTrackId('MXV'),
         dayId: dayDoc._id,
         versionNumber: ((lastVer && lastVer.versionNumber) || 0) + 1,
         trigger: 'edit',

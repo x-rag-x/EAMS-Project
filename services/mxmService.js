@@ -19,8 +19,26 @@ const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frid
 const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const ROMAN_YEARS = { '1': 'I', '2': 'II', '3': 'III', '4': 'IV' };
 
-function makeTrackId(prefix) {
-  return `${prefix}-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+const MXM_PREFIX_MAP = {
+  'TR-MXMM': 'MXM',
+  'TR-MXMD': 'MXD',
+  'TR-MXMO': 'MXO',
+  'TR-MXMV': 'MXV',
+  MXM: 'MXM',
+  MXD: 'MXD',
+  MXO: 'MXO',
+  MXV: 'MXV'
+};
+
+async function makeTrackId(prefix) {
+  const code = MXM_PREFIX_MAP[String(prefix || '').toUpperCase()] || 'MXM';
+  try {
+    const { nextTrackId } = require('../utils/requestIds');
+    return await nextTrackId(code);
+  } catch (_) {
+    const yy = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Kolkata', year: '2-digit' }).format(new Date());
+    return `${code}-${yy}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  }
 }
 
 function normEnv(raw) {
@@ -975,7 +993,7 @@ async function saveDayWithHistory({ dayDoc, cls, dateStr, env, scope, actorName,
   const lastVer = await M.MxmVersion.findOne({ classId: cls._id, date: dateStr, env }).sort({ versionNumber: -1 }).lean();
   await Promise.all([
     M.MxmOp.create({
-      trackId: makeTrackId('TR-MXMO'),
+      trackId: await makeTrackId('MXO'),
       dayId: dayDoc._id,
       classId: cls._id,
       className: cls.name,
@@ -992,7 +1010,7 @@ async function saveDayWithHistory({ dayDoc, cls, dateStr, env, scope, actorName,
       when: new Date()
     }),
     M.MxmVersion.create({
-      trackId: makeTrackId('TR-MXMV'),
+      trackId: await makeTrackId('MXV'),
       dayId: dayDoc._id,
       classId: cls._id,
       date: dateStr,
@@ -1529,7 +1547,7 @@ async function ensurePersistedDay(cls, dateStr, env, actor, ctx = null) {
   });
 
   existing = await M.MxmDay.create({
-    trackId: makeTrackId('TR-MXMD'),
+    trackId: await makeTrackId('MXD'),
     classId: cls._id,
     className: cls.name,
     deptId: cls.deptId,
@@ -1553,7 +1571,7 @@ async function ensurePersistedDay(cls, dateStr, env, actor, ctx = null) {
 
   // Initial version snapshot (Rule M1 / M7)
   await M.MxmVersion.create({
-    trackId: makeTrackId('TR-MXMV'),
+    trackId: await makeTrackId('MXV'),
     dayId: existing._id,
     classId: cls._id,
     date: dateStr,
@@ -2157,7 +2175,7 @@ async function performMonthAction(req, classId, { env, month, action } = {}) {
     { classId: cls._id, month: bounds.monthKey, env: normE },
     {
       $set: updateFields,
-      $setOnInsert: { trackId: makeTrackId('TR-MXMM'), classId: cls._id, month: bounds.monthKey, env: normE }
+      $setOnInsert: { trackId: await makeTrackId('MXM'), classId: cls._id, month: bounds.monthKey, env: normE }
     },
     { upsert: true, returnDocument: 'after' }
   );

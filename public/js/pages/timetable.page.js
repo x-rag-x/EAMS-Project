@@ -1195,7 +1195,7 @@ async function openClassFromAddress(want) {
   // The address holds names or draft track IDs: find the class the user can see.
   const allClasses = ((typeof _masterData !== 'undefined' && _masterData.classes) || []);
   let cls = allClasses.find(c => window.TTAddress.slugify(c.name) === want.classSlug);
-  if (!cls && /^TR-/i.test(String(want.classSlug || '')) && wsDoc) {
+  if (!cls && /^(?:TR-|[A-Z]{2,5}-\d{2}-\d{6,}$)/i.test(String(want.classSlug || '')) && wsDoc) {
     try {
       const wsDetail = await apiCall('GET', `/timetable/workspaces/${encodeURIComponent(wsDoc._id)}`).catch(() => null);
       const drafts = (wsDetail && (wsDetail.drafts || wsDetail.workspace?.drafts)) || [];

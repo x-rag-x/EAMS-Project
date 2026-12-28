@@ -935,13 +935,9 @@ router.post('/boards/self-register', validate(S['POST /boards/self-register']), 
     await board.save();
   } else {
     let deviceId = '';
+    const { nextTrackId } = require('../utils/requestIds');
     for (let attempt = 0; attempt < 25; attempt++) {
-      const counter = await M.Counter.findByIdAndUpdate(
-        'smartBoardSeq',
-        { $inc: { seq: 1 } },
-        { returnDocument: 'after', upsert: true }
-      );
-      const candidate = `TR-BOD-${String(counter.seq).padStart(3, '0')}`;
+      const candidate = await nextTrackId('SBD');
       const exists = await M.SmartBoard.findOne({ deviceId: candidate }).select('_id').lean();
       if (!exists) {
         deviceId = candidate;
@@ -3084,7 +3080,8 @@ router.post('/rooms/:id/bookings', validate(S['POST /rooms/:id/bookings']), requ
     });
   }
 
-  const bookingId = 'BK-' + Date.now().toString(36).toUpperCase();
+  const { nextTrackId } = require('../utils/requestIds');
+  const bookingId = await nextTrackId('RBK');
   const newBooking = {
     bookingId,
     title: title.trim(),
@@ -3472,21 +3469,10 @@ router.post('/boards', authMiddleware, requireManager, validate(S['POST /boards'
     roomHallNo = targetRoom.hallNo;
   }
 
-  // Auto-generate Device ID if omitted using canonical institutional convention: TR-R{BlockCode}-{HallNo}
+  // Auto-generate Device ID if omitted using unified SBD-YY-NNNNNN format (room stored on roomId/roomHallNo)
   if (!cleanDeviceId) {
-    let blockCode = 'MB';
-    if (resolvedBuildingId) {
-      const bldg = await M.Block.findById(resolvedBuildingId).lean();
-      if (bldg?.code) blockCode = bldg.code.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    }
-    const hallClean = (roomHallNo || boardName.replace(/\b(display|smart\s*board|smart|board|screen|room|hall|kiosk|tv)\b/gi, '')).toUpperCase().replace(/[^A-Z0-9]/g, '') || '01';
-    let candidateId = `TR-R${blockCode}-${hallClean}`;
-    let suffix = 1;
-    while (await M.SmartBoard.findOne({ deviceId: candidateId }).lean()) {
-      suffix++;
-      candidateId = `TR-R${blockCode}-${hallClean}-${String(suffix).padStart(2, '0')}`;
-    }
-    cleanDeviceId = candidateId;
+    const { nextTrackId } = require('../utils/requestIds');
+    cleanDeviceId = await nextTrackId('SBD');
   }
 
   if (!cleanDeviceId || cleanDeviceId.length < 3) {

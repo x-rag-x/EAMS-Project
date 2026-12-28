@@ -1398,7 +1398,7 @@ async function _demoExams() {
       if (examExists) { skipped++; continue; }
 
       await M.Exam.create({
-        ExamTrackId: 'TREXAM_' + crypto.randomBytes(5).toString('hex').toUpperCase(),
+        ExamTrackId: await require('../utils/requestIds').nextTrackId('EXM'),
         title: title,
         examType: examType,
         semester: sem,
@@ -2229,7 +2229,7 @@ async function createExamCLI() {
   var sure = await askYN('Create this exam?', true);
   if (!sure) { info('Cancelled.'); return; }
   await M.Exam.create({
-    ExamTrackId: 'TREXAM_' + crypto.randomBytes(5).toString('hex').toUpperCase(),
+    ExamTrackId: await require('../utils/requestIds').nextTrackId('EXM'),
     title: title, examType: type, semester: sem, academicYear: acadYear,
     batch: batch, deptName: deptName || undefined,
     Dates: Dates, timing: { start: tStart, end: tEnd },

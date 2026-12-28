@@ -375,7 +375,7 @@
       Promise.all([
         apiCall('GET', '/trust/students?limit=1&band=monitor' + deptQ).catch(function () { return {}; }),
         apiCall('GET', '/trust/students?limit=1&band=verify' + deptQ).catch(function () { return {}; }),
-        apiCall('GET', '/trust/students?limit=1&band=high_risk' + deptQ).catch(function () { return {}; })
+        apiCall('GET', '/trust/students?limit=1&band=disabled' + deptQ).catch(function () { return {}; })
       ]).then(function (res) {
         applyStatsToDom({
           total: total,
@@ -803,6 +803,7 @@
     normal: ['Normal', 'var(--gD)', 'var(--gLt)'],
     monitor: ['Watch', 'var(--warn)', 'var(--warn-lt)'],
     verify: ['Teacher check', '#c2410c', '#fff7ed'],
+    disabled: ['High risk', 'var(--danger)', 'var(--danger-lt)'],
     high_risk: ['High risk', 'var(--danger)', 'var(--danger-lt)'],
     restricted: ['High risk', 'var(--danger)', 'var(--danger-lt)']
   };

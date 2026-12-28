@@ -16,12 +16,12 @@
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/icons/teacher.js" defer></script>
   <script src="/js/core/btnState.js" defer></script>
-  <link rel="stylesheet" href="/css/base.css?v=3.14.0">
+  <link rel="stylesheet" href="/css/base.css?v=3.14.2">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
-  <link rel="stylesheet" href="/css/teacher.css?v=3.14.0">
+  <link rel="stylesheet" href="/css/teacher.css?v=3.14.3">
   <link rel="stylesheet" href="/css/od-detail-view.css?v=20261217b">
   <link rel="stylesheet" href="/css/mxm.css?v=3.11.4">
-  <link rel="stylesheet" href="/css/control.attendance.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/control.attendance.css?v=3.12.1">
   <link rel="stylesheet" href="/css/teacher.attendance.css?v=3.11.5">
 
   <link rel="stylesheet" href="/css/requestTracker.css">
@@ -37,7 +37,7 @@
   <!-- Phone layout (768px and narrower). Last, so it wins over the desktop rules -->
   <link rel="stylesheet" href="/css/popup.css?v=3.12.1">
   <link rel="stylesheet" href="/css/mobile.shell.css?v=3.11.4" media="(max-width:768px)">
-  <link rel="stylesheet" href="/css/teacher.mobile.css?v=3.11.4" media="(max-width:768px)">
+  <link rel="stylesheet" href="/css/teacher.mobile.css?v=3.11.5" media="(max-width:768px)">
   <script src="/js/shared/mobileShell.shared.js"></script>
 </head>
 <body>
@@ -1401,10 +1401,7 @@
     </button>
     <button type="button" role="tab" class="tab exec-tab-btn tl-tab-btn" id="tab-tl-duties" onclick="switchTeacherLeaveSubTab('duties')">
       <re-icon icon="refresh" size="18"></re-icon> <span>My Substitution Duties</span>
-    </button>
-    <button type="button" role="tab" class="tab exec-tab-btn tl-tab-btn" id="tab-tl-sub-inbox" onclick="switchTeacherLeaveSubTab('sub-inbox')">
-      <re-icon icon="download" size="18"></re-icon> <span>Substitution Requests</span>
-      <span class="badge" id="tl-sub-inbox-badge" style="display:none;margin-left:4px;font-size:11px;padding:2px 6px;border-radius:10px;background:#ef4444;color:#fff;">0</span>
+      <span class="badge" id="tl-duties-badge" style="display:none;margin-left:4px;font-size:11px;padding:2px 6px;border-radius:10px;background:#f59e0b;color:#fff;">0</span>
     </button>
     <button type="button" role="tab" class="tab exec-tab-btn tl-tab-btn" id="tab-tl-hod-pending" onclick="switchTeacherLeaveSubTab('hod-pending')" style="display:none;">
       <re-icon icon="scale" size="18"></re-icon> <span>Dept Faculty Approvals</span>
@@ -1440,6 +1437,7 @@
 
   
   <div class="card" id="cont-tl-duties" style="padding:0;overflow:hidden;display:none;">
+    <div id="tl-pending-subs-wrap" class="tl-pending-subs" style="display:none;"></div>
     <div style="overflow-x:auto;">
       <table class="tbl" style="width:100%;margin:0;">
         <thead>
@@ -1455,37 +1453,6 @@
         </thead>
         <tbody id="tl-duties-tbody">
           <tr><td colspan="7" style="text-align:center;padding:28px;color:var(--tdi);">No upcoming substitution duties found.</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
-
-  
-  <div class="card" id="cont-tl-sub-inbox" style="padding:0;overflow:hidden;display:none;">
-    <div style="padding:14px 18px;background:var(--gLt);border-bottom:1px solid var(--br);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-      <div>
-        <strong style="font-size:13.5px;color:var(--gD);"><re-icon icon="download"></re-icon> Incoming Substitution Requests</strong>
-        <div style="font-size:11.5px;color:var(--tmu);">Colleagues and HOD have requested you to cover these periods. Accept or decline promptly.</div>
-      </div>
-      <button class="btno bsm" onclick="loadMySubstitutionRequests()" style="font-size:11px;"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
-    </div>
-    <div style="overflow-x:auto;">
-      <table class="tbl" style="width:100%;margin:0;">
-        <thead>
-          <tr>
-            <th>Date &amp; Period</th>
-            <th>Class &amp; Hall</th>
-            <th>Subject</th>
-            <th>Requesting Faculty</th>
-            <th>Assigned By</th>
-            <th>Status</th>
-            <th style="text-align:center;">Action</th>
-          </tr>
-        </thead>
-        <tbody id="tl-sub-inbox-tbody">
-          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:65%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:75%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:45%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:60%;"></div></td></tr>
-          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:55%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:68%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:62%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:64%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:58%;"></div></td></tr>
-          <tr class="ui-skeleton-tr" aria-hidden="true"><td><div class="ui-skeleton ui-skeleton-td" style="width:70%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:72%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:50%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:48%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:66%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:52%;"></div></td><td><div class="ui-skeleton ui-skeleton-td" style="width:54%;"></div></td></tr>
         </tbody>
       </table>
     </div>
@@ -2218,10 +2185,10 @@
         <div>
           <label for="tl-slot" class="fl">Duration / Slot</label>
           <select class="fc2" id="tl-slot" onchange="onTeacherLeaveSlotChanged()">
-            <option value="Full Day">Full Day (1 day / date)</option>
-            <option value="FN">Forenoon (FN: 0.5 day)</option>
-            <option value="AN">Afternoon (AN: 0.5 day)</option>
-            <option value="periods">Specific Periods (0 days deduction · LD7)</option>
+            <option value="Full Day">Full Day (1 day)</option>
+            <option value="FN">Forenoon (0.5 day)</option>
+            <option value="AN">Afternoon (0.5 day)</option>
+            <option value="periods">Specific Periods (0d)</option>
           </select>
         </div>
       </div>
@@ -2340,23 +2307,30 @@
             <option value="3">Period 3 (10:15–11:00)</option>
             <option value="4">Period 4 (11:00–11:45)</option>
             <option value="5">Period 5 (11:45–12:30)</option>
-            <option value="6">Period 6 (01:15–02:00)</option>
-            <option value="7">Period 7 (02:00–02:45)</option>
-            <option value="8">Period 8 (03:00–03:45)</option>
-            <option value="9">Period 9 (03:45–04:30)</option>
+            <option value="6">Period 6 (13:15–14:00)</option>
+            <option value="7">Period 7 (14:00–14:45)</option>
+            <option value="8">Period 8 (15:00–15:45)</option>
+            <option value="9">Period 9 (15:45–16:30)</option>
           </select>
         </div>
-        <div class="fsf-field">
-          <label class="fl" for="fsf-dept">Department</label>
-          <select class="fc" id="fsf-dept" onchange="runFreeSlotSearch()">
-            <option value="all">All Departments</option>
-          </select>
-        </div>
-        <div class="fsf-field">
-          <label class="fl" for="fsf-search">Search by name</label>
-          <input type="text" class="fc" id="fsf-search" placeholder="Name" oninput="runFreeSlotSearch()">
+        <div class="fsf-field fsf-field-full">
+          <label class="fl" for="fsf-search">Department &amp; Name</label>
+          <div class="fsf-search-combo">
+            <div class="fsf-combo-dept">
+              <select class="fc" id="fsf-dept" onchange="runFreeSlotSearch()" aria-label="Filter by department">
+                <option value="all">All Departments</option>
+              </select>
+            </div>
+            <span class="fsf-combo-sep" aria-hidden="true"></span>
+            <div class="fsf-combo-input">
+              <re-icon icon="search" size="14"></re-icon>
+              <input type="text" class="fc" id="fsf-search" placeholder="Search faculty by name…" oninput="runFreeSlotSearch()">
+            </div>
+          </div>
         </div>
       </div>
+
+      <div id="fsf-split-bar" style="display:none;margin-bottom:10px;"></div>
 
       <div id="fsf-results-summary" class="fsf-summary">
         Showing faculty availability…

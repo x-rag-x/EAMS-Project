@@ -25,7 +25,7 @@
   'use strict';
 
   const NAME = /^[a-z0-9][a-z0-9-]{0,79}$/;
-  const TRACK_ID = /^TR-[A-Z0-9-]+$/i;
+  const TRACK_ID = /^(?:TR-[A-Z0-9-]+|[A-Z]{2,5}-\d{2}-\d{6,})$/i;
   const OBJECT_ID = /^[0-9a-f]{24}$/i;
   const OBSOLETE = ['page', 'view'];
   const OWN = ['env', 'ws', 'class'];

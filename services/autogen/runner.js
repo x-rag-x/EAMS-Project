@@ -14,17 +14,15 @@ const config = require('../../config');
 const M = require('../../models');
 const ttAccess = require('../ttAccess');
 const optionWorkspacesSvc = require('./optionWorkspaces');
-const { getNextTrackId } = require('../../utils/requestIds');
+const { nextTrackId } = require('../../utils/requestIds');
 const { makeError } = require('./slotKit');
 
 async function generateRunTrackId() {
-  try {
-    if (ttAccess.isModelQueryable(M.Counter, 'findByIdAndUpdate')) {
-      return await getNextTrackId('TR-TTAG');
-    }
-  } catch (_) {}
-  const num = String(Math.floor(1000 + (crypto.randomBytes(2).readUInt16BE(0) % 9000)));
-  return `TR-TTAG-${num}`;
+  if (ttAccess.isModelQueryable(M.Counter, 'findByIdAndUpdate')) {
+    return await nextTrackId('AGR');
+  }
+  const yy = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Kolkata', year: '2-digit' }).format(new Date());
+  return `AGR-${yy}-${String(crypto.randomInt(100000, 1000000))}`;
 }
 
 const DEFAULT_WORKER_PATH = path.join(__dirname, 'worker.js');

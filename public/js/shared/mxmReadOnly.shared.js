@@ -139,7 +139,7 @@
                 + '<div style="font-weight:700;font-size:12.5px;margin-bottom:4px;">' + esc(dy) + '</div>'
                 + '<div style="display:flex;flex-wrap:wrap;gap:6px;">'
                 + row.map(function (s) {
-                  return '<span style="font-size:11.5px;background:#eef2ff;color:#3730a3;padding:2px 8px;border-radius:999px;">P' + esc(s.period || s.periodNumber || '') + ' · ' + esc(s.subject || s.subjectName || '') + '</span>';
+                  return '<span style="font-size:11.5px;background:#eef2ff;color:#3730a3;padding:2px 8px;border-radius:999px;">' + esc(formatPeriodRange(s, row)) + ' · ' + esc(s.subject || s.subjectName || '') + '</span>';
                 }).join('')
                 + '</div></div>';
             });
@@ -192,6 +192,25 @@
         + '</div>';
     }
 
+    function formatPeriodRange(sl, allSlots) {
+      var p = Number((sl && (sl.period || sl.periodNumber)) || 0);
+      if (!p) return '';
+      if (sl && sl.isSpanContinuation && sl.spanRootPeriod) {
+        p = Number(sl.spanRootPeriod);
+      }
+      var endP = p + Math.max(1, Number((sl && sl.span) || 1)) - 1;
+      if (Array.isArray(allSlots)) {
+        for (var i = 0; i < allSlots.length; i++) {
+          var cand = allSlots[i];
+          if (cand && cand.isSpanContinuation && Number(cand.spanRootPeriod) === p) {
+            var cp = Number(cand.period || cand.periodNumber || 0);
+            if (cp > endP) endP = cp;
+          }
+        }
+      }
+      return endP > p ? ('P' + p + '–P' + endP) : ('P' + p);
+    }
+
     function renderMonthView(d) {
       var monthLabel = formatMonthLabel(state.month);
       var clsName = d.classInfo ? d.classInfo.name : 'Class';
@@ -235,7 +254,8 @@
         }).join('')
         + '</div>';
 
-      var selSlots = (selDay && selDay.slots || []).filter(function (s) {
+      var rawSelSlots = (selDay && selDay.slots) || [];
+      var selSlots = rawSelSlots.filter(function (s) {
         return !s.isSpanContinuation && (s.now && s.now.subject || s.state === 'cancelled' || s.state === 'exam');
       });
 
@@ -255,7 +275,7 @@
               : isEx ? 'background:#1d1b3a;color:#fff;border:1px solid #1d1b3a;'
               : 'background:#f6f5fb;border:1px solid var(--line,#e4e3ee);';
             return '<div style="border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:10px;' + bg + '">'
-              + '<span class="mono" style="font-size:11.5px;opacity:0.75;width:30px;flex:none;">P' + sl.period + '</span>'
+              + '<span class="mono" style="font-size:11.5px;opacity:0.75;min-width:44px;white-space:nowrap;flex:none;">' + esc(formatPeriodRange(sl, rawSelSlots)) + '</span>'
               + '<div style="flex:1;min-width:0;"><b style="font-size:13px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc((sl.now && sl.now.subject) || (sl.base && sl.base.subject) || 'Slot') + '</b>'
               + '<div style="font-size:11.5px;opacity:0.8;">' + (isCan ? 'Cancelled' : esc(((sl.now && sl.now.teacher) || 'TBA') + ' · ' + ((sl.now && sl.now.hall) || 'TBA'))) + '</div></div>'
               + '</div>';
@@ -418,7 +438,7 @@
           return br + '<div class="mt-day-row"><div class="mt-day-time mono"><b style="color:var(--ink)">' + esc(st) + '</b><span>' + esc(en) + '</span></div>'
             + '<div class="' + cls + '"><div style="flex:1;min-width:0">'
             + '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">'
-            + '<span class="mono" style="font-size:11.5px;opacity:0.7">P' + sl.period + '</span>'
+            + '<span class="mono" style="font-size:11.5px;opacity:0.7;white-space:nowrap;">' + esc(formatPeriodRange(sl, day.slots)) + '</span>'
             + '<b style="font-size:15px">' + esc((sl.now && sl.now.subject) || (sl.state === 'cancelled' && sl.base && sl.base.subject) || 'Free period') + '</b>'
             + (sl.state === 'sub' ? '<span class="tag dark">Substitute</span>' : '')
             + (sl.state === 'cancelled' ? '<span class="tag peach">Cancelled</span>' : '')

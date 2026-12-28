@@ -847,7 +847,8 @@ router.get('/mine', authMiddleware, validate(S['GET /mine']), asyncHandler(async
     }
 
     const requests = await M.TeacherLeaveRequest.find({
-      'substitutions.substituteTeacherTrackId': trackId
+      'substitutions.substituteTeacherTrackId': trackId,
+      status: { $nin: ['Cancelled', 'cancelled', 'Rejected', 'rejected', 'Withdrawn', 'withdrawn', 'draft'] }
     })
       .sort({ createdAt: -1 })
       .lean();
@@ -855,30 +856,33 @@ router.get('/mine', authMiddleware, validate(S['GET /mine']), asyncHandler(async
     const mySubstitutions = [];
     for (const r of requests) {
       for (const s of (r.substitutions || [])) {
-        if (s.substituteTeacherTrackId === trackId) {
-          mySubstitutions.push({
-            leaveId: r._id,
-            requestId: r.requestId || `FL-${r._id}`,
-            teacherName: r.teacherName,
-            teacherTrackId: r.teacherTrackId,
-            leaveType: r.leaveType,
-            leaveStatus: r.status,
-            isEmergency: Boolean(r.isEmergency),
-            slotId: s._id,
-            date: s.date,
-            day: s.day,
-            periodNumber: s.periodNumber,
-            className: s.className,
-            subjectName: s.subjectName,
-            subjectCode: s.subjectCode,
-            hallNo: s.hallNo,
-            status: s.status,
-            assignedBy: s.assignedBy,
-            notes: s.notes,
-            rejectionReason: s.rejectionReason,
-            createdAt: r.createdAt
-          });
-        }
+        if (s.substituteTeacherTrackId !== trackId) continue;
+        if (String(s.status || '').toLowerCase() === 'released') continue;
+        mySubstitutions.push({
+          leaveId: r._id,
+          requestId: r.requestId || `FLV-${r._id}`,
+          slotTrackId: s.slotTrackId || (r.requestId ? `${r.requestId}-S${String(r.substitutions.indexOf(s) + 1).padStart(2, '0')}` : ''),
+          teacherName: r.teacherName,
+          teacherTrackId: r.teacherTrackId,
+          leaveType: r.leaveType,
+          leaveStatus: r.status,
+          isEmergency: Boolean(r.isEmergency),
+          slotId: s._id,
+          date: s.date,
+          day: s.day,
+          periodNumber: s.periodNumber,
+          classId: s.classId || null,
+          className: s.className,
+          subjectId: s.subjectId || null,
+          subjectName: s.subjectName,
+          subjectCode: s.subjectCode,
+          hallNo: s.hallNo,
+          status: s.status,
+          assignedBy: s.assignedBy,
+          notes: s.notes,
+          rejectionReason: s.rejectionReason,
+          createdAt: r.createdAt
+        });
       }
     }
 

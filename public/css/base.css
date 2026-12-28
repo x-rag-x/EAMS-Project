@@ -642,13 +642,19 @@ select.fc, select.fc2, select.fci, select.fs {
   padding: 8px 34px 8px 12px !important;
   font-size: 12.5px;
   font-weight: 500;
-  appearance: none;
-  -webkit-appearance: none;
-  -moz-appearance: none;
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
   cursor: pointer;
   box-sizing: border-box;
   transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+select.fc::-ms-expand, select.fc2::-ms-expand, select.fci::-ms-expand, select.fs::-ms-expand {
+  display: none !important;
+}
+select.fc::picker-icon, select.fc2::picker-icon, select.fci::picker-icon, select.fs::picker-icon {
+  display: none !important;
 }
 select.fc:hover:not(:disabled), select.fc2:hover:not(:disabled), select.fci:hover:not(:disabled), select.fs:hover:not(:disabled) {
   border-color: var(--gM, #2e7d32);
@@ -901,15 +907,41 @@ button.is-busy .db-spin, .btn.is-busy .db-spin {
   border-top-color: transparent;
   opacity: 0.85;
 }
-button.is-done, .btn.is-done, .btn-pri.is-done, .btn-out.is-done {
+button.is-done,
+button.is-done:hover,
+button.is-done:disabled,
+.btn.is-done,
+.btn-pri.is-done,
+.btn-pri.is-done:hover,
+.btn-pri.is-done:disabled,
+.btn-out.is-done,
+.btn-out.is-done:hover,
+.btn-out.is-done:disabled,
+.btno.is-done,
+.btno.is-done:hover,
+.btno.is-done:disabled {
   background: #16a34a !important;
   border-color: #15803d !important;
   color: #fff !important;
+  opacity: 1 !important;
 }
-button.is-error, .btn.is-error, .btn-pri.is-error, .btn-out.is-error {
+button.is-error,
+button.is-error:hover,
+button.is-error:disabled,
+.btn.is-error,
+.btn-pri.is-error,
+.btn-pri.is-error:hover,
+.btn-pri.is-error:disabled,
+.btn-out.is-error,
+.btn-out.is-error:hover,
+.btn-out.is-error:disabled,
+.btno.is-error,
+.btno.is-error:hover,
+.btno.is-error:disabled {
   background: #dc2626 !important;
   border-color: #b91c1c !important;
   color: #fff !important;
+  opacity: 1 !important;
 }
 button.ug-ib.is-busy,
 button.ug-ib.is-done,
