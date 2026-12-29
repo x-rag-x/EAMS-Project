@@ -19,7 +19,7 @@ const shown = value => (value === null || value === undefined ? '—' : value);
 async function daysOf({ from, to, today }) {
   const days = await countedDays({ from, to, today });
   const { minAttendance } = await getAcademicConfig();
-  return { days: days && { from: days.from, to: days.to, wholeYear: days.wholeYear, label: days.year ? days.year.label : '' }, minimum: minAttendance };
+  return { days: days && { from: days.from, to: days.to, wholeYear: days.wholeYear, perTerm: !!days.perTerm, label: days.year ? days.year.label : '' }, minimum: minAttendance };
 }
 
 /** What a group of standings adds up to. Without a marked period there is no percentage. */
@@ -153,7 +153,7 @@ async function toExcel(view, list, filters) {
   const sheet = book.addWorksheet(title, { views: [{ state: 'frozen', ySplit: 5 }] });
   const { days, minimum, totals } = list;
   sheet.addRow([title]).font = { size: 14, bold: true };
-  sheet.addRow([days ? `${days.from} to ${days.to}${days.wholeYear ? `, academic year ${days.label}, corrections included` : ', corrections not included'}` : 'No academic year is set']);
+  sheet.addRow([days ? `${days.from} to ${days.to}${days.perTerm ? ', the running semester of each batch, corrections included' : days.wholeYear ? `, academic year ${days.label}, corrections included` : ', corrections not included'}` : 'No academic year is set']);
   sheet.addRow([`Filters: ${filters.length ? filters.join(', ') : 'none'}`]);
   sheet.addRow([`${list.rows.length} rows, ${totals.below} students below the minimum (${minimum}% unless the regulation has its own)`]);
   const head = sheet.addRow(columns.map(c => c[0]));

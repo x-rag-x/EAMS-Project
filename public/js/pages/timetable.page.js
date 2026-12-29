@@ -2440,6 +2440,7 @@ function resolveTimingSetForClass(classNameOrId, sets = TIMING_SETS) {
 
   // TIM-1: the class's own timing set code, else the set for its year. This is the same function the rule engine
   // uses, so the column headers show the clock times the rules judge (it understands "II Year", not just "II").
+  classDoc = asComingClass(classDoc);
   const picked = window.TTTime && typeof window.TTTime.selectTimingSet === 'function'
     ? window.TTTime.selectTimingSet(classDoc, sets)
     : null;
@@ -2593,6 +2594,7 @@ function applyDevDraftMeta(tabCtx, res) {
     devDraftTrackId: res?.draftTrackId || null,
     devIsAutogenOnly: Boolean(res?.isAutogenOnly),
     devAutogenMeta: res?.autogenMeta || null,
+    devComing: res?.coming ? { ...res.coming, classId: String(res.classId) } : null,
     devDraftAllocations: Array.isArray(res?.draftAllocations) ? res.draftAllocations : [],
     devRevision: Number.isFinite(Number(res?.revision)) ? Number(res.revision) : undefined,
     devHasDraft: res?._source === 'development',
@@ -2612,6 +2614,7 @@ function applyDevDraftMeta(tabCtx, res) {
   state.devDraftTrackId = meta.devDraftTrackId;
   state.devIsAutogenOnly = meta.devIsAutogenOnly;
   state.devAutogenMeta = meta.devAutogenMeta;
+  state.devComing = meta.devComing;
   state.devDraftAllocations = meta.devDraftAllocations;
   state.devRevision = meta.devRevision;
   state.devHasDraft = meta.devHasDraft;
@@ -3644,7 +3647,7 @@ function buildClientRuleContext(entries = null) {
   const currentEntries = entries || (typeof activeEntries === 'function' ? activeEntries() : state.entries || []);
   const ref = (typeof _masterData !== 'undefined' && _masterData) || {};
   const rawClasses = ref.classes || [];
-  const classDocs = rawClasses.map(c => ({
+  const classDocs = rawClasses.map(asComingClass).map(c => ({
     ...c,
     id: String(c._id || c.id),
     strength: Number(c.strength || c.studentCount || 60),
@@ -4156,9 +4159,9 @@ function ttWmRomanYear(year) {
 
 function buildMatrixClassMetaPillsHtml() {
   if (!state.filterSection) return '';
-  const cls = (_masterData.classes || []).find(c =>
+  const cls = asComingClass((_masterData.classes || []).find(c =>
     c.name === state.filterSection || String(c._id) === String(getSelectedClassId())
-  );
+  ));
   const pills = [];
   const yr = ttWmRomanYear(cls?.year);
   if (yr) pills.push(`<span class="bt">${esc(yr)}</span>`);
@@ -7071,12 +7074,12 @@ function editorView() {
           ${state.draftTemplateStatus === 'pending_approval'
             ? `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l7 4v6c0 5-3.2 8.8-7 10-3.8-1.2-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>`
             : `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg>`}
-          <span>${state.draftTemplateStatus === 'pending_approval' ? 'View in Approvals' : (tabWorkspaceId ? 'Publish workspace' : 'Save / Publish')}</span>
+          <span>${state.draftTemplateStatus === 'pending_approval' ? 'View in Approvals' : (state.devComing ? 'Submit to HoD' : (tabWorkspaceId ? 'Publish workspace' : 'Save / Publish'))}</span>
         </button>` : ''}
     </section>`;
 
   const draftIdPill = state.devDraftTrackId ? `<span class="bt lav" title="Draft id">${esc(state.devDraftTrackId)}</span>` : '';
-  const draftKindPill = `<span class="bt lav">${tabWorkspaceId ? 'Workspace draft' : 'Main draft'}</span>`;
+  const draftKindPill = `<span class="bt lav">${esc(state.devComing ? state.devComing.note : (tabWorkspaceId ? 'Workspace draft' : 'Main draft'))}</span>`;
   const classMetaPillsHtml = buildMatrixClassMetaPillsHtml();
 
   return `<div class="tt-wm">
@@ -13524,6 +13527,7 @@ updateLiveSyncFromCurrentState();
       state.workspaceCapabilities = activeTd.workspaceCapabilities !== undefined ? activeTd.workspaceCapabilities : state.workspaceCapabilities;
       state.devIsAutogenOnly = Boolean(activeTd.devIsAutogenOnly);
       state.devAutogenMeta = activeTd.devAutogenMeta || null;
+      state.devComing = activeTd.devComing || null;
       state.devDraftAllocations = Array.isArray(activeTd.devDraftAllocations) ? activeTd.devDraftAllocations : [];
       state.devRevision = activeTd.devRevision;
       state.devHasDraft = Boolean(activeTd.devHasDraft);
@@ -19365,8 +19369,16 @@ function promptMergeAdjacentDoubleIfApplicable(placedEntry) {
   });
 }
 
+// The draft of a coming semester is drawn and checked with the year and the timing set the class will have then.
+function asComingClass(classDoc) {
+  const c = state.env === 'development' ? state.devComing : null;
+  if (!c || !classDoc || String(classDoc._id || classDoc.id) !== c.classId) return classDoc;
+  return { ...classDoc, year: c.year, sem: c.sem, timingSetCode: c.timingSetCode };
+}
+
 // TIM-1: the set a class follows. A class not yet given one follows its year (II and III are Set 2).
-function timingSetForClassDoc(classDoc) {
+function timingSetForClassDoc(doc) {
+  const classDoc = asComingClass(doc);
   if (classDoc && classDoc.timingSetCode) return classDoc.timingSetCode;
   const fromYear = classDoc && window.TTTime && typeof window.TTTime.timingSetForYear === 'function'
     ? window.TTTime.timingSetForYear(classDoc.year) : null;

@@ -4,6 +4,7 @@ const { getTimetable } = require('../services/timetableEffective');
 const { resolveSaturdayWeekday } = require('../utils/timetableResolver');
 const { hasOwnSaturday, readOverrideSlot } = require('../utils/teacherSchedule');
 const { calendarForClass } = require('../services/deptHolidays');
+const { timingSetCodeForYear } = require('../utils/timingSet');
 const jobTimer = require('../utils/jobTimer');
 
 const DAY_MAP = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -124,18 +125,14 @@ async function generateDailyClassSessions(targetDate = null, options = {}) {
     ? String(await resolveSaturdayWeekday(dateStr, calendarDay) || '').slice(0, 3)
     : '';
 
-  // Retrieve default timing set to resolve period timings
-  const timingSet = M.TimingSet
-    ? (await M.TimingSet.findOne({ isDefault: true }).lean() || await M.TimingSet.findOne({}).lean())
-    : null;
-
-  const periodTimingMap = new Map();
-  if (timingSet && Array.isArray(timingSet.periods)) {
-    timingSet.periods.forEach(p => {
-      const pNum = p.periodNumber || p.number;
-      if (pNum) periodTimingMap.set(Number(pNum), { start: p.start || '09:00', end: p.end || '09:50' });
-    });
-  }
+  // The periods of each class: its own timing set, else the one of its year, else the default one
+  const timingSets = ((M.TimingSet ? await M.TimingSet.find({}).lean() : null) || []).map(set => ({
+    ...set,
+    times: new Map((set.periods || []).map(p => [Number(p.periodNumber || p.number), { start: p.start || '09:00', end: p.end || '09:50' }]).filter(([n]) => n))
+  }));
+  const defaultSet = timingSets.find(s => s.isDefault) || timingSets[0] || null;
+  const timingSetOf = cls => timingSets.find(s => s.code && s.code === cls.timingSetCode)
+    || timingSets.find(s => s.code && s.code === timingSetCodeForYear(cls.year)) || defaultSet;
 
   // Fallback period timings if not configured in DB (all 9 periods)
   const defaultTimings = {
@@ -212,7 +209,9 @@ async function generateDailyClassSessions(targetDate = null, options = {}) {
         }).lean()
       : [];
 
-    const maxPeriodsCount = Math.max(9, periodTimingMap.size);
+    const timingSet = timingSetOf(classDoc);
+    const periodTimes = timingSet ? timingSet.times : new Map();
+    const maxPeriodsCount = Math.max(9, periodTimes.size);
     for (let pNum = 1; pNum <= maxPeriodsCount; pNum++) {
       const slot = Array.isArray(daySlots)
         ? daySlots.find(s => {
@@ -224,7 +223,7 @@ async function generateDailyClassSessions(targetDate = null, options = {}) {
 
       if (!slot) continue;
 
-      const timing = periodTimingMap.get(pNum) || defaultTimings[pNum] || { start: '09:00', end: '09:50' };
+      const timing = periodTimes.get(pNum) || defaultTimings[pNum] || { start: '09:00', end: '09:50' };
 
       const slotType = slot.isLab ? 'lab' : (slot.slotType || 'theory');
       const teacherTrackId = slot.teacherTrackId || '';

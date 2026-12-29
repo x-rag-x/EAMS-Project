@@ -39,17 +39,19 @@
   function corrected(t) {
     return t.correction ? ' · includes a correction of ' + (t.correction > 0 ? '+' : '−') + esc(Math.abs(t.correction)) + '%' : '';
   }
+  /** What the numbers cover: Sem IV, or AY 2026–27 while the batch has no semester dates. */
+  function span(ay) { return (ay.semester ? '' : 'AY ') + esc(ay.label); }
   function tiles(t, cfg, ay) {
     var min = cfg.minAttendance;
     var none = t.total === 0;
     var ok = t.eligible !== false;
-    var status = none ? '<b class="okt">No classes counted yet</b>' : ok ? '<b class="okt">Eligible for exams</b>' : '<b class="lot">Below the minimum</b>';
+    var status = none ? '<b class="okt">No classes yet</b>' : ok ? '<b class="okt">Eligible for exams</b>' : '<b class="lot">Below the minimum</b>';
     var last;
     if (ok) last = '<div><small>Safe to miss</small><b>' + esc(t.canMiss) + ' periods</b><p>About ' + esc(t.canMissDays) + ' days and stay at ' + esc(min) + '%</p></div>';
-    else if (t.need == null) last = '<div><small>Classes needed</small><b>—</b><p>The minimum cannot be reached again this year</p></div>';
+    else if (t.need == null) last = '<div><small>Classes needed</small><b>—</b><p>The minimum cannot be reached again this ' + (ay.semester ? 'semester' : 'year') + '</p></div>';
     else last = '<div><small>Classes needed</small><b>' + esc(t.need) + ' periods</b><p>Attend about ' + esc(t.needDays) + ' days in a row to reach ' + esc(min) + '%</p></div>';
     return '<div class="stg">' +
-      '<div class="tile hero"><div class="ringw" style="--p:' + (t.pct == null ? 0 : esc(t.pct)) + '"><span>' + (t.pct == null ? '—' : esc(t.pct) + '%') + '</span></div><div><small>Overall attendance</small>' + status + '<p>AY ' + esc(ay.label) + ' · minimum ' + esc(min) + '%' + corrected(t) + '</p></div></div>' +
+      '<div class="tile hero"><div class="ringw" style="--p:' + (t.pct == null ? 0 : esc(t.pct)) + '"><span>' + (t.pct == null ? '—' : esc(t.pct) + '%') + '</span></div><div><small>Overall attendance</small>' + status + '<p>' + span(ay) + ' · minimum ' + esc(min) + '%' + corrected(t) + '</p></div></div>' +
       '<div class="tile"><i class="ti">' + ICON.ok + '</i><div><small>Periods attended</small><b>' + esc(t.present) + ' / ' + esc(t.total) + '</b><p>' + esc(SX.plural(t.classDays, 'class day')) + ' so far</p></div></div>' +
       '<div class="tile"><i class="ti rd">' + ICON.no + '</i><div><small>Absent</small><b>' + esc(t.absent) + ' periods</b><p>' + esc(SX.plural(t.absentDays, 'full day')) + ' missed</p></div></div>' +
       '<div class="tile"><i class="ti am">' + ICON.hour + '</i>' + last + '</div></div>';
@@ -58,7 +60,7 @@
   function graph(d) {
     var days = d.days, byDate = {};
     days.forEach(function (x) { byDate[x.d] = x; });
-    if (!days.length) return SX.emptyState('No days to show yet', 'The academic year has not started.');
+    if (!days.length) return SX.emptyState('No days to show yet', d.academicYear.semester ? 'The semester starts today.' : 'The academic year has not started.');
     var first = msOf(days[0].d), last = msOf(days[days.length - 1].d);
     var wk = first - new Date(first).getUTCDay() * 86400000; // Sunday on or before the first day
     var months = '', cells = '';
@@ -83,7 +85,7 @@
       }
       months += '<span>' + esc(label) + '</span>';
     }
-    return '<div class="hmw" id="sx-hmw"><div class="hm" role="group" aria-label="Attendance graph for academic year ' + esc(d.academicYear.label) + ': ' + (d.tiles.pct == null ? 'no classes counted' : esc(Math.round(d.tiles.pct)) + '% overall, ' + esc(d.tiles.present) + ' of ' + esc(d.tiles.total) + ' periods attended') + '">' +
+    return '<div class="hmw" id="sx-hmw"><div class="hm" role="group" aria-label="Attendance graph for ' + (d.academicYear.semester ? '' : 'academic year ') + esc(d.academicYear.label) + ': ' + (d.tiles.pct == null ? 'no classes counted' : esc(Math.round(d.tiles.pct)) + '% overall, ' + esc(d.tiles.present) + ' of ' + esc(d.tiles.total) + ' periods attended') + '">' +
       '<div class="mrow" aria-hidden="true">' + months + '</div>' +
       '<div class="hb"><div class="dl" aria-hidden="true">' + DOW_LABELS.map(function (l) { return '<span>' + l + '</span>'; }).join('') + '</div><div class="cells" id="sx-cells">' + cells + '</div></div></div></div>';
   }
@@ -96,6 +98,16 @@
     }).join('') + '</div>';
   }
 
+  /** One card for each semester, the running one first. Nothing before the second semester: the page shows the first. */
+  function semesterCards(list) {
+    if (!list || list.length < 2) return '';
+    return '<section class="card sems" aria-labelledby="sem-title"><div class="ch"><i class="ti2">' + ICON.grid + '</i><div><h2 id="sem-title">Semester by semester</h2><p>Each semester has its own percentage</p></div></div><div class="mos">' + list.map(function (s) {
+      var note = s.status === 'active' ? 'Running now' : s.status === 'correcting' ? 'Can be corrected until ' + SX.shortDate(s.correctionClosesOn) : 'Final';
+      if (s.pct == null) return '<div class="mc na"><small>' + esc(s.label) + '</small><b>—</b><span class="bar"><span style="width:0%"></span></span><em>No classes yet</em></div>';
+      return '<div class="mc' + (s.below ? ' lo' : '') + '"><small>' + esc(s.label) + '</small><b>' + esc(s.pct) + '%</b><span class="bar"><span style="width:' + esc(s.pct) + '%"></span></span><em>' + esc(s.present) + ' of ' + esc(s.held) + ' periods</em><em>' + esc(note) + '</em></div>';
+    }).join('') + '</div></section>';
+  }
+
   function render() {
     if (!root) return;
     if (SX.phone) { SX.phone.attendance(root, { data: data, error: loadError, cls: cls }); return; } // phone layout: student.mobile.js
@@ -104,12 +116,12 @@
     var info = today ? infoOf(today) : { cls: 'n', date: '', text: '' };
     var startLabel = d.academicYear.start ? SX.shortDate(d.academicYear.start) : '';
     root.innerHTML = tiles(d.tiles, d.config, d.academicYear) +
-      '<section class="card" aria-labelledby="ag-title"><div class="ch"><i class="ti2">' + ICON.grid + '</i><div><h2 id="ag-title">Attendance graph</h2><p>Every class day this academic year so far · from ' + esc(startLabel) + '</p></div><span class="eng">AY ' + esc(d.academicYear.label) + '</span></div>' +
+      '<section class="card" aria-labelledby="ag-title"><div class="ch"><i class="ti2">' + ICON.grid + '</i><div><h2 id="ag-title">Attendance graph</h2><p>Every class day this ' + (d.academicYear.semester ? 'semester' : 'academic year') + ' so far · from ' + esc(startLabel) + '</p></div><span class="eng">' + span(d.academicYear) + '</span></div>' +
       '<div class="kp"><span>' + ICON.flame + 'Current streak <b>' + esc(SX.plural(d.streaks.current, 'day')) + '</b></span><span>' + ICON.cup + 'Best streak <b>' + esc(SX.plural(d.streaks.best, 'day')) + '</b></span><span>On-duty <b>' + esc(SX.plural(d.kpis.odDays, 'day')) + '</b></span><span>Approved leave <b>' + esc(SX.plural(d.kpis.leaveDays, 'day')) + '</b></span></div>' +
       graph(d) +
       '<div class="foot"><div class="dt" id="sx-dt" aria-live="polite"><span class="c ' + esc(info.cls) + '"></span><b>' + esc(info.date) + '</b><span>' + esc(info.text) + '</span></div>' +
       '<div class="lg"><span><i class="c n"></i>No class</span><span><i class="c ab"></i>Absent</span><span>Less <span class="sc"><i class="c l1"></i><i class="c l2"></i><i class="c l3"></i><i class="c l4"></i></span> More</span><span><i class="c od"></i>On-duty</span><span><i class="c lv"></i>Leave</span></div></div>' +
-      monthCards(d) + '</section>';
+      monthCards(d) + '</section>' + semesterCards(d.semesters);
     var hmw = document.getElementById('sx-hmw');
     if (hmw) hmw.scrollLeft = hmw.scrollWidth; // narrow screens: start at today
     bindHover();

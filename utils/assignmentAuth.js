@@ -4,6 +4,7 @@ const { isSudoAdmin } = require('./access');
 const { readOverrideSlot, refMatches, getTeacherIdentity, normName, resolveTeacherRange } = require('./teacherSchedule');
 const { getSetting } = require('./settingsCache');
 const { todayIST } = require('./institutionTime');
+const { termOf } = require('../services/terms/termOf');
 
 const isValidObjId = (id) => typeof id === 'string' && mongoose.Types.ObjectId.isValid(id) && id.length === 24;
 
@@ -164,8 +165,12 @@ async function verifyTeacherAssignment(user, classIdInput, subjectIdInput, conte
       }
     }
 
+    // The assignment of the semester the class was held in: an ended one still counts for its own days
+    const term = uniqueClassCandidates.length ? await termOf(uniqueClassCandidates.find(isValidObjId) || uniqueClassCandidates[0], context.date || todayIST()) : null;
+    const day = todayIST(context.date || new Date());
     const assignment = await M.Assignment.findOne({
       $and: [
+        term ? { termId: { $in: [term.trackId, null, ''] }, $or: [{ endedAt: null }, { termId: term.trackId, endedAt: { $gte: new Date(`${day}T00:00:00+05:30`) } }] } : { endedAt: null },
         {
           $or: [
             { teacherId: { $in: uniqueTeacherCandidates } },

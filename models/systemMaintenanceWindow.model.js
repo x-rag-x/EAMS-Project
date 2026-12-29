@@ -83,6 +83,8 @@ const SystemMaintenanceWindowSchema = new Schema({
     trim: true,
     maxlength: 500
   },
+  // A semester switch: nobody but a sudo admin may be signed in, people with special access included
+  sudoOnly: { type: Boolean, default: false },
   status: {
     type: String,
     enum: ['scheduled', 'active', 'completed', 'cancelled'],

@@ -32,6 +32,8 @@ const AttendanceAdjustmentSchema = new mongoose.Schema({
     type: Number,
     required: true
   },
+  // The term of the day the correction was made (Term.trackId)
+  termId: { type: String, default: null, maxlength: 64, trim: true },
   academicYear: {
     type: String,
     default: '', maxlength: 64, trim: true

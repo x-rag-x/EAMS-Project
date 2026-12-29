@@ -16,6 +16,13 @@ async function controllerAuth(req, res, next) {
   try {
     const flags = req.access?.flags || {};
 
+    // Strict separation: Sudo Admin is never granted Principal or Controller Portal access
+    if (flags.isSudo || isSudoAdmin(req.user) || req.user.role === 'sudo') {
+      return res.status(403).json({
+        error: 'Access denied: Sudo Admin does not have Principal or Controller Portal access.'
+      });
+    }
+
     // Check for Principal authorization via flags or user specials
     const isPrincipal = flags.isPrincipal || req.user.isPrincipal === true ||
       (Array.isArray(req.user.specials) && req.user.specials.some(s => s && s.option === 'isPrincipal' && s.value !== false && s.value !== 'false'));
@@ -29,21 +36,7 @@ async function controllerAuth(req, res, next) {
         email: req.user.email || '',
         adminFlag: 'principal'
       };
-      return await withRights(req, next, flags.isSudo || isSudoAdmin(req.user));
-    }
-
-    // Check for Sudo Admin authorization (institution-wide, treated as principal scope)
-    const isSudoUser = flags.isSudo || isSudoAdmin(req.user);
-    if (isSudoUser) {
-      req.controllerContext = {
-        role: 'principal',
-        scope: 'college',
-        name: req.user.fullName || req.user.firstName || req.user.username || 'Administrator',
-        trackId: req.user.trackId,
-        email: req.user.email || '',
-        adminFlag: req.user.isPrincipal ? 'principal' : 'superadmin'
-      };
-      return await withRights(req, next, true);
+      return await withRights(req, next, false);
     }
 
     // Check for HOD role via scope (including Acting HOD), flags, role, or teacher specials

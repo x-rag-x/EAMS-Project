@@ -130,7 +130,7 @@ function isSudoAdmin(u) {
   if (u.isSudoAdmin === true || (u.access && u.access.flags && u.access.flags.isSudo)) return true;
   if (u.accessRole === 'superAdmin' && u.scope !== 'institution') return false;
   if (u.adminFlag === 'subadmin') return false;
-  if (['admin', 'sudo'].includes(u.role) && (!u.adminFlag || u.adminFlag === 'superadmin' || u.adminFlag === 'principal')) {
+  if (['admin', 'sudo'].includes(u.role) && (!u.adminFlag || u.adminFlag === 'superadmin')) {
     return true;
   }
   if (!isAdminUser(u)) return false;
@@ -249,6 +249,7 @@ function isSubAdmin(u) {
  */
 function isPrincipalUser(u) {
   if (!u) return false;
+  if (isSudoAdmin(u) || u.role === 'sudo') return false;
   if (u.accessRole === 'principal') return true;
   if (u.pageRights && typeof u.pageRights === 'object' && !Array.isArray(u.pageRights) && u.pageRights.accessRole === 'principal') {
     return true;

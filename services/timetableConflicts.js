@@ -24,6 +24,8 @@ const { resolveHodTeacher } = require('../utils/timetableResolver');
 const { checkRoomEligibility } = require('./roomEligibility');
 const TTTime = require('../public/js/shared/ttTime.shared');
 const timingSetsService = require('./timingSets.service');
+const { isDbConnected } = require('../utils/dbQuery');
+const { targetOf, timetablesOn } = require('./terms/target');
 
 // ── Default Timing Sets Seed for Unit Tests / Standalone Environments ──
 
@@ -202,19 +204,31 @@ function matchTimingSetForClass(cls, timingSets) {
 // ── Canonical Conflict Engine v2 ──
 
 /**
+ * Waits for a query. Only without a database (a test double that never answers) does it give up: with one, giving up
+ * would read as "no clash".
+ */
+function answered(res, none) {
+  if (isDbConnected()) return res;
+  return Promise.race([res, new Promise(resolve => setTimeout(() => resolve(none), 50))]);
+}
+
+/**
  * Detects conflicts across Layers L0, L1, and L2 with clock-time precision.
  * @param {Object} params
  * @param {string|ObjectId} params.workspaceId - Target workspace
  * @param {Array<string|ObjectId>} [params.classIds] - Optional class filter
  * @param {Map<string, Array>|Object} [params.targetGrids] - Optional in-memory grids to check
  * @param {boolean} [params.checkUnresolved=false] - Whether to flag missing IDs as hard conflicts
+ * @param {{dateKey: string, moving?: Map}} [params.on] - The coming day to check for. A workspace of a coming semester
+ *   finds its own day; the switch job names the day and the batches that move
  * @returns {Promise<Array<Object>>} List of conflict objects
  */
 async function detectConflictsV2({
   workspaceId,
   classIds = [],
   targetGrids = null,
-  checkUnresolved = false
+  checkUnresolved = false,
+  on = null
 } = {}) {
   const conflicts = [];
 
@@ -225,18 +239,12 @@ async function detectConflictsV2({
       if (mongoose.isValidObjectId(workspaceId)) {
         const q = M.TimetableWorkspace.findById(workspaceId);
         const res = typeof q?.lean === 'function' ? q.lean() : q;
-        ws = await Promise.race([
-          res,
-          new Promise(resolve => setTimeout(() => resolve(null), 50))
-        ]);
+        ws = await answered(res, null);
       }
       if (!ws) {
         const q = M.TimetableWorkspace.findOne({ trackId: String(workspaceId) });
         const res = typeof q?.lean === 'function' ? q.lean() : q;
-        ws = await Promise.race([
-          res,
-          new Promise(resolve => setTimeout(() => resolve(null), 50))
-        ]);
+        ws = await answered(res, null);
       }
     } catch (_) {}
   }
@@ -269,11 +277,17 @@ async function detectConflictsV2({
       _id: { $in: targetClassList.map(id => mongoose.isValidObjectId(id) ? id : null).filter(Boolean) }
     });
     const res = typeof q?.lean === 'function' ? q.lean() : q;
-    classDocs = (await Promise.race([
-      res,
-      new Promise(resolve => setTimeout(() => resolve([]), 50))
-    ])) || [];
+    classDocs = await answered(res, []) || [];
   } catch (_) {}
+  const target = ws ? await targetOf(ws) : null;
+  let then = null;
+  if (target || on) {
+    const [classes, prodDocs] = await Promise.all([M.Class.find({}).lean(), M.SectionTimetable.find({}).lean()]);
+    const dateKey = (on && on.dateKey) || target.dateFor(classDocs);
+    then = await timetablesOn(dateKey, { classes, prodDocs, moving: on && on.moving });
+    const asThen = new Map(then.classes.map(c => [String(c._id), c]));
+    classDocs = classDocs.map(c => (target ? target.asTarget(c) : asThen.get(String(c._id)) || c));
+  }
   const classDocMap = new Map((classDocs || []).map(c => [String(c._id), c]));
 
   // Load Room documents to check availability and capacity
@@ -351,23 +365,17 @@ async function detectConflictsV2({
       try {
         const q = M.WorkspaceClassDraft.findOne({ workspaceId: ws._id, classId: cId });
         const res = typeof q?.lean === 'function' ? q.lean() : q;
-        const draft = await Promise.race([
-          res,
-          new Promise(resolve => setTimeout(() => resolve(null), 50))
-        ]);
+        const draft = await answered(res, null);
         if (draft && Array.isArray(draft.grid)) grid = draft.grid;
       } catch (_) {}
     }
 
-    if (!grid && classDocMap.has(cId)) {
+    if (!grid && !then && classDocMap.has(cId)) {
       // Fallback to production SectionTimetable if not drafted yet
       try {
         const q = M.SectionTimetable.findOne({ classId: cId });
         const res = typeof q?.lean === 'function' ? q.lean() : q;
-        const sec = await Promise.race([
-          res,
-          new Promise(resolve => setTimeout(() => resolve(null), 50))
-        ]);
+        const sec = await answered(res, null);
         if (sec && sec.slots) {
           grid = Array.isArray(sec.slots) ? sec.slots : Object.values(sec.slots);
         }
@@ -679,10 +687,7 @@ async function detectConflictsV2({
       classId: { $nin: Array.from(excludedClassIds).map(id => mongoose.isValidObjectId(id) ? id : null).filter(Boolean) }
     });
     const res = typeof q?.lean === 'function' ? q.lean() : q;
-    prodSections = (await Promise.race([
-      res,
-      new Promise(resolve => setTimeout(() => resolve([]), 50))
-    ])) || [];
+    prodSections = await answered(res, []) || [];
   } catch (_) {}
 
   let otherProdClasses = [];
@@ -691,11 +696,12 @@ async function detectConflictsV2({
       _id: { $in: prodSections.map(s => s.classId).filter(Boolean) }
     });
     const res = typeof q?.lean === 'function' ? q.lean() : q;
-    otherProdClasses = (await Promise.race([
-      res,
-      new Promise(resolve => setTimeout(() => resolve([]), 50))
-    ])) || [];
+    otherProdClasses = await answered(res, []) || [];
   } catch (_) {}
+  if (then) {
+    prodSections = then.prodDocs.filter(d => !excludedClassIds.has(String(d.classId)));
+    otherProdClasses = then.classes;
+  }
   const otherClassMap = new Map(otherProdClasses.map(c => [String(c._id), c]));
 
   const allL1Items = [];
@@ -738,10 +744,7 @@ async function detectConflictsV2({
         status: 'open'
       });
       const res = typeof q?.lean === 'function' ? q.lean() : q;
-      otherWorkspaces = (await Promise.race([
-        res,
-        new Promise(resolve => setTimeout(() => resolve([]), 50))
-      ])) || [];
+      otherWorkspaces = await answered(res, []) || [];
     } catch (_) {}
 
     if (otherWorkspaces.length > 0) {
@@ -752,22 +755,18 @@ async function detectConflictsV2({
           workspaceId: { $in: otherWsIds }
         });
         const res = typeof q?.lean === 'function' ? q.lean() : q;
-        otherDrafts = (await Promise.race([
-          res,
-          new Promise(resolve => setTimeout(() => resolve([]), 50))
-        ])) || [];
+        otherDrafts = await answered(res, []) || [];
       } catch (_) {}
 
+      // Drafts of the running and of a coming semester never run on the same day
+      otherDrafts = otherDrafts.filter(d => Boolean(d.termId) === Boolean(target));
       const wsLookup = new Map(otherWorkspaces.map(w => [String(w._id), w]));
       const otherDraftClassIds = otherDrafts.map(d => d.classId).filter(Boolean);
       let draftClasses = [];
       try {
         const q = M.Class.find({ _id: { $in: otherDraftClassIds } });
         const res = typeof q?.lean === 'function' ? q.lean() : q;
-        draftClasses = (await Promise.race([
-          res,
-          new Promise(resolve => setTimeout(() => resolve([]), 50))
-        ])) || [];
+        draftClasses = await answered(res, []) || [];
       } catch (_) {}
       const draftClassMap = new Map(draftClasses.map(c => [String(c._id), c]));
 

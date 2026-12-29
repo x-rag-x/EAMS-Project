@@ -679,6 +679,25 @@ var _yearPromise = fetch('/api/year/current', { headers: { 'Authorization': 'Bea
 
   .catch(function(){});
 
+/** One semester of the student: the running one, one that can still be corrected, or a closed one with its final number. */
+function semesterCardHtml(s) {
+  var hasPct = s.pct !== null && s.pct !== undefined;
+  var live = s.status === 'active';
+  var state = live ? 'This semester' : s.status === 'correcting' ? 'Can still be corrected' : hasPct && s.below ? 'Final · Low' : 'Final';
+  var days = _semDay(s.startDate) + (s.endDate ? ' to ' + _semDay(s.endDate) : ' until now');
+  return '<div class="stu-year-card ' + (hasPct ? (s.below ? 'is-low' : 'is-eligible') : 'is-muted') + (live ? ' is-current' : '') + '" data-term="' + escapeHtml(s.termId) + '">'
+    + '<div class="stu-yr-top"><div class="stu-yr-title">' + escapeHtml(s.label) + '</div><span class="stu-yr-badge">' + escapeHtml(state) + '</span></div>'
+    + '<div class="stu-yr-sub">' + escapeHtml(days) + '</div>'
+    + '<div class="stu-yr-pct"' + (hasPct ? '' : ' style="font-size:18px;"') + '>' + (hasPct ? escapeHtml(String(s.pct)) + '%' : 'No classes yet') + '</div>'
+    + '<div class="stu-yr-bar"><div class="stu-yr-fill" style="width:' + (hasPct ? Math.min(100, Math.max(0, Number(s.pct))) : 0) + '%;"></div></div>'
+    + '<div class="stu-yr-foot">' + (hasPct ? escapeHtml(String(s.present)) + ' / ' + escapeHtml(String(s.held)) + ' periods, ' + escapeHtml(String(s.minimum)) + '% needed' : 'Shows after the first class is marked')
+    + (s.correction ? ' <span class="stu-yr-adj">(' + (s.correction > 0 ? '+' : '') + escapeHtml(String(s.correction)) + '% adj)</span>' : '')
+    + '</div></div>';
+}
+function _semDay(ymd) {
+  return new Date(ymd + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+}
+
 function getClass(pct, minReq) {
 
   var minA = (typeof minReq === 'number')
@@ -860,7 +879,7 @@ function renderPortal(d) {
 
     + '<div class="hero-right"><div class="hero-pct-wrap">'
 
-    + '<div class="hero-pct">'+oPct+'%</div>'
+    + '<div class="hero-pct"'+(att.totalClasses > 0 ? '>'+oPct+'%' : ' style="font-size:20px;">No classes yet')+'</div>'
 
     + '<div class="hero-pct-label">Overall Attendance</div>'
 
@@ -910,7 +929,7 @@ function renderPortal(d) {
 
     + '<div class="gauge-outer">'+buildGaugeSVG(oPct,oCls)
 
-    + '<div class="gauge-center"><div class="gauge-pct-txt" style="color:'+gaugeColor+';">'+oPct+'%</div><div class="gauge-lbl-txt">Overall</div></div></div>'
+    + '<div class="gauge-center"><div class="gauge-pct-txt" style="color:'+gaugeColor+';">'+(att.totalClasses > 0 ? oPct+'%' : '—')+'</div><div class="gauge-lbl-txt">'+(att.totalClasses > 0 ? 'Overall' : 'No classes yet')+'</div></div></div>'
 
     + '<div style="margin-top:18px;width:100%;display:flex;flex-direction:column;gap:8px;">'
 
@@ -1295,7 +1314,7 @@ function renderAttendancePage(d) {
 
     + '<div style="display:flex;align-items:center;gap:14px;">'
 
-    + '<div style="text-align:right;"><div style="font-size:10.5px;opacity:.8;text-transform:uppercase;letter-spacing:.5px;">Overall Attendance</div><div style="font-size:32px;font-weight:800;line-height:1.1;">' + oPct + '%</div></div>'
+    + '<div style="text-align:right;"><div style="font-size:10.5px;opacity:.8;text-transform:uppercase;letter-spacing:.5px;">Overall Attendance</div><div style="font-size:32px;font-weight:800;line-height:1.1;">' + (att.totalClasses > 0 ? oPct + '%' : 'No classes yet') + '</div></div>'
 
     + '<div class="att-hero-badge">' + (oPct >= minR ? '<re-icon icon="flag"></re-icon>' : '<re-icon icon="alert-triangle"></re-icon>') + '</div>'
 
@@ -1490,7 +1509,9 @@ function renderProfilePage(d) {
   }
 
   var attObj = att || {};
-  var academicYears = Array.isArray(attObj.academicYears) ? attObj.academicYears : [];
+  // One card per semester once the batch has terms, the running one first; the four year cards until then
+  var semesters = Array.isArray(attObj.semesters) ? attObj.semesters : [];
+  var academicYears = semesters.length ? [] : Array.isArray(attObj.academicYears) ? attObj.academicYears : [];
   var minReq = typeof attObj.minRequired === 'number' ? attObj.minRequired : (_GLOBAL_ACAD.minAttendance || 75);
   var recordedYears = academicYears.filter(function(y) { return y && y.finalPct !== null && y.finalPct !== undefined; });
   var cumulativePct = recordedYears.length > 0
@@ -1500,7 +1521,7 @@ function renderProfilePage(d) {
   var html = '';
 
   // ── PROFILE HERO
-  var heroOverallText = attObj.totalClasses > 0 ? (String(attObj.overall) + '%') : (cumulativePct !== null ? (String(cumulativePct) + '%') : '—');
+  var heroOverallText = attObj.totalClasses > 0 ? (String(attObj.overall) + '%') : (cumulativePct !== null ? (String(cumulativePct) + '%') : 'No classes yet');
   var heroEligible = attObj.totalClasses > 0 ? (attObj.overall >= minReq) : (cumulativePct !== null ? (cumulativePct >= minReq) : null);
 
   html += '<div class="prof-hero">'
@@ -1523,7 +1544,7 @@ function renderProfilePage(d) {
     + '</div>';
 
   // ── FOUR ACADEMIC YEARS OVERALL FINAL ATTENDANCE
-  if (academicYears.length === 0) {
+  if (academicYears.length === 0 && !semesters.length) {
     academicYears = [1, 2, 3, 4].map(function(idx) {
       var romans = ['I', 'II', 'III', 'IV'];
       var sems = ['Sem I & II', 'Sem III & IV', 'Sem V & VI', 'Sem VII & VIII'];
@@ -1533,7 +1554,7 @@ function renderProfilePage(d) {
 
   html += '<div class="prof-section stu-years-section">'
     + '<div class="prof-section-hd">'
-    + '<div class="prof-section-title"><span class="prof-sec-ico"><re-icon icon="graduation-cap" size="16"></re-icon></span><span>Academic Years · Overall Final Attendance</span></div>'
+    + '<div class="prof-section-title"><span class="prof-sec-ico"><re-icon icon="graduation-cap" size="16"></re-icon></span><span>'+(semesters.length ? 'Attendance by semester' : 'Academic Years · Overall Final Attendance')+'</span></div>'
     + '<div class="stu-years-meta">'
     + '<span class="stu-meta-pill">Min Required: '+escapeHtml(String(minReq))+'%</span>'
     + (cumulativePct !== null ? '<span class="stu-meta-pill is-accent">Cumulative Avg: '+escapeHtml(String(cumulativePct))+'%</span>' : '')
@@ -1541,6 +1562,7 @@ function renderProfilePage(d) {
     + '<div class="prof-section-body">'
     + '<div class="stu-years-grid">';
 
+  semesters.forEach(function(s) { html += semesterCardHtml(s); });
   academicYears.forEach(function(yr) {
     var hasPct = yr.finalPct !== null && yr.finalPct !== undefined;
     var pctNum = hasPct ? Number(yr.finalPct) : 0;

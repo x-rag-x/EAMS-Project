@@ -352,7 +352,7 @@ async function authMiddleware(req, res, next) {
       setSessionLocation(session.sessionId, session.location);
     }
 
-    const isPrincipal = Boolean(access.isPrincipal || specials.some(s => s.option === 'isPrincipal') || userObj.isPrincipal === true);
+    const isPrincipal = !access.isSudoAdmin && decoded.role !== 'sudo' && Boolean(access.isPrincipal || specials.some(s => s.option === 'isPrincipal') || userObj.isPrincipal === true);
 
     req.user = {
       ...userObj,
@@ -776,7 +776,7 @@ function requireRole(...roles) {
     if (roles.includes(req.user.role)) return next();
     if (roles.includes('admin') && isAdminUser(req.user)) return next();
     if (roles.includes('sudo') && (isSudo(req) || isSudoAdmin(req.user) || Boolean(req.access?.flags?.isSudo))) return next();
-    if (roles.includes('principal') && (isPrincipalUser(req.user) || Boolean(req.access?.flags?.isPrincipal) || isSudo(req))) return next();
+    if (roles.includes('principal') && !isSudo(req) && !isSudoAdmin(req.user) && req.user.role !== 'sudo' && (isPrincipalUser(req.user) || Boolean(req.access?.flags?.isPrincipal))) return next();
     if (roles.includes('hod') && (isHodUser(req.user) || Boolean(req.access?.flags?.isHod) || req.user.isHod)) return next();
     if (roles.includes('super_admin') || roles.includes('superAdmin')) {
       if (isSuperAdmin(req.user) || isSudo(req) || Boolean(req.access?.flags?.isSuper)) return next();

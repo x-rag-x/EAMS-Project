@@ -46,6 +46,7 @@ const {
 const { encryptBackupPayload } = require('../utils/backupCrypto');
 const passwordCheck = require('../services/passwordCheck');
 const { dataHealth } = require('../services/dataHealth');
+const { assertNoClosedRegisters } = require('../services/terms/termOf');
 const { confirmPassword } = require('../middleware/confirmPassword');
 const { getStartOfInstitutionDaySync, getEndOfInstitutionDaySync } = require('../utils/institutionTime');
 const { sendExportPasswordMail } = require('../utils/googleMailer');
@@ -1055,6 +1056,7 @@ router.post('/cleanup/execute', authMiddleware, validate(S['POST /cleanup/execut
     } else if (scope === 'semester') {
       filter.date = { $gte: new Date(Date.now() - 180 * 24 * 60 * 60 * 1000) };
     }
+    await assertNoClosedRegisters(filter);
     const r1 = await M.ClassAttendance.deleteMany(filter);
     const r2 = await M.StudentAttendance.deleteMany(filter);
     deleted = (r1.deletedCount || 0) + (r2.deletedCount || 0);

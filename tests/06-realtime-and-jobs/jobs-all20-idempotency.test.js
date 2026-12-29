@@ -11,6 +11,9 @@ const { freezeIST } = require('../_infra/clock');
 const ROOT = path.resolve(__dirname, '../..');
 
 const JOB_TICK_MAP = {
+  'jobs/academicYear.js': 'run',
+  'jobs/termRollover.js': 'run',
+  'jobs/termClose.js': 'run',
   'jobs/actingRoles.js': 'syncActingRoles',
   'jobs/actionLogArchive.js': 'runActionLogArchiveJob',
   'jobs/approvalReminders.js': 'sendPendingApprovalReminders',
@@ -34,7 +37,7 @@ const JOB_TICK_MAP = {
   'jobs/workspaceShareExpiry.js': 'expireWorkspaceShares',
 };
 
-describe('Ring 6 · All 23 Background Jobs Lifecycle & Double-Tick Idempotency', () => {
+describe('Ring 6 · All 26 Background Jobs Lifecycle & Double-Tick Idempotency', () => {
   const jobFiles = walkFiles(path.join(ROOT, 'jobs'), (_, n) => n.endsWith('.js'));
   let clock;
 
@@ -55,8 +58,8 @@ describe('Ring 6 · All 23 Background Jobs Lifecycle & Double-Tick Idempotency',
     await stopMongo({ drop: true });
   });
 
-  it('loads all 23 jobs/*.js modules cleanly and verifies start/stop exports', () => {
-    assert.equal(jobFiles.length, 23, `Expected 23 background job files, found ${jobFiles.length}`);
+  it('loads all 26 jobs/*.js modules cleanly and verifies start/stop exports', () => {
+    assert.equal(jobFiles.length, 26, `Expected 26 background job files, found ${jobFiles.length}`);
     for (const f of jobFiles) {
       const mod = require(f);
       assert.ok(mod && typeof mod === 'object', `Job ${path.basename(f)} must export lifecycle functions`);
@@ -66,7 +69,7 @@ describe('Ring 6 · All 23 Background Jobs Lifecycle & Double-Tick Idempotency',
     }
   });
 
-  it('21/23 DB jobs execute double-tick/sweep/run cleanly & idempotently on real MongoDB', async () => {
+  it('24/26 DB jobs execute double-tick/sweep/run cleanly & idempotently on real MongoDB', async () => {
     let tickedCount = 0;
     const errors = [];
 
@@ -87,6 +90,6 @@ describe('Ring 6 · All 23 Background Jobs Lifecycle & Double-Tick Idempotency',
     }
 
     assert.deepStrictEqual(errors, [], `Jobs failed during double-tick:\n${errors.join('\n')}`);
-    assert.equal(tickedCount, 21, `Expected all 21 mapped DB jobs double-ticked, ran ${tickedCount}`);
+    assert.equal(tickedCount, 24, `Expected all 24 mapped DB jobs double-ticked, ran ${tickedCount}`);
   });
 });

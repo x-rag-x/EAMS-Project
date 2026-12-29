@@ -43,7 +43,7 @@ async function buildBulkParentPack(ctx) {
   const items = [];
   students.forEach(s => {
     const summary = summarizeStudentAttendance(s, attMap.get(s._trackKey), adjMap.get(s._trackKey) || 0, semFilter);
-    if (defaultersOnly && summary.finalPct >= threshold) return;
+    if (defaultersOnly && (summary.noClasses || summary.finalPct >= threshold)) return;
     items.push({ s, summary });
   });
 

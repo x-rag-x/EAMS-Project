@@ -41,8 +41,8 @@ function resolve(role, stored) {
 /** The Sudo Admin opens this page like a Principal, without the limits. */
 const unlimited = () => Object.fromEntries(RIGHTS.map(r => [r.key, r.roles.principal !== null]));
 
-async function forContext(ctx, sudo) {
-  return sudo ? unlimited() : resolve(roleOf(ctx), await getSetting('controllerRights'));
+async function forContext(ctx) {
+  return resolve(roleOf(ctx), await getSetting('controllerRights'));
 }
 
 module.exports = { ROLES, RIGHTS, BY_KEY, roleOf, resolve, unlimited, forContext };

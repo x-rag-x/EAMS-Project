@@ -91,12 +91,77 @@
   // ── Squares ──
   var WORDS = { marked: 'Marked', missed: 'Not marked', holiday: 'Holiday', exam: 'Exam', now: 'Now', later: '', activity: '' };
 
-  function columnName(col) {
+  function columnName(col, entry) {
+    if (entry && entry.colSpan > 1) return 'Periods ' + entry.startPeriod + '–' + entry.endPeriod;
     return view.range === 'daily' ? 'Period ' + col.period : col.from === col.to ? longDay(col.from) : span(col.from, col.to);
   }
 
-  function tipOf(cell, title) {
+  function normKey(v) { return String(v || '').trim().toUpperCase(); }
+
+  /** Merge consecutive periods belonging to the same double/lab/subject block. */
+  function canMergePeriodCells(a, colA, b, colB) {
+    if (!a || !b || !colA || !colB) return false;
+    if (Number(colB.period) !== Number(colA.period) + 1) return false;
+    var subA = a.subjectId ? 'id:' + normKey(a.subjectId) : normKey(a.subject);
+    var subB = b.subjectId ? 'id:' + normKey(b.subjectId) : normKey(b.subject);
+    if (!subA || subA !== subB) return false;
+    var tA = a.teacherTrackId ? 'id:' + normKey(a.teacherTrackId) : normKey(a.teacher);
+    var tB = b.teacherTrackId ? 'id:' + normKey(b.teacherTrackId) : normKey(b.teacher);
+    if (tA !== tB) return false;
+    if (normKey(a.type) !== normKey(b.type)) return false;
+    if (normKey(a.status || 'scheduled') !== normKey(b.status || 'scheduled')) return false;
+    return true;
+  }
+
+  function mergeDailyEntries(cells, cols) {
+    var out = [];
+    var i = 0;
+    while (i < cells.length) {
+      var first = cells[i];
+      if (!first) {
+        out.push({ cell: null, col: cols[i], colSpan: 1, index: i, keys: [cols[i].key], startPeriod: cols[i].period, endPeriod: cols[i].period });
+        i++;
+        continue;
+      }
+      var group = [first];
+      var keys = [cols[i].key];
+      var j = i + 1;
+      while (j < cells.length && canMergePeriodCells(group[group.length - 1], cols[j - 1], cells[j], cols[j])) {
+        group.push(cells[j]);
+        keys.push(cols[j].key);
+        j++;
+      }
+      if (group.length === 1) {
+        out.push({ cell: first, col: cols[i], colSpan: 1, index: i, keys: keys, startPeriod: cols[i].period, endPeriod: cols[i].period });
+      } else {
+        var marked = group.find(function (g) { return g.state === 'marked' && g.pct !== null; });
+        var hasNow = group.some(function (g) { return g.state === 'now'; });
+        var hasMissed = group.some(function (g) { return g.state === 'missed'; });
+        var hasLater = group.some(function (g) { return g.state === 'later'; });
+        var special = group.find(function (g) { return g.state === 'holiday' || g.state === 'exam' || g.state === 'activity'; });
+        var mergedState = marked ? 'marked'
+          : (hasNow || (hasMissed && hasLater)) ? 'now'
+            : special ? special.state
+              : hasMissed ? 'missed' : 'later';
+        var mergedCell = Object.assign({}, first, {
+          state: mergedState,
+          pct: marked ? marked.pct : null,
+          present: marked ? marked.present : 0,
+          total: marked ? marked.total : 0,
+          start: first.start,
+          end: group[group.length - 1].end,
+          span: group.length
+        });
+        out.push({ cell: mergedCell, col: cols[i], colSpan: group.length, index: i, keys: keys, startPeriod: cols[i].period, endPeriod: cols[j - 1].period });
+      }
+      i = j;
+    }
+    return out;
+  }
+
+  function tipOf(cell, title, entry) {
     var lines = [title];
+    if (entry && entry.colSpan > 1 && cell.start && cell.end) lines.push(cell.start + '–' + cell.end);
     if (cell.subject) lines.push(cell.subject + (cell.teacher ? ', ' + cell.teacher : ''));
     if (cell.pct !== null) lines.push(cell.pct + '% present, ' + cell.present + ' of ' + cell.total);
     if (cell.state === 'holiday' || cell.state === 'exam' || cell.state === 'now') lines.push(WORDS[cell.state]);
@@ -115,18 +180,21 @@
     return cell.later ? many(cell.marked, 'period') + ' so far' : '';
   }
 
-  function squareHtml(cell, row, col, i) {
+  function squareHtml(cell, row, col, i, entry) {
     var gap = weekGap(col, i);
+    var spanAttr = entry && entry.colSpan > 1 ? ' colspan="' + entry.colSpan + '"' : '';
     // Days still to come keep their place on the board
     if (!cell) return '<td' + gap + '>' + (view.range === 'weekly' && col.from > board.today ? '<span class="ab-sq is-later"></span>' : '') + '</td>';
-    var name = row.name + ', ' + columnName(col);
+    var name = row.name + ', ' + columnName(col, entry);
     var tight = view.range === 'monthly';
     var note = noteOf(cell);
     var word = cell.pct !== null ? cell.pct + (tight ? '' : '%') : tight ? '' : WORDS[cell.state] || '';
     var tone = cell.pct !== null ? level(cell.pct) : cell.state;
-    var on = opened && opened.id === row.id && opened.key === col.key;
-    var tip = tipOf(cell, name);
-    return '<td' + gap + '><button type="button" class="ab-sq is-' + tone + '" tabindex="-1" style="--i:' + i + '" data-id="' + esc(row.id) + '" data-key="' + esc(col.key) + '"' +
+    var mergedCls = entry && entry.colSpan > 1 ? ' is-merged' : '';
+    var on = opened && opened.id === row.id && (entry ? entry.keys.indexOf(opened.key) !== -1 : opened.key === col.key);
+    var tip = tipOf(cell, name, entry);
+    var keysAttr = entry && entry.colSpan > 1 ? ' data-keys="' + esc(entry.keys.join(',')) + '"' : '';
+    return '<td' + gap + spanAttr + '><button type="button" class="ab-sq is-' + tone + mergedCls + '" tabindex="-1" style="--i:' + i + '" data-id="' + esc(row.id) + '" data-key="' + esc(col.key) + '"' + keysAttr +
       ' aria-expanded="' + (on ? 'true' : 'false') + '" aria-label="' + esc(tip.replace(/\n/g, ', ')) + '" data-tip="' + esc(tip) + '">' +
       (word ? '<b>' + esc(word) + '</b>' : '') + (note ? '<small>' + esc(note) + '</small>' : '') + '</button></td>';
   }
@@ -201,7 +269,9 @@
             return '<tr class="ab-row' + (on ? ' is-open' : '') + '" data-row="' + esc(c.id) + '"><th scope="row"><button type="button" class="ab-name" data-class="' + esc(c.id) + '"><b>' + esc(c.name) + '</b>' +
               '<small>' + esc(college && view.order === 'lowest' && c.dept ? c.dept + (c.advisor ? ', ' + c.advisor : '') : c.advisor || 'No advisor') + '</small></button></th>' +
               '<td class="ab-pct">' + (c.pct === null ? '<b class="is-none">–</b>' : '<b>' + c.pct + '%</b>' + changeHtml(c)) + '</td>' +
-              c.cells.map(function (cell, i) { return squareHtml(cell, c, board.columns[i], i); }).join('') + '<td></td></tr>' +
+              (view.range === 'daily'
+                ? mergeDailyEntries(c.cells, board.columns).map(function (entry) { return squareHtml(entry.cell, c, entry.col, entry.index, entry); }).join('')
+                : c.cells.map(function (cell, i) { return squareHtml(cell, c, board.columns[i], i); }).join('')) + '<td></td></tr>' +
               (on ? '<tr class="ab-more"><td colspan="' + wide + '"><div class="ab-detail" id="ab-detail"></div></td></tr>' : '');
           }).join('') + '</tbody>';
       }).join('') + '</table>';
@@ -244,7 +314,14 @@
 
   function detailName() { return opened ? [opened.id, opened.key, opened.day].join('|') : ''; }
 
-  function squareAt(id, key) { return byId('ab-board').querySelector('button.ab-sq[data-id="' + CSS.escape(id || '') + '"][data-key="' + CSS.escape(key || '') + '"]'); }
+  function squareAt(id, key) {
+    var root = byId('ab-board');
+    var exact = root.querySelector('button.ab-sq[data-id="' + CSS.escape(id || '') + '"][data-key="' + CSS.escape(key || '') + '"]');
+    if (exact) return exact;
+    return Array.from(root.querySelectorAll('button.ab-sq[data-id="' + CSS.escape(id || '') + '"][data-keys]')).find(function (b) {
+      return String(b.dataset.keys || '').split(',').indexOf(key) !== -1;
+    }) || null;
+  }
   function focusOn(btn) {
     if (!btn) return;
     if (btn.classList.contains('ab-sq')) {
@@ -351,11 +428,17 @@
   function dayHtml(data, col) {
     var row = data.classes[0];
     var html = detailHead(row.name + ', ' + longDay(data.date), factsOf(row), opened.day ? 'Back to ' + span(col.from, col.to) : '');
-    return html + '<ol class="ab-periods">' + row.cells.map(function (c, i) {
+    var entries = mergeDailyEntries(row.cells, data.columns);
+    return html + '<ol class="ab-periods">' + entries.map(function (entry) {
+      var c = entry.cell;
       if (!c) return '';
       var word = c.pct !== null ? c.pct + '%' : WORDS[c.state] || (c.state === 'later' ? 'Still to come' : c.type.charAt(0).toUpperCase() + c.type.slice(1));
-      return '<li' + (view.range === 'daily' && data.columns[i].key === opened.key ? ' class="is-chosen"' : '') + '><span class="ab-sq is-' + (c.pct !== null ? level(c.pct) : c.state) + '"><b>' + word + '</b></span>' +
-        '<strong>' + esc(c.subject || 'No subject') + '</strong><span>Period ' + data.columns[i].period + ', ' + esc(c.start) + '</span>' +
+      var chosen = view.range === 'daily' && entry.keys.indexOf(opened.key) !== -1;
+      var periodLabel = entry.colSpan > 1
+        ? 'Periods ' + entry.startPeriod + '–' + entry.endPeriod + ', ' + c.start + '–' + c.end
+        : 'Period ' + entry.startPeriod + ', ' + c.start;
+      return '<li' + (chosen ? ' class="is-chosen"' : '') + '><span class="ab-sq is-' + (c.pct !== null ? level(c.pct) : c.state) + '"><b>' + word + '</b></span>' +
+        '<strong>' + esc(c.subject || 'No subject') + '</strong><span>' + esc(periodLabel) + '</span>' +
         '<span>' + esc(c.teacher || 'No teacher') + '</span>' + (c.pct !== null ? '<span>' + c.present + ' of ' + c.total + ' present</span>' : '') + '</li>';
     }).join('') + '</ol>';
   }
@@ -395,12 +478,27 @@
     if (!btn || !by) return;
     e.preventDefault();
     var rows = Array.from(byId('ab-board').querySelectorAll('.ab-row'));
-    var r = rows.indexOf(btn.closest('.ab-row')) + by[0];
-    var c = btn.closest('td').cellIndex + by[1];
-    while (rows[r] && c > 1 && c < rows[r].cells.length - 1) {
-      var next = rows[r].cells[c].querySelector('button.ab-sq');
-      if (next) { focusOn(next); next.scrollIntoView({ block: 'nearest' }); return; }
-      r += by[0]; c += by[1];
+    var r = rows.indexOf(btn.closest('.ab-row'));
+    if (by[0] === 0) {
+      var btns = Array.from(rows[r].querySelectorAll('button.ab-sq[data-key]'));
+      var nextBtn = btns[btns.indexOf(btn) + by[1]];
+      if (nextBtn) { focusOn(nextBtn); nextBtn.scrollIntoView({ block: 'nearest' }); }
+      return;
+    }
+    var srcRect = btn.getBoundingClientRect();
+    var cx = srcRect.left + srcRect.width / 2;
+    r += by[0];
+    while (rows[r]) {
+      var candidates = Array.from(rows[r].querySelectorAll('button.ab-sq[data-key]'));
+      if (candidates.length) {
+        var best = candidates.reduce(function (pick, cur) {
+          var rc = cur.getBoundingClientRect();
+          var dist = Math.abs(rc.left + rc.width / 2 - cx);
+          return !pick || dist < pick.dist ? { el: cur, dist: dist } : pick;
+        }, null);
+        if (best) { focusOn(best.el); best.el.scrollIntoView({ block: 'nearest' }); return; }
+      }
+      r += by[0];
     }
   }
 

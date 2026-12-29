@@ -17,9 +17,9 @@
   <link rel="stylesheet" href="/css/base.css?v=3.14.0">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
   <link rel="stylesheet" href="/css/bell.css?v=20261223n">
-  <link rel="stylesheet" href="/css/manage.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/manage.css?v=3.16.0">
   <link rel="stylesheet" href="/css/sidebar.css?v=3.11.4">
-  <link rel="stylesheet" href="/css/popup.css?v=3.12.1">
+  <link rel="stylesheet" href="/css/popup.css?v=3.16.0">
   <link rel="stylesheet" href="/css/phone.bar.css?v=3.11.0" media="(max-width:720px)">
   <link rel="stylesheet" href="/css/phone.portal.css?v=3.11.4" media="(max-width:720px)">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
@@ -436,18 +436,23 @@
     <div class="yr-page-hd">
       <div>
         <h1 class="yr-page-title">Years</h1>
-        <p class="yr-page-sub">Manage academic years and batch progress.</p>
+        <p class="yr-page-sub">Where each batch stands, and the dates of every semester and academic year.</p>
       </div>
-      <button type="button" class="yr-pill-pri" onclick="openYearModal(null)">+ Add academic year</button>
+      <div class="yr-card-actions">
+        <button type="button" class="yr-pill-out" onclick="openYearModal(null)">+ Add academic year</button>
+        <button type="button" class="yr-pill-pri" id="open-switch-form">Move to next semester</button>
+      </div>
     </div>
+
+    <div class="sw-attention" id="switch-attention" role="status" hidden></div>
 
     <div class="yr-card">
       <div class="yr-card-hd">
         <div class="yr-card-hd-left">
           <span class="yr-card-ic"><re-icon icon="book-open" size="18"></re-icon></span>
           <div>
-            <div class="yr-card-title">Current academic year</div>
-            <div class="yr-card-sub">Where each batch stands this year</div>
+            <div class="yr-card-title">Where each batch stands</div>
+            <div class="yr-card-sub" id="current-year-name">The running semester of every batch</div>
           </div>
         </div>
         <div class="yr-card-actions">
@@ -460,6 +465,37 @@
         </div>
       </div>
       <div id="current-year-display" aria-busy="true"></div>
+    </div>
+
+    <div class="yr-card" id="switch-card" hidden>
+      <div class="yr-card-hd">
+        <div class="yr-card-hd-left">
+          <span class="yr-card-ic"><re-icon icon="repeat" size="18"></re-icon></span>
+          <div>
+            <div class="yr-card-title">Changes of semester</div>
+            <div class="yr-card-sub">A batch moves in its maintenance window, when every class has its subjects and its timetable.</div>
+          </div>
+        </div>
+      </div>
+      <div class="sw-list" id="switch-list"></div>
+    </div>
+
+    <div class="yr-card">
+      <div class="yr-card-hd">
+        <div class="yr-card-hd-left">
+          <span class="yr-card-ic"><re-icon icon="calendar" size="18"></re-icon></span>
+          <div>
+            <div class="yr-card-title">Semester dates</div>
+            <div class="yr-card-sub">The first day of each semester decides the semester of every register. Entering a date moves no class.</div>
+          </div>
+        </div>
+      </div>
+      <div class="tw">
+        <table class="yr-tbl" id="term-dates-tbl">
+          <thead><tr><th>Batch</th><th>Semester</th><th>Effective from</th><th>Last teaching day</th><th>Registers</th><th>Status</th><th style="text-align:right;">Actions</th></tr></thead>
+          <tbody id="term-dates-tbody" aria-busy="true"></tbody>
+        </table>
+      </div>
     </div>
 
     <div class="yr-card">
@@ -491,14 +527,14 @@
         <div class="yr-card-hd-left">
           <span class="yr-card-ic"><re-icon icon="calendar" size="18"></re-icon></span>
           <div>
-            <div class="yr-card-title">All academic years</div>
-            <div class="yr-card-sub">Open a year to edit its batches and semester dates</div>
+            <div class="yr-card-title">Academic years</div>
+            <div class="yr-card-sub">A year becomes the current one on its date. No class, timetable or percentage changes with it.</div>
           </div>
         </div>
       </div>
       <div class="tw">
         <table class="yr-tbl">
-          <thead><tr><th>Academic Year</th><th>Batches</th><th>Current</th><th>Created By</th><th>Created At</th><th style="text-align:right;">Actions</th></tr></thead>
+          <thead><tr><th>Academic Year</th><th>Batches</th><th>Effective from</th><th>Status</th><th>Created by</th><th style="text-align:right;">Actions</th></tr></thead>
           <tbody id="years-tbody" aria-busy="true"></tbody>
         </table>
       </div>
@@ -513,6 +549,7 @@
         <div class="page-sub">Define, approve, and lock semester subject allocations, slots, and combined sections per batch.</div>
       </div>
       <div class="sm-hd-actions">
+        <button type="button" class="sm-pill-btn sm-pill-out" id="sm-all-btn" aria-pressed="false" onclick="toggleAllSemesterSets()"><re-icon icon="grid" size="14"></re-icon> All</button>
         <button type="button" class="sm-pill-btn sm-pill-out" onclick="openCloneSetModal()"><re-icon icon="copy" size="14"></re-icon> Clone set</button>
         <button type="button" class="sm-pill-btn sm-pill-pri" onclick="openNewSetModal()"><re-icon icon="plus" size="14"></re-icon> New semester set</button>
       </div>
@@ -857,6 +894,72 @@
 </div>
 
 
+<div class="modal-bg" id="switch-modal-bg" data-pop="md">
+  <div class="modal modal-lg yr-modal" role="dialog" aria-modal="true" aria-labelledby="sf-title">
+    <div class="yr-modal-hd modal-hd">
+      <div>
+        <h2 class="yr-modal-title modal-title" id="sf-title">Move to next semester</h2>
+        <p class="yr-modal-sub modal-sub">Books the switch. Nothing changes before the window opens.</p>
+      </div>
+      <button type="button" class="yr-modal-close modal-close" data-close aria-label="Close dialog"><re-icon icon="x" size="18"></re-icon></button>
+    </div>
+    <div class="yr-modal-body modal-body">
+      <ol class="sf-nav" id="sf-nav"><li>Batches</li><li>Dates</li><li>Window</li><li>Review</li></ol>
+      <div data-step="1"><div class="sf-batches" id="sf-batches" role="group" aria-label="Batches to move"></div></div>
+      <div data-step="2" hidden>
+        <div class="mp-two">
+          <div class="fg"><label class="yr-lbl" for="sf-start">Effective from</label><input type="date" class="yr-input" id="sf-start" data-no-draft></div>
+          <div class="fg"><label class="yr-lbl" for="sf-end">Last teaching day</label><input type="date" class="yr-input" id="sf-end" data-no-draft></div>
+        </div>
+        <p class="mp-text sf-note">The first day decides the semester of every register. The last teaching day is information only.</p>
+        <p class="mp-text sf-note" id="sf-dates-note"></p>
+      </div>
+      <div data-step="3" hidden>
+        <div class="mp-two">
+          <div class="fg"><label class="yr-lbl" for="sf-window">Muster closes at</label><input type="datetime-local" class="yr-input" id="sf-window" data-no-draft></div>
+          <div class="fg"><label class="yr-lbl" for="sf-minutes">For</label><select class="yr-input" id="sf-minutes" data-no-draft><option value="60">1 hour</option><option value="120" selected>2 hours</option><option value="180">3 hours</option><option value="240">4 hours</option><option value="360">6 hours</option></select></div>
+        </div>
+        <p class="mp-text sf-note" id="sf-others"></p>
+      </div>
+      <div data-step="4" id="sf-review" hidden></div>
+      <p class="mp-note danger" id="sf-error" role="alert" hidden></p>
+    </div>
+    <div class="yr-modal-ft modal-ft">
+      <button type="button" class="yr-pill-out" data-close>Cancel</button>
+      <button type="button" class="yr-pill-out" id="sf-back" hidden>Back</button>
+      <button type="button" class="yr-pill-pri" id="sf-next">Next</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-bg" id="dates-modal-bg" data-pop="md">
+  <div class="modal yr-modal" role="dialog" aria-modal="true" aria-labelledby="dc-title">
+    <div class="yr-modal-hd modal-hd">
+      <div>
+        <h2 class="yr-modal-title modal-title" id="dc-title">Semester dates</h2>
+        <p class="yr-modal-sub modal-sub" id="dc-sub"></p>
+      </div>
+      <button type="button" class="yr-modal-close modal-close" data-close aria-label="Close dialog"><re-icon icon="x" size="18"></re-icon></button>
+    </div>
+    <div class="yr-modal-body modal-body">
+      <div class="mp-two">
+        <div class="fg"><label class="yr-lbl" for="dc-start">Effective from</label><input type="date" class="yr-input" id="dc-start" data-no-draft></div>
+        <div class="fg"><label class="yr-lbl" for="dc-end">Last teaching day</label><input type="date" class="yr-input" id="dc-end" data-no-draft></div>
+      </div>
+      <div class="mp-two" id="dc-window-row">
+        <div class="fg"><label class="yr-lbl" for="dc-window">Muster closes at</label><input type="datetime-local" class="yr-input" id="dc-window" data-no-draft></div>
+        <div class="fg"><label class="yr-lbl" for="dc-minutes">Minutes</label><input type="number" class="yr-input" id="dc-minutes" min="30" max="720" step="15" data-no-draft></div>
+      </div>
+      <div class="mp-note" id="dc-preview" role="status" hidden></div>
+      <div class="fg" id="dc-reason-row" hidden><label class="yr-lbl" for="dc-reason">Reason</label><input type="text" class="yr-input" id="dc-reason" maxlength="300" placeholder="It is kept in the history" data-no-draft></div>
+    </div>
+    <div class="yr-modal-ft modal-ft">
+      <button type="button" class="yr-pill-out" data-close>Cancel</button>
+      <button type="button" class="yr-pill-pri" id="dc-save">Save dates</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-bg" id="year-modal-bg" onclick="if(event.target===this)closeModal('year-modal-bg')" data-pop="md">
   <div class="modal modal-lg yr-modal">
     <div class="yr-modal-hd">
@@ -872,111 +975,47 @@
     <input type="hidden" id="ym-id">
 
     <div class="yr-modal-body">
-      <div class="ym-autofill-bar" id="ym-autofill-bar" style="display:none;">
-        <div class="ym-autofill-copy"><re-icon icon="sparkles" size="15"></re-icon> <strong>Auto-fill available.</strong> Bring last year's batches forward one semester, plus a new Year I intake.</div>
-        <button type="button" class="yr-pill-pri ym-autofill-btn" onclick="autoFillFromCurrentYear()">Auto-fill</button>
-      </div>
-
       <div class="ym-top-grid">
         <div class="fg">
           <label class="yr-lbl" for="ym-acad-year">Academic year <span class="yr-req">*</span></label>
-          <input type="text" class="yr-input" id="ym-acad-year" placeholder="2027 - 2028" oninput="validateYearInput()">
-          <div class="field-check" id="ym-acad-check"><span style="color:var(--tmu);font-weight:500;">Format: YYYY-YYYY (e.g., 2026-2027)</span></div>
+          <input type="text" class="yr-input" id="ym-acad-year" placeholder="2027-2028" maxlength="9">
+          <div class="field-check" id="ym-acad-check"></div>
         </div>
         <div class="fg">
-          <label class="yr-lbl">Set as current year</label>
-          <div class="ym-current-card" id="ym-current-card" onclick="toggleYmCurrent()">
-            <span class="ym-current-lbl" id="ym-current-label">No</span>
-            <div class="toggle-track" id="ym-current-toggle"><div class="toggle-thumb"></div></div>
-          </div>
-          <div class="field-check" id="ym-current-warn"></div>
+          <label class="yr-lbl" for="ym-effective">Effective from <span class="yr-req">*</span></label>
+          <input type="date" class="yr-input" id="ym-effective">
+          <div class="field-check" id="ym-effective-check">It becomes the current year at 12:05 AM on this day.</div>
         </div>
       </div>
 
       <div class="ym-section">
         <div class="ym-sec-hd">
           <div>
-            <div class="ym-sec-title">Batch configurations <span class="yr-req">*</span> <span class="yr-count-pill" id="ym-batch-count">0 batches</span></div>
-            <div class="ym-sec-sub">Add every batch studying in this year</div>
+            <div class="ym-sec-title">Batches <span class="yr-req">*</span> <span class="yr-count-pill" id="ym-batch-count">0 batches</span></div>
+            <div class="ym-sec-sub">Every batch studying in this year, with its regulation</div>
           </div>
-          <button type="button" class="yr-pill-out" onclick="addBatchRow()">+ Add batch</button>
+          <button type="button" class="yr-pill-out" id="ym-add-batch">+ Add batch</button>
         </div>
-
-        <div class="ym-quick-row">
+        <div class="ym-quick-row" id="ym-quick-row">
           <span class="ym-quick-lbl">Quick add:</span>
-          <button type="button" class="qa-chip" onclick="quickAddBatch('I')">+ Year I</button>
-          <button type="button" class="qa-chip" onclick="quickAddBatch('II')">+ Year II</button>
-          <button type="button" class="qa-chip" onclick="quickAddBatch('III')">+ Year III</button>
-          <button type="button" class="qa-chip" onclick="quickAddBatch('IV')">+ Year IV</button>
+          <button type="button" class="qa-chip" data-level="1">+ Year I</button>
+          <button type="button" class="qa-chip" data-level="2">+ Year II</button>
+          <button type="button" class="qa-chip" data-level="3">+ Year III</button>
+          <button type="button" class="qa-chip" data-level="4">+ Year IV</button>
         </div>
-
         <div id="ym-batch-rows" class="ym-rows-stack"></div>
-      </div>
-
-      <div class="ym-section">
-        <div class="ym-sec-hd">
-          <div>
-            <div class="ym-sec-title">Semester dates <span style="font-weight:500;color:var(--tmu);">(optional)</span> <span class="yr-count-pill" id="ym-sem-count">0 semesters</span></div>
-            <div class="ym-sec-sub">Start and end of each semester, used by the Export Center</div>
-          </div>
-          <button type="button" class="yr-pill-out" onclick="addSemesterDateRow()">+ Add semester</button>
-        </div>
-
-        <div id="ym-semester-rows" class="ym-rows-stack"></div>
       </div>
 
       <div class="ym-info-banner">
         <re-icon icon="info" size="16"></re-icon>
-        <span>Batch name and Track ID fill in as you type the entry-year range (for example 2026-2030). Choosing a current year narrows the semester options to the two that belong to it.</span>
+        <span>The academic year is a name with a start date. It moves no class: the semester of a batch follows its own dates.</span>
       </div>
     </div>
 
     <div class="yr-modal-ft">
-      <button type="button" class="btn-form-del" id="ym-delete-btn" style="display:none;margin-right:auto;" onclick="deleteYear()"><re-icon icon="trash2" size="14"></re-icon> Delete year</button>
+      <button type="button" class="btn-form-del" id="ym-delete-btn" style="display:none;margin-right:auto;"><re-icon icon="trash2" size="14"></re-icon> Delete year</button>
       <button type="button" class="yr-pill-out" onclick="closeModal('year-modal-bg')">Cancel</button>
-      <button type="button" class="yr-pill-pri" id="ym-save-btn" onclick="saveYear()" disabled style="opacity:.5;cursor:not-allowed;"><re-icon icon="check" size="14"></re-icon> Save year</button>
-    </div>
-  </div>
-</div>
-
-
-<div class="modal-bg" id="batch-modal-bg" onclick="if(event.target===this)closeModal('batch-modal-bg')" data-pop="sm">
-  <div class="modal">
-    <div class="modal-hd">
-      <div>
-        <div class="modal-title" id="bm-title">Edit Batch</div>
-        <div class="modal-sub" id="bm-sub">Update current year and semester</div>
-      </div>
-      <button class="modal-close" onclick="closeModal('batch-modal-bg')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
-    </div>
-    <input type="hidden" id="bm-year-id">
-    <input type="hidden" id="bm-batch-track-id">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
-      <span class="batch-preview" id="bm-preview">Year I • Sem I</span>
-      <button type="button" class="qa-chip" id="bm-advance-btn" onclick="advanceBatchModalSem()"><re-icon icon="arrow-right" size="14"></re-icon> Advance to Next Sem</button>
-    </div>
-    <div class="fgrid fg2" style="margin-bottom:12px;">
-      <div class="fg">
-        <label for="bm-current-year" class="fl">Current Year *</label>
-        <select class="fc2" id="bm-current-year" onchange="onBmYearChange()">
-          <option value="I">Year I</option>
-          <option value="II">Year II</option>
-          <option value="III">Year III</option>
-          <option value="IV">Year IV</option>
-        </select>
-      </div>
-      <div class="fg">
-        <label for="bm-current-sem" class="fl">Current Semester *</label>
-        <select class="fc2" id="bm-current-sem" onchange="updateBmPreview()">
-          <option value="I">Semester I</option>
-          <option value="II">Semester II</option>
-        </select>
-      </div>
-    </div>
-    <div class="banner-blue" style="margin-bottom:12px;"><re-icon icon="grid"></re-icon> This will update the batch progress for all students in this batch.</div>
-    <div class="form-actions">
-      <button class="btn-form-ghost" onclick="closeModal('batch-modal-bg')">Cancel</button>
-      <button class="btn-form-pri" onclick="saveBatch()"><re-icon icon="save" size="14"></re-icon> Save Batch</button>
+      <button type="button" class="yr-pill-pri" id="ym-save-btn"><re-icon icon="check" size="14"></re-icon> Save year</button>
     </div>
   </div>
 </div>
@@ -1060,11 +1099,14 @@
 <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1"></script>
 <script src="/js/core/guard.js?v=3.14.0"></script>
 <script src="/js/shared/sidebar.shared.js?v=3.11.4"></script>
-  <script src="/js/shared/phonePortal.shared.js?v=3.14.0"></script>
+  <script src="/js/shared/phonePortal.shared.js?v=3.16.0"></script>
 <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js?v=3.14.0"></script>
 <script src="/js/pages/pages.routes.js"></script>
-<script src="/js/pages/manage.page.js?v=3.11.4"></script>
+<script src="/js/shared/classPlan.shared.js?v=3.16.0"></script>
+<script src="/js/pages/manage.years.js?v=3.16.0"></script>
+<script src="/js/pages/manage.switch.js?v=3.16.0"></script>
+<script src="/js/pages/manage.page.js?v=3.16.0"></script>
 
   
   <div class="modal-bg" id="modal-sm-new-set" data-pop="md">

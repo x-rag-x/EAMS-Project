@@ -5,6 +5,8 @@ const M = require('../models');
 const { logAction } = require('../utils/logAction');
 const { normalizeYearRange } = require('../utils/yearFormat');
 const { timingSetCodeForYear } = require('../utils/timingSet');
+const { toRoman } = require('../utils/semester');
+const { targetOf } = require('./terms/target');
 const TTBlocks = require('../utils/spanBlocks');
 const workloadService = require('./workload');
 const ttRulebook = require('./ttRulebook');
@@ -198,6 +200,16 @@ function advisorIdsForClass(cls, extraAdvisorsByClass = new Map()) {
   return ids;
 }
 
+/** The semester whose subjects are staffed: the one asked for, the one of the workspace, else the one the batch is in. */
+async function semesterFor(batch, asked, workspaceId) {
+  if (asked) return toRoman(asked);
+  const target = workspaceId ? await targetOf(workspaceId) : null;
+  const term = target && target.termOf({ batch });
+  if (term) return toRoman(term.semester);
+  const cls = await M.Class.findOne({ batch: normalizeYearRange(batch), status: { $ne: 'archived' } }).select('sem').lean();
+  return cls ? toRoman(cls.sem) : null;
+}
+
 /**
  * Proposes faculty allocations for all sections in scope.
  * Never invents placeholder teachers or overloads (GEN-7).
@@ -267,6 +279,8 @@ async function proposeAllocations(options = {}) {
       const setQuery = {};
       if (batch) setQuery.batch = normalizeYearRange(batch);
       if (resolvedDeptId) setQuery.deptId = resolvedDeptId;
+      const semester = batch ? await semesterFor(batch, options.semester, workspaceId) : null;
+      if (semester) setQuery.semester = semester;
       subjectSet = await M.SemesterSubjectSet.findOne(setQuery).sort({ updatedAt: -1 }).lean();
       if (subjectSet) {
         if (Array.isArray(subjectSet.subjects)) subjects = subjectSet.subjects;
@@ -896,7 +910,7 @@ async function lockAllocations({ batch, deptId, workspaceId = null, allocations 
   if (workspaceId && M.TimetableWorkspace) {
     ws = await M.TimetableWorkspace.findById(workspaceId);
   } else if (deptId && M.TimetableWorkspace) {
-    ws = await M.TimetableWorkspace.findOne({ deptId, status: 'open' }).sort({ updatedAt: -1 });
+    ws = await M.TimetableWorkspace.findOne({ deptId, status: 'open', 'targetTerm.half': { $nin: ['Odd', 'Even'] } }).sort({ updatedAt: -1 });
   }
 
   if (ws) {

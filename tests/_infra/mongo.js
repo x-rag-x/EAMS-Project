@@ -45,7 +45,8 @@ async function startMongo({ dbName, replicaSet = true } = {}) {
     if (replicaSet) {
       replSet = await MongoMemoryReplSet.create({
         replSet: { count: 1, storageEngine: 'wiredTiger' },
-        instanceOpts: [{ dbPath: makeDbDir() }],
+        // Its clean-up of expired rows reads the real clock: with a frozen one it deletes sessions that are still valid
+        instanceOpts: [{ dbPath: makeDbDir(), args: ['--setParameter', 'ttlMonitorEnabled=false'] }],
       });
       sharedUri = replSet.getUri();
     } else {

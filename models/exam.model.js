@@ -21,6 +21,7 @@ const ExamSchema = new mongoose.Schema({
   academicYear: { type: String, default: '', trim: true, set: v => normalizeYearRange(v), maxlength: 64 },
   year:         { type: String, default: 'I', maxlength: 64, trim: true },
   semester:     { type: String, enum: ['I','II','III','IV', 'V', 'VI', 'VII', 'VIII'], required: true, maxlength: 64, trim: true },
+  termId:       { type: String, default: null, maxlength: 64, trim: true },
   deptId:       { type: mongoose.Schema.Types.ObjectId, ref: 'Department', default: null },
   deptName:     { type: String, default: '', maxlength: 64, trim: true },
   classIds:     [{ type: mongoose.Schema.Types.ObjectId, ref: 'Class' }],

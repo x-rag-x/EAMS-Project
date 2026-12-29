@@ -4017,3 +4017,12 @@ button.att-method-card {
   gap: 12px;
   flex-wrap: wrap;
 }
+
+/* My classes: the semester that can still be corrected, and the class reps of the next one */
+.mc-semesters { margin: 0 0 16px; padding: 12px 16px; border: 1px solid var(--br); border-radius: 12px; background: var(--gLt); color: var(--td); font-size: 13px; line-height: 1.6; }
+.mc-semesters[hidden] { display: none; }
+.mc-semesters p { margin: 0; }
+.mc-semesters p + p { margin-top: 6px; }
+.mc-sem-btn { margin-left: 6px; padding: 4px 12px; border: 1px solid var(--br); border-radius: 999px; background: #fff; color: var(--gD); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.mc-sem-btn:hover { background: var(--gP); }
+.mc-sem-btn:focus-visible { outline: 2px solid var(--gK); outline-offset: 2px; }

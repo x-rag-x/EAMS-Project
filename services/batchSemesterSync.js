@@ -2,12 +2,12 @@
 
 /**
  * services/batchSemesterSync.js
- * Keeps Year.batches[] (currentYear, currentSem) and active Class documents (year, sem, timingSetCode)
- * in bidirectional sync without recursion.
+ * Writes the year, semester and timing set of a batch on its classes. Only the semester switch
+ * (services/terms/rollover.js) may call syncClassesForBatch: tests/00-static/semester-writers.test.js.
  */
 
 const M = require('../models');
-const { normalizeYearRange, toBatchTrackId } = require('../utils/yearFormat');
+const { normalizeYearRange } = require('../utils/yearFormat');
 const { timingSetCodeForYear } = require('../utils/timingSet');
 
 const YEAR_NUM_FROM_ROMAN = { I: 1, II: 2, III: 3, IV: 4 };
@@ -44,7 +44,7 @@ function batchVariants(batch) {
  * Push one batch's (year, sem) to all matching non-archived Class docs.
  * Updates timingSetCode only when a class's year changes or timingSetCode is unset (TIM-1).
  */
-async function syncClassesForBatch({ batch, year, sem, excludeClassId = null }) {
+async function syncClassesForBatch({ batch, year, sem, excludeClassId = null, session }) {
   const normBatch = normalizeYearRange(batch);
   const normYear = toRomanYear(year);
   const normSem = toRomanSem(sem);
@@ -56,7 +56,7 @@ async function syncClassesForBatch({ batch, year, sem, excludeClassId = null }) 
   };
   if (excludeClassId) query._id = { $ne: excludeClassId };
 
-  const classes = await M.Class.find(query).select('_id year sem timingSetCode').lean();
+  const classes = await M.Class.find(query).select('_id year sem timingSetCode').session(session || null).lean();
   if (!classes.length) return { updatedCount: 0 };
 
   const targetTimingSet = timingSetCodeForYear(normYear);
@@ -76,108 +76,13 @@ async function syncClassesForBatch({ batch, year, sem, excludeClassId = null }) 
   }
 
   if (!ops.length) return { updatedCount: 0 };
-  const res = await M.Class.bulkWrite(ops, { ordered: false });
+  const res = await M.Class.bulkWrite(ops, { ordered: false, session });
   return { updatedCount: res.modifiedCount || ops.length };
-}
-
-/**
- * Direction A: Year -> Classes.
- * Only runs when the Year document is the current academic year.
- */
-async function syncClassesFromYear(yearDoc) {
-  if (!yearDoc || !yearDoc.isCurrent || !Array.isArray(yearDoc.batches) || !yearDoc.batches.length) {
-    return { updatedCount: 0, updatedBatches: [] };
-  }
-  let totalUpdated = 0;
-  const updatedBatches = [];
-  for (const b of yearDoc.batches) {
-    if (!b || !b.batch) continue;
-    const { updatedCount } = await syncClassesForBatch({
-      batch: b.batch,
-      year: b.currentYear,
-      sem: b.currentSem
-    });
-    if (updatedCount > 0) {
-      totalUpdated += updatedCount;
-      updatedBatches.push({
-        batch: normalizeYearRange(b.batch),
-        currentYear: toRomanYear(b.currentYear),
-        currentSem: toRomanSem(b.currentSem),
-        updatedCount
-      });
-    }
-  }
-  return { updatedCount: totalUpdated, updatedBatches };
-}
-
-/**
- * Direction B: Class -> current Year batch entry + sibling active classes of the same batch.
- */
-async function syncYearFromClass({ batch, year, sem, updatedBy = 'System', excludeClassId = null }) {
-  const normBatch = normalizeYearRange(batch);
-  const normYear = toRomanYear(year);
-  const normSem = toRomanSem(sem);
-  if (!normBatch || !normYear || !normSem) {
-    return { yearUpdated: false, siblingClassesUpdated: 0 };
-  }
-
-  const batchTrackId = toBatchTrackId(normBatch);
-  let yearUpdated = false;
-  const curYear = await M.Year.findOne({ isCurrent: true });
-  if (curYear && Array.isArray(curYear.batches)) {
-    const idx = curYear.batches.findIndex(b =>
-      b && (normalizeYearRange(b.batch) === normBatch || (batchTrackId && b.batchTrackId === batchTrackId))
-    );
-    if (idx !== -1) {
-      const entry = curYear.batches[idx];
-      const historyEntries = [];
-      const updatedAt = new Date();
-      if (toRomanYear(entry.currentYear) !== normYear) {
-        historyEntries.push({
-          field: `batches.${entry.batchTrackId}.currentYear`,
-          oldValue: entry.currentYear,
-          newValue: normYear,
-          updatedBy,
-          updatedAt
-        });
-        entry.currentYear = normYear;
-      }
-      if (toRomanSem(entry.currentSem) !== normSem) {
-        historyEntries.push({
-          field: `batches.${entry.batchTrackId}.currentSem`,
-          oldValue: entry.currentSem,
-          newValue: normSem,
-          updatedBy,
-          updatedAt
-        });
-        entry.currentSem = normSem;
-      }
-      if (historyEntries.length > 0) {
-        if (!Array.isArray(curYear.history)) curYear.history = [];
-        curYear.history.push(...historyEntries);
-        curYear.markModified('batches');
-        curYear.markModified('history');
-        await curYear.save();
-        yearUpdated = true;
-      }
-    }
-  }
-
-  const { updatedCount: siblingClassesUpdated } = await syncClassesForBatch({
-    batch: normBatch,
-    year: normYear,
-    sem: normSem,
-    excludeClassId
-  });
-
-  return { yearUpdated, siblingClassesUpdated };
 }
 
 module.exports = {
   toRomanYear,
   toRomanSem,
   batchVariants,
-  syncClassesForBatch,
-  syncClassesFromYear,
-  syncYearFromClass
+  syncClassesForBatch
 };

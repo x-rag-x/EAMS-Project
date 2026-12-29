@@ -268,14 +268,6 @@ function buildPagesDictionary(userDoc, access) {
       deptId: null,
       allowedTabs: ['*']
     };
-    pages.controller = {
-      module: '*',
-      actions: ['view', 'edit', 'export'],
-      scope: 'institution',
-      dept: null,
-      deptId: null,
-      allowedTabs: ['*']
-    };
     return pages;
   }
 

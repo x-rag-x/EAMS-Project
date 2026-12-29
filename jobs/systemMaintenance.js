@@ -5,6 +5,7 @@ const M = require('../models');
 const jobTimer = require('../utils/jobTimer');
 const systemMaint = require('../services/systemMaintenance.service');
 const { sendNotices } = require('../services/notify/legacy');
+const { holdsWindow } = require('../services/terms/holds');
 
 let _running = false;
 
@@ -24,11 +25,9 @@ async function tick(now = new Date()) {
       endTime: { $lte: nowDate }
     });
     for (const win of dueToEnd || []) {
-      win.status = 'completed';
-      win.completedAt = nowDate;
-      await win.save();
-      systemMaint.clearScheduledCache();
-      await systemMaint.completeMaintenanceFromWindow(win);
+      // A semester switch that is still at work, or has stopped half way, keeps the portal closed. It ends the window itself.
+      if (await holdsWindow(win, nowDate)) continue;
+      await systemMaint.endWindow(win, nowDate);
     }
 
     // 2. Process upcoming scheduled windows
@@ -51,23 +50,7 @@ async function tick(now = new Date()) {
 
       // Start window (catch up missed freeze/closing steps if server restarted right before start)
       if (nowMs >= startMs) {
-        if (!win.signOutTriggeredAt) {
-          const closedStats = await systemMaint.forceSaveAndCloseOpenAttendanceAndJobs(win.trackId, nowDate);
-          const signOutCount = await systemMaint.signOutNonSudoSessions(win.specialUsers).catch(() => 0);
-          win.freezeFlags = {
-            autoClosedAttendanceCount: closedStats.autoClosedAttendanceCount,
-            autoClosedJobCount: closedStats.autoClosedJobCount,
-            signOutCount,
-            signedOutAt: nowDate
-          };
-          win.freezeTriggeredAt = win.freezeTriggeredAt || nowDate;
-          win.signOutTriggeredAt = nowDate;
-        }
-        win.status = 'active';
-        win.startedAt = nowDate;
-        await win.save();
-        systemMaint.clearScheduledCache();
-        await systemMaint.activateMaintenanceFromWindow(win);
+        await systemMaint.startWindow(win, nowDate);
         continue;
       }
 
@@ -146,15 +129,7 @@ async function tick(now = new Date()) {
 
       // 5. Sign-out milestone (e.g., 5 min before start): force-save/stop open sessions & jobs, sign everyone out except Sudo & special users
       if (!win.signOutTriggeredAt && msUntilStart <= signOutMs) {
-        const closedStats = await systemMaint.forceSaveAndCloseOpenAttendanceAndJobs(win.trackId, nowDate);
-        const signOutCount = await systemMaint.signOutNonSudoSessions(win.specialUsers).catch(() => 0);
-        win.freezeFlags = {
-          autoClosedAttendanceCount: closedStats.autoClosedAttendanceCount,
-          autoClosedJobCount: closedStats.autoClosedJobCount,
-          signOutCount,
-          signedOutAt: nowDate
-        };
-        win.signOutTriggeredAt = nowDate;
+        await systemMaint.signOutForWindow(win, nowDate);
         await win.save();
         systemMaint.clearScheduledCache();
       }

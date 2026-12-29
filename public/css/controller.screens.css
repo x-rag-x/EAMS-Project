@@ -388,3 +388,23 @@ button.cx-num:hover { background: var(--cx-soft); }
 }
 :is(#fl-rev-body, #part-detail-body) { display: flex; flex-direction: column; gap: 16px; }
 :is(#fl-rev-body, #part-detail-body, #auto-sub-body) > * { flex-shrink: 0; }
+
+/* The coming semester of the department, on the Overview */
+.ctrl-page .ov-next { margin: 0 0 16px; }
+.ov-next[hidden] { display: none; }
+.ov-next-batch + .ov-next-batch { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--cx-line); }
+.ov-next-batch h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--td); }
+.ov-next-batch h3 small { margin-left: 10px; font-size: 12.5px; font-weight: 500; color: var(--tmu); }
+.ov-next-batch p { margin: 4px 0 8px; font-size: 13px; line-height: 1.6; color: var(--tmu); }
+.ov-next-batch p.is-bad { color: #b91c1c; }
+.ov-next-batch ul { margin: 0; padding: 0; list-style: none; }
+.ov-next-batch li { display: flex; align-items: center; gap: 14px; padding: 9px 0; border-top: 1px solid var(--cx-line); }
+.ov-next-batch li > b { flex: 0 0 160px; font-size: 13.5px; font-weight: 600; color: var(--td); overflow-wrap: anywhere; }
+.ov-next-batch li > span { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.ov-next-batch em { font-size: 12.5px; font-style: normal; line-height: 1.5; color: var(--tmu); }
+.ov-next-batch em.is-ok { color: var(--gK); font-weight: 600; }
+.ov-next-batch em.is-bad { color: #b91c1c; }
+@media (max-width: 767px) {
+  .ov-next-batch li { flex-wrap: wrap; }
+  .ov-next-batch li > b { flex-basis: 100%; }
+}

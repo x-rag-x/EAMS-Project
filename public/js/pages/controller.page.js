@@ -2941,9 +2941,10 @@ function syncControllerBroadcastTypeUI() {
   var emgWrap = document.getElementById('ctrl-bc-emergency-wrap');
   var emgChk = document.getElementById('bc-emergency');
   var isPrincipal = Boolean(
-    window.controllerCtx?.role === 'principal' ||
-    window.Guard?.access?.flags?.isPrincipal ||
-    window.Guard?.access?.flags?.isSudo
+    !window.Guard?.access?.flags?.isSudo && (
+      window.controllerCtx?.role === 'principal' ||
+      window.Guard?.access?.flags?.isPrincipal
+    )
   );
   if (endsWrap) endsWrap.style.display = cat === 'reminder' ? 'block' : 'none';
   if (emgWrap) emgWrap.style.display = (cat === 'alert' && isPrincipal) ? 'block' : 'none';
@@ -3480,7 +3481,6 @@ function loadInboxData() {
       student_od: 0,
       attendance_unlock: 0,
       unresolved_substitution: 0,
-      evidence_overdue: 0,
       role_access: 0,
       unavailable_slots: 0,
       timetable_verification: 0,
@@ -6463,7 +6463,7 @@ function renderClassDrawer(data) {
             '</div>' +
             '<div style="min-width:0;">' +
               '<div style="font-weight:600;color:var(--td);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtml(s.name) + '</div>' +
-              '<div style="font-size:10.5px;color:var(--tmu);">' + escapeHtml(s.registerNo || s.trackId || '') + ' · Total: ' + (s.overallPct != null ? s.overallPct + '%' : '—') + '</div>' +
+              '<div style="font-size:10.5px;color:var(--tmu);">' + escapeHtml(s.registerNo || s.trackId || '') + ' · Total: ' + (s.overallPct != null ? s.overallPct + '%' : 'No classes yet') + '</div>' +
             '</div>' +
           '</div>' +
           '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">' +

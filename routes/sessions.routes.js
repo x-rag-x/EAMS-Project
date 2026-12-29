@@ -248,6 +248,7 @@ router.get('/:id', validate(S['GET /:id']), asyncHandler(async (req, res) => {
           let assignment = null;
           try {
             assignment = await M.Assignment.findOne({
+              endedAt: null,
               $and: [
                 { $or: [{ teacherId: { $in: teacherIds } }, { teacherTrackId: { $in: teacherIds } }] },
                 { $or: [{ classId: { $in: classIds } }, { classTrackId: { $in: classIds } }] }

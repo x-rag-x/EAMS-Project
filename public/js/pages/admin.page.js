@@ -4516,10 +4516,10 @@ function _populateEditClassForm(cls) {
   if (secInput) secInput.value = resolvedSection || '';
 
   var yrSel = document.getElementById('ec-yr');
-  if (yrSel && cls.year) yrSel.value = cls.year;
+  if (yrSel) yrSel.value = cls.year || '';
 
   var semSel = document.getElementById('ec-sem');
-  if (semSel && cls.sem) semSel.value = cls.sem;
+  if (semSel) semSel.value = cls.sem || '';
 
   _populateFacilityRoomDropdowns();
   var targetRoomId = (cls.roomId && typeof cls.roomId === 'object') ? cls.roomId._id : (cls.roomId || '');
@@ -4758,6 +4758,7 @@ function _renderClassSubjectsTab(cls, customAssignments) {
       + '<div style="max-width:380px;margin:0 auto 12px;font-size:12px;color:var(--tmu);">Assign subjects and faculty mentors to schedule timetables and track student attendance for this class section.</div>'
       + '<button type="button" class="btn-pri btn-sm" onclick="asgnSubj(\'' + cls._id + '\')"><re-icon icon="plus" size="13"></re-icon> Assign Subject</button>'
       + '</div>';
+    _mountEarlierAssignments(container, cls);
     return;
   }
 
@@ -4814,6 +4815,42 @@ function _renderClassSubjectsTab(cls, customAssignments) {
     + '</tr></thead>'
     + '<tbody>' + rowsHtml + '</tbody>'
     + '</table>';
+  _mountEarlierAssignments(container, cls);
+}
+
+/** The assignments of earlier semesters, loaded when asked for. One made by hand can be copied into the running semester. */
+function _mountEarlierAssignments(container, cls) {
+  var box = document.createElement('div');
+  box.id = 'cm-earlier';
+  box.style.cssText = 'padding:12px 14px;border-top:1px solid var(--br);font-size:12.5px;color:var(--tmu);';
+  box.innerHTML = '<button type="button" class="btn-out btn-sm" data-earlier-show><re-icon icon="clock" size="13"></re-icon> Show earlier semesters</button>';
+  container.appendChild(box);
+  box.addEventListener('click', function (e) {
+    var show = e.target.closest('[data-earlier-show]');
+    var copy = e.target.closest('[data-earlier-copy]');
+    if (show) {
+      withBtn(show, { busy: 'Loading…' }, function () {
+        return apiCall('GET', '/assignments?ended=true&classId=' + encodeURIComponent(cls._id)).then(function (rows) { box.innerHTML = _earlierAssignmentsHtml(rows); });
+      }).catch(function (err) { dbToast('Unable to load the earlier semesters right now', 'error', err); });
+    } else if (copy) {
+      withBtn(copy, { busy: 'Copying…', done: 'Copied', doneMs: 500, onDone: function () { openClassModal(cls._id, 'subjects'); } }, function () {
+        return apiCall('POST', '/assignments/' + encodeURIComponent(copy.dataset.earlierCopy) + '/copy');
+      }).catch(function (err) { dbToast((err && err.message) || 'Unable to copy the assignment right now', 'error', err); });
+    }
+  });
+}
+
+function _earlierAssignmentsHtml(rows) {
+  if (!rows.length) return 'This class has no assignments from earlier semesters.';
+  return '<div style="font-weight:700;color:var(--td);margin-bottom:6px;">Earlier semesters</div>' + rows.map(function (a) {
+    return '<div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid var(--br);">'
+      + '<span style="flex:none;width:64px;font-weight:600;">' + (a.semester ? 'Sem ' + escapeHtml(a.semester) : 'Earlier') + '</span>'
+      + '<span style="flex:1;min-width:0;"><b style="color:var(--td);">' + escapeHtml(a.subjectName || 'Subject') + '</b><br>' + escapeHtml(a.teacherName || '') + '</span>'
+      + (a.source === 'manual'
+        ? '<button type="button" class="btn-out btn-sm" data-earlier-copy="' + escapeHtml(String(a._id)) + '">Copy to this semester</button>'
+        : '<span title="Assignments of the timetable change with the timetable">From the timetable</span>')
+      + '</div>';
+  }).join('');
 }
 
 function _renderClassStudentsTab(cls, students) {
@@ -5464,8 +5501,6 @@ function saveEditCls() {
       hallNo = sel.options[sel.selectedIndex].getAttribute('data-hall') || '';
     }
   }
-  var year = getFieldValue('ec-yr');
-  var sem = getFieldValue('ec-sem');
   var batch = getFieldValue('ec-batch') || (cls ? cls.batch : '');
   var dept = DB.get('depts').find(function (d) { return d && (d._id === deptId || (cls && d._id === cls.deptId)); });
   var deptName = dept ? dept.name : (cls ? cls.deptName : '');
@@ -5496,7 +5531,7 @@ function saveEditCls() {
 
   var updatePayload = {
     section: section, roomId: roomId, hallNo: hallNo, name: name,
-    year: year, sem: sem, batch: batch, deptId: deptId, deptName: deptName
+    batch: batch, deptId: deptId, deptName: deptName
   };
   if (rep1Id) {
     updatePayload.representative1Id = rep1Id;
@@ -5518,8 +5553,6 @@ function saveEditCls() {
         cls.name = name;
         cls.deptId = deptId;
         cls.deptName = deptName;
-        cls.year = year;
-        cls.sem = sem;
         cls.roomId = roomId;
         cls.hallNo = hallNo;
       }
@@ -7324,36 +7357,22 @@ function onNcBatchChange() {
   var batch = getFieldValue('nc-batch');
   var dispBatch = document.getElementById('nc-disp-batch');
   if (dispBatch) dispBatch.textContent = batch || '—';
+  var place = batch ? batchPlace(batch) : { year: '', sem: '' };
+  document.getElementById('nc-yr').value = place.year;
+  document.getElementById('nc-sem').value = place.sem;
   ncAutoName();
 }
 
-function onNcYearChange() {
-  var yr = getFieldValue('nc-yr');
-  var dispYr = document.getElementById('nc-disp-yr');
-  if (dispYr) dispYr.textContent = yr || '—';
-
-  // Automatically adjust semesters based on year
-  var semSel = document.getElementById('nc-sem');
-  if (semSel && yr) {
-    var semMap = {
-      'I Year': ['I', 'II'],
-      'II Year': ['III', 'IV'],
-      'III Year': ['V', 'VI'],
-      'IV Year': ['VII', 'VIII']
-    };
-    var sems = semMap[yr] || ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
-    var currentSem = semSel.value;
-    semSel.innerHTML = sems.map(function (s) {
-      return '<option value="' + s + '">' + s + '</option>';
-    }).join('');
-    if (sems.indexOf(currentSem) !== -1) {
-      semSel.value = currentSem;
-    } else {
-      semSel.value = sems[0];
-    }
-  }
-  ncAutoName();
+/** Year and semester of a batch: from its classes, else from the academic year. A new batch starts in semester I. */
+function batchPlace(batch) {
+  var same = function (b) { return b && formatBatchShort(b) === formatBatchShort(batch); };
+  var cls = (DB.get('classes') || []).find(function (c) { return same(c.batch) && c.sem && c.status !== 'archived'; });
+  if (cls) return { year: String(cls.year).replace(/ Year$/, '') + ' Year', sem: cls.sem };
+  var year = (YEAR_CONFIG.yearsData || []).find(function (y) { return y.isCurrent; });
+  var row = ((year && year.batches) || []).find(function (b) { return same(b.batch); });
+  return row && row.currentSem ? { year: row.currentYear + ' Year', sem: row.currentSem } : { year: 'I Year', sem: 'I' };
 }
+
 function isDevMode() {
   if (typeof window._pubSettings !== 'undefined' && window._pubSettings && typeof window._pubSettings.isDev === 'boolean') {
     return window._pubSettings.isDev;
@@ -7402,9 +7421,10 @@ function openAddClassModal(deptId) {
   }
 
   openModal_('m-add-class-quick');
+  onNcBatchChange();
   syncFromAPI('classes', '/classes').then(function () {
     _loaded.classes = true;
-    ncAutoName();
+    onNcBatchChange();
   });
 }
 
@@ -12587,7 +12607,7 @@ function syncYearConfig() {
     var allYears = Array.isArray(results[2]) ? results[2] : [];
     YEAR_CONFIG.current = (typeof current === 'string' && current) ? current : '';
     YEAR_CONFIG.yearsData = allYears;
-    YEAR_CONFIG.all = allYears.map(function (y) { return y.academicYear; }).filter(Boolean);
+    YEAR_CONFIG.all = allYears.filter(function (y) { return !y.hidden; }).map(function (y) { return y.academicYear; }).filter(Boolean);
     if (YEAR_CONFIG.current && YEAR_CONFIG.all.indexOf(YEAR_CONFIG.current) === -1) {
       YEAR_CONFIG.all.unshift(YEAR_CONFIG.current);
     }

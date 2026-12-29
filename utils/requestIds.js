@@ -74,7 +74,9 @@ const PREFIX_TO_CODE = {
   TEV: 'TEV',
   DSP: 'DSP',
   ADJ: 'ADJ',
-  SWP: 'SWP'
+  SWP: 'SWP',
+  TRM: 'TRM',
+  ROL: 'ROL'
 };
 
 function resolveCanonicalCode(rawPrefix) {
@@ -215,6 +217,8 @@ async function getNextAcademicRequestId(type, deps = {}) {
   const yy = deps.academicYear !== undefined ? academicYearYY(deps.academicYear) : istYearYY(deps.date || new Date());
   return nextTrackId(code, { yy, counter: deps.counter });
 }
+
+require('./modelHooks').nextTrackId = nextTrackId;
 
 module.exports = {
   nextTrackId,

@@ -103,6 +103,9 @@ const systemMaintenanceJob = require('./jobs/systemMaintenance');
 const systemBackupJob = require('./jobs/systemBackup');
 const attendanceWarning = require('./jobs/attendanceWarning');
 const beforeBell = require('./jobs/beforeBell');
+const academicYearJob = require('./jobs/academicYear');
+const termRolloverJob = require('./jobs/termRollover');
+const termCloseJob = require('./jobs/termClose');
 if (cfg.NODE_ENV === 'production') {
   require('./services/opsAlert').setSender(require('./services/notify/opsNotice').opsNotice);
   const errorReports = require('./services/errorReports');
@@ -137,6 +140,9 @@ function startBackgroundServices() {
   actionLogArchiveJob.startJob(24 * 60 * 60 * 1000);
   systemMaintenanceJob.startJob(20 * 1000);
   systemBackupJob.startJob(60 * 1000);
+  academicYearJob.startJob();
+  termRolloverJob.startJob();
+  termCloseJob.startJob();
   // These write notices to real people, so only the live server runs them
   if (cfg.NODE_ENV === 'production') {
     attendanceWarning.startJob();
@@ -278,6 +284,9 @@ function gracefulShutdown(signal) {
   try { systemBackupJob.stopJob(); } catch (_) {}
   try { attendanceWarning.stopJob(); } catch (_) {}
   try { beforeBell.stopJob(); } catch (_) {}
+  try { academicYearJob.stopJob(); } catch (_) {}
+  try { termRolloverJob.stopJob(); } catch (_) {}
+  try { termCloseJob.stopJob(); } catch (_) {}
   console.log('[Server] Background schedulers and jobs stopped.');
 
   // Stop HTTP server after terminating active AutoGen worker threads cleanly

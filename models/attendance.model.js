@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const modelHooks = require('../utils/modelHooks');
 const { forget } = require('../utils/registerSums');
 
 const ClassAttendanceSchema = new mongoose.Schema({
@@ -7,6 +8,8 @@ const ClassAttendanceSchema = new mongoose.Schema({
     sem: { type: Number, required: true },
     classId: { type: String, required: true, maxlength: 64, trim: true },
     departmentCode: { type: String, required: true, maxlength: 64, trim: true, match: /^(?:$|[A-Za-z0-9._:/ -]+)$/ },
+    // The term of the class date (services/terms/termOf.js). Null only while the batch has no terms.
+    termId: { type: String, default: null, maxlength: 64, trim: true },
     date: { type: Date, required: true },
     periods: { type: [{
         periodNumber: { type: Number },
@@ -59,6 +62,14 @@ ClassAttendanceSchema.index({ classId: 1, date: 1 }, { unique: true });
 // Without these, a search by student or by date alone reads every register of the college
 ClassAttendanceSchema.index({ 'periods.records.studentTrackId': 1 });
 ClassAttendanceSchema.index({ date: 1 });
+ClassAttendanceSchema.index({ termId: 1 });
+
+// Safety net: every save gets the semester of its class date, and a register of a closed or unopened semester is refused
+ClassAttendanceSchema.pre('save', async function () {
+    if (!modelHooks.assertWritable || (!this.isNew && !this.isModified())) return;
+    const found = await modelHooks.assertWritable(this.classId, this.date);
+    if (found.termId) this.set(found);
+});
 
 // The kept sums of a month (utils/registerSums.js) end with any change to one of its registers
 ClassAttendanceSchema.post('save', doc => forget(doc.date));

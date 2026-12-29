@@ -65,6 +65,7 @@
 .ab-sq { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 100%; height: var(--h, 40px); padding: 0 4px; border: 0; border-radius: 8px; font-family: 'Poppins', sans-serif; color: var(--td); overflow: hidden; }
 button.ab-sq { cursor: pointer; transition: transform .14s, box-shadow .14s; }
 button.ab-sq:hover { transform: scale(1.06); box-shadow: 0 4px 14px rgba(20, 46, 22, .18); position: relative; z-index: 2; }
+button.ab-sq.is-merged:hover { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(20, 46, 22, .16); }
 .ab-sq > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
 .ab-sq b { font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .ab-sq small { font-size: 11px; }

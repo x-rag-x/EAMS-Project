@@ -7,6 +7,8 @@
 const M = require('../models');
 const TTBlocks = require('../utils/spanBlocks');
 const errorReports = require('./errorReports');
+const { normalizeYearRange } = require('../utils/yearFormat');
+const { todayIST } = require('../utils/institutionTime');
 
 const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
 const semester = v => { const s = String(v || '').trim().toUpperCase(); return ROMAN[Number(s)] || s; };
@@ -35,7 +37,7 @@ async function subjectsWithoutTeacher(classes, teachers) {
   const [live, sets, assignments] = await Promise.all([
     M.SectionTimetable.find({ classId: { $in: ids } }).select('classId slots').lean(),
     M.SemesterSubjectSet.find({ classIds: { $in: ids }, status: { $in: ['HOD_Approved', 'Locked'] } }).select('classIds semester subjects.subjectId').lean(),
-    M.Assignment.find({}).select('classId subjectId teacherId').lean()
+    M.Assignment.find({ endedAt: null }).select('classId subjectId teacherId').lean()
   ]);
   const wanted = [...new Set(sets.flatMap(s => s.subjects.map(x => String(x.subjectId))))];
   const subjects = new Map((await M.Subject.find({ _id: { $in: wanted } }).select('name trackId shortForm subjectCode').lean()).map(s => [String(s._id), s]));
@@ -84,14 +86,38 @@ async function roomsWithoutBoard() {
   }));
 }
 
+/** Registers saved with another semester than the one of their class date (services/terms/termOf.js). */
+async function registersInWrongSemester(classes) {
+  const terms = await M.Term.find({ status: { $ne: 'planned' } }).sort({ batch: 1, startDate: 1 }).lean();
+  if (!terms.length) return [];
+  const midnight = ymd => new Date(`${ymd}T00:00:00+05:30`);
+  const byBatch = new Map();
+  terms.forEach(t => byBatch.set(t.batch, [...(byBatch.get(t.batch) || []), t]));
+  const rows = [];
+  for (const [batch, own] of byBatch) {
+    const mine = classes.filter(c => normalizeYearRange(c.batch) === batch);
+    const nameOf = new Map(mine.flatMap(c => [[String(c._id), c], [c.trackId, c]]));
+    const right = own.map((t, i) => ({ sem: t.semester, year: t.yearOfStudy, termId: t.trackId, date: { $gte: midnight(t.startDate), ...(own[i + 1] ? { $lt: midnight(own[i + 1].startDate) } : {}) } }));
+    const wrong = await M.ClassAttendance.aggregate([
+      { $match: { classId: { $in: [...nameOf.keys()].filter(Boolean) }, $nor: right } },
+      { $group: { _id: '$classId', n: { $sum: 1 }, first: { $min: '$date' }, last: { $max: '$date' } } }
+    ]);
+    for (const w of wrong) {
+      const c = nameOf.get(w._id);
+      rows.push({ title: c.name, dept: c.deptCode || '', detail: `${w.n} ${w.n === 1 ? 'register' : 'registers'} between ${todayIST(w.first)} and ${todayIST(w.last)} ${w.n === 1 ? 'has' : 'have'} another semester than their date.` });
+    }
+  }
+  return rows;
+}
+
 async function dataHealth() {
   const [classes, teachers] = await Promise.all([
     M.Class.find({ status: { $ne: 'archived' } })
-      .select('name trackId deptCode sem advisorTeacherId advisorTeacherName advisorTeacherTrackId secondaryAdvisorTeacherId secondaryAdvisorTeacherName secondaryAdvisorTeacherTrackId').lean(),
+      .select('name trackId batch deptCode sem advisorTeacherId advisorTeacherName advisorTeacherTrackId secondaryAdvisorTeacherId secondaryAdvisorTeacherName secondaryAdvisorTeacherTrackId').lean(),
     teacherRefs()
   ]);
-  const [subjects, rooms, errors, roomCount] = await Promise.all([
-    subjectsWithoutTeacher(classes, teachers), roomsWithoutBoard(), errorReports.recent(),
+  const [subjects, registers, rooms, errors, roomCount] = await Promise.all([
+    subjectsWithoutTeacher(classes, teachers), registersInWrongSemester(classes), roomsWithoutBoard(), errorReports.recent(),
     M.Room.countDocuments({ status: { $ne: 'Inactive' } })
   ]);
   return {
@@ -99,9 +125,10 @@ async function dataHealth() {
     totals: { classes: classes.length, rooms: roomCount },
     advisors: classesWithoutAdvisor(classes, teachers).sort(byText),
     subjects: subjects.sort(byText),
+    registers: registers.sort(byText),
     rooms: rooms.sort(byText),
     errors: errors.map(e => ({ kind: e.kind, message: e.message, where: e.where, page: e.page, count: e.count, firstAt: e.firstAt, lastAt: e.lastAt }))
   };
 }
 
-module.exports = { dataHealth };
+module.exports = { dataHealth, registersInWrongSemester };

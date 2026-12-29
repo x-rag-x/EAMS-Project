@@ -7,6 +7,7 @@ const { assertInScope } = require('../../middleware/auth');
 const { normalizeYearRange, buildStudentTrackId, buildTeacherTrackId } = require('../../utils/yearFormat');
 const { splitFirstLastName } = require('../../utils/nameFormat');
 const { todayIST } = require('../../utils/institutionTime');
+const { activeBatches, placeInBatch } = require('../terms/batches');
 
 function isUnresolvedSharedString(cell) {
   const val = cell && cell.value !== undefined ? cell.value : cell;
@@ -343,12 +344,13 @@ async function scanAndValidateWorkbook(type, buffer, req, { onProgress, safety }
 
   // Preload reference context & Chunked DB lookups
   const canQueryRooms = type === 'class' && M.Room && typeof M.Room.find === 'function' && (!M.Room.db || M.Room.db.readyState === 1);
-  const [allDepts, allClasses, allSubjects, allRooms, activeYearDoc] = await Promise.all([
+  const [allDepts, allClasses, allSubjects, allRooms, activeYearDoc, activeYears] = await Promise.all([
     M.Department.find({}).lean(),
     M.Class.find({}).lean(),
     M.Subject.find({}).lean(),
     canQueryRooms ? M.Room.find({}).lean() : Promise.resolve([]),
-    M.Year.findOne({ isCurrent: true }).lean()
+    M.Year.findOne({ isCurrent: true }).select('academicYear').lean(),
+    activeBatches()
   ]);
 
   // Advisor class lock: department, class, academic year and batch come from the class.
@@ -369,7 +371,8 @@ async function scanAndValidateWorkbook(type, buffer, req, { onProgress, safety }
     };
   }
 
-  const activeBatches = activeYearDoc ? activeYearDoc.batches.map(b => normalizeYearRange(b.batch).toLowerCase()) : [];
+  const knownBatches = activeYears.map(b => b.toLowerCase());
+  const placeRefusal = new Map(); // one lookup per batch, year and semester of the file
 
   // Preload DB existence sets in chunks of 1000
   let existingUsernames = new Set();
@@ -691,8 +694,13 @@ async function scanAndValidateWorkbook(type, buffer, req, { onProgress, safety }
     } else if (type === 'class') {
       const { department: dn, hallNo: hall, sem, batch: batchVal, year: yr, name: explicitName } = normalizedData;
 
-      if (batchVal && activeBatches.length && !activeBatches.includes(batchVal.toLowerCase())) {
-        rowIssues.push(`Batch "${batchVal}" not active under current Academic Year`);
+      if (batchVal && knownBatches.length && !knownBatches.includes(batchVal.toLowerCase())) {
+        rowIssues.push(`Batch "${batchVal}" has no running semester. Add it on Manage, Years.`);
+      }
+      if (batchVal) {
+        const key = [batchVal, yr, sem].join('|');
+        if (!placeRefusal.has(key)) placeRefusal.set(key, await placeInBatch(batchVal, { year: yr, sem }).then(() => '', err => { if (err.code !== 'USE_SEMESTER_SWITCH') throw err; return err.message; }));
+        if (placeRefusal.get(key)) rowIssues.push(placeRefusal.get(key));
       }
 
       const dept = allDepts.find(d =>
@@ -740,10 +748,10 @@ async function scanAndValidateWorkbook(type, buffer, req, { onProgress, safety }
             deptCode: deptCodeVal,
             batch: batchVal,
             year: yr,
-            sem: sem ? String(sem).trim() : 'I',
+            sem: sem ? String(sem).trim() : '',
             hallNo: hallClean,
             roomId: matchedRoom ? matchedRoom._id : null,
-            semester: sem ? String(sem).trim() : 'I',
+            semester: sem ? String(sem).trim() : '',
             hall: hallClean
           },
           isVerified: true

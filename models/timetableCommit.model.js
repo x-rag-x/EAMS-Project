@@ -52,6 +52,8 @@ const TimetableCommitSchema = new Schema({
   goLiveAt:              { type: Date, default: null },
   effectiveDate:         { type: Date, default: null },
   effectiveDateKey:      { type: String, default: '', maxlength: 64, trim: true },
+  termId:                { type: String, default: null, maxlength: 64, trim: true },
+  forNewTerm:            { type: Boolean, default: false }, // goes live with the semester switch only
   needsNewEffectiveDate: { type: Boolean, default: false },
   lateApprovalAt:        { type: Date, default: null },
   lateApprovalReason:    { type: String, default: '', maxlength: 500, trim: true },
@@ -139,6 +141,7 @@ const TimetableCommitClassSchema = new Schema({
   classId:       { type: Schema.Types.ObjectId, ref: 'Class', required: true },
   className:     { type: String, default: '', maxlength: 120, trim: true },
   deptId:        { type: Schema.Types.ObjectId, ref: 'Department', default: null },
+  termId:        { type: String, default: null, maxlength: 64, trim: true },
   version:       { type: Number, required: true, default: 1 },
   parentTrackId: { type: String, default: null, maxlength: 64, trim: true },
   draftTrackId:  { type: String, default: null, maxlength: 64, trim: true }, // the Development draft it came from (TR-DDTT-xxxx)

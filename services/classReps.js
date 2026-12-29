@@ -6,6 +6,31 @@ const M = require('../models');
 
 const refuse = (status, error) => ({ status, error });
 
+const repsOf = students => students.map((s, i) => ({
+  studentId: s._id, studentTrackId: s.trackId || '', studentName: s.fullName || s.name || '', registerNo: s.registerNo || '', rollNo: s.rollNo || '', isPrimary: i === 0
+}));
+
+/** Every field of a class that names its representatives. An empty list clears them. */
+function repFields(reps) {
+  const [a, b] = reps;
+  const [first, second] = [a?.studentTrackId || '', b?.studentTrackId || ''];
+  return {
+    classRepresentatives: reps,
+    repTrackId: first, rep1TrackId: first, representative1TrackId: first,
+    repTrackIds: reps.map(r => r.studentTrackId).filter(Boolean),
+    representative1Id: a?.studentId || null, representative1Name: a?.studentName || '', representative1RegisterNo: a?.registerNo || '',
+    representative2Id: b?.studentId || null, representative2Name: b?.studentName || '', representative2RegisterNo: b?.registerNo || '',
+    representative2TrackId: second, rep2TrackId: second
+  };
+}
+
+/** Representatives chosen before the semester began: those who are still in the class. */
+async function plannedReps(classId, trackIds) {
+  if (!(trackIds || []).length) return [];
+  const found = await M.Student.find({ trackId: { $in: trackIds }, classId }).select('trackId fullName name registerNo rollNo').lean();
+  return repsOf(trackIds.map(id => found.find(s => s.trackId === id)).filter(Boolean));
+}
+
 /** `cls` is a class document. Returns { before, after, reps } or { status, error }. */
 async function assignClassReps(cls, repIds) {
   if (!repIds.length || !repIds[0]) return refuse(400, 'At least 1 class representative is required.');
@@ -19,20 +44,8 @@ async function assignClassReps(cls, repIds) {
 
   const ordered = repIds.map(id => found.find(s => String(s._id) === String(id) || String(s.trackId) === String(id))).filter(Boolean);
   const before = (cls.classRepresentatives || []).map(r => r.studentName).join(', ') || 'None';
-  const reps = ordered.map((s, i) => ({
-    studentId: s._id, studentTrackId: s.trackId || '', studentName: s.fullName || s.name || '', registerNo: s.registerNo || '', rollNo: s.rollNo || '', isPrimary: i === 0
-  }));
-  const [a, b] = reps;
-  cls.classRepresentatives = reps;
-  cls.repTrackId = cls.rep1TrackId = cls.representative1TrackId = a?.studentTrackId || '';
-  cls.repTrackIds = reps.map(r => r.studentTrackId).filter(Boolean);
-  cls.representative1Id = a?.studentId || null;
-  cls.representative1Name = a?.studentName || '';
-  cls.representative1RegisterNo = a?.registerNo || '';
-  cls.representative2Id = b?.studentId || null;
-  cls.representative2Name = b?.studentName || '';
-  cls.representative2TrackId = cls.rep2TrackId = b?.studentTrackId || '';
-  cls.representative2RegisterNo = b?.registerNo || '';
+  const reps = repsOf(ordered);
+  Object.assign(cls, repFields(reps));
   await cls.save();
 
   const ids = ordered.map(s => s._id);
@@ -41,4 +54,4 @@ async function assignClassReps(cls, repIds) {
   return { before, after: reps.map(r => `${r.studentName} (${r.registerNo || 'No Reg'})`).join(', '), reps };
 }
 
-module.exports = { assignClassReps };
+module.exports = { assignClassReps, repFields, plannedReps };

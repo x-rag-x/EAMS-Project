@@ -14,8 +14,8 @@ const { isSudo, isSudoAdmin } = require('../utils/access');
 const { sanitizeToString, sanitizeToObjectId } = require('../utils/sanitizeQuery');
 const { getSetting } = require('../utils/settingsCache');
 const { criticalDeleteLimiter } = require('../utils/rateLimiters');
-const { computeStudentAttendance } = require('../utils/attendanceCalculator');
-const { percentageOf } = require('../services/students/attendance');
+const { standingsOf } = require('../services/students/standing');
+const { inSemester } = require('../services/export/builders/helpers');
 const { logAction } = require('../utils/logAction');
 const { todayInInstitutionTz, getStartOfInstitutionDaySync } = require('../utils/institutionTime');
 const { checkModuleGuard, checkExportPortalGuard } = require('../middleware/portalGuard');
@@ -29,6 +29,7 @@ const {
   nextUnifiedExportTrackId
 } = require('../services/exportAuthorizationService');
 const { escapeCsv } = require('../utils/textEscape');
+const { toNumber } = require('../utils/semester');
 const {
   isV38ReportType,
   buildExportArtifact,
@@ -435,15 +436,10 @@ router.post('/class/defaulters', authMiddleware, validate(S['POST /class/default
       .limit(5000)
       .lean();
 
-    // Ensure attendance percentage is accurately populated
-    for (const s of students) {
-      if (s.attendancePercentage === undefined || s.attendancePercentage === null) {
-        const stats = await computeStudentAttendance(s.trackId || String(s._id), s.classId);
-        s.attendancePercentage = stats ? stats.overallPercentage : 100;
-      }
-    }
-
-    const defaulters = students.filter(s => (s.attendancePercentage ?? 100) < thresholdValue);
+    // The percentage every page shows; a student without classes yet is not on the list
+    const standings = await standingsOf(students);
+    students.forEach(s => { s.attendancePercentage = standings.get(String(s._id)).pct; });
+    const defaulters = students.filter(s => s.attendancePercentage !== null && s.attendancePercentage < thresholdValue);
 
 
     // Create export history record
@@ -847,23 +843,11 @@ router.get('/download/:trackId', authMiddleware, validate(S['GET /download/:trac
     if (reportType.includes('defaulter') || reportType.includes('shortage')) {
       columns = ['Register No', 'Student Name', 'Department', 'Year', 'Section', 'Classes Held', 'Attended', 'Attendance %', 'Eligibility'];
       const students = await M.Student.find(studentFilter).limit(ROW_LIMIT).lean();
-      const studentTrackIds = students.map(s => s.trackId || String(s._id));
-      const attDocs = await M.StudentAttendance.find({ studentTrackId: { $in: studentTrackIds } }).lean();
-      const attMap = new Map(attDocs.map(a => [a.studentTrackId, a]));
+      const standings = await standingsOf(students);
 
       students.forEach(s => {
-        const track = s.trackId || String(s._id);
-        const att = attMap.get(track);
-        let totalHeld = 0;
-        let totalAttended = 0;
-        if (att && Array.isArray(att.records)) {
-          totalHeld = att.records.reduce((acc, r) => acc + (r.classesHeld || 0), 0);
-          totalAttended = att.records.reduce((acc, r) => acc + (r.classesAttended || 0), 0);
-        }
-        const pct = att && att.overallPercentage !== undefined
-          ? att.overallPercentage
-          : (s.attendancePercentage !== undefined ? s.attendancePercentage : (totalHeld > 0 ? Math.round((totalAttended / totalHeld) * 100) : 100));
-        if (pct < threshold) {
+        const { held: totalHeld, present: totalAttended, pct } = standings.get(String(s._id));
+        if (pct !== null && pct < threshold) {
           rows.push([
             s.registerNo || s.trackId || '',
             s.fullName || '',
@@ -885,20 +869,10 @@ router.get('/download/:trackId', authMiddleware, validate(S['GET /download/:trac
         else studentFilter.trackId = sid;
       }
       const students = await M.Student.find(studentFilter).limit(ROW_LIMIT).lean();
-      const studentTrackIds = students.map(s => s.trackId || String(s._id));
-      const attDocs = await M.StudentAttendance.find({ studentTrackId: { $in: studentTrackIds } }).lean();
-      const attMap = new Map(attDocs.map(a => [a.studentTrackId, a]));
+      const standings = await standingsOf(students);
 
       students.forEach(s => {
-        const track = s.trackId || String(s._id);
-        const att = attMap.get(track);
-        let totalHeld = 0;
-        let totalAttended = 0;
-        if (att && Array.isArray(att.records)) {
-          totalHeld = att.records.reduce((acc, r) => acc + (r.classesHeld || 0), 0);
-          totalAttended = att.records.reduce((acc, r) => acc + (r.classesAttended || 0), 0);
-        }
-        const pct = percentageOf(att);
+        const { held: totalHeld, present: totalAttended, pct } = standings.get(String(s._id));
         const status = pct === null ? 'No data' : pct >= threshold ? 'Eligible' : 'Shortage';
         rows.push([
           s.registerNo || s.trackId || '',
@@ -931,7 +905,7 @@ router.get('/download/:trackId', authMiddleware, validate(S['GET /download/:trac
       if (startD && endD) {
         attQuery.date = { $gte: new Date(startD), $lte: new Date(endD) };
       }
-      const sessions = await M.ClassAttendance.find(attQuery).sort({ date: -1 }).limit(ROW_LIMIT).lean();
+      const sessions = await M.ClassAttendance.find(await inSemester(attQuery, filters)).sort({ date: -1 }).limit(ROW_LIMIT).lean();
       sessions.forEach((sess, idx) => {
         const dateStr = sess.date ? new Date(sess.date).toISOString().slice(0, 10) : '';
         const p = sess.periods?.[0] || {};
@@ -1154,7 +1128,7 @@ router.get('/filter-options', authMiddleware, validate(S['GET /filter-options'])
 
     const years = [...new Set(rawClasses.map(c => c.year).filter(y => y !== undefined && y !== null && y !== ''))].sort((a, b) => Number(a) - Number(b));
     const batches = [...new Set(rawClasses.map(c => c.batch).filter(Boolean))].sort().reverse();
-    const semesters = [...new Set(rawClasses.map(c => c.sem).filter(s => s !== undefined && s !== null && s !== ''))].sort((a, b) => Number(a) - Number(b));
+    const semesters = [...new Set(rawClasses.map(c => c.sem).filter(s => s !== undefined && s !== null && s !== ''))].sort((a, b) => toNumber(a) - toNumber(b));
     const sections = [...new Set(rawClasses.map(c => c.section).filter(Boolean))].sort();
     const academicYears = (rawYears || []).map(y => y.academicYear).filter(Boolean);
 

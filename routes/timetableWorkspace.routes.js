@@ -38,7 +38,7 @@ const submitLock = require('../services/submitLock');
 const commitApproval = require('../services/commitApproval');
 const maintenanceWindowService = require('../services/maintenanceWindow.service');
 const { approvalRateLimiter } = require('../middleware/rateLimiter');
-const { loadCalendarContextForClasses, evaluateSubmitChecks, classIndex } = require('../services/submitChecks');
+const { loadCalendarContextForClasses, evaluateSubmitChecks, newTermDate, classIndex } = require('../services/submitChecks');
 const { syncSupportingDeptShares, endAutoSharesForWorkspace } = require('../services/ttShareSync');
 const { sendGenericMail } = require('../utils/mailer');
 const { buildCalendarDateMap, earliestEffectiveDateKey, skipsDateWait } = require('../public/js/shared/ttEffectiveDate.shared');
@@ -54,6 +54,9 @@ const { syncWorkspaceCombined, syncCombinedAfterActions } = require('../services
 const denySudoAndPrincipal = require('../middleware/denySudoAndPrincipal');
 const { createWorkspaceCheckpoint } = require('../services/workspaceCheckpoint');
 const devDrafts = require('../services/devDrafts');
+const { targetOf, isComing, startingBy, draftTerms, noteOf } = require('../services/terms/target');
+const { activeTerm } = require('../services/terms/termOf');
+const { normalizeYearRange } = require('../utils/yearFormat');
 const { escapeHtml } = require('../utils/textEscape');
 
 const {
@@ -853,7 +856,7 @@ router.post('/commits/:trackId/restore-to-draft', authMiddleware, validate(S['PO
 
   if (!ws) {
     // Find caller's active/open development workspace in department
-    const query = { status: { $in: ['open', 'editing'] } };
+    const query = { status: { $in: ['open', 'editing'] }, 'targetTerm.half': { $nin: ['Odd', 'Even'] } };
     if (caller?.deptId || req.user?.deptId) {
       query.deptId = sanitizeToObjectId(caller?.deptId || req.user.deptId);
     }
@@ -896,6 +899,12 @@ router.post('/commits/:trackId/restore-to-draft', authMiddleware, validate(S['PO
         classIds: lockCheck.classIds
       });
     }
+  }
+
+  // A timetable of one semester does not become the draft of another
+  const wasLive = ['deployed', 'deployed_with_warnings'].includes(commit.status);
+  if (isComing(ws) ? !commit.forNewTerm : (commit.forNewTerm && !wasLive)) {
+    return res.status(409).json({ error: `${commit.trackId} is for another semester than this workspace.`, code: 'OTHER_TERM' });
   }
 
   // Create a pre-restore checkpoint when WorkspaceCheckpoint & WorkspaceClassDraft find are queryable
@@ -1581,7 +1590,8 @@ router.post('/maintenance-windows/:id/force-edit-resolve', authMiddleware, valid
         workspaceId: window.workspaceId,
         classIds: window.classIds,
         effectiveDate: window.effectiveDateKey || window.effectiveDate,
-        expandCombined: true
+        expandCombined: true,
+        atGoLive: true
       });
       if (!checksResult.ok && Array.isArray(checksResult.hardBlocks) && checksResult.hardBlocks.length > 0) {
         hardBlocks = checksResult.hardBlocks;
@@ -1790,6 +1800,7 @@ router.post('/commits/:trackId/schedule', authMiddleware, validate(S['POST /comm
     $or: [{ trackId }, { _id: (trackId.length === 24 && /^[0-9a-fA-F]{24}$/.test(trackId)) ? trackId : null }]
   });
   if (!commit) return res.status(404).json({ error: 'Commit not found' });
+  if (commit.forNewTerm) return res.status(409).json({ error: 'This push is for a new semester and goes live with the semester switch.', code: 'GOES_LIVE_WITH_SWITCH' });
 
   const caller = await resolveCallerContext(req).catch(() => null);
   let wsDeptId = null;
@@ -1966,6 +1977,7 @@ router.get('/workspaces', authMiddleware, validate(S['GET /workspaces']), asyncH
     .sort({ lastActivityAt: -1, updatedAt: -1 })
     .lean();
   const workspaces = await Promise.all(rawWorkspaces.map(w => devDrafts.ensureWorkspaceTrackId(w)));
+  const terms = await draftTerms(workspaces);
   // An HOD sees every workspace of the department in the list, but may open only some of them (Rule SHR-6)
   const canOpen = ttAccess.isHodUserRole(req.user, caller)
     ? await Promise.all(workspaces.map(async w => (await ttAccess.checkWorkspacePermission({ user: req.user, caller, workspace: w, action: 'view' })).allowed))
@@ -1976,6 +1988,7 @@ router.get('/workspaces', authMiddleware, validate(S['GET /workspaces']), asyncH
     workspaces: workspaces.map((w, i) => ({
       ...w,
       classCount: (w.classIds || []).length,
+      ...(isComing(w) ? { comingNotes: [...new Set((terms.get(String(w._id)) || []).map(r => r.note))] } : {}),
       ...(canOpen ? { canOpen: canOpen[i] } : {})
     }))
   });
@@ -2112,6 +2125,38 @@ router.post('/workspaces', authMiddleware, validate(S['POST /workspaces']), deny
   res.json({ ok: true, workspace: ws });
 }));
 
+// ── The coming semester (must precede /workspaces/:id) ──
+
+// GET /workspaces/coming: the semesters the department can prepare, with its classes in each
+router.get('/workspaces/coming', authMiddleware, validate(S['GET /workspaces/coming']), requireManager, asyncHandler(async (req, res) => {
+  const caller = await resolveCallerContext(req).catch(() => null);
+  const canOpen = Boolean(caller?.deptId) && await ttAccess.isCoordinatorForDept(caller.deptId, req.user, caller);
+  res.json({ ok: true, canOpen, semesters: caller?.deptId ? await devDrafts.comingSemesters(caller.deptId) : [] });
+}));
+
+// POST /workspaces/coming: opens the department's workspace for a coming semester, and makes it the first time
+router.post('/workspaces/coming', authMiddleware, validate(S['POST /workspaces/coming']), denySudoAndPrincipal, requireManager, asyncHandler(async (req, res) => {
+  const caller = await resolveCallerContext(req).catch(() => null);
+  if (!caller?.deptId) return res.status(400).json({ error: 'User does not belong to a valid department' });
+  if (!(await ttAccess.isCoordinatorForDept(caller.deptId, req.user, caller))) {
+    const perm = { code: 'ROLE-2', status: 403, reason: 'Only the department timetable coordinator may prepare the next semester (Rule ROLE-2)' };
+    await ttAccess.logPermissionRefusal(req, 'openComingSemester', perm);
+    return res.status(403).json({ error: perm.reason, code: perm.code });
+  }
+  const { ws, created, classes } = await devDrafts.openComing({
+    deptId: caller.deptId, deptName: caller.deptName || '', ownerId: caller.teacherId, ownerName: caller.teacherName || req.user.name || '',
+    actor: { _id: req.user._id, name: req.user.name || '' }, academicYear: req.body.academicYear, half: req.body.half
+  });
+  invalidateEffectiveCache(ws._id);
+  if (created) {
+    await logAction({
+      req, user: req.user, action: 'workspace-create', category: 'data', module: 'timetable', subType: 'workspace-create',
+      details: `Created workspace "${ws.name}" (${ws.trackId}) for the coming semester with ${classes.length} classes`
+    });
+  }
+  res.status(created ? 201 : 200).json({ ok: true, workspace: ws, created });
+}));
+
 // ── Shared With Me & My Shares Routes (Must precede /workspaces/:id) ──
 
 router.get('/workspaces/shared-with-me', authMiddleware, validate(S['GET /workspaces/shared-with-me']), asyncHandler(async (req, res) => {
@@ -2200,6 +2245,7 @@ router.get('/workspaces/:id', authMiddleware, validate(S['GET /workspaces/:id'])
   const headMap = new Map();
   heads.forEach(h => headMap.set(String(h.classId), h));
 
+  const termRows = new Map(((await draftTerms([ws])).get(String(ws._id)) || []).map(r => [r.classId, r]));
   const draftsWithStale = drafts.map(d => {
     const head = headMap.get(String(d.classId));
     const isStale = Boolean(head && head.headTrackId && d.baseTrackId && head.headTrackId !== d.baseTrackId);
@@ -2208,6 +2254,7 @@ router.get('/workspaces/:id', authMiddleware, validate(S['GET /workspaces/:id'])
       slotCount: (d.grid || []).length,
       isEmpty: devDrafts.isEmptyDraft(d),
       isStale,
+      ...(termRows.has(String(d.classId)) ? { comingNote: termRows.get(String(d.classId)).note } : {}),
       currentHeadTrackId: head?.headTrackId || null
     };
   });
@@ -2788,10 +2835,13 @@ router.post('/workspaces/:id/classes', authMiddleware, validate(S['POST /workspa
 
   // A class added to the workspace gets a new empty draft, like the classes it was created with.
   if (newlyAdded.length) {
-    const classDocs = await M.Class.find({ _id: { $in: newlyAdded } }).select('_id name').lean();
+    const target = await targetOf(ws);
+    const classDocs = await M.Class.find({ _id: { $in: newlyAdded } }).select('_id name batch').lean();
+    if (target) devDrafts.assertPlanned(target, classDocs);
     await devDrafts.createEmptyDrafts({
       workspaceId: ws._id,
       classes: classDocs,
+      target,
       actor: { _id: req.user._id, name: req.user.name || '' }
     });
   }
@@ -3056,6 +3106,9 @@ router.post('/workspaces/:id/duplicate', authMiddleware, validate(S['POST /works
 
   const caller = await resolveCallerContext(req).catch(() => null);
   if (!(await requireWorkspacePermission(req, res, sourceWs, 'structure', { caller }))) return;
+  if (isComing(sourceWs)) {
+    return res.status(409).json({ error: 'A department has one workspace for each coming semester. Copy its drafts with draft copies instead.', code: 'ONE_PER_TERM' });
+  }
 
   const trackId = await getNextTrackId('TR-WKSP');
   let baseSlug = `${sourceWs.slug}-copy`;
@@ -3219,7 +3272,9 @@ router.get('/workspaces/:id/calendar-dates', authMiddleware, validate(S['GET /wo
     ? String(req.query.classIds).split(',').map(s => s.trim()).filter(Boolean)
     : (ws.classIds || []).map(String);
   const expanded = await expandCombinedSubmissionClassIds(ws._id, rawClassIds);
-  const { classYears, calendarRows, exams } = await loadCalendarContextForClasses(expanded.classIds);
+  const { classDocs, classYears, calendarRows, exams } = await loadCalendarContextForClasses(expanded.classIds);
+  const target = await targetOf(ws); // a coming semester starts on its own day; there is nothing to choose
+  const newTerm = target ? newTermDate(target, classDocs) : null;
   const daysAhead = Math.min(90, Math.max(14, parseInt(req.query.days, 10) || 45));
   const isProjectDev = process.env.NODE_ENV === 'development';
   const minLeadDays = isProjectDev ? 0 : 7;
@@ -3232,6 +3287,7 @@ router.get('/workspaces/:id/calendar-dates', authMiddleware, validate(S['GET /wo
     allowAnyDate: isProjectDev,
     devSkipWait: skipsDateWait(),
     earliestDateKey,
+    ...(newTerm ? { fixed: { dateKey: newTerm.dateKey || '', reason: newTerm.problem || '', notes: [...new Set(classDocs.map(c => noteOf(target.termOf(c))).filter(Boolean))] } } : {}),
     classIds: expanded.classIds,
     addedCombinedClasses: expanded.addedCombinedClasses,
     days
@@ -3378,7 +3434,8 @@ router.post('/workspaces/:id/submit', authMiddleware, validate(S['POST /workspac
     });
   }
 
-  if (ws.isDefault === false) {
+  const target = await targetOf(ws); // the coming semester this workspace is for, or null
+  if (ws.isDefault === false && !target) {
     return res.status(400).json({
       error: 'Publish this workspace first: its drafts are copied into the main drafts, and the main drafts are pushed to Production.',
       code: 'PUBLISH_FROM_MAIN_DRAFTS'
@@ -3388,7 +3445,7 @@ router.post('/workspaces/:id/submit', authMiddleware, validate(S['POST /workspac
   // Publishing the Development environment without naming classes pushes only the edited ones.
   const initialClassIds = Array.isArray(req.body.classIds) && req.body.classIds.length > 0
     ? req.body.classIds.map(String)
-    : (ws.isDefault ? await devDrafts.editedClassIds(ws._id) : (ws.classIds || []).map(String));
+    : (ws.isDefault || target ? await devDrafts.editedClassIds(ws._id) : (ws.classIds || []).map(String));
 
   if (initialClassIds.length === 0) {
     return res.status(400).json({ error: ws.isDefault ? 'No class was edited since it last went live.' : 'No classes to submit' });
@@ -3459,7 +3516,8 @@ router.post('/workspaces/:id/submit', authMiddleware, validate(S['POST /workspac
   }
 
   const rbRules = await ttRulebook.getEnabledRulesMap();
-  const secDocs = await M.SectionTimetable.find({ classId: { $in: targetClassIds } }).lean();
+  // The live timetable is not the base of a new semester: its push is always the whole timetable
+  const secDocs = target ? [] : await M.SectionTimetable.find({ classId: { $in: targetClassIds } }).lean();
   const secMap = new Map(secDocs.map(s => [String(s.classId), s]));
 
   if (ttRulebook.isEnabledInMap(rbRules, 'PUB-18')) {
@@ -3531,6 +3589,18 @@ router.post('/workspaces/:id/submit', authMiddleware, validate(S['POST /workspac
   const effCheck = submitEval.effectiveDateResult;
   const effectiveDateObj = effCheck && effCheck.dateKey ? new Date(`${effCheck.dateKey}T00:00:00+05:30`) : new Date();
 
+  // The semester of each class: the coming one of this workspace, or the running one
+  const termByClass = new Map();
+  for (const cls of classDocs || []) termByClass.set(String(cls._id), target ? target.termOf(cls) : await activeTerm(cls));
+  if (!target && effCheck.dateKey) {
+    const starting = await startingBy(effCheck.dateKey);
+    const late = (classDocs || []).find(c => starting.has(normalizeYearRange(c.batch)));
+    if (late) {
+      return res.status(400).json({ ok: false, code: 'TERM_ENDS_FIRST', error: `The next semester of ${late.name} starts on ${starting.get(normalizeYearRange(late.batch)).startDate}. A change to the running one must take effect before that day.` });
+    }
+  }
+  const termIds = [...new Set([...termByClass.values()].map(t => (t ? t.trackId : null)))];
+
   // Determine Approver HoD (PUB-4: commit starts pending_approval unless PUB-4 disabled)
   const pub4Active = ttRulebook.isEnabledInMap(rbRules, 'PUB-4');
   const pub22Active = ttRulebook.isEnabledInMap(rbRules, 'PUB-22');
@@ -3591,7 +3661,9 @@ router.post('/workspaces/:id/submit', authMiddleware, validate(S['POST /workspac
     notes: sanitizeToString(req.body.notes || ''),
     effectiveDate: effectiveDateObj,
     effectiveDateKey: effCheck.dateKey,
-    goLiveAt: scheduledGoLiveAt || effectiveDateObj,
+    goLiveAt: (!target && scheduledGoLiveAt) || effectiveDateObj,
+    termId: termIds.length === 1 ? termIds[0] : null, // a push over several batches belongs to no single semester
+    forNewTerm: Boolean(target),
     author: {
       id: req.user._id,
       name: req.user.name,
@@ -3613,6 +3685,7 @@ router.post('/workspaces/:id/submit', authMiddleware, validate(S['POST /workspac
       classId: cId,
       className: cls?.name || draft?.className || '',
       deptId: ws.deptId,
+      termId: (termByClass.get(String(cId)) || {}).trackId || null,
       version: (sec?.headVersion || 0) + 1,
       parentTrackId: sec?.headTrackId || null,
       draftTrackId: draft?.trackId || null,
@@ -4218,6 +4291,9 @@ router.put('/workspaces/:id/classes/:classId/grid', authMiddleware, validate(S['
   const clientRevision = Number(req.body.revision);
 
   let draft = await M.WorkspaceClassDraft.findOne({ workspaceId: id, classId });
+  if (!draft && await targetOf(String(id))) {
+    return res.status(409).json({ error: 'This class is not in the workspace of the new semester. Open the workspace again after its dates are entered.', code: 'TERM_NOT_PLANNED' });
+  }
   const oldMap = new Map();
   if (draft && Array.isArray(draft.grid)) {
     for (const b of TTBlocks.blocksOf(draft.grid)) {
@@ -6409,7 +6485,8 @@ router.get('/slot-source', authMiddleware, validate(S['GET /slot-source']), useD
     headSeq: entry.headSeq,
     revision: entry.revision,
     isStale: entry.isStale,
-    workspaceId: entry._workspaceId
+    workspaceId: entry._workspaceId,
+    ...(entry.timingSetCode ? { timingSetCode: entry.timingSetCode } : {})
   }));
 
   res.json({
@@ -6422,6 +6499,16 @@ router.get('/slot-source', authMiddleware, validate(S['GET /slot-source']), useD
     data
   });
 }));
+
+/** The year, semester and timing set a class will have in the coming semester of this workspace, or null. */
+async function comingPlace(workspace, classId) {
+  const target = workspace ? await targetOf(workspace) : null;
+  const cls = target && await M.Class.findById(classId).lean();
+  const term = cls && target.termOf(cls);
+  if (!term) return null;
+  const { year, sem, timingSetCode } = target.asTarget(cls);
+  return { year, sem, timingSetCode, startDate: term.startDate, note: noteOf(term) };
+}
 
 // ── GET /section/:classId (Workspace-aware) ──
 router.get('/section/:classId', authMiddleware, validate(S['GET /section/:classId']), useDefaultDevWorkspace, requireWorkspaceAccess, asyncHandler(async (req, res, next) => {
@@ -6484,6 +6571,7 @@ router.get('/section/:classId', authMiddleware, validate(S['GET /section/:classI
     workspaceDbId: req.workspace ? String(req.workspace._id) : null,
     isAutogenOnly: Boolean(req.workspace?.isAutogenOnly),
     isDefault: Boolean(req.workspace?.isDefault),
+    coming: await comingPlace(req.workspace, classId),
     autogenMeta: req.workspace?.autogenMeta || null,
     draftAllocations: Array.isArray(req.workspace?.draftAllocations)
       ? req.workspace.draftAllocations.filter(a => a && String(a.classId) === String(classId))
@@ -7507,6 +7595,7 @@ router.get('/section/:classId/attendance-overlay', authMiddleware, validate(S['G
       if (!sameDept && !isAdvisor && M.Assignment && typeof M.Assignment.exists === 'function' && mongoose.connection?.readyState === 1) {
         isAssigned = Boolean(await M.Assignment.exists({
           classId: cls._id,
+          endedAt: null,
           $or: [
             ...(req.user.trackId ? [{ teacherTrackId: req.user.trackId }] : []),
             { teacherId: req.user.roleId || req.user._id }
@@ -7522,6 +7611,7 @@ router.get('/section/:classId/attendance-overlay', authMiddleware, validate(S['G
       if (!isAdvisor && M.Assignment && typeof M.Assignment.exists === 'function') {
         isAssigned = Boolean(await M.Assignment.exists({
           classId: cls._id,
+          endedAt: null,
           $or: [
             ...(req.user.trackId ? [{ teacherTrackId: req.user.trackId }] : []),
             { teacherId: req.user.roleId || req.user._id }

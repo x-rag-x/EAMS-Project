@@ -8,34 +8,18 @@
  */
 
 const M = require('../models');
+const { standingOf } = require('../services/students/standing');
 
 const HISTORY_LIMIT = 40;
 
-/** Same counting rule as GET /api/leave/detail/:id (P records / all marked periods). */
+/** The percentage every page shows (services/students/standing.js), with the periods behind it. */
 async function getAttendanceSnapshot(identifiers) {
   const ids = (identifiers || []).filter(Boolean);
   if (!ids.length) return { overallPercentage: null, attendedClasses: 0, totalClasses: 0 };
 
-  const docs = await M.ClassAttendance.find({
-    'periods.records.studentTrackId': { $in: ids }
-  }).select('periods.records').lean();
-
-  let total = 0;
-  let attended = 0;
-  for (const doc of docs) {
-    for (const period of doc.periods || []) {
-      const mine = (period.records || []).find(r => ids.includes(r.studentTrackId));
-      if (mine) {
-        total++;
-        if (mine.status === 'P') attended++;
-      }
-    }
-  }
-  return {
-    overallPercentage: total > 0 ? Math.round((attended / total) * 100) : 100,
-    attendedClasses: attended,
-    totalClasses: total
-  };
+  const student = await M.Student.findOne({ $or: [{ trackId: { $in: ids } }, { registerNo: { $in: ids } }, { _id: { $in: ids.filter(id => /^[0-9a-f]{24}$/i.test(id)) } }] }).select('_id').lean();
+  const standing = student && await standingOf(student);
+  return { overallPercentage: standing ? standing.pct : null, attendedClasses: standing ? standing.present : 0, totalClasses: standing ? standing.held : 0 };
 }
 
 function titleCaseStatus(status) {

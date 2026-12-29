@@ -12,7 +12,8 @@ const { findActingHodRole } = require('./actingHod');
 
 function hasCollegeAuthority(user) {
   if (!user || user.role === 'student') return false;
-  return Boolean(isSudoAdmin(user) || user.role === 'sudo' || user.isPrincipal === true || user.role === 'principal' || isPrincipalUser(user));
+  if (isSudoAdmin(user) || user.role === 'sudo') return false;
+  return Boolean(user.isPrincipal === true || user.role === 'principal' || isPrincipalUser(user));
 }
 
 /** @param {{ deptId?: any, deptCode?: string, deptName?: string }} dept the department the record belongs to */

@@ -110,6 +110,26 @@
           "model": "Year"
         },
         {
+          "key": "terms",
+          "label": "Semesters of the batches",
+          "model": "Term"
+        },
+        {
+          "key": "classTerms",
+          "label": "Classes per semester",
+          "model": "ClassTerm"
+        },
+        {
+          "key": "termResults",
+          "label": "Final semester results",
+          "model": "TermResult"
+        },
+        {
+          "key": "termRollovers",
+          "label": "Semester changes",
+          "model": "TermRollover"
+        },
+        {
           "key": "semesterSubjectSets",
           "label": "Semester subject sets",
           "model": "SemesterSubjectSet"

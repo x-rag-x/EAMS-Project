@@ -191,14 +191,17 @@
     var a = d.tiles, min = d.config.minAttendance, none = !a.total, low = !none && a.eligible === false;
     var say = none ? 'Your percentage shows here after the first class is marked.'
       : !low ? 'You can miss ' + plural(a.canMiss, 'more period') + (a.canMissDays ? ', about ' + plural(a.canMissDays, 'day') : '') + ', and stay at ' + min + '%.'
-        : a.need == null ? 'The minimum of ' + min + '% cannot be reached again this year. Talk to your class advisor.'
+        : a.need == null ? 'The minimum of ' + min + '% cannot be reached again this ' + (d.academicYear.semester ? 'semester' : 'year') + '. Talk to your class advisor.'
           : 'Attend the next ' + plural(a.need, 'period') + (a.needDays ? ', about ' + plural(a.needDays, 'day') : '') + ', to reach ' + min + '%.';
     if (a.correction) say += ' The percentage includes a correction of ' + (a.correction > 0 ? '+' : '−') + Math.abs(a.correction) + '%.';
     var months = d.months.filter(function (m) { return m.pct != null; }).reverse();
-    draw(root, '<section class="mob-score' + (low ? ' low' : '') + '" aria-label="Overall attendance"><div class="mob-score-h"><b>' + (a.pct == null ? '—' : esc(a.pct) + '<small>%</small>') + '</b><span>' + (none ? 'No classes counted yet' : low ? 'Below the minimum' : 'Eligible for exams') + '</span></div>' +
+    draw(root, '<section class="mob-score' + (low ? ' low' : '') + '" aria-label="Overall attendance"><div class="mob-score-h"><b>' + (a.pct == null ? '—' : esc(a.pct) + '<small>%</small>') + '</b><span>' + (none ? 'No classes yet' : low ? 'Below the minimum' : 'Eligible for exams') + '</span></div>' +
       '<div class="mob-gauge big' + (low ? ' low' : '') + '" style="--p:' + (Number(a.pct) || 0) + '%;--m:' + Number(min) + '%"><i></i><em>' + esc(min) + '% needed</em></div><p>' + esc(say) + '</p></section>' +
       '<dl class="mob-facts"><div><dt>Periods attended</dt><dd>' + esc(a.present) + ' of ' + esc(a.total) + '</dd></div>' + '<div><dt>Full days missed</dt><dd>' + esc(a.absentDays) + '</dd></div><div><dt>Days in a row</dt><dd>' + esc(d.streaks.current) + '</dd></div></dl>' +
       calendarHtml(d, c.cls) +
+      ((d.semesters || []).length > 1 ? '<section class="mob-sec"><div class="mob-h"><h2>By semester</h2></div><ul class="mob-list mob-months mob-years">' + d.semesters.map(function (s) {
+        return '<li><div class="mob-li"><b>' + esc(s.label) + '</b>' + (s.pct == null ? '<span class="mob-pct">No classes yet</span>' : gauge(s.pct, s.minimum) + '<span class="mob-pct' + (s.below ? ' low' : '') + '">' + esc(s.pct) + '%</span>') + '</div></li>';
+      }).join('') + '</ul></section>' : '') +
       (months.length ? '<section class="mob-sec"><div class="mob-h"><h2>By month</h2><span>' + esc(d.academicYear.label) + '</span></div><ul class="mob-list mob-months">' + months.map(function (m) {
         return '<li><button type="button" class="mob-li" data-mob="att-month" data-ym="' + esc(m.ym) + '" data-up="1"><b>' + esc(m.name) + '</b>' + gauge(m.pct, min) + '<span class="mob-pct' + (m.low ? ' low' : '') + '">' + esc(m.pct) + '%</span></button></li>';
       }).join('') + '</ul></section>' : ''));
@@ -397,7 +400,9 @@
     var box = own('profile');
     if (!profileData) { draw(box, wait(4)); return; }
     var s = profileData.student || {}, u = profileData.user || {}, a = profileData.attendance || {}, min = a.minRequired || 75;
-    var years = (a.academicYears || []).filter(function (y) { return y && y.finalPct != null; });
+    var sems = a.semesters || [];
+    var years = sems.length ? sems.map(function (s) { return { label: s.label, finalPct: s.pct, min: s.minimum, note: s.status === 'active' ? 'Now' : s.status === 'correcting' ? 'Can still be corrected' : 'Final' }; })
+      : (a.academicYears || []).filter(function (y) { return y && y.finalPct != null; });
     var trust = window._studentTrustData, chip = $('st-trust-chip'), dev = trust && trust.deviceInfo;
     var facts = [['Department', s.deptName], ['Year', s.year], ['Batch', s.batch || s.academicYear], ['Course', s.courseType], ['Admission', s.admissionType], ['Residency', s.residency === 'hostel' ? 'Hostel' : 'Day scholar'], ['Email', s.email || u.email], ['Username', u.username]]
       .filter(function (f) { return f[1] && !/^(none|—|-)$/i.test(f[1]); });
@@ -408,7 +413,7 @@
       (trust && chip && !chip.hidden ? '<section class="mob-sec"><div class="mob-h"><h2>Marking your own attendance</h2></div><div class="mob-trust"><div class="mob-trust-s"><b>' + esc(trust.score) + '</b><div><b>Trust score</b><p>' + esc(trust.isLocked ? lockText(trust) : trust.score < 40 ? 'Below 40, your teacher marks you by hand.' : 'You can mark yourself present.') + '</p></div></div>' +
         '<div class="mob-trust-p"><div><b>' + esc(dev ? dev.model || dev.os || 'Your phone' : 'No phone registered') + '</b><p>' + (dev ? 'This is your registered phone.' : 'Meet your class advisor to register your phone.') + '</p></div><button type="button" class="mob-tx" ' + call('openReplacementModal') + '>' + (dev ? 'Replace' : 'Ask advisor') + '</button></div>' +
         ((trust.history || []).length ? '<details><summary>Changes to your score</summary><ul>' + trust.history.slice(0, 10).map(function (h) { return '<li><b' + (h.delta < 0 ? ' class="low"' : '') + '>' + (h.delta > 0 ? '+' : '') + esc(h.delta) + '</b><span>' + esc(h.reason || h.type) + '<small>' + esc(h.at ? dm(SX.ymdOf(h.at)) : '') + '</small></span></li>'; }).join('') + '</ul><p>If a change is wrong, ask your class advisor to raise it for you.</p></details>' : '') + '</div></section>' : '') +
-      (years.length ? '<section class="mob-sec"><div class="mob-h"><h2>Attendance by year</h2><span>' + esc(min) + '% needed</span></div><ul class="mob-list mob-months mob-years">' + years.map(function (y) { return '<li><div class="mob-li"><b>' + esc(y.label || 'Year ' + y.roman) + '</b>' + gauge(y.finalPct, min) + '<span class="mob-pct' + (y.finalPct < min ? ' low' : '') + '">' + esc(y.finalPct) + '%</span></div></li>'; }).join('') + '</ul></section>' : '') +
+      (years.length ? '<section class="mob-sec"><div class="mob-h"><h2>Attendance by ' + (sems.length ? 'semester' : 'year') + '</h2><span>' + esc(min) + '% needed</span></div><ul class="mob-list mob-months mob-years">' + years.map(function (y) { var need = y.min || min; return '<li><div class="mob-li"' + (y.note ? ' title="' + esc(y.note) + '"' : '') + '><b>' + esc(y.label || 'Year ' + y.roman) + '</b>' + (y.finalPct == null ? '<span class="mob-pct">No classes yet</span>' : gauge(y.finalPct, need) + '<span class="mob-pct' + (y.finalPct < need ? ' low' : '') + '">' + esc(y.finalPct) + '%</span>') + '</div></li>'; }).join('') + '</ul></section>' : '') +
       '<section class="mob-sec"><div class="mob-h"><h2>Your details</h2></div><dl class="mob-dl">' + facts.map(function (f) { return '<div><dt>' + f[0] + '</dt><dd>' + esc(f[1]) + '</dd></div>'; }).join('') + '</dl></section>' +
       '<section class="mob-sec"><div class="mob-h"><h2>Account</h2></div><ul class="mob-list">' + item(call('openChangePw'), 'lock', 'Change password', '') + item(call('openLoginActivity'), 'smartphone', 'Recent sign-ins', 'Check that they were all you') + item(call('logoutAllDevices'), 'log-out', 'Sign out on all devices', '', true) + '</ul></section>');
   }

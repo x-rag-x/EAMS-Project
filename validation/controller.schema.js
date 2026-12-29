@@ -415,6 +415,7 @@ module.exports = {
       mode: z.enum(['target', 'delta']),
       targetPct: z.coerce.number().min(0).max(100).optional(),
       deltaPct: z.coerce.number().min(-100).max(100).optional(),
+      termId: z.string().trim().max(64).optional(), // an earlier semester that can still be corrected; the running one without it
       reason: z.string().trim().min(5, 'Reason must be at least 5 characters').max(500)
     }).strict().refine(
       (b) => (b.mode === 'target' ? b.targetPct != null : b.deltaPct != null && b.deltaPct !== 0),

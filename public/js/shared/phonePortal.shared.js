@@ -185,7 +185,7 @@
     'exams-tbody': 'Title | Start | Timing',
     'hall-summary-tbody': 'Hall | Date | Present | Absent',
     'regulations-tbody': 'Regulation | Code | Min',
-    'years-tbody': 'Academic | Batches | Current',
+    'years-tbody': 'Academic | Effective | Status',
     'history-table': 'Report | Date | Format',
     'ss-rows': 'What | Who | When'
   };

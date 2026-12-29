@@ -1,5 +1,6 @@
 const M = require('../models');
 const { computeStudentAttendance } = require('./attendanceCalculator');
+const { whyFrozen } = require('../services/terms/termOf');
 
 const wholeDay = dateStr => ({ $gte: new Date(dateStr + 'T00:00:00.000Z'), $lte: new Date(dateStr + 'T23:59:59.999Z') });
 
@@ -11,12 +12,15 @@ function addHistory(rec, reason, by, role, note) {
 
 /**
  * Runs change(record, periodNumber, date) on the student's record in every matching period (no periods = all).
- * A day is saved when at least one change returned true.
+ * A day is saved when at least one change returned true. A day of a closed semester stays as it is.
+ * @returns {Promise<string[]>} the days left alone because their semester is closed
  */
 async function changeRecords({ studentTrackId, classId, dates, periodNumbers }, change) {
+  const frozen = [];
   for (const dateStr of dates) {
     const classAtt = await M.ClassAttendance.findOne({ classId, date: wholeDay(dateStr) });
     if (!classAtt || !Array.isArray(classAtt.periods)) continue;
+    if (await whyFrozen(classId, dateStr)) { frozen.push(dateStr); continue; }
 
     let modified = false;
     for (const period of classAtt.periods) {
@@ -31,6 +35,14 @@ async function changeRecords({ studentTrackId, classId, dates, periodNumbers }, 
       await classAtt.save();
     }
   }
+  return frozen;
+}
+
+/** The days of a request that no longer change any percentage, for the person who decides about it. */
+async function closedDates(classId, dates) {
+  const out = [];
+  for (const day of dates || []) if ((await whyFrozen(classId, day))?.code === 'TERM_CLOSED') out.push(day);
+  return out;
 }
 
 /**
@@ -55,7 +67,7 @@ async function reconcileOnODApproved({
   actorTrackId = 'system',
   actorRole = 'system'
 }) {
-  await changeRecords({ studentTrackId, classId, dates, periodNumbers }, rec => {
+  const frozenDates = await changeRecords({ studentTrackId, classId, dates, periodNumbers }, rec => {
     const previousStatus = rec.status;
     // Convert to Present if it was Absent; keep Present if already marked Present
     rec.status = 'P';
@@ -70,6 +82,7 @@ async function reconcileOnODApproved({
   } catch (e) {
     console.warn('[reconcileOnODApproved] computeStudentAttendance warn:', e.message);
   }
+  return { frozenDates };
 }
 
 /**
@@ -261,6 +274,9 @@ async function reconcilePeriodOverride({
     return { ok: false, message: 'Class attendance record not found for date' };
   }
 
+  const frozen = await whyFrozen(classId, dateStr);
+  if (frozen) return { ok: false, frozen: true, message: frozen.message };
+
   const pNum = Number(periodNumber);
   const period = classAtt.periods.find(p => {
     const directNum = p.periodNumber || (Array.isArray(p.periodNumbers) && p.periodNumbers[0]);
@@ -301,6 +317,7 @@ module.exports = {
   reconcileOnODApproved,
   reconcileOnODRejected,
   previewODRejection,
+  closedDates,
   reconcileOnLeaveApproved,
   reconcileOnLeaveCancelled,
   reconcilePeriodOverride

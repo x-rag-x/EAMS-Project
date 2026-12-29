@@ -88,7 +88,12 @@ function periodSquare(s, today, nowHM) {
   else if (!over) state = s.date === today && s.start <= nowHM ? 'now' : 'later';
   return {
     state, pct: percent(sum), present: sum.present, total: sum.total,
-    subject: s.subjectName || '', teacher, type: s.slotType || 'theory', start: s.start, end: s.end
+    periodNumber: s.periodNumber, span: Number(s.span || 1),
+    subjectId: s.subjectId ? String(s.subjectId) : '',
+    subject: s.subjectName || '', teacher,
+    teacherTrackId: (s.actualTeacher && s.actualTeacher.trackId) || (s.scheduledTeacher && s.scheduledTeacher.trackId) || '',
+    room: s.room || '', status: s.status || 'scheduled',
+    type: s.slotType || 'theory', start: s.start, end: s.end
   };
 }
 

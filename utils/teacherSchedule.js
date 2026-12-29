@@ -532,7 +532,7 @@ async function resolveTeacherRange(idn, fromISO, toISO) {
         }
       ]
     }))) || [] : [],
-    isTsQueryable(M.Assignment, 'find') ? (await execTsQuery(M.Assignment.find({}))) || [] : [],
+    isTsQueryable(M.Assignment, 'find') ? (await execTsQuery(M.Assignment.find({ endedAt: null }))) || [] : [],
     isTsQueryable(M.Class, 'find') ? (await execTsQuery(M.Class.find({}))) || [] : [],
     getProductionSections(),
     isTsQueryable(M.Subject, 'find') ? (await execTsQuery(M.Subject.find({}))) || [] : []

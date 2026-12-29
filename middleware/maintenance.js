@@ -33,8 +33,9 @@ function isAllowedDuringFreeze(req) {
   return false;
 }
 
-function matchesMaintenanceRole({ user, access, affected } = {}) {
+function matchesMaintenanceRole({ user, access, affected, sudoOnly = false } = {}) {
   if (!user || !Array.isArray(affected) || affected.length === 0) return false;
+  if (sudoOnly && user.role !== 'board') return !(access?.flags?.isSudo || isSudoAdmin(user) || user.role === 'sudo');
   if (access?.exempt?.maintenance || access?.flags?.isSudo || isSudoAdmin(user) || user.role === 'sudo') {
     return false;
   }
@@ -74,7 +75,7 @@ async function enforceSystemMaintenanceGate({ req, res, user, access, maint: mai
   const maint = maintOverride || (await getSetting('maintenance').catch(() => ({})));
   if (maint?.active) {
     const affected = maint.affectedRoles?.length ? maint.affectedRoles : ['teacher', 'student'];
-    if (matchesMaintenanceRole({ user, access, affected })) {
+    if (matchesMaintenanceRole({ user, access, affected, sudoOnly: maint.sudoOnly })) {
       res.set('Retry-After', String(computeRetryAfterSeconds(maint.endTime)));
       res.status(503).json({
         error: maint.message || 'System is under maintenance.',
@@ -248,7 +249,7 @@ function evaluateAuthMaintenanceBlock({ user, access, snapshot } = {}) {
   if (!isSpecialMaintUser && user) {
     if (maint.active) {
       const affected = maint.affectedRoles?.length ? maint.affectedRoles : ['teacher', 'student'];
-      if (matchesMaintenanceRole({ user, access, affected })) {
+      if (matchesMaintenanceRole({ user, access, affected, sudoOnly: maint.sudoOnly })) {
         return {
           blocked: true,
           status: 503,
@@ -282,7 +283,7 @@ function evaluateAuthMaintenanceBlock({ user, access, snapshot } = {}) {
       };
     } else if (rtMaint && (rtMaint.phase === 'active' || rtMaint.phase === 'running-late')) {
       const affected = rtMaint.affectedRoles?.length ? rtMaint.affectedRoles : ['teacher', 'student'];
-      if (matchesMaintenanceRole({ user, access, affected })) {
+      if (matchesMaintenanceRole({ user, access, affected, sudoOnly: rtMaint.sudoOnly })) {
         return {
           blocked: true,
           status: 503,

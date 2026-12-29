@@ -260,9 +260,13 @@ async function cancel(user, id, reason) {
   if (!await mayCancel(user, swap)) throw refuse(403, 'Only the HOD of one of the two classes can cancel a swap');
   if (swap.status !== 'accepted') throw refuse(409, 'This swap is not active');
   if (started(firstOf(swap), await nowParts())) throw refuse(409, 'One of the two classes has already begun, so the swap stays');
-  const plain = swap.toObject(), name = user.fullName || user.name || 'HOD';
+  return takeBack(swap, { trackId: user.trackId || '', name: user.fullName || user.name || 'HOD', role: isHodUser(user) ? 'hod' : 'admin' }, reason);
+}
+
+/** Gives both classes back to their own teachers and tells them. */
+async function takeBack(swap, actor, reason) {
+  const plain = swap.toObject(), { name } = actor;
   await move(swap, 'accepted', { status: 'applying' });
-  const actor = { trackId: user.trackId || '', name, role: isHodUser(user) ? 'hod' : 'admin' };
   try {
     await giveBack(swap, plain.give, plain.requester, plain.colleague, actor);
     await giveBack(swap, plain.take, plain.colleague, plain.requester, actor);
@@ -276,6 +280,24 @@ async function cancel(user, id, reason) {
     await tell('swap.cancelled', who.teacherId, `${name} cancelled the swap. You take your own class again: ${lessonText(own)}. You no longer take ${lessonText(other)}. Reason: ${reason}`);
   }
   return done;
+}
+
+/**
+ * The classes begin a new semester on `from`, with other lessons: swaps from that day on end. Returns how many.
+ * One that was left half cancelled by a stopped server is finished.
+ */
+async function endFrom(classIds, from, reason) {
+  const later = { $or: ['give', 'take'].map(side => ({ [`${side}.classId`]: { $in: classIds }, [`${side}.date`]: { $gte: from } })) };
+  const asked = await M.ClassSwap.find({ ...later, status: 'pending' });
+  for (const swap of asked) {
+    await move(swap, 'pending', { status: 'cancelled', answer: reason, decidedAt: new Date() });
+    await settle({ kind: 'swap', id: swap._id });
+    await tell('swap.cancelled', swap.requester.teacherId, `Your request to swap ${lessonText(swap.give)} has ended. ${reason}`);
+  }
+  await M.ClassSwap.updateMany({ ...later, status: 'applying' }, { $set: { status: 'accepted' } });
+  const agreed = await M.ClassSwap.find({ ...later, status: 'accepted' });
+  for (const swap of agreed) await takeBack(swap, { trackId: '', name: 'Muster', role: 'admin' }, reason);
+  return asked.length + agreed.length;
 }
 
 /** Open requests from and to this teacher, for the line under a class in My Schedule. */
@@ -292,4 +314,4 @@ function brief(x) {
   return { date: x.date, classId: String(x.classId), className: x.className, subject: x.subject, room: x.room, start: x.start, end: x.end, periods: x.periods };
 }
 
-module.exports = { choices, ask, accept, decline, withdraw, cancel, mine, brief, lessonText };
+module.exports = { choices, ask, accept, decline, withdraw, cancel, endFrom, mine, brief, lessonText };

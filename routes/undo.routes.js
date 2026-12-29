@@ -10,6 +10,7 @@ const { validate } = require('../middleware/validate');
 const S = require('../validation/undo.schema');
 const { logAction } = require('../utils/logAction');
 const countService = require('../services/countService');
+const { runningSemester, placeOf } = require('../services/terms/batches');
 const { isAdminUser, isSudoAdmin, isSuperAdmin, isSubAdmin, isPrincipalUser, hasSpecial } = require('../utils/access');
 const { checkModuleGuard, checkControlPortalGuard } = require('../middleware/portalGuard');
 
@@ -112,6 +113,9 @@ async function restoreSingleEntry(entry, reqUser, reqIp, reqSessionId, req = nul
     restored = await insertWithIdPreservation(M.Department, cleanBody, _id);
     await Promise.resolve(countService.modifyCount && countService.modifyCount('departments', 1)).catch(() => {});
   } else if (col === 'classes' || col === 'class') {
+    // The batch may have moved on since: the class comes back in the semester its batch is in now
+    const running = await runningSemester(cleanBody.batch);
+    if (running) Object.assign(cleanBody, placeOf(running));
     restored = await insertWithIdPreservation(M.Class, cleanBody, _id);
     await Promise.resolve(countService.modifyCount && countService.modifyCount('classes', 1)).catch(() => {});
   } else if (col === 'subjects' || col === 'subject') {
@@ -509,7 +513,7 @@ router.get('/:id/preview', authMiddleware, validate(S['GET /:id/preview']), requ
     linkedRecords.push({ label: 'Teacher profile', countLabel: '1', ok: true });
     linkedRecords.push({ label: 'Login account', countLabel: snap.username ? '1 · reactivated' : 'None', ok: true });
     const asgnCount = origId && M.Assignment
-      ? await M.Assignment.countDocuments({ teacherId: origId }).catch(() => 0)
+      ? await M.Assignment.countDocuments({ teacherId: origId, endedAt: null }).catch(() => 0)
       : 0;
     linkedRecords.push({ label: 'Class assignments', countLabel: String(asgnCount), ok: true });
     linkedCount = (snap.username ? 1 : 0) + asgnCount;
@@ -524,7 +528,7 @@ router.get('/:id/preview', authMiddleware, validate(S['GET /:id/preview']), requ
     });
   } else if (col === 'subjects' || col === 'subject') {
     linkedRecords.push({ label: 'Subject record', countLabel: '1', ok: true });
-    const asgnCount = origId && M.Assignment ? await M.Assignment.countDocuments({ subjectId: origId }).catch(() => 0) : 0;
+    const asgnCount = origId && M.Assignment ? await M.Assignment.countDocuments({ subjectId: origId, endedAt: null }).catch(() => 0) : 0;
     linkedRecords.push({ label: 'Faculty assignments', countLabel: String(asgnCount), ok: true });
     linkedCount = asgnCount;
     const sConflict = (snap.code || snap.subjectCode) && M.Subject

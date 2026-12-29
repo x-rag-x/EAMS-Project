@@ -29,6 +29,7 @@ const { getCoordinator } = require('../utils/departmentCoordinator');
 const ttRulebook = require('./ttRulebook');
 const timingSetsService = require('./timingSets.service');
 const { deriveStaffLinks } = require('./autogen/slotKit');
+const { targetOf, timetablesOn } = require('./terms/target');
 
 const OBJECT_ID = /^[0-9a-f]{24}$/i;
 
@@ -73,6 +74,7 @@ const safeFindOne = (model, filter = {}) => {
  * @param {Array<string>} [params.touchedTeachers]
  * @param {Array<string>} [params.touchedRooms]
  * @param {Array<string>} [params.touchedClasses]
+ * @param {Map<string, Object>} [params.moving] batches that change semester with this push, for the switch job
  * @returns {Promise<Object>} Context for TTRules.evaluate()
  */
 async function buildCheckContext(params = {}) {
@@ -117,13 +119,14 @@ async function buildCheckContext(params = {}) {
 
   // Parallel fetch of reference data
   const [
-    classesDocs,
+    liveClasses,
     subjectsDocs,
     roomsDocs,
     policiesDocs,
-    productionDocs,
-    otherDraftDocs,
-    teachersDocs
+    liveProduction,
+    otherDrafts,
+    teachersDocs,
+    target
   ] = await Promise.all([
     // 1. Classes
     safeFind(M.Class),
@@ -142,8 +145,24 @@ async function buildCheckContext(params = {}) {
     // 7. Teachers (the model the slots' teacherId values point at)
     allTeacherIds.length
       ? safeFind(M.Teacher, teacherFilter)
-      : Promise.resolve([])
+      : Promise.resolve([]),
+    // 8. The coming semester this workspace is for, if any
+    currentWsId ? targetOf(currentWsId) : null
   ]);
+
+  let classesDocs = liveClasses;
+  let productionDocs = liveProduction;
+  if (target) {
+    const checked = new Set([...touchedClasses, ...excludeClassIds]);
+    const then = await timetablesOn(target.dateFor(liveClasses.filter(c => checked.has(String(c._id)))), {
+      classes: liveClasses, prodDocs: liveProduction, workspaceId: currentWsId, moving: params.moving
+    });
+    const own = new Set([...checked, ...workspaceDrafts.map(d => String(d.classId))]);
+    classesDocs = then.classes.map((c, i) => (own.has(String(c._id)) ? target.asTarget(liveClasses[i]) : c));
+    productionDocs = then.prodDocs;
+  }
+  // Drafts of the running and of a coming semester never run on the same day
+  const otherDraftDocs = otherDrafts.filter(d => d && Boolean(d.termId) === Boolean(target));
 
   // Normalize Workload Policy map by designation
   const workloadPolicy = {};
@@ -420,7 +439,8 @@ async function evaluateAction(draftRef = {}, ops = [], user = null, opts = {}) {
 
   // The first action on a class forks its draft from Production (services/draftOps.js), so a class with
   // no draft yet starts from its Production grid.
-  const needProduction = classIds.filter(c => !draftOf.has(c));
+  const target = workspaceId ? await targetOf(workspaceId) : null;
+  const needProduction = target ? [] : classIds.filter(c => !draftOf.has(c)); // a new semester starts empty
   const productionOf = new Map();
   if (needProduction.length) {
     const docs = await safeFind(M.SectionTimetable, { classId: { $in: needProduction } });
@@ -536,7 +556,8 @@ async function evaluateDraft(workspaceId, classId, when = 'both', options = {}) 
   const context = await buildCheckContext({
     classId, workspaceId, workspaceDrafts,
     touchedTeachers: used.teachers, touchedGroups: used.groups, advisorClasses: classDoc,
-    enabledRules: options && options.enabledRules ? options.enabledRules : null
+    enabledRules: options && options.enabledRules ? options.enabledRules : null,
+    moving: options && options.moving ? options.moving : null
   });
   return TTRules.evaluate(when, {
     ...context,

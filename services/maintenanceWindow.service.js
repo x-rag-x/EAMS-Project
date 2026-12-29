@@ -308,6 +308,10 @@ async function bookMaintenanceWindow({ commitTrackId, startTime, durationMinutes
       };
     }
 
+    if (commit.forNewTerm) {
+      return { ok: false, status: 409, code: 'GOES_LIVE_WITH_SWITCH', error: `Push ${commit.trackId} is for a new semester. It goes live with the semester switch and needs no window of its own.` };
+    }
+
     if (commit.status !== 'committed') {
       return {
         ok: false,

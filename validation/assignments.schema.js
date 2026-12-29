@@ -32,6 +32,7 @@ module.exports = {
       teacherId: f.ref.optional(),
       classId: f.ref.optional(),
       all: z.enum(['true', 'false']).optional(), // every allocation: only with rights on the Admin page
+      ended: z.enum(['true', 'false']).optional(), // the rows of earlier semesters instead of the current ones
       _t: optCacheBuster
     }).strict()
   },
@@ -63,6 +64,9 @@ module.exports = {
     }).strict().refine(b => Boolean(b.subjectId || b.classId || b.teacherId), {
       message: 'Either subjectId, classId, or teacherId is required'
     })
+  },
+  'POST /:id/copy': {
+    params: z.object({ id: f.ref }).strict()
   },
   'DELETE /:id': {
     params: z.object({ id: f.ref }).strict()

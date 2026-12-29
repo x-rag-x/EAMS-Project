@@ -97,6 +97,8 @@
     }));
   }
 
+  const isComing = ws => Boolean(ws && ws.targetTerm && ws.targetTerm.half);
+
   const DRAFT_STATE = {
     submitted: 'Waiting for approval',
     approved: 'Approved',
@@ -223,6 +225,7 @@
       this.options = options || {};
       this.workspaces = [];
       this.main = null;          // the main drafts; null when the caller is not the coordinator
+      this.coming = [];          // the coming semesters this coordinator can prepare
       this.currentAcademicYear = '';
       this.currentFilter = 'all'; // all | mine | shared | archived
       this.searchQuery = '';
@@ -301,14 +304,16 @@
       try {
         const needMain = !this.main || !opts.filterOnly;
         const needYear = !this.currentAcademicYear;
-        const [list, main] = await Promise.all([
+        const [list, main, coming] = await Promise.all([
           get(`/timetable/workspaces?${this._query()}`),
           needMain ? get('/timetable/main-drafts').catch(() => this.main || null) : Promise.resolve(this.main),
+          needMain ? get('/timetable/workspaces/coming').catch(() => null) : Promise.resolve(null),
           needYear ? this._fetchCurrentAcademicYear() : Promise.resolve(this.currentAcademicYear)
         ]);
         if (seq !== this._listReqSeq) return;
         this.workspaces = (list && list.workspaces) || [];
         if (needMain) this.main = main && main.ok ? main : null;
+        if (coming) this.coming = coming.canOpen ? coming.semesters : [];
         this._hasLoadedOnce = true;
       } catch (err) {
         if (seq !== this._listReqSeq) return;
@@ -465,11 +470,11 @@
         return;
       }
       const existingList = this.containerEl.querySelector('.tt-hub[data-hub-mode="list"]');
-      const hasCreateBtn = Boolean(this.containerEl.querySelector('#btn-create-workspace'));
-      const wantCreateBtn = Boolean(this.main);
+      const hasButtons = this.containerEl.querySelectorAll('#btn-create-workspace, #btn-coming-semester').length;
+      const wantButtons = Number(Boolean(this.main)) + Number(this.coming.length > 0);
       const cards = (!this.loading && !this.error) ? this._cardsForList() : null;
       const activeCount = cards ? cards.length : undefined;
-      if (existingList && hasCreateBtn === wantCreateBtn) {
+      if (existingList && hasButtons === wantButtons) {
         this._syncFilterButtons(activeCount);
         this._renderListResults(cards);
         this._syncFilterGlider(true);
@@ -493,7 +498,10 @@
             <h1>Workspaces</h1>
             <p>Each workspace keeps its own drafts of the classes you add to it.</p>
           </div>
-          ${this.main ? '<button type="button" class="btn-pri" id="btn-create-workspace"><re-icon icon="plus" size="16"></re-icon> New Workspace</button>' : ''}
+          <div class="tt-hub-actions">
+            ${this.coming.length ? '<button type="button" class="btn-out" id="btn-coming-semester"><re-icon icon="calendar" size="14"></re-icon> Prepare next semester</button>' : ''}
+            ${this.main ? '<button type="button" class="btn-pri" id="btn-create-workspace"><re-icon icon="plus" size="16"></re-icon> New Workspace</button>' : ''}
+          </div>
         </div>
         <div class="tt-hub-filter-bar">
           <div class="tt-hub-pills has-glider" role="group" aria-label="Filter workspaces">
@@ -724,11 +732,11 @@
         ws,
         isDefault: false,
         cardIndex,
-        icon: 'folder',
-        tag: archived ? 'Archived' : 'Active',
+        icon: isComing(ws) ? 'calendar' : 'folder',
+        tag: archived ? 'Archived' : (isComing(ws) ? 'Upcoming' : 'Active'),
         eyebrow: dept ? `${dept} Workspace` : 'TIMETABLE WORKSPACE',
         title: ws.name,
-        subtitle: `${dept || 'Department'}${ws.semester ? ` · ${ws.semester} Semester` : ''}`,
+        subtitle: (ws.comingNotes || []).join(' · ') || `${dept || 'Department'}${ws.semester ? ` · ${ws.semester} Semester` : ''}`,
         hero: [
           { icon: 'grid', label: 'Classes', value: n },
           { icon: 'users', label: 'Shared', value: shared }
@@ -766,7 +774,7 @@
             ${p.canAutogen && !p.isMain && drafts.length ? '<button type="button" class="btn-out" data-page="autogen"><re-icon icon="sparkles" size="14"></re-icon> AutoGen</button>' : ''}
             ${p.canShare ? '<button type="button" class="btn-out" data-page="share"><re-icon icon="users" size="14"></re-icon> Share</button>' : ''}
             <button type="button" class="btn-out" data-page="details"><re-icon icon="info-circle" size="14"></re-icon> Details</button>
-            ${p.canPublish ? `<button type="button" class="btn-pri" data-page="publish" ${canPublishNow ? '' : 'disabled'} title="${canPublishNow ? '' : (p.isMain ? 'No class was edited' : 'Every draft is still empty')}"><re-icon icon="rocket" size="14"></re-icon> Publish</button>` : ''}
+            ${p.canPublish ? `<button type="button" class="btn-pri" data-page="publish" ${canPublishNow ? '' : 'disabled'} title="${canPublishNow ? '' : (p.isMain ? 'No class was edited' : 'Every draft is still empty')}"><re-icon icon="${isComing(ws) ? 'send' : 'rocket'}" size="14"></re-icon> ${isComing(ws) ? 'Submit to HoD' : 'Publish'}</button>` : ''}
           </div>
         </div>
         ${(() => {
@@ -818,7 +826,7 @@
             <i class="tt-hub-draft-sec" aria-hidden="true">${esc(info.section)}</i>
             <div class="tt-hub-draft-nm">
               <h3>${esc(d.className)}</h3>
-              <div class="tt-hub-draft-dp"><code>${esc(d.trackId || '')}</code><span>${esc(batchText)}</span></div>
+              <div class="tt-hub-draft-dp"><code>${esc(d.trackId || '')}</code><span>${esc(d.comingNote || batchText)}</span></div>
             </div>
             ${this._draftMenuHtml(d)}
           </div>
@@ -917,6 +925,7 @@
         return this.refresh({ filterOnly: true });
       }
       if (t('#btn-create-workspace')) return this.showCreateDialog();
+      if (t('#btn-coming-semester')) return this.showComingDialog();
       if (t('[data-retry]')) return this.refresh({ filterOnly: true });
       const filter = t('[data-filter]');
       if (filter) return this._selectFilter(filter.dataset.filter);
@@ -1405,6 +1414,37 @@
       });
     }
 
+    /** The coming semesters whose dates are planned. Opening one makes its workspace the first time. */
+    showComingDialog() {
+      const dlg = dialog({
+        id: 'tt-coming-modal',
+        eyebrow: 'NEXT SEMESTER',
+        title: 'Prepare next semester',
+        subtitle: 'The running timetable stays as it is. The new one starts on the first day of the new semester.',
+        body: `
+          <div class="tt-hub-list">
+            ${this.coming.map((c, i) => `<div class="tt-hub-row"><div><b>${esc(c.label)}</b><br><small>${[...new Set(c.classes.map(x => x.note))].map(esc).join('<br>')}</small><br><small>${c.classes.map(x => esc(x.name)).join(', ')}</small></div>
+              <button type="button" class="${c.workspaceId ? 'btn-out' : 'btn-pri'}" data-coming="${i}">${c.workspaceId ? 'Open' : 'Start drafts'}</button></div>`).join('')}
+          </div>
+          <div class="tt-hub-form-error" role="alert"></div>`,
+        foot: '<button type="button" class="btn-out" data-close>Close</button>'
+      });
+      dlg.el.addEventListener('click', async e => {
+        const btn = e.target.closest('[data-coming]');
+        if (!btn) return;
+        const { academicYear, half } = this.coming[Number(btn.dataset.coming)];
+        try {
+          await withBtn(btn, { busy: 'Opening…', done: 'Opened', doneMs: 400, onDone: () => dlg.close() }, async () => {
+            const res = await api('POST', '/timetable/workspaces/coming', { academicYear, half });
+            await this.openWorkspace(res.workspace._id);
+            this.refresh({ silent: true, skipRender: true });
+          });
+        } catch (err) {
+          dlg.$('.tt-hub-form-error').textContent = err.message || 'The semester could not be opened.';
+        }
+      });
+    }
+
     showAddClassesDialog() {
       const have = new Set(this.page.drafts.map(d => String(d.classId)));
       const classes = this._departmentClasses().filter(c => !have.has(String(c._id)));
@@ -1464,6 +1504,11 @@
 
     async showPublishDialog() {
       const ws = this.page.workspace;
+      // A coming semester has no main drafts to copy into: its drafts go to the HoD from here
+      if (isComing(ws)) {
+        this.showPushDialog({ workspaceId: String(ws._id), classes: this.page.drafts.filter(d => !d.isEmpty && !DRAFT_STATE[d.state]), step: 'NEXT SEMESTER', single: true });
+        return null;
+      }
       let plan;
       try {
         plan = await get(`/timetable/workspaces/${encodeURIComponent(ws._id)}/publish-plan`);
@@ -1581,7 +1626,7 @@
     }
 
     /** The push of main drafts to Production: checks, effective date, HoD approval. */
-    showPushDialog({ workspaceId, classes, step = 'PUBLISH' }) {
+    showPushDialog({ workspaceId, classes, step = 'PUBLISH', single = false }) {
       const existing = document.getElementById('tt-push-modal');
       if (existing) existing.remove();
       const drafts = Array.isArray(classes) ? classes : [];
@@ -1596,7 +1641,7 @@
         <div class="tt-pub-modal" role="dialog" aria-modal="true" aria-labelledby="tt-pub-ttl">
           <header class="tt-pub-hd mp-hd">
             <div>
-              <div class="tt-pub-steps" aria-label="${esc(stepText)}"><i></i><i></i><span>${esc(stepText)}</span></div>
+              ${single ? '' : `<div class="tt-pub-steps" aria-label="${esc(stepText)}"><i></i><i></i><span>${esc(stepText)}</span></div>`}
               <h2 class="mp-ttl" id="tt-pub-ttl">Push drafts to Production</h2>
               <p>The HoD reviews the drafts you select. Each class gets its live Production ID (TR-PTT) once approved and deployed.</p>
             </div>

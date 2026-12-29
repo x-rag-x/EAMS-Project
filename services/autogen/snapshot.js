@@ -13,6 +13,7 @@ const TTTime = require('../../public/js/shared/ttTime.shared');
 const { computeSeniorityScore } = require('../workload');
 const { isPristineDraft } = require('../pristineDraft');
 const { timingSetCodeForYear } = require('../../utils/timingSet');
+const { targetOf, timetablesOn, isSetOf } = require('../terms/target');
 const { normalizeYearRange } = require('../../utils/yearFormat');
 const ttRulebook = require('../ttRulebook');
 const timingSetsService = require('../timingSets.service');
@@ -313,7 +314,7 @@ function resolveClassCurriculum(cls, context) {
       if (base && !classSubjectsMap.has(sid)) classSubjectsMap.set(sid, withPeriods(base, asgn.periodsPerWeek));
       if (asgn.teacherId && sid) addLink(sid, asgn.isLab ? 'lab' : 'theory', asgn);
     }
-    if (classSubjectsMap.size === 0 && !matchingSemSet) {
+    if (classSubjectsMap.size === 0 && !matchingSemSet && !context.setOnly) {
       // Fallback: dept subjects only when neither assignments nor subject sets exist
       for (const s of allSubjects) {
         if (String(s.deptId || '') === clsDept) {
@@ -363,21 +364,23 @@ async function buildWorkspaceSnapshot(params = {}) {
 
   const [
     deptDoc,
-    allClassesDocs,
+    liveClasses,
     allSubjectsDocs,
     allRoomsDocs,
     allBuildingsDocs,
     allTeachersDocs,
-    assignmentsDocs,
+    allAssignments,
     policiesDocs,
     responsibilitiesDocs,
     availDocs,
-    allProdDocs,
+    liveProduction,
     otherWorkspacesDocs,
-    classSubjectSetsDocs,
-    confirmationsDocs,
-    semSetsDocs,
-    studentCountsRaw
+    allClassSets,
+    allConfirmations,
+    allSemSets,
+    studentCountsRaw,
+    target,
+    termDocs
   ] = await Promise.all([
     safeFindOne(M.Department, { _id: workspace.deptId }),
     safeFind(M.Class),
@@ -385,7 +388,7 @@ async function buildWorkspaceSnapshot(params = {}) {
     safeFind(M.Room),
     safeFind(M.Building),
     safeFind(M.Teacher),
-    safeFind(M.Assignment),
+    safeFind(M.Assignment, { endedAt: null }),
     safeFind(M.WorkloadPolicy),
     safeFind(M.Responsibility),
     safeFind(M.TeacherAvailability),
@@ -399,8 +402,40 @@ async function buildWorkspaceSnapshot(params = {}) {
           { $match: { status: { $ne: 'archived' } } },
           { $group: { _id: '$classId', count: { $sum: 1 } } }
         ]).catch(() => [])
-      : Promise.resolve([])
+      : Promise.resolve([]),
+    targetOf(workspace),
+    safeFind(M.Term)
   ]);
+
+  const inWorkspace = c => {
+    const cid = String(c._id);
+    const listed = (workspace.classIds || []).some(id => String(id) === cid);
+    // A workspace of a coming semester holds only the classes it was made for
+    return target ? listed : (listed || Boolean(deptIdStr && String(c.deptId || '') === deptIdStr));
+  };
+  let allClassesDocs = liveClasses;
+  let allProdDocs = liveProduction;
+  let assignmentsDocs = allAssignments;
+  let classSubjectSetsDocs = allClassSets;
+  let semSetsDocs = allSemSets;
+  let confirmationsDocs = allConfirmations;
+  if (target) {
+    const wanted = new Set((Array.isArray(explicitTargetClassIds) && explicitTargetClassIds.length ? explicitTargetClassIds : targetClassId ? [targetClassId] : workspace.classIds || []).map(String));
+    const then = await timetablesOn(target.dateFor(liveClasses.filter(c => wanted.has(String(c._id)))), { classes: liveClasses, prodDocs: liveProduction, workspaceId: workspace._id });
+    const own = new Set(liveClasses.filter(inWorkspace).map(c => String(c._id)));
+    allClassesDocs = then.classes.map((c, i) => (own.has(String(c._id)) ? target.asTarget(liveClasses[i]) : c));
+    allProdDocs = then.prodDocs;
+    // The subjects and teachers a class has now are those of its old semester: only the set of the new one counts
+    const termIds = new Set(target.terms.map(t => t.trackId));
+    assignmentsDocs = allAssignments.filter(a => termIds.has(a.termId));
+    classSubjectSetsDocs = allClassSets.filter(s => !own.has(String(s.classId)));
+    semSetsDocs = allSemSets.filter(s => target.terms.some(t => isSetOf(s, t)));
+    confirmationsDocs = [];
+  } else if (termDocs.length) {
+    // The set prepared for a coming semester is not the one of today
+    const coming = termDocs.filter(t => ['planned', 'scheduled'].includes(t.status));
+    semSetsDocs = allSemSets.filter(s => !coming.some(t => isSetOf(s, t)));
+  }
 
   const studentCountByClassId = new Map();
   for (const row of Array.isArray(studentCountsRaw) ? studentCountsRaw : []) {
@@ -417,14 +452,10 @@ async function buildWorkspaceSnapshot(params = {}) {
     workspaceId: { $in: [workspace._id, ...otherOpenWsIds] }
   });
   const currentWsDrafts = allDraftDocs.filter(d => String(d.workspaceId) === wsIdStr);
-  const otherWsDrafts = allDraftDocs.filter(d => String(d.workspaceId) !== wsIdStr && otherWsById.has(String(d.workspaceId)));
+  // Drafts of the running and of a coming semester never run on the same day
+  const otherWsDrafts = allDraftDocs.filter(d => String(d.workspaceId) !== wsIdStr && otherWsById.has(String(d.workspaceId)) && Boolean(d.termId) === Boolean(target));
 
-  const wsClassIdSet = new Set((workspace.classIds || []).map(String));
-  const workspaceClasses = allClassesDocs.filter(c => {
-    const cid = String(c._id);
-    if (wsClassIdSet.size > 0 && wsClassIdSet.has(cid)) return true;
-    return Boolean(deptIdStr && String(c.deptId || '') === deptIdStr);
-  });
+  const workspaceClasses = allClassesDocs.filter(inWorkspace);
 
   let targetClassDocs = workspaceClasses;
   if (Array.isArray(explicitTargetClassIds) && explicitTargetClassIds.length > 0) {
@@ -644,7 +675,8 @@ async function buildWorkspaceSnapshot(params = {}) {
       assignmentsByClass,
       classSubjectSetByClass,
       confirmationsByClass,
-      semesterSubjectSets: semSetsDocs
+      semesterSubjectSets: semSetsDocs,
+      setOnly: Boolean(target)
     });
 
     const classOverrides = linkOverrides.filter(a => a && String(a.classId) === cid && a.subjectId && a.teacherId);
@@ -762,12 +794,17 @@ async function getReferenceClassesPreview(workspaceId) {
   const wsIdStr = String(workspace._id);
   const deptIdStr = String(workspace.deptId || '');
 
-  const [allClassesDocs, allDeptsDocs, allProdDocs, currentWsDrafts] = await Promise.all([
+  const [liveClasses, allDeptsDocs, liveProduction, currentWsDrafts, target] = await Promise.all([
     safeFind(M.Class),
     safeFind(M.Department),
     safeFind(M.SectionTimetable),
-    safeFind(M.WorkspaceClassDraft, { workspaceId: workspace._id })
+    safeFind(M.WorkspaceClassDraft, { workspaceId: workspace._id }),
+    targetOf(workspace)
   ]);
+  const own = new Set((workspace.classIds || []).map(String));
+  const then = target ? await timetablesOn(target.dateFor(liveClasses.filter(c => own.has(String(c._id)))), { classes: liveClasses, prodDocs: liveProduction, workspaceId: workspace._id }) : null;
+  const allClassesDocs = then ? then.classes : liveClasses;
+  const allProdDocs = then ? then.prodDocs : liveProduction;
 
   const deptById = idMap(allDeptsDocs);
   const draftByClassId = idMap(currentWsDrafts, 'classId');

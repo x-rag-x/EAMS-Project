@@ -31,6 +31,8 @@ const { overview: buildStudentOverview } = require('../services/students/overvie
 const { buildOdFullDetails } = require('../utils/odWorkflow');
 const { getStudentRequestSummary } = require('../utils/studentRequestSummary');
 const { standingsOf, judge, minimumOf, countedDays } = require('../services/students/standing');
+const { assertWritable, correctionTerm, runningTerms } = require('../services/terms/termOf');
+const { standingsInTerm } = require('../services/terms/results');
 const { marginOf } = require('../services/studentPortal/attendanceSummary');
 const { getTeacherIdentity, resolveTeacherRange } = require('../utils/teacherSchedule');
 const { expandPeriodNumbers } = require('../utils/teacherMatch');
@@ -51,8 +53,8 @@ async function getControllerAttendancePolicy() {
 }
 
 /** The attendance of these students by track id, with the names the pages of this portal use (services/students/standing.js). */
-async function attendanceByTrackId(students) {
-  const standings = await standingsOf(students);
+async function attendanceByTrackId(students, standings = null) {
+  standings = standings || await standingsOf(students);
   return new Map(students.map(s => {
     const st = standings.get(String(s._id)) || judge({});
     return [s.trackId, {
@@ -974,6 +976,7 @@ router.post('/unlock-requests/:id/approve', validate(S['POST /unlock-requests/:i
     const classId = alert.classId;
     const periodNumber = alert.context?.periodNumber;
     const targetDate = alert.context?.date || getTodayIST();
+    if (classId) await assertWritable(classId, targetDate);
 
     alert.status = 'resolved';
     alert.resolvedAt = new Date();
@@ -4020,37 +4023,6 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
       });
     });
 
-    // Evidence Overdue ODs
-    const overdueQuery = { status: 'evidence_overdue', ...deptFilter };
-    const overdueODs = await M.ODRequest.find(overdueQuery)
-      .sort({ updatedAt: 1 })
-      .limit(INBOX_PAGE_SIZE)
-      .lean();
-    await countType('evidence_overdue', M.ODRequest, overdueQuery);
-    counts.urgent += counts.evidence_overdue;
-
-    overdueODs.forEach(od => {
-      items.push({
-        id: od._id,
-        type: 'evidence_overdue',
-        title: `Evidence Overdue: ${od.studentName}`,
-        subtitle: `${od.eventDetails?.name || 'Event'} — Outcome documents not submitted`,
-        badge: 'Overdue',
-        badgeClass: 'danger',
-        createdAt: od.updatedAt || od.createdAt,
-        requester: od.studentName,
-        department: od.deptCode || '',
-        isUrgent: true,
-        isOverdue: true,
-        isEscalated: false,
-        context: {
-          eventName: od.eventDetails?.name,
-          dates: od.dates
-        },
-        actions: ['reject_dates', 'extend_window']
-      });
-    });
-
     // Attendance Unlock Requests (Alerts)
     const alertQuery = {
       status: 'open',
@@ -4219,7 +4191,7 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
     const caller = ttAccess.isModelQueryable(M.Teacher, 'findById') || ttAccess.isModelQueryable(M.RoleAssignment, 'find')
       ? await ttAccess.resolveCallerContext(req)
       : { role: String(req.user?.role || ''), deptId: ctx.deptId || req.user?.deptId || null, teacherId: req.user?.teacherId || req.user?._id || null, isHod: !!req.user?.isHod };
-    const callerIsPrincipal = isPrincipal || ttAccess.isPrincipalUser(req.user) || ttAccess.isRealSudoUser(req.user);
+    const callerIsPrincipal = isPrincipal || ttAccess.isPrincipalUser(req.user);
     if (!callerIsPrincipal && ttAccess.isHodUserRole(req.user, caller) && ttAccess.isModelQueryable(M.TimetableCommit, 'find')) {
       const hodDeptIds = await commitApproval.resolveCallerHodDeptIds(req.user, caller);
       const hodMatchIds = [caller?.teacherId, req.user?.teacherId, req.user?._id]
@@ -5584,7 +5556,7 @@ function assertCanAdjustAttendance(req, res) {
     return false;
   }
   const role = req.controllerContext?.role;
-  const allowed = role === 'hod' || role === 'principal' || isSudoAdmin(req.user) || hasInstitutionReach(req.user);
+  const allowed = role === 'hod' || (role === 'principal' && !isSudoAdmin(req.user) && req.user.role !== 'sudo');
   if (!allowed) {
     res.status(403).json({ error: 'Only an HOD or the Principal can adjust attendance percentages.' });
     return false;
@@ -5617,15 +5589,19 @@ async function resolveScopedStudentsOrDeny(req, res, studentTrackIds, selectFiel
 // POST /api/controller/defaulters/adjust — Non-destructive AttendanceAdjustment (reset to target % or +/- delta %)
 router.post('/defaulters/adjust', controllerNoticeLimiter, validate(S['POST /defaulters/adjust']), scopeMiddleware, controllerAuth, requireCan('adjustAttendance'), asyncHandler(async (req, res) => {
   if (!assertCanAdjustAttendance(req, res)) return;
-  const { studentTrackIds, mode, targetPct, deltaPct, reason } = req.body;
+  const { studentTrackIds, mode, targetPct, deltaPct, reason, termId } = req.body;
   const scoped = await resolveScopedStudentsOrDeny(req, res, studentTrackIds);
   if (!scoped) return;
   const { students, clsMap } = scoped;
 
-  const attMap = await attendanceByTrackId(students);
-  // The semester of the correction is the one last taught
-  const stored = await M.StudentAttendance.find({ studentTrackId: { $in: students.map(s => s.trackId) } }).select('studentTrackId records.sem').lean();
-  const lastSem = new Map(stored.map(a => [a.studentTrackId, a.records?.at(-1)?.sem]));
+  // The running semester, or the one asked for while it can still be corrected
+  const termOfClass = new Map();
+  for (const st of students) {
+    const key = String(st.classId || '');
+    if (!termOfClass.has(key)) termOfClass.set(key, await correctionTerm(st, { termId }));
+  }
+  const asked = termId ? await M.Term.findOne({ trackId: termId }).lean() : null;
+  const attMap = await attendanceByTrackId(students, asked && asked.status !== 'active' ? await standingsInTerm(students, asked) : null);
 
   const actorName = req.user.fullName || req.user.name || 'HOD';
   const toCreate = [];
@@ -5652,13 +5628,14 @@ router.post('/defaulters/adjust', controllerNoticeLimiter, validate(S['POST /def
     }
 
     const cls = st.classId ? clsMap.get(String(st.classId)) : null;
-    const semester = Number(cls?.sem || st.sem || st.semester || lastSem.get(st.trackId) || 1) || 1;
+    const { semester, termId: savedTerm } = termOfClass.get(String(st.classId || ''));
     const academicYear = String(cls?.batch || st.academicYear || '').trim();
 
     toCreate.push({
       studentId: st._id,
       studentTrackId: st.trackId,
       semester,
+      termId: savedTerm,
       academicYear,
       deltaPct: neededDelta,
       kind: 'ADMIN_MANUAL',
@@ -5712,12 +5689,11 @@ router.post('/defaulters/revert-adjustments', controllerNoticeLimiter, validate(
 
   const actorName = req.user.fullName || req.user.name || 'HOD';
   const { year } = await countedDays() || {};
-  const existing = await M.AttendanceAdjustment.find({
-    studentTrackId: { $in: allowedTrackIds },
-    kind: 'ADMIN_MANUAL',
-    // The list shows the corrections of this year; those of earlier years stay
-    ...(year ? { appliedAt: { $gte: new Date(`${year.start}T00:00:00+05:30`) } } : {})
-  }).select('_id studentTrackId deltaPct').lean();
+  const terms = await runningTerms(scoped.students);
+  const found = await M.AttendanceAdjustment.find({ studentTrackId: { $in: allowedTrackIds }, kind: 'ADMIN_MANUAL' }).select('_id studentId studentTrackId deltaPct termId appliedAt').lean();
+  // The list shows the corrections of the running semester, or of this year without terms; the earlier ones stay
+  const since = year ? new Date(`${year.start}T00:00:00+05:30`) : null;
+  const existing = found.filter(a => (terms.has(String(a.studentId)) ? a.termId === terms.get(String(a.studentId)).trackId : !since || a.appliedAt >= since));
 
   if (!existing.length) {
     return res.json({

@@ -119,31 +119,21 @@ router.post('/management/people/:kind/:id/access', ...open('POST /management/peo
 
 // ── Rights ──
 router.get('/rights', ...open('GET /rights'), asyncHandler(async (req, res) => {
+  if (isSudoAdmin(req.user) || req.user.role === 'sudo') {
+    return res.status(403).json({ error: 'Access denied: Sudo Admin does not have access to Controller Rights.' });
+  }
   const stored = await getSetting('controllerRights');
-  const sudo = isSudoAdmin(req.user);
   res.json({
     ok: true,
-    data: { roles: rights.ROLES, mine: sudo ? null : rights.roleOf(req.controllerContext), canEdit: sudo, rights: rights.RIGHTS.map(({ key, group, label, roles }) => ({ key, group, label, never: Object.keys(roles).filter(r => roles[r] === null) })), values: Object.fromEntries(rights.ROLES.map(r => [r.key, rights.resolve(r.key, stored)])) }
+    data: { roles: rights.ROLES, mine: rights.roleOf(req.controllerContext), canEdit: false, rights: rights.RIGHTS.map(({ key, group, label, roles }) => ({ key, group, label, never: Object.keys(roles).filter(r => roles[r] === null) })), values: Object.fromEntries(rights.ROLES.map(r => [r.key, rights.resolve(r.key, stored)])) }
   });
 }));
 
 router.put('/rights', ...open('PUT /rights'), controllerNoticeLimiter, asyncHandler(async (req, res) => {
-  if (!isSudoAdmin(req.user)) return res.status(403).json({ error: 'Only a Sudo Admin can change these rights' });
-  const { role, key, on } = req.body;
-  const item = rights.BY_KEY.get(key);
-  if (item.roles[role] === null) return res.status(400).json({ error: 'This role can never have that right' });
-  const before = rights.resolve(role, await getSetting('controllerRights'))[key];
-  if (before !== on) {
-    await M.Settings.updateOne({ key: 'controllerRights' }, { $set: { [`value.${role}.${key}`]: on, card: 'Controller Rights', updatedBy: req.user.fullName || req.user.name || 'Admin' } }, { upsert: true });
-    invalidateSettingsCache('controllerRights');
-    const roleName = rights.ROLES.find(r => r.key === role).label;
-    await M.SettingHistory.create({
-      card: 'Controller Rights', key: 'controllerRights', field: `${roleName}: ${item.label}`, previousValue: before, newValue: on,
-      updatedBy: { role: actorRole(req.user), username: req.user.username, name: req.user.fullName || req.user.name || 'Admin', trackId: req.user.trackId || '', ip: req.ip || '' }, timestamp: new Date()
-    });
-    await logAction({ req, action: 'Controller Right Changed', details: `${roleName}: ${item.label} turned ${on ? 'on' : 'off'}`, category: 'security', severity: 'warning', module: 'controller', subType: 'role-permission', changes: { before: { [key]: before }, after: { [key]: on } } });
+  if (isSudoAdmin(req.user) || req.user.role === 'sudo') {
+    return res.status(403).json({ error: 'Access denied: Sudo Admin does not have access to Controller Rights.' });
   }
-  res.json({ ok: true, message: `${on ? 'Turned on' : 'Turned off'}: ${item.label}` });
+  return res.status(403).json({ error: 'Controller rights cannot be modified from this endpoint.' });
 }));
 
 module.exports = router;

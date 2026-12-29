@@ -10,7 +10,8 @@ const {
   parseDateBounds,
   buildClassAttendanceKeys,
   getStudentComplianceMaps,
-  summarizeStudentAttendance
+  summarizeStudentAttendance,
+  inSemester
 } = require('./builders/helpers');
 
 const studentBuilders = require('./builders/student.builder');
@@ -177,7 +178,7 @@ async function estimateExportPreview(reportType, config = {}, req = null) {
       if (start) q.date.$gte = start;
       if (end) q.date.$lte = end;
     }
-    count = await M.ClassAttendance.countDocuments(q);
+    count = await M.ClassAttendance.countDocuments(await inSemester(q, filters));
   } else if (rt === 'class-defaulters' || rt === 'scheduled-monthly-defaulters') {
     const threshold = Number(options.threshold) || 75;
     const severity = options.severity || 'all';
@@ -186,7 +187,7 @@ async function estimateExportPreview(reportType, config = {}, req = null) {
     const { attMap, adjMap } = await getStudentComplianceMaps(students, semFilter);
     count = students.filter(s => {
       const sum = summarizeStudentAttendance(s, attMap.get(s._trackKey), adjMap.get(s._trackKey) || 0, semFilter);
-      if (sum.finalPct >= threshold) return false;
+      if (sum.noClasses || sum.finalPct >= threshold) return false;
       const isCrit = sum.finalPct < Math.max(0, threshold - 10);
       if (severity === 'critical' && !isCrit) return false;
       if (severity === 'condonation' && isCrit) return false;
@@ -225,7 +226,7 @@ async function estimateExportPreview(reportType, config = {}, req = null) {
       if (start) q.date.$gte = start;
       if (end) q.date.$lte = end;
     }
-    count = await M.ClassAttendance.countDocuments(q);
+    count = await M.ClassAttendance.countDocuments(await inSemester(q, filters));
   } else if (rt.startsWith('subject-') || rt === 'dept-subject-comparison') {
     const q = {};
     const d = filters.deptId || filters.departmentId;

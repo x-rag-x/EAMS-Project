@@ -739,3 +739,101 @@ body.bulk-body{display:block}
 .bulk-app .tg input{accent-color:var(--gK)}
 /* base.css has a global .modal card rule; the bulk dialog overlay must not inherit it */
 .bulk-app .modal{width:auto;max-width:none;max-height:none;overflow:visible;border-radius:0;transform:none;transition:none;box-shadow:none;padding:90px 20px 0}
+
+/* ── Skeleton loaders (aligned to .bulk-app layout, spacing & bell clearance) ── */
+.bulk-app .main > .ui-skeleton-page{
+  flex:1;
+  min-height:0;
+  width:100%;
+  max-width:1060px;
+  margin:0 auto;
+  padding:26px 32px 40px;
+  gap:18px;
+  overflow-x:hidden;
+  overflow-y:auto;
+  scrollbar-width:thin;
+}
+.bulk-app .page-in > .ui-skeleton-page{
+  padding:4px 0 18px;
+  gap:16px;
+}
+.bulk-app .main > .ui-skeleton-page > .ui-ldb{
+  margin:0 0 2px;
+  height:3px;
+  border-radius:99px;
+}
+.bulk-app .main > .ui-skeleton-page > .ui-skeleton-head{
+  padding-right:54px;
+  gap:8px;
+}
+.bulk-app .ui-skeleton-page :is(.ui-skeleton-list,.ui-skeleton-wrap,.ui-skeleton-hero,.ui-skeleton-form,.ui-skeleton-table-card) .ui-ldb{
+  display:none;
+}
+.bulk-app .ui-skeleton-hero{
+  border-radius:18px;
+  padding:22px 26px;
+  gap:20px;
+  box-shadow:0 4px 18px rgba(13,43,22,.12);
+}
+.bulk-app .ui-skeleton-hero-copy{min-width:200px;gap:10px}
+.bulk-app .ui-skeleton-hero-kpis{gap:10px;justify-content:flex-end}
+.bulk-app .ui-skeleton-hero-kpi{
+  min-width:88px;
+  padding:12px 14px;
+  border-radius:13px;
+}
+.bulk-app .ui-skeleton-list{
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+  width:100%;
+}
+.bulk-app .ui-skeleton-row{
+  display:flex;
+  align-items:center;
+  gap:14px;
+  padding:14px 18px;
+  border-radius:14px;
+  background:#fff;
+  border:1px solid var(--line);
+  box-shadow:0 1px 2px rgba(16,40,16,.03);
+}
+.bulk-app .ui-skeleton-row .ui-skeleton-avatar{flex:none;border-radius:10px}
+.bulk-app .ui-skeleton-row .ui-skeleton-title{margin-bottom:7px;border-radius:6px}
+.bulk-app .ui-skeleton-row .ui-skeleton-line{border-radius:6px}
+
+/* Compact skeleton rows inside the left import sidebar */
+.bulk-app .list > .ui-skeleton-list{gap:4px;padding:4px}
+.bulk-app .list > .ui-skeleton-list > .ui-ldb{display:none}
+.bulk-app .list > .ui-skeleton-list > .ui-skeleton-row{
+  gap:9px;
+  padding:8px;
+  border:0;
+  border-radius:12px;
+  background:transparent;
+  box-shadow:none;
+}
+.bulk-app .list > .ui-skeleton-list > .ui-skeleton-row .ui-skeleton-avatar{
+  width:30px !important;
+  height:30px !important;
+  border-radius:10px;
+}
+.bulk-app .list > .ui-skeleton-list > .ui-skeleton-row > .ui-skeleton-line:last-child{
+  display:none;
+}
+
+/* Inline skeleton lists inside cards, modals, and panes */
+.bulk-app :is(.cb,.card,.sect,.dlg-b,.rbody) .ui-skeleton-list .ui-ldb{display:none}
+.bulk-app :is(.cb,.card,.sect,.dlg-b,.rbody) .ui-skeleton-row{
+  padding:11px 14px;
+  border-radius:12px;
+}
+
+/* Responsive adjustments */
+@media (max-width:768px){
+  .bulk-app .main > .ui-skeleton-page{padding:18px 16px 32px;gap:14px}
+  .bulk-app .main > .ui-skeleton-page > .ui-skeleton-head{padding-right:48px}
+  .bulk-app .ui-skeleton-hero{padding:18px;border-radius:16px}
+  .bulk-app .ui-skeleton-hero-kpis{justify-content:flex-start;width:100%}
+  .bulk-app .ui-skeleton-row{padding:12px 14px;gap:10px}
+}

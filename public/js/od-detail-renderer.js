@@ -375,7 +375,9 @@
 
   function renderCompleteBundle(rawOd, studentSummary, opts) {
     var summary = studentSummary || (rawOd && rawOd.studentSummary) || null;
+    var closed = (rawOd && rawOd.closedDates) || [];
     return '<div class="mod-wrap">' +
+      (closed.length ? '<p class="mod-closed" role="status" style="margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#fef3c7;color:#92400e;font-size:12.5px;">The semester of ' + closed.map(function (d) { return esc(fmtDate(d)); }).join(', ') + ' is closed. You can approve this request, but the attendance of ' + (closed.length === 1 ? 'that day' : 'those days') + ' stays as it is.</p>' : '') +
       renderSummaryStrip(summary) +
       renderFullDetails(rawOd, opts) +
       renderWorkflowStepper(rawOd) +

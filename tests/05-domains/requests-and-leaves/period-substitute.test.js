@@ -12,6 +12,7 @@ const { freezeIST } = require('../../_infra/clock');
 const { startMongo, stopMongo, clearDatabase } = require('../../_infra/mongo');
 const { getApp } = require('../../_infra/app');
 const { NOW, seedScheduleWeek } = require('../../_fixtures/scheduleWeek');
+const { mintAuthSession } = require('../../_infra/auth');
 const { getTeacherIdentity, resolveTeacherRange } = require('../../../utils/teacherSchedule');
 const M = require('../../../models');
 
@@ -100,7 +101,10 @@ describe('Substitute for single periods', () => {
     }
     const permit = await call(w.hod, 'post', `/api/leave/faculty/${leave._id}/hod-permit`, {});
     assert.equal(permit.status, 200, JSON.stringify(permit.body));
-    const done = await call(w.sudo, 'post', `/api/leave/faculty/${leave._id}/principal-approve`, {});
+    const sudoTry = await call(w.sudo, 'post', `/api/leave/faculty/${leave._id}/principal-approve`, {});
+    assert.equal(sudoTry.status, 403, 'Sudo Admin must not perform Principal approval');
+    const principal = await mintAuthSession('principal', { fullName: 'Principal User', extra: { mustChangePassword: false } });
+    const done = await call(principal, 'post', `/api/leave/faculty/${leave._id}/principal-approve`, {});
     assert.equal(done.status, 200, JSON.stringify(done.body));
   };
 

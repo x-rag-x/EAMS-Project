@@ -11,7 +11,8 @@ const S = require('../validation/year.schema');
 const { logAction } = require('../utils/logAction');
 const { invalidateSettingsCache } = require('../utils/settingsCache');
 const { normalizeYearRange, isValidYearRange, toBatchTrackId } = require('../utils/yearFormat');
-const { syncClassesFromYear } = require('../services/batchSemesterSync');
+const { batchesOfYear, runningSemester, placeOf } = require('../services/terms/batches');
+const { makeCurrent, changeOnDate } = require('../services/academicYear');
 
 // GET /api/year - Get all academic years
 router.get('/', authMiddleware, validate(S['GET /']), asyncHandler(async (req, res) => {
@@ -115,11 +116,13 @@ router.get('/batch/:batchTrackId', authMiddleware, validate(S['GET /batch/:batch
   );
   if (!batch) return res.status(404).json({ error: 'Batch not found' });
   
+  const running = await runningSemester(batch.batch);
+  const { year: currentYear, sem: currentSem } = running ? placeOf(running) : { year: batch.currentYear, sem: batch.currentSem };
   res.json({
     batchTrackId: batch.batchTrackId,
     batch: normalizeYearRange(batch.batch),
-    currentYear: batch.currentYear,
-    currentSem: batch.currentSem,
+    currentYear,
+    currentSem,
     academicYear: normalizeYearRange(year.academicYear)
   });
 }));
@@ -252,10 +255,21 @@ router.get('/:id', authMiddleware, validate(S['GET /:id']), asyncHandler(async (
   res.json(year);
 }));
 
+/** A batch without a regulation in the request keeps the one it has: the forms cannot clear it. */
+const keepRegulations = (batches, saved) => batches.map(b => {
+  if (String(b.regulation || '').trim()) return b;
+  const old = (saved || []).find(s => s.regulation && (s.batchTrackId === b.batchTrackId || normalizeYearRange(s.batch) === b.batch));
+  return old ? { ...b, regulation: old.regulation } : b;
+});
+
+/** The running and coming semesters of a batch are judged by its regulation. Closed ones keep the one they had. */
+const regulationsToTerms = batches => Promise.all((batches || []).filter(b => b.regulation).map(b =>
+  M.Term.updateMany({ batch: normalizeYearRange(b.batch), status: { $in: ['planned', 'scheduled', 'active'] }, regulation: { $ne: b.regulation } }, { $set: { regulation: b.regulation } })));
+
 // POST /api/year - Create new academic year
 router.post('/', authMiddleware, requirePage('manage', 'create', { tab: 'years' }), validate(S['POST /']), asyncHandler(async (req, res, next) => {
   try {
-    const { academicYear, batches, semesterDates, regulations, isCurrent } = req.body;
+    const { academicYear, batches, semesterDates, regulations, effectiveFrom } = req.body;
 
     if (!academicYear || !batches || !Array.isArray(batches) || batches.length === 0) {
       return res.status(400).json({ error: 'academicYear and batches array are required' });
@@ -265,46 +279,26 @@ router.post('/', authMiddleware, requirePage('manage', 'create', { tab: 'years' 
     if (!isValidYearRange(normAcademicYear)) {
       return res.status(400).json({ error: 'academicYear must follow YYYY-YYYY format (e.g. 2026-2027)' });
     }
-
-    const normalizedBatches = batches.map(b => {
-      const normB = normalizeYearRange(b.batch);
-      return {
-        ...b,
-        batch: normB,
-        batchTrackId: b.batchTrackId || toBatchTrackId(normB)
-      };
-    });
-
-    for (const batch of normalizedBatches) {
-      if (!batch.batchTrackId || !batch.batch || !batch.currentYear || !batch.currentSem) {
-        return res.status(400).json({ error: 'Each batch must have batchTrackId, batch, currentYear, and currentSem' });
-      }
-    }
-    if (isCurrent) {
-      await M.Year.updateMany({}, { $set: { isCurrent: false } });
-      await M.Settings.findOneAndUpdate(
-        { key: 'academic' },
-        { $set: { 'value.academicYear': normAcademicYear } }
-      );
-      invalidateSettingsCache('academic');
-    }
-    const year = await M.Year.create({
+    // The first year of a portal is the current one. Later ones become current on their date.
+    const isCurrent = Boolean(req.body.isCurrent) || !(await M.Year.exists({ isCurrent: true }));
+    const savedYears = await M.Year.find().sort({ isCurrent: -1, academicYear: -1 }).select('batches regulations').lean();
+    let year = await M.Year.create({
       academicYear: normAcademicYear,
-      batches: normalizedBatches,
-      regulations: regulations || [],
+      batches: keepRegulations(await batchesOfYear(batches, { academicYear: normAcademicYear, isCurrent }), savedYears.flatMap(y => y.batches || [])),
+      regulations: regulations || (savedYears.find(y => (y.regulations || []).length) || {}).regulations || [],
       semesterDates: semesterDates || [],
-      createdBy: req.user.trackId || req.user.name,
-      isCurrent: isCurrent || false
+      effectiveFrom: effectiveFrom || '',
+      createdBy: req.user.trackId || req.user.name
     });
-    const syncResult = year.isCurrent ? await syncClassesFromYear(year) : { updatedCount: 0 };
+    if (isCurrent) year = await makeCurrent(year, req.user.fullName || req.user.name || req.user.trackId);
+    else if (effectiveFrom && await changeOnDate()) year = await M.Year.findById(year._id);
+    if (year.isCurrent) await regulationsToTerms(year.batches);
     await logAction(
       req.user.trackId || req.user._id,
       req.user.name,
       req.user.role,
       'Academic Year Created',
-      syncResult.updatedCount > 0
-        ? `${normAcademicYear} (synced ${syncResult.updatedCount} active class${syncResult.updatedCount === 1 ? '' : 'es'})`
-        : normAcademicYear,
+      normAcademicYear,
       'year',
       'info',
       req.ip,
@@ -314,7 +308,6 @@ router.post('/', authMiddleware, requirePage('manage', 'create', { tab: 'years' 
         subType: 'entry-create',
         trackId: req.user.trackId,
         actingWithAdminRights: req.user.actingWithAdminRights,
-        syncedClassesCount: syncResult.updatedCount,
         changes: { before: null, after: year.toObject ? year.toObject() : year }
       }
     );
@@ -327,14 +320,14 @@ router.post('/', authMiddleware, requirePage('manage', 'create', { tab: 'years' 
 
 // PUT /api/year/:id - Update academic year (including batch progress)
 router.put('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'years' }), validate(S['PUT /:id']), asyncHandler(async (req, res) => {
-  const { academicYear, batches, semesterDates, regulations, isCurrent } = req.body;
+  const { academicYear, batches, semesterDates, regulations, isCurrent, effectiveFrom, hidden } = req.body;
   const existingYear = await M.Year.findById(req.params.id);
   if (!existingYear) return res.status(404).json({ error: 'Academic year not found' });
 
   const before = existingYear.toObject();
   const updates = {};
   const historyEntries = [];
-  const updatedBy = req.user.trackId || req.user.name;
+  const updatedBy = req.user.fullName || req.user.name || req.user.trackId;
   const updatedAt = new Date();
 
   if (academicYear) {
@@ -350,14 +343,7 @@ router.put('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'years' 
   }
 
   if (batches && Array.isArray(batches)) {
-    const normalizedBatches = batches.map(b => {
-      const normB = normalizeYearRange(b.batch);
-      return {
-        ...b,
-        batch: normB,
-        batchTrackId: b.batchTrackId || toBatchTrackId(normB)
-      };
-    });
+    const normalizedBatches = await batchesOfYear(batches, { academicYear: updates.academicYear || existingYear.academicYear, isCurrent: existingYear.isCurrent, saved: existingYear.batches });
 
     for (const newBatch of normalizedBatches) {
       const oldBatch = existingYear.batches.find(b => b.batchTrackId === newBatch.batchTrackId || b.batch === newBatch.batch);
@@ -372,7 +358,7 @@ router.put('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'years' 
         }
       }
     }
-    updates.batches = normalizedBatches;
+    updates.batches = keepRegulations(normalizedBatches, existingYear.batches);
   }
 
   if (semesterDates && Array.isArray(semesterDates)) {
@@ -380,32 +366,29 @@ router.put('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'years' 
     historyEntries.push({ field: 'semesterDates', oldValue: 'Updated', newValue: `${semesterDates.length} entries`, updatedBy, updatedAt });
   }
 
-  if (typeof isCurrent === 'boolean' && isCurrent !== existingYear.isCurrent) {
-    historyEntries.push({ field: 'isCurrent', oldValue: String(existingYear.isCurrent),
-      newValue: String(isCurrent), updatedBy, updatedAt });
-    if (isCurrent) {
-      await M.Year.updateMany({ _id: { $ne: req.params.id } }, { $set: { isCurrent: false } });
-      await M.Settings.findOneAndUpdate(
-        { key: 'academic' },
-        { $set: { 'value.academicYear': academicYear || existingYear.academicYear } }
-      );
-      invalidateSettingsCache('academic');
-    }
-    updates.isCurrent = isCurrent;
+  if (effectiveFrom !== undefined && effectiveFrom !== (existingYear.effectiveFrom || '')) {
+    historyEntries.push({ field: 'effectiveFrom', oldValue: existingYear.effectiveFrom || '', newValue: effectiveFrom, updatedBy, updatedAt });
+    updates.effectiveFrom = effectiveFrom;
   }
+  if (typeof hidden === 'boolean') {
+    if (hidden && existingYear.isCurrent) return res.status(400).json({ error: 'The current academic year cannot be hidden.' });
+    updates.hidden = hidden;
+  }
+  if (isCurrent === false && existingYear.isCurrent) return res.status(400).json({ error: 'One academic year is always the current one. Give the next year a date instead.' });
 
   if (historyEntries.length > 0) updates.$push = { history: { $each: historyEntries } };
 
-  const updatedYear = await M.Year.findByIdAndUpdate(req.params.id, updates, { returnDocument: 'after', runValidators: true });
-  const syncResult = updatedYear.isCurrent ? await syncClassesFromYear(updatedYear) : { updatedCount: 0 };
+  let updatedYear = await M.Year.findByIdAndUpdate(req.params.id, updates, { returnDocument: 'after', runValidators: true });
+  // A new current year moves no class: it is a name with a start date
+  if (isCurrent && !existingYear.isCurrent) updatedYear = await makeCurrent(updatedYear, updatedBy);
+  else if (updates.effectiveFrom && await changeOnDate()) updatedYear = await M.Year.findById(req.params.id);
+  if (updatedYear.isCurrent && updates.batches) await regulationsToTerms(updatedYear.batches);
   await logAction(
     req.user.trackId || req.user._id,
     req.user.name,
     req.user.role,
     'Academic Year Updated',
-    syncResult.updatedCount > 0
-      ? `${updatedYear.academicYear} (synced ${syncResult.updatedCount} active class${syncResult.updatedCount === 1 ? '' : 'es'})`
-      : updatedYear.academicYear,
+    updatedYear.academicYear,
     'year',
     'info',
     req.ip,
@@ -415,7 +398,6 @@ router.put('/:id', authMiddleware, requirePage('manage', 'edit', { tab: 'years' 
       subType: 'field-edit',
       trackId: req.user.trackId,
       actingWithAdminRights: req.user.actingWithAdminRights,
-      syncedClassesCount: syncResult.updatedCount,
       changes: { before, after: updatedYear.toObject ? updatedYear.toObject() : updatedYear }
     }
   );
@@ -427,7 +409,20 @@ router.delete('/:id', authMiddleware, requirePage('manage', 'delete', { tab: 'ye
   const year = await M.Year.findById(req.params.id).lean();
   if (!year) return res.status(404).json({ error: 'Academic year not found' });
   if (year.isCurrent) return res.status(400).json({ error: 'Cannot delete the current academic year. Set another year as current first.' });
-  
+  if (await M.Term.exists({ academicYear: year.academicYear })) {
+    return res.status(409).json({ error: `${year.academicYear} has semesters, so it cannot be deleted. Hide it instead.`, code: 'YEAR_IN_USE' });
+  }
+
+  // Its batches may have no semesters yet; the days of its registers still belong to it
+  if (year.effectiveFrom) {
+    const from = new Date(`${year.effectiveFrom}T00:00:00+05:30`);
+    const next = await M.Year.findOne({ effectiveFrom: { $gt: year.effectiveFrom } }).sort({ effectiveFrom: 1 }).select('effectiveFrom').lean();
+    const until = next ? new Date(`${next.effectiveFrom}T00:00:00+05:30`) : new Date(from.getTime() + 366 * 86400000);
+    if (await M.ClassAttendance.exists({ date: { $gte: from, $lt: until } })) {
+      return res.status(409).json({ error: `${year.academicYear} has attendance, so it cannot be deleted. Hide it instead.`, code: 'YEAR_IN_USE' });
+    }
+  }
+
   await M.UndoLog.create({
     collectionName: 'years', label: `Academic Year: ${year.academicYear}`,
     snapshot: year, deletedBy: req.user.name,

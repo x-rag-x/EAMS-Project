@@ -341,6 +341,7 @@ const TimetableVersionSchema = new Schema({
   commitTrackId:       { type: String, default: '', maxlength: 64, trim: true },
   effectiveDate:       { type: Date, default: null },
   effectiveDateKey:    { type: String, default: '', maxlength: 64, trim: true },
+  termId:              { type: String, default: null, maxlength: 64, trim: true },
   sourceDevVersion:    { type: Number, default: 1 },
   approvingHods:       [{
     hodId:             { type: Schema.Types.ObjectId, ref: 'Teacher' },

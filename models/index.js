@@ -9,6 +9,7 @@ const departmentModels = require('./department.model');
 const classModels = require('./class.model');
 const subjectModels = require('./subject.model');
 const assignmentModels = require('./assignment.model');
+const termModels = require('./term.model');
 const attendanceModels = require('./attendance.model');
 const timetableModels = require('./timetable.model');
 const calendarModels = require('./calendar.model');
@@ -85,6 +86,7 @@ module.exports = {
   ...classModels,
   ...subjectModels,
   ...assignmentModels,
+  ...termModels,
   ...attendanceModels,
   ...timetableModels,
   ...calendarModels,

@@ -5954,6 +5954,7 @@ router.get('/class-attendance-analytics', validate(S['GET /class-attendance-anal
     const isAdvisor = req.user.trackId && targetClass.advisorTeacherTrackId && String(req.user.trackId) === String(targetClass.advisorTeacherTrackId);
     const isAssigned = !isAdvisor && M.Assignment && await M.Assignment.exists({
       classId: targetClass._id,
+      endedAt: null,
       $or: [
         ...(req.user.trackId ? [{ teacherTrackId: req.user.trackId }] : []),
         { teacherId: req.user.roleId || req.user._id }

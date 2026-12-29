@@ -13,6 +13,7 @@ const { uploadBulkBackupZip } = require('../../utils/driveStore');
 const { normalizeYearRange, toBatchTrackId, buildStudentTrackId, buildTeacherTrackId } = require('../../utils/yearFormat');
 const { sanitizeFullName, splitFirstLastName } = require('../../utils/nameFormat');
 const { logAction } = require('../../utils/logAction');
+const { placeInBatch } = require('../terms/batches');
 
 const packArchive = zip => zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 9 } });
 
@@ -226,13 +227,14 @@ async function runCommitJob(batchId, user, reqMeta = {}) {
           dirtyCommittedRows = true;
         } else if (batch.type === 'class') {
           // A10: Robust semester & hall mapping
+          const place = await placeInBatch(data.batch, { year: data.year, sem: data.sem || data.semester });
           await M.Class.create({
             name: data.name,
             deptId: data.deptId,
             deptName: data.deptName,
             deptCode: data.deptCode,
-            year: data.year,
-            sem: data.sem || data.semester || 'I',
+            year: place ? place.year : data.year,
+            sem: place ? place.sem : data.sem || data.semester || 'I',
             hallNo: data.hallNo || data.hall || '',
             roomId: data.roomId || null,
             batch: normalizeYearRange(data.batch)

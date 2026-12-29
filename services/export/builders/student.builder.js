@@ -20,7 +20,8 @@ const {
   buildClassAttendanceKeys,
   getSubjectAndTeacherMaps,
   getStudentComplianceMaps,
-  summarizeStudentAttendance
+  summarizeStudentAttendance,
+  inSemester
 } = require('./helpers');
 
 /**
@@ -382,7 +383,7 @@ async function buildStudentSubjectHistory(ctx) {
     if (end) attQuery.date.$lte = end;
   }
 
-  const sessions = await M.ClassAttendance.find(attQuery).sort({ date: -1 }).limit(1500).lean();
+  const sessions = await M.ClassAttendance.find(await inSemester(attQuery, filters)).sort({ date: -1 }).limit(1500).lean();
   const studentKeys = new Set([student._trackKey, String(student._id), student.registerNo].filter(Boolean));
   const subjFilter = String(filters.subjectId || '').trim();
 

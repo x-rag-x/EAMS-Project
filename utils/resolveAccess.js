@@ -201,10 +201,13 @@ function resolveAccess(first, second, third) {
     tier = liveGrants.some(g => g.accessRole === 'superAdmin') ? 'superAdmin' : 'subAdmin';
   }
 
-  const isPrincipal = prAccessRole === 'principal' ||
+  const isSudoTier = tier === 'sudoAdmin' || doc.role === 'sudo';
+  const isPrincipal = !isSudoTier && (
+    prAccessRole === 'principal' ||
     liveGrants.some(g => g.accessRole === 'principal') ||
     sp.has('isPrincipal') || doc.isPrincipal === true ||
-    (['admin', 'principal'].includes(doc.role) && doc.adminFlag === 'principal');
+    (['admin', 'principal'].includes(doc.role) && doc.adminFlag === 'principal')
+  );
   const isHod = sp.has('isHod') || sp.has('isSecondaryHod') || acting.some(a => a && a.role === 'hod') || doc.isHod === true;
   const isTimeTableCoordinator = sp.has('isTimeTableCoordinator') || sp.has('isSecondaryTimeTableCoordinator') || doc.isTimeTableCoordinator === true;
 

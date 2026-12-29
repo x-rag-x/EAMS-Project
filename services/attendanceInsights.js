@@ -15,6 +15,7 @@ const { getSettings } = require('../utils/settingsCache');
 const { todayIST, getStartOfInstitutionDaySync, getEndOfInstitutionDaySync } = require('../utils/institutionTime');
 const { classesNeeded } = require('./studentPortal/attendanceSummary');
 const { minimumOf } = require('./students/standing');
+const { withOpenTerms } = require('./terms/assignments');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_DAYS = 186;
@@ -45,7 +46,7 @@ function markOf(record) {
 /** The classes a teacher teaches or advises. Registers hold a class by any of its ids, so all of them are kept. */
 async function classesOfTeacher(callerIds, userId) {
   const trackIds = callerIds.filter(id => id !== userId);
-  const assigned = await M.Assignment.find({ $or: [{ teacherId: { $in: callerIds } }, { teacherTrackId: { $in: callerIds } }] }).select('classId').lean();
+  const assigned = await M.Assignment.find(await withOpenTerms({ $or: [{ teacherId: { $in: callerIds } }, { teacherTrackId: { $in: callerIds } }] })).select('classId').lean();
   const refs = [...new Set(assigned.map(a => String(a.classId)))];
   return M.Class.find({
     $or: [

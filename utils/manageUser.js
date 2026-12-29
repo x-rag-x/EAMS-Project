@@ -196,7 +196,7 @@ async function deleteUser(role, id, deletedByName) {
   await M.User.deleteOne({ username: roleDoc.username, role });
 
   if (role === 'teacher') {
-    await M.Assignment.deleteMany({ teacherId: String(id) });
+    await M.Assignment.deleteMany({ teacherId: String(id), endedAt: null }) /* ended ones are history */;
   }
 
   return roleDoc;

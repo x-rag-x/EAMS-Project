@@ -33,9 +33,15 @@ async function scopeMiddleware(req, res, next) {
     const today = getTodayIST();
     const specials = Array.isArray(req.user.specials) ? req.user.specials : [];
 
+    // Strict separation: Sudo Admin is never granted Principal or Controller Portal scope
+    if (isSudoAdmin(req.user) || req.user.role === 'sudo') {
+      return res.status(403).json({
+        error: 'Access denied: Sudo Admin does not have Principal or Controller Portal access.'
+      });
+    }
+
     // Check Principal privilege
-    const isPrincipalUser = isSudoAdmin(req.user) ||
-      req.user.isPrincipal === true ||
+    const isPrincipalUser = req.user.isPrincipal === true ||
       specials.some(s => s && s.option === 'isPrincipal' && s.value !== false && s.value !== 'false');
 
     // Check HOD privilege

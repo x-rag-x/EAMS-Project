@@ -12,7 +12,8 @@ const {
   resolveScopedClasses,
   buildClassAttendanceKeys,
   resolveScopedStudents,
-  getSubjectAndTeacherMaps
+  getSubjectAndTeacherMaps,
+  inSemester
 } = require('./helpers');
 
 /**
@@ -49,8 +50,8 @@ async function buildSubjectSummary(ctx) {
   }
 
   const [assignments, attDocs] = await Promise.all([
-    M.Assignment ? M.Assignment.find({}).lean().catch(() => []) : [],
-    M.ClassAttendance.find(attQuery).limit(3000).lean()
+    M.Assignment ? M.Assignment.find({ endedAt: null }).lean().catch(() => []) : [],
+    M.ClassAttendance.find(await inSemester(attQuery, filters)).limit(3000).lean()
   ]);
 
   // Aggregate periods per subjectTrackId / _id
@@ -251,7 +252,7 @@ async function buildSubjectPerformance(ctx) {
   }
 
   const [attDocs, { students }] = await Promise.all([
-    M.ClassAttendance.find(attQuery).limit(3000).lean(),
+    M.ClassAttendance.find(await inSemester(attQuery, filters)).limit(3000).lean(),
     resolveScopedStudents(filters, {}, req)
   ]);
 
@@ -432,7 +433,7 @@ async function buildSubjectTrend(ctx) {
     if (end) attQuery.date.$lte = end;
   }
 
-  const attDocs = await M.ClassAttendance.find(attQuery).sort({ date: 1 }).limit(3000).lean();
+  const attDocs = await M.ClassAttendance.find(await inSemester(attQuery, filters)).sort({ date: 1 }).limit(3000).lean();
 
   const bucketKey = (dStr) => {
     if (!dStr) return 'Unknown';

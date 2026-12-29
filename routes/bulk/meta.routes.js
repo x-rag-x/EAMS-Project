@@ -8,6 +8,7 @@ const S = require('../../validation/bulk.schema');
 const { isSudoCaller, isSuperCaller, enabledAdvisorScope } = require('../../services/bulk/access');
 const { currentWindow, windowInfo, allowsClass } = require('../../services/bulk/window');
 const { isMailEnabled } = require('../../services/bulk/mail');
+const { activeBatches } = require('../../services/terms/batches');
 const { ADVISOR_LOCKED_KEYS } = require('../../services/bulk/scan');
 
 /**
@@ -44,16 +45,16 @@ router.get('/capabilities', authMiddleware, validate(S['GET /capabilities']), as
     const canBulk = isSudo || userRole === 'admin' || (bulkPage?.actions || []).includes('create') || hasPageGrant;
     const tabOk = (t) => isSudo || !bulkPage?.allowedTabs || bulkPage.allowedTabs.length === 0 || bulkPage.allowedTabs.includes(t);
 
-    const [deptCount, teacherCount, classCount, subjectCount, studentCount, activeYearDoc] = await Promise.all([
+    const [deptCount, teacherCount, classCount, subjectCount, studentCount, batches] = await Promise.all([
       M.Department.countDocuments({}),
       M.Teacher.countDocuments({}),
       M.Class.countDocuments({}),
       M.Subject.countDocuments({}),
       M.Student.countDocuments({}),
-      M.Year.findOne({ isCurrent: true }).lean()
+      activeBatches()
     ]);
 
-    const hasActiveBatches = Boolean(activeYearDoc && Array.isArray(activeYearDoc.batches) && activeYearDoc.batches.length > 0);
+    const hasActiveBatches = batches.length > 0;
 
     const setup = {
       dept:    deptCount > 0,

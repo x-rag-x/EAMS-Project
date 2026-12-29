@@ -84,15 +84,8 @@ function applyManageReadOnlyRestrictions() {
     '#dm-save-btn',
     'button[onclick*="deleteExam"]',
     'button[onclick*="saveExam"]',
-    'button[onclick*="deleteYear"]',
-    'button[onclick*="setYearAsCurrent"]',
-    'button[onclick*="saveYear"]',
-    'button[onclick*="saveBatch"]',
     'button[onclick*="confirmDeleteCalendarMonth"]',
     'button[onclick*="saveRegulation"]',
-    'button[onclick*="addBatchRow"]',
-    'button[onclick*="quickAddBatch"]',
-    'button[onclick*="addSemesterDateRow"]',
     'button[onclick*="openNewSetModal"]',
     'button[onclick*="openCloneSetModal"]',
     'button[onclick*="openAddSubjectModal"]',
@@ -207,7 +200,7 @@ window.addEventListener('eams:guard:ready', applyManageReadOnlyRestrictions);
   initDayModalEvents();
   initManageSkeletons();
   loadOverview();
-  loadYears();
+  window.loadYears();
 
   var urlParams = window.MusterRoute.legacyParams();
   var initialTab = urlParams.get('tab') || urlParams.get('page');
@@ -276,7 +269,7 @@ function nav(page) {
   if(page==='overview')  loadOverview();
   if(page==='calendar')  loadCalendar();
   if(page==='exam')      { updateExamTabIndicator(false); setTimeout(function(){ updateExamTabIndicator(false); }, 30); loadExams(); populateExamSel(); populateDeptCheckboxes(); }
-  if(page==='years')     loadYears();
+  if(page==='years')     window.loadYears();
   if(page==='subjects')  loadSubjectsManager();
   applyManageReadOnlyRestrictions();
 }
@@ -1833,7 +1826,7 @@ function populateExamFilterAcYears(){
   if (!efAcSel || efAcSel.tagName !== 'SELECT') return;
   var curVal = efAcSel.value;
   var html = '<option value="">All Academic Years</option>';
-  (yearsData || []).forEach(function(y){
+  (yearsData || []).filter(function(y){ return !y.hidden; }).forEach(function(y){
     html += '<option value="' + escapeHtml(y.academicYear) + '"' + (y.isCurrent ? ' data-current="true"' : '') + '>' + escapeHtml(y.academicYear) + (y.isCurrent ? ' (Current)' : '') + '</option>';
   });
   efAcSel.innerHTML = html;
@@ -1875,7 +1868,7 @@ function populateExamAcYearsAndBatches(selectedAcYear, selectedBatch, selectedSe
     populateExamFilterAcYears();
 
     var html = '<option value="">— Select Academic Year —</option>';
-    yearsData.forEach(function(y){
+    yearsData.filter(function(y){ return !y.hidden || y.academicYear === selectedAcYear; }).forEach(function(y){
       html += '<option value="' + escapeHtml(y.academicYear) + '"' + (y.isCurrent ? ' data-current="true"' : '') + '>' + escapeHtml(y.academicYear) + (y.isCurrent ? ' (Current)' : '') + '</option>';
     });
     acSel.innerHTML = html;
@@ -2198,65 +2191,11 @@ function quickViewAtt(examId,title){ examSubTab('attendance'); setTimeout(functi
 
 // Manage Portal Admins controls were relocated to Executive Access (admin.html).
 
-// YEARS MANAGEMENT
+// YEARS: the page itself is manage.years.js. Exams and subjects read the list here.
 var yearsData = [];
-var _ymCurrent = false;
 
-// Year / Semester helpers
-var ROMAN_ORDER = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
 var YEAR_SEM_MAP = { I: ['I', 'II'], II: ['III', 'IV'], III: ['V', 'VI'], IV: ['VII', 'VIII'] };
-var SEM_TO_YEAR = {};
-Object.keys(YEAR_SEM_MAP).forEach(function(yr) { YEAR_SEM_MAP[yr].forEach(function(s) { SEM_TO_YEAR[s] = yr; }); });
-var YEAR_LEVEL_OFFSET = { I: 0, II: 1, III: 2, IV: 3 };
-var YEAR_LEVEL_DEFAULT_SEM = { I: 'I', II: 'III', III: 'V', IV: 'VII' };
-
 function setText(id, val) { var el = document.getElementById(id); if (el) el.textContent = val; }
-
-function nextSemester(sem) {
-  var idx = ROMAN_ORDER.indexOf(sem);
-  if (idx === -1 || idx === ROMAN_ORDER.length - 1) return null;
-  return ROMAN_ORDER[idx + 1];
-}
-
-function suggestNextAcademicYear() {
-  var maxStart = 0;
-  yearsData.forEach(function(y) {
-    var m = (y.academicYear || '').match(/^(\d{4})-(\d{4})$/);
-    if (m) { var s = parseInt(m[1], 10); if (s > maxStart) maxStart = s; }
-  });
-  var base = maxStart || new Date().getFullYear();
-  var nextStart = maxStart ? maxStart + 1 : base;
-  return nextStart + '-' + (nextStart + 1);
-}
-
-function computeBatchForLevel(acadYearStr, level) {
-  var m = (acadYearStr || '').match(/^(\d{4})-(\d{4})$/);
-  if (!m) return null;
-  var acadStart = parseInt(m[1], 10);
-  var offset = YEAR_LEVEL_OFFSET[level] || 0;
-  var batchStart = acadStart - offset;
-  var batchEnd = batchStart + 4;
-  return {
-    batch: batchStart + '-' + batchEnd,
-    trackId: 'TR-BATCH-' + String(batchStart).slice(-2) + String(batchEnd).slice(-2),
-    year: level,
-    sem: YEAR_LEVEL_DEFAULT_SEM[level]
-  };
-}
-
-function populateSemOptions(selectEl, yearLevel, presetSem) {
-  var opts = YEAR_SEM_MAP[yearLevel] || ROMAN_ORDER;
-  var html = '';
-  if (!yearLevel) html += '<option value="">— Select Year first —</option>';
-  opts.forEach(function(s) {
-    html += '<option value="' + s + '"' + (presetSem === s ? ' selected' : '') + '>Semester ' + s + '</option>';
-  });
-  if (presetSem && opts.indexOf(presetSem) === -1) {
-    html += '<option value="' + presetSem + '" selected>Semester ' + presetSem + '</option>';
-  }
-  selectEl.innerHTML = html;
-  if (!presetSem && yearLevel) selectEl.value = opts[0];
-}
 
 // Regulations Data (Change 2)
 var regulationsData = [];
@@ -2398,685 +2337,6 @@ async function deleteRegulation(code) {
   });
 }
 
-// Load / Render
-function loadYears() {
-  setManageSkeleton('current-year-display', skelCurrentYearHtml());
-  setManageSkeleton('years-tbody', skelTableRowsHtml(6, 4));
-  loadRegulations();
-  apiCall('GET', '/year').then(function(data) {
-    yearsData = Array.isArray(data) ? data : [];
-    populateExamFilterAcYears();
-    renderCurrentYear();
-    renderYearsTable();
-  }).catch(function(err) {
-    console.error('Error loading academic years:', err);
-    clearManageBusy('current-year-display');
-    clearManageBusy('years-tbody');
-    var cont = document.getElementById('current-year-display');
-    if (cont) cont.innerHTML = '<div style="text-align:center;color:#dc2626;padding:20px;font-size:12px;">Failed to load academic years.</div>';
-    var tbody = document.getElementById('years-tbody');
-    if (tbody) tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#dc2626;padding:24px;">Failed to load academic years.</td></tr>';
-  });
-}
-
-function renderCurrentYear() {
-  var cont = document.getElementById('current-year-display');
-  if (!cont) return;
-  clearManageBusy('current-year-display');
-  var currentYear = yearsData.find(function(y) { return y.isCurrent; });
-  if (!currentYear) {
-    cont.innerHTML = '<div style="text-align:center;color:var(--tdi);padding:24px 16px;font-size:13px;">No active academic year set. Click <strong style="color:var(--gD);cursor:pointer;" onclick="openYearModal(null)">+ Add academic year</strong> to configure one.</div>';
-    return;
-  }
-
-  var displayYear = String(currentYear.academicYear || '—').replace(/-/g, ' – ');
-  var html = '<div class="yr-cur-hero">';
-  html += '<span class="yr-cur-year-num">' + escapeHtml(displayYear) + '</span>';
-  html += '<span class="yr-cur-badge">Current</span>';
-  html += '</div>';
-  html += '<div class="yr-cur-grid">';
-  (currentYear.batches || []).forEach(function(b) {
-    var idx = ROMAN_ORDER.indexOf(b.currentSem);
-    var semNum = idx >= 0 ? (idx + 1) : 1;
-    var batchDisplay = String(b.batch || '').replace(/-/g, ' – ');
-    html += '<div class="yr-batch-card">';
-    html += '<div class="yr-batch-top">';
-    html += '<div class="yr-batch-top-left"><span class="yr-level-pill">Year ' + escapeHtml(b.currentYear) + '</span><span class="yr-batch-range">' + escapeHtml(batchDisplay) + '</span></div>';
-    html += '<button type="button" class="yr-icon-btn" title="Edit batch" aria-label="Edit batch ' + escapeHtml(b.batch) + '" onclick="openBatchModal(\'' + currentYear._id + '\',\'' + escapeHtml(b.batchTrackId) + '\',\'' + escapeHtml(b.batch) + '\',\'' + escapeHtml(b.currentYear) + '\',\'' + escapeHtml(b.currentSem) + '\')"><re-icon icon="edit" size="14"></re-icon></button>';
-    html += '</div>';
-    html += '<div class="yr-batch-sem">Semester <strong>' + semNum + '</strong> of 8</div>';
-    html += '<div class="yr-seg-track" aria-hidden="true">';
-    for (var i = 0; i < 8; i++) {
-      html += '<span class="yr-seg' + (i < semNum ? ' done' : '') + '"></span>';
-    }
-    html += '</div>';
-    html += '</div>';
-  });
-  html += '</div>';
-  cont.innerHTML = html;
-}
-
-function renderYearsTable() {
-  var tbody = document.getElementById('years-tbody');
-  if (!tbody) return;
-  clearManageBusy('years-tbody');
-  if (!yearsData.length) {
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--tdi);padding:24px;">No academic years configured. Click <strong>+ Add academic year</strong>.</td></tr>';
-    return;
-  }
-
-  var sorted = yearsData.slice().sort(function(a, b) {
-    var ac = a.isCurrent ? 1 : 0, bc = b.isCurrent ? 1 : 0;
-    if (ac !== bc) return bc - ac;
-    return (b.academicYear || '').localeCompare(a.academicYear || '');
-  });
-
-  var html = '';
-  sorted.forEach(function(y) {
-    var batchCount = (y.batches || []).length;
-    var batchText = batchCount + (batchCount === 1 ? ' batch' : ' batches');
-    var currentBadge = y.isCurrent ? '<span class="yr-cur-badge">Current</span>' : '<span style="color:var(--tmu);">—</span>';
-    var createdAt = y.createdAt ? fmtDate(y.createdAt.split('T')[0]) : '—';
-    var acadDisplay = String(y.academicYear || '—').replace(/-/g, ' – ');
-    html += '<tr class="' + (y.isCurrent ? 'yr-row-current' : '') + '"><td><strong>' + escapeHtml(acadDisplay) + '</strong></td><td>' + escapeHtml(batchText) + '</td><td>' + currentBadge + '</td><td>' + escapeHtml(y.createdBy || '—') + '</td><td>' + createdAt + '</td>';
-    html += '<td style="text-align:right;white-space:nowrap;">';
-    if (isManageReadOnly()) {
-      html += '—';
-    } else {
-      html += '<div class="yr-tbl-actions">';
-      html += '<button type="button" class="yr-icon-btn" title="Edit academic year" aria-label="Edit academic year" onclick="openYearModal(\'' + y._id + '\')"><re-icon icon="edit" size="15"></re-icon></button>';
-      if (!y.isCurrent) {
-        html += '<button type="button" class="yr-icon-btn" title="Set as current academic year" aria-label="Set as current academic year" onclick="setYearAsCurrent(\'' + y._id + '\')"><re-icon icon="star" size="15"></re-icon></button>';
-      } else {
-        html += '<button type="button" class="yr-icon-btn" title="Current academic year" aria-label="Current academic year" disabled style="opacity:.45;cursor:default;"><re-icon icon="star" size="15"></re-icon></button>';
-      }
-      html += '<button type="button" class="yr-icon-btn danger" title="Delete academic year" aria-label="Delete academic year" onclick="deleteYearById(\'' + y._id + '\')"><re-icon icon="trash2" size="15"></re-icon></button>';
-      html += '</div>';
-    }
-    html += '</td></tr>';
-  });
-  tbody.innerHTML = html;
-}
-
-// Add / Edit Academic Year modal
-function openYearModal(yearId) {
-  document.getElementById('ym-title').textContent = yearId ? 'Edit academic year' : 'Add academic year';
-  document.getElementById('ym-sub').textContent = yearId ? 'Update year and batch configurations' : 'Create a new academic year with its batches';
-  document.getElementById('ym-id').value = yearId || '';
-  document.getElementById('ym-delete-btn').style.display = yearId ? '' : 'none';
-  document.getElementById('ym-acad-year').value = '';
-  _ymCurrent = false;
-  updateYmToggle(false);
-
-  // Clear batch rows
-  document.getElementById('ym-batch-rows').innerHTML = '';
-
-  // Clear semester rows
-  var semContainer = document.getElementById('ym-semester-rows');
-  if (semContainer) semContainer.innerHTML = '';
-
-  var autofillBar = document.getElementById('ym-autofill-bar');
-  var currentYearRecord = yearsData.find(function(y) { return y.isCurrent; });
-
-  if (yearId) {
-    autofillBar.style.display = 'none';
-    var year = yearsData.find(function(y) { return y._id === yearId; });
-    if (year) {
-      document.getElementById('ym-acad-year').value = year.academicYear || '';
-      _ymCurrent = year.isCurrent || false;
-      updateYmToggle(_ymCurrent);
-
-      // Add batch rows for each batch
-      year.batches.forEach(function(b) {
-        addBatchRow(b.batchTrackId, b.batch, b.currentYear, b.currentSem, b.regulation);
-      });
-
-      // Add semester date rows if they exist
-      if (year.semesterDates && year.semesterDates.length > 0) {
-        year.semesterDates.forEach(function(sd) {
-          addSemesterDateRow(sd.year, sd.semester, sd.startDate ? sd.startDate.split('T')[0] : '', sd.endDate ? sd.endDate.split('T')[0] : '');
-        });
-      }
-    }
-  } else {
-    // New year — auto-suggest the next academic year string
-    document.getElementById('ym-acad-year').value = suggestNextAcademicYear();
-    autofillBar.style.display = currentYearRecord ? 'flex' : 'none';
-    // Add one empty batch row for new year
-    addBatchRow();
-  }
-
-  validateYearForm();
-  openModal('year-modal-bg');
-}
-
-// Semester Dates Functions
-function addSemesterDateRow(year, semester, startDate, endDate) {
-  var container = document.getElementById('ym-semester-rows');
-  if (!container) return;
-
-  var rowId = 'sem-row-' + Date.now() + Math.floor(Math.random() * 1000);
-
-  var html = '<div class="ym-sem-row" id="' + rowId + '">';
-  html += '<div class="ym-sem-grid">';
-  html += '<div class="fg"><label class="ym-mini-lbl">Semester</label>';
-  html += '<select class="yr-input sem-year" data-id="' + rowId + '" onchange="onSemYearChange(\'' + rowId + '\')">';
-  html += '<option value="">— Year —</option>';
-  ['I', 'II', 'III', 'IV'].forEach(function(y) {
-    html += '<option value="' + y + '"' + (y === year ? ' selected' : '') + '>Year ' + y + '</option>';
-  });
-  html += '</select></div>';
-
-  html += '<div class="fg"><label class="ym-mini-lbl">Sem #</label>';
-  html += '<select class="yr-input sem-semester" data-id="' + rowId + '"></select></div>';
-
-  html += '<div class="fg"><label class="ym-mini-lbl">Starts</label>';
-  html += '<input type="date" class="yr-input sem-start" data-id="' + escapeHtml(rowId) + '" value="' + escapeHtml(startDate || '') + '"></div>';
-
-  html += '<div class="fg"><label class="ym-mini-lbl">Ends</label>';
-  html += '<input type="date" class="yr-input sem-end" data-id="' + escapeHtml(rowId) + '" value="' + escapeHtml(endDate || '') + '"></div>';
-
-  html += '<button type="button" class="yr-icon-btn danger" style="margin-bottom:6px;" onclick="removeSemesterDateRow(\'' + rowId + '\')" title="Remove semester" aria-label="Remove semester"><re-icon icon="trash2" size="15"></re-icon></button>';
-  html += '</div></div>';
-
-  container.insertAdjacentHTML('beforeend', html);
-
-  if (year) {
-    populateSemesterOptions(rowId, year, semester);
-  }
-
-  updateSemesterCount();
-}
-
-function onSemYearChange(rowId) {
-  var yearSelect = document.querySelector('.sem-year[data-id="' + rowId + '"]');
-  var year = yearSelect.value;
-  populateSemesterOptions(rowId, year, '');
-}
-
-function populateSemesterOptions(rowId, year, selectedSem) {
-  var semSelect = document.querySelector('.sem-semester[data-id="' + rowId + '"]');
-  if (!semSelect) return;
-
-  if (!year) {
-    semSelect.innerHTML = '<option value="">— Select Year first —</option>';
-    return;
-  }
-
-  var YEAR_SEM_MAP = { I: ['I', 'II'], II: ['III', 'IV'], III: ['V', 'VI'], IV: ['VII', 'VIII'] };
-  var semesters = YEAR_SEM_MAP[year] || [];
-  var html = '<option value="">— Select —</option>';
-  semesters.forEach(function(s) {
-    html += '<option value="' + s + '"' + (s === selectedSem ? ' selected' : '') + '>Sem ' + s + '</option>';
-  });
-  semSelect.innerHTML = html;
-}
-
-function removeSemesterDateRow(rowId) {
-  var row = document.getElementById(rowId);
-  if (row) {
-    row.remove();
-    updateSemesterCount();
-  }
-}
-
-function updateSemesterCount() {
-  var container = document.getElementById('ym-semester-rows');
-  if (!container) return;
-  var count = container.querySelectorAll('.ym-sem-row').length;
-  var countEl = document.getElementById('ym-sem-count');
-  if (countEl) countEl.textContent = count + (count === 1 ? ' semester' : ' semesters');
-}
-
-function collectSemesterDates() {
-  var container = document.getElementById('ym-semester-rows');
-  if (!container) return [];
-
-  var rows = container.querySelectorAll('.ym-sem-row');
-  var semesterDates = [];
-
-  rows.forEach(function(row) {
-    var id = row.id;
-    var year = row.querySelector('.sem-year[data-id="' + id + '"]')?.value;
-    var semester = row.querySelector('.sem-semester[data-id="' + id + '"]')?.value;
-    var startDate = row.querySelector('.sem-start[data-id="' + id + '"]')?.value;
-    var endDate = row.querySelector('.sem-end[data-id="' + id + '"]')?.value;
-
-    if (year && semester) {
-      semesterDates.push({
-        year: year,
-        semester: semester,
-        startDate: startDate || null,
-        endDate: endDate || null
-      });
-    }
-  });
-
-  return semesterDates;
-}
-
-function autoFillFromCurrentYear() {
-  var currentYearRecord = yearsData.find(function(y) { return y.isCurrent; });
-  if (!currentYearRecord) { dbToast('No current academic year to copy from', 'warn'); return; }
-
-  var acadYear = document.getElementById('ym-acad-year').value.trim();
-  if (!/^\d{4}-\d{4}$/.test(acadYear)) {
-    dbToast('Enter a valid Academic Year first (YYYY-YYYY)', 'warn');
-    return;
-  }
-
-  document.getElementById('ym-batch-rows').innerHTML = '';
-
-  var carried = 0, graduated = 0;
-  currentYearRecord.batches.forEach(function(b) {
-    var nextSem = nextSemester(b.currentSem);
-    if (!nextSem) { graduated++; return; }
-    var nextYearLevel = SEM_TO_YEAR[nextSem] || b.currentYear;
-    addBatchRow(b.batchTrackId, b.batch, nextYearLevel, nextSem);
-    carried++;
-  });
-
-  // Add a fresh Year I intake batch for the new academic year, if not already present
-  var freshman = computeBatchForLevel(acadYear, 'I');
-  if (freshman) {
-    var existingIds = [];
-    document.querySelectorAll('.batch-trackid').forEach(function(el) { existingIds.push(el.value); });
-    if (existingIds.indexOf(freshman.trackId) === -1) {
-      addBatchRow(freshman.trackId, freshman.batch, freshman.year, freshman.sem);
-    }
-  }
-
-  validateYearForm();
-  var msg = 'Auto-filled ' + carried + ' batch' + (carried === 1 ? '' : 'es') + ', advanced one semester, plus a new Year I intake.';
-  if (graduated) msg += ' ' + graduated + ' batch' + (graduated === 1 ? '' : 'es') + ' graduated out.';
-  dbToast(msg, 'success');
-}
-
-function quickAddBatch(level) {
-  var acadYear = document.getElementById('ym-acad-year').value.trim();
-  if (!/^\d{4}-\d{4}$/.test(acadYear)) {
-    dbToast('Enter a valid Academic Year first (YYYY-YYYY)', 'warn');
-    return;
-  }
-  var info = computeBatchForLevel(acadYear, level);
-  if (!info) return;
-  addBatchRow(info.trackId, info.batch, info.year, info.sem);
-  dbToast('Added Year ' + level + ' batch (' + info.batch + ')', 'success');
-}
-
-function addBatchRow(trackId, batch, year, sem, regulation) {
-  var container = document.getElementById('ym-batch-rows');
-  var rowId = 'batch-row-' + Date.now() + Math.floor(Math.random() * 1000);
-
-  var html = '<div class="batch-row" id="' + rowId + '">';
-  html += '<div class="ym-batch-grid">';
-  html += '<div class="fg"><label class="ym-mini-lbl">Batch</label>';
-  html += '<input type="text" class="yr-input batch-name" placeholder="2026-2030" value="' + escapeHtml(batch || '') + '" oninput="validateYearForm();autoBatchTrackId(this)"></div>';
-
-  html += '<div class="fg"><label class="ym-mini-lbl">Track ID</label>';
-  html += '<input type="text" class="yr-input batch-trackid" placeholder="TR-BATCH-2630" value="' + escapeHtml(trackId || '') + '" oninput="validateYearForm()"></div>';
-
-  html += '<div class="fg"><label class="ym-mini-lbl">Year</label>';
-  html += '<select class="yr-input batch-year" onchange="onBatchYearChange(this)">';
-  html += '<option value="">—</option>';
-  ['I', 'II', 'III', 'IV'].forEach(function(y) {
-    html += '<option value="' + y + '"' + (y === year ? ' selected' : '') + '>Year ' + y + '</option>';
-  });
-  html += '</select></div>';
-
-  html += '<div class="fg"><label class="ym-mini-lbl">Sem</label>';
-  html += '<select class="yr-input batch-sem"></select></div>';
-
-  html += '<button type="button" class="yr-icon-btn danger" style="margin-bottom:6px;" onclick="removeBatchRow(\'' + rowId + '\')" title="Remove batch" aria-label="Remove batch"><re-icon icon="trash2" size="15"></re-icon></button>';
-  html += '</div></div>';
-
-  container.insertAdjacentHTML('beforeend', html);
-
-  var row = document.getElementById(rowId);
-  populateSemOptions(row.querySelector('.batch-sem'), year, sem);
-  row.querySelector('.batch-sem').setAttribute('onchange', 'validateYearForm()');
-  validateYearForm();
-}
-
-function onBatchYearChange(selectEl) {
-  var row = selectEl.closest('.batch-row');
-  populateSemOptions(row.querySelector('.batch-sem'), selectEl.value, null);
-  updateBatchPreview(row);
-  validateYearForm();
-}
-
-function updateBatchPreview(rowOrEl) {
-  var row = (rowOrEl.classList && rowOrEl.classList.contains('batch-row')) ? rowOrEl : rowOrEl.closest('.batch-row');
-  if (!row) return;
-  var prev = row.querySelector('.batch-preview');
-  if (!prev) return;
-  var year = row.querySelector('.batch-year').value;
-  var sem = row.querySelector('.batch-sem').value;
-  var batch = row.querySelector('.batch-name').value.trim();
-  prev.textContent = (year && sem) ? (batch ? batch + ' — ' : '') + 'Year ' + year + ' • Sem ' + sem : 'Incomplete';
-}
-
-function removeBatchRow(rowId) {
-  var row = document.getElementById(rowId);
-  if (row) {
-    row.remove();
-    validateYearForm();
-  }
-}
-
-function autoBatchTrackId(input) {
-  var batchValue = input.value.trim();
-  if (batchValue.match(/^\d{4}-\d{4}$/)) {
-    var parts = batchValue.split('-');
-    var trackId = 'TR-BATCH-' + parts[0].slice(-2) + parts[1].slice(-2);
-    var row = input.closest('.batch-row');
-    if (row) {
-      var trackIdInput = row.querySelector('.batch-trackid');
-      if (trackIdInput && !trackIdInput.value) {
-        trackIdInput.value = trackId;
-      }
-    }
-  }
-}
-
-function validateYearInput() {
-  validateYearForm();
-}
-
-function validateYearForm() {
-  var acadYear = document.getElementById('ym-acad-year').value.trim();
-  var saveBtn = document.getElementById('ym-save-btn');
-  var checkEl = document.getElementById('ym-acad-check');
-  var countEl = document.getElementById('ym-batch-count');
-
-  var validFormat = !!acadYear && /^\d{4}-\d{4}$/.test(acadYear);
-  if (validFormat) {
-    var parts = acadYear.split('-');
-    if (parseInt(parts[1], 10) !== parseInt(parts[0], 10) + 1) validFormat = false;
-  }
-
-  checkEl.className = 'field-check';
-  if (!acadYear) {
-    checkEl.innerHTML = '<span style="color:var(--tdi);font-weight:500;">Format: YYYY-YYYY (e.g., 2026-2027)</span>';
-  } else if (!validFormat) {
-    checkEl.classList.add('bad');
-    checkEl.innerHTML = '<re-icon icon="alert-triangle"></re-icon> Use format YYYY-YYYY with consecutive years';
-  } else {
-    checkEl.classList.add('ok');
-    checkEl.innerHTML = '<re-icon icon="check"></re-icon> Format looks right (YYYY-YYYY)';
-  }
-
-  var batchRows = document.querySelectorAll('#ym-batch-rows .batch-row');
-  if (countEl) countEl.textContent = batchRows.length + (batchRows.length === 1 ? ' batch' : ' batches');
-
-  if (!validFormat || batchRows.length === 0) {
-    saveBtn.disabled = true;
-    saveBtn.style.opacity = '.5';
-    saveBtn.style.cursor = 'not-allowed';
-    saveBtn.setAttribute('data-disabled-title', 'Incomplete academic year');
-    saveBtn.setAttribute('data-disabled-reason', !validFormat ? 'Enter a valid academic year in YYYY-YYYY format.' : 'Add at least one batch before saving.');
-    return;
-  }
-
-  var allValid = true;
-  var trackIds = [];
-  batchRows.forEach(function(row) {
-    var trackId = row.querySelector('.batch-trackid').value.trim();
-    var batch = row.querySelector('.batch-name').value.trim();
-    var year = row.querySelector('.batch-year').value;
-    var sem = row.querySelector('.batch-sem').value;
-
-    if (!trackId || !batch || !year || !sem) allValid = false;
-    if (trackId) trackIds.push(trackId.toLowerCase());
-  });
-
-  var uniqueIds = trackIds.filter(function(id, i) { return trackIds.indexOf(id) === i; });
-  if (uniqueIds.length !== trackIds.length) {
-    allValid = false;
-    if (countEl) countEl.textContent += ' — duplicate Track ID';
-  }
-
-  if (allValid) {
-    saveBtn.disabled = false;
-    saveBtn.style.opacity = '1';
-    saveBtn.style.cursor = 'pointer';
-    saveBtn.removeAttribute('data-disabled-title');
-    saveBtn.removeAttribute('data-disabled-reason');
-  } else {
-    saveBtn.disabled = true;
-    saveBtn.style.opacity = '.5';
-    saveBtn.style.cursor = 'not-allowed';
-    saveBtn.setAttribute('data-disabled-title', 'Batch details incomplete');
-    saveBtn.setAttribute('data-disabled-reason', uniqueIds.length !== trackIds.length ? 'Fix duplicate Track IDs in the batch rows before saving.' : 'Fill in Track ID, batch name, year, and semester for every row.');
-  }
-}
-
-function toggleYmCurrent() {
-  _ymCurrent = !_ymCurrent;
-  updateYmToggle(_ymCurrent);
-}
-
-function updateYmToggle(val) {
-  var t = document.getElementById('ym-current-toggle');
-  t.classList.toggle('on', val);
-  document.getElementById('ym-current-label').textContent = val ? 'Yes' : 'No';
-  document.getElementById('ym-current-card').classList.toggle('on', val);
-
-  var warn = document.getElementById('ym-current-warn');
-  var existingCurrent = yearsData.find(function(y) { return y.isCurrent; });
-  var editingId = document.getElementById('ym-id').value;
-  if (warn) {
-    if (val && existingCurrent && existingCurrent._id !== editingId) {
-      warn.className = 'field-check bad';
-      warn.innerHTML = '<re-icon icon="alert-triangle"></re-icon> Replaces "' + escapeHtml(existingCurrent.academicYear) + '" as the active year';
-    } else {
-      warn.className = 'field-check';
-      warn.innerHTML = '';
-    }
-  }
-}
-
-function saveYear() {
-  var id = document.getElementById('ym-id').value;
-  var acadYear = document.getElementById('ym-acad-year').value.trim();
-  
-  if (!acadYear) { dbToast('Academic year required', 'warn'); return; }
-  
-  // Collect batches from dynamic rows
-  var batches = [];
-  var batchRows = document.querySelectorAll('.batch-row');
-  
-  if (batchRows.length === 0) {
-    dbToast('At least one batch required', 'warn');
-    return;
-  }
-  
-  var hasError = false;
-  var seenTrackIds = [];
-  batchRows.forEach(function(row, index) {
-    var trackId = row.querySelector('.batch-trackid').value.trim();
-    var batch = row.querySelector('.batch-name').value.trim();
-    var year = row.querySelector('.batch-year').value;
-    var sem = row.querySelector('.batch-sem').value;
-    
-    if (!trackId || !batch || !year || !sem) {
-      dbToast('Please fill all fields for batch ' + (index + 1), 'warn');
-      hasError = true;
-      return;
-    }
-    if (seenTrackIds.indexOf(trackId.toLowerCase()) !== -1) {
-      dbToast('Duplicate Track ID: ' + trackId, 'warn');
-      hasError = true;
-      return;
-    }
-    seenTrackIds.push(trackId.toLowerCase());
-    
-    var reg = row.querySelector('.batch-regulation') ? row.querySelector('.batch-regulation').value : '';
-
-    batches.push({
-      batchTrackId: trackId,
-      batch: batch,
-      currentYear: year,
-      currentSem: sem,
-      regulation: reg
-    });
-  });
-  
-  if (hasError) return;
-
-  // Collect semester dates
-  var semesterDates = collectSemesterDates();
-
-  var btn = document.getElementById('ym-save-btn');
-  withBtn(btn, {
-    busy: 'Saving Year…',
-    done: 'Saved Year'
-  }, function() {
-    var payload = {
-      academicYear: acadYear,
-      batches: batches,
-      regulations: regulationsData,
-      semesterDates: semesterDates,
-      isCurrent: _ymCurrent
-    };
-    return apiCall(id ? 'PUT' : 'POST', id ? '/year/' + id : '/year', payload)
-      .then(function(r) {
-        closeModal('year-modal-bg');
-        loadYears();
-        return r;
-      });
-  }).catch(function(err) {
-    dbToast('We couldn’t delete the academic year just now', 'error', err);
-  });
-}
-
-async function deleteYear() {
-  const ok = await showConfirm('This also removes the batches set up for this year.', 'Delete academic year', null, null, { danger: true, confirmText: 'Delete year' });
-  if (!ok) return;
-  var id = document.getElementById('ym-id').value;
-
-  var btn = document.getElementById('ym-delete-btn');
-  withBtn(btn, {
-    busy: 'Deleting Year…',
-    done: 'Deleted Year'
-  }, function() {
-    return apiCall('DELETE', '/year/' + id)
-      .then(function(r) {
-        closeModal('year-modal-bg');
-        loadYears();
-        return r;
-      });
-  }).catch(function(err) {
-    dbToast('Couldn’t save the academic year', 'error', err);
-  });
-}
-
-async function deleteYearById(yearId) {
-  const ok = await showConfirm('This also removes the batches set up for this year.', 'Delete academic year', null, null, { danger: true, confirmText: 'Delete year' });
-  if (!ok) return;
-  var btn = document.querySelector('[onclick*="deleteYearById(\'' + yearId + '\')"]');
-  withBtn(btn, { busy: 'Deleting…', done: 'Deleted' }, function() {
-    return apiCall('DELETE', '/year/' + yearId)
-      .then(function(r) {
-        loadYears();
-        return r;
-      });
-  }).catch(function(_dbErr) { dbToast('We couldn’t delete the academic year just now', 'error', _dbErr); });
-}
-
-async function setYearAsCurrent(yearId) {
-  const ok = await showConfirm('Set this as the current academic year?', 'Set current academic year', null, null, { confirmText: 'Set as current' });
-  if (!ok) return;
-  var btn = document.querySelector('[onclick*="setYearAsCurrent(\'' + yearId + '\')"]');
-  withBtn(btn, { busy: 'Updating…', done: 'Updated' }, function() {
-    return apiCall('PUT', '/year/' + yearId, { isCurrent: true })
-      .then(function(r) {
-        loadYears();
-        return r;
-      });
-  }).catch(function(_dbErr) { dbToast('Couldn’t update the academic year', 'error', _dbErr); });
-}
-
-// Edit Batch modal
-function openBatchModal(yearId, batchTrackId, batch, currentYear, currentSem) {
-  document.getElementById('bm-title').textContent = 'Edit Batch: ' + batch;
-  document.getElementById('bm-sub').textContent = 'Update current year and semester for ' + batch;
-  document.getElementById('bm-year-id').value = yearId;
-  document.getElementById('bm-batch-track-id').value = batchTrackId;
-  document.getElementById('bm-current-year').value = currentYear;
-  populateSemOptions(document.getElementById('bm-current-sem'), currentYear, currentSem);
-  updateBmPreview();
-  openModal('batch-modal-bg');
-}
-
-function onBmYearChange() {
-  var yr = document.getElementById('bm-current-year').value;
-  populateSemOptions(document.getElementById('bm-current-sem'), yr, null);
-  updateBmPreview();
-}
-
-function updateBmPreview() {
-  var yr = document.getElementById('bm-current-year').value;
-  var sem = document.getElementById('bm-current-sem').value;
-  document.getElementById('bm-preview').textContent = 'Year ' + yr + ' • Sem ' + sem;
-  var advBtn = document.getElementById('bm-advance-btn');
-  if (yr === 'IV' && sem === 'VIII') {
-    advBtn.disabled = true;
-    advBtn.style.opacity = '.5';
-    advBtn.style.cursor = 'not-allowed';
-    advBtn.setAttribute('data-disabled-title', 'Final semester reached');
-    advBtn.setAttribute('data-disabled-reason', 'This batch is already in its final semester (Year IV, Sem VIII).');
-    advBtn.innerHTML = '<re-icon icon="flag"></re-icon> Final Semester';
-  } else {
-    advBtn.disabled = false;
-    advBtn.style.opacity = '1';
-    advBtn.style.cursor = 'pointer';
-    advBtn.removeAttribute('data-disabled-title');
-    advBtn.removeAttribute('data-disabled-reason');
-    advBtn.innerHTML = '<re-icon icon="arrow-right"></re-icon> Advance to Next Sem';
-  }
-}
-
-function advanceBatchModalSem() {
-  var sem = document.getElementById('bm-current-sem').value;
-  var next = nextSemester(sem);
-  if (!next) { dbToast('Already at the final semester', 'warn'); return; }
-  var nextYearLevel = SEM_TO_YEAR[next];
-  document.getElementById('bm-current-year').value = nextYearLevel;
-  populateSemOptions(document.getElementById('bm-current-sem'), nextYearLevel, next);
-  updateBmPreview();
-}
-
-function saveBatch() {
-  var yearId = document.getElementById('bm-year-id').value;
-  var batchTrackId = document.getElementById('bm-batch-track-id').value;
-  var currentYear = document.getElementById('bm-current-year').value;
-  var currentSem = document.getElementById('bm-current-sem').value;
-  var year = yearsData.find(function(y) { return y._id === yearId; });
-  if (!year) { dbToast('Year not found', 'warn'); return; }
-  var updatedBatches = year.batches.map(function(b) {
-    if (b.batchTrackId === batchTrackId) {
-      return { batchTrackId: b.batchTrackId, batch: b.batch, currentYear: currentYear, currentSem: currentSem, regulation: b.regulation || '' };
-    }
-    return b;
-  });
-
-  var btn = event && event.target ? event.target : document.querySelector('[onclick*="saveBatch"]');
-  withBtn(btn, {
-    busy: 'Saving Batch…',
-    done: 'Saved Batch'
-  }, function() {
-    return apiCall('PUT', '/year/' + yearId, { batches: updatedBatches })
-      .then(function(r) {
-        closeModal('batch-modal-bg');
-        loadYears();
-        return r;
-      });
-  }).catch(function(err) {
-    dbToast('Couldn’t update the academic year', 'error', err);
-  });
-}
-
 // =========================================================================
 //  SUBJECTS MANAGER
 // =========================================================================
@@ -3088,8 +2348,18 @@ var _smData = {
   classes: [],
   catalogSubjects: [],
   currentSet: null,
-  capacity: null
+  capacity: null,
+  viewMode: 'single',
+  allSets: []
 };
+
+function syncSmAllBtn() {
+  var btn = document.getElementById('sm-all-btn');
+  if (!btn) return;
+  var active = _smData.viewMode === 'all';
+  btn.classList.toggle('is-active', active);
+  btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+}
 
 async function loadSubjectsManager() {
   setManageSkeleton('sm-active-set-container', skelSubjectsHtml());
@@ -3100,7 +2370,12 @@ async function loadSubjectsManager() {
     ]);
     populateSmFilters();
     initSmFilterDropdowns();
-    await fetchActiveSemesterSet();
+    syncSmAllBtn();
+    if (_smData.viewMode === 'all') {
+      await fetchAllSemesterSets();
+    } else {
+      await fetchActiveSemesterSet();
+    }
   } catch (err) {
     console.error('Error loading subjects manager:', err);
     clearManageBusy('sm-active-set-container');
@@ -3343,7 +2618,184 @@ function initSmFilterDropdowns() {
 }
 
 async function onSmFilterChange() {
+  _smData.viewMode = 'single';
+  syncSmAllBtn();
   syncSmYearSemPair('sm-filter-year', 'sm-filter-sem');
+  await fetchActiveSemesterSet();
+}
+
+async function toggleAllSemesterSets() {
+  if (_smData.viewMode === 'all') {
+    _smData.viewMode = 'single';
+    syncSmAllBtn();
+    await fetchActiveSemesterSet();
+    return;
+  }
+  _smData.viewMode = 'all';
+  syncSmAllBtn();
+  await fetchAllSemesterSets();
+}
+
+async function fetchAllSemesterSets() {
+  var container = document.getElementById('sm-active-set-container');
+  if (!container) return;
+  setManageSkeleton('sm-active-set-container', skelSubjectsHtml());
+  try {
+    var tok = getToken();
+    var headers = tok ? { 'Authorization': 'Bearer ' + tok } : {};
+    var res = await fetch('/api/semester-sets', { headers: headers });
+    var json = await res.json();
+    if (!res.ok) throw new Error(json?.error || 'Failed to load subject sets');
+    _smData.allSets = Array.isArray(json?.data) ? json.data : [];
+    renderAllSemesterSets(_smData.allSets, '');
+  } catch (err) {
+    clearManageBusy('sm-active-set-container');
+    container.innerHTML = '<div style="text-align:center;padding:48px;color:#dc2626;">Error loading semester subject sets: ' + escapeHtml(err.message) + '</div>';
+  }
+}
+
+function smStatusMeta(status) {
+  var s = String(status || 'Draft');
+  if (s === 'Locked') return { label: 'Locked', cls: 'is-locked' };
+  if (s === 'HOD_Approved' || s === 'Approved') return { label: 'HOD approved', cls: 'is-approved' };
+  if (s === 'Submitted') return { label: 'Submitted', cls: 'is-submitted' };
+  return { label: 'Draft', cls: 'is-draft' };
+}
+
+function smSetCardsHtml(sets) {
+  if (!sets.length) {
+    return '<div class="sm-empty-card">' +
+      '  <div class="sm-empty-ic" aria-hidden="true"><re-icon icon="book" size="22"></re-icon></div>' +
+      '  <h3>No matching subject sets</h3>' +
+      '  <p>No semester subject sets match your search. Clear the filter or create a new semester set.</p>' +
+      '  <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">' +
+      '    <button type="button" class="sm-pill-btn sm-pill-pri" onclick="openNewSetModal()"><re-icon icon="plus" size="14"></re-icon> Create new set</button>' +
+      '  </div>' +
+      '</div>';
+  }
+
+  return '<div class="sm-all-grid">' + sets.map(function (set) {
+    var deptObj = set.deptId && typeof set.deptId === 'object' ? set.deptId : _smData.departments.find(function (d) { return String(d._id) === String(set.deptId); });
+    var deptName = (deptObj && deptObj.name) || set.deptName || 'Department';
+    var deptCode = (deptObj && deptObj.code) || set.deptCode || '';
+    var status = smStatusMeta(set.status);
+    var subjects = Array.isArray(set.subjects) ? set.subjects : [];
+    var classes = Array.isArray(set.classIds) ? set.classIds : [];
+    var totalSlots = subjects.reduce(function (acc, item) {
+      var n = Number(item.slotsPerWeek || item.hoursPerWeek || item.weeklySlots || 0);
+      if (!n && (item.theorySlots || item.labSlots)) n = Number(item.theorySlots || 0) + Number(item.labSlots || 0);
+      return acc + (Number.isFinite(n) ? n : 0);
+    }, 0);
+
+    var chipsHtml = subjects.length
+      ? subjects.map(function (item) {
+          var sub = item.subjectId && typeof item.subjectId === 'object' ? item.subjectId : null;
+          var code = (sub && (sub.shortName || sub.code)) || item.code || item.shortName || '';
+          var name = (sub && sub.name) || item.name || item.subjectName || 'Subject';
+          var type = String((sub && sub.type) || item.type || '').toLowerCase();
+          var chipCls = type.indexOf('lab') !== -1 ? ' is-lab' : (type.indexOf('blend') !== -1 ? ' is-blend' : '');
+          var label = code && code !== name ? (code + ' · ' + name) : name;
+          return '<span class="sm-all-chip' + chipCls + '" title="' + escapeHtml(label) + '">' +
+            (code ? '<b>' + escapeHtml(code) + '</b> ' : '') +
+            '<span>' + escapeHtml(name) + '</span>' +
+          '</span>';
+        }).join('')
+      : '<span class="sm-all-no-sub">No subjects added yet</span>';
+
+    return '<button type="button" class="sm-all-card" data-set-id="' + escapeHtml(set._id) + '" onclick="openSemesterSetFromAll(\'' + escapeHtml(set._id) + '\')">' +
+      '  <div class="sm-all-card-hd">' +
+      '    <div class="sm-all-dept">' +
+      '      <span class="sm-all-dept-name">' + escapeHtml(deptName) + '</span>' +
+      (deptCode ? '      <span class="sm-all-code">' + escapeHtml(deptCode) + '</span>' : '') +
+      '    </div>' +
+      '    <span class="sm-all-status ' + status.cls + '">' + escapeHtml(status.label) + '</span>' +
+      '  </div>' +
+      '  <div class="sm-all-meta">' +
+      '    <span>' + escapeHtml(smFmtBatch(set.batch || '')) + '</span>' +
+      '    <span aria-hidden="true">&middot;</span>' +
+      '    <span>Year ' + escapeHtml(set.year || '') + '</span>' +
+      '    <span aria-hidden="true">&middot;</span>' +
+      '    <span>Sem ' + escapeHtml(set.semester || '') + '</span>' +
+      (set.regulation ? '    <span aria-hidden="true">&middot;</span><span>' + escapeHtml('R' + String(set.regulation).replace(/^R/i, '')) + '</span>' : '') +
+      '  </div>' +
+      '  <div class="sm-all-stats">' +
+      '    <span><b>' + subjects.length + '</b> ' + (subjects.length === 1 ? 'subject' : 'subjects') + '</span>' +
+      (totalSlots > 0 ? '    <span><b>' + totalSlots + '</b> weekly slots</span>' : '') +
+      (classes.length > 0 ? '    <span><b>' + classes.length + '</b> ' + (classes.length === 1 ? 'class' : 'classes') + '</span>' : '') +
+      '  </div>' +
+      '  <div class="sm-all-subjects">' + chipsHtml + '</div>' +
+      '  <div class="sm-all-card-ft">Open set <re-icon icon="arrow-right" size="13"></re-icon></div>' +
+      '</button>';
+  }).join('') + '</div>';
+}
+
+function renderAllSemesterSets(sets, query) {
+  var container = document.getElementById('sm-active-set-container');
+  if (!container) return;
+  clearManageBusy('sm-active-set-container');
+  var list = Array.isArray(sets) ? sets : [];
+
+  container.innerHTML =
+    '<div class="sm-all-wrap">' +
+    '  <div class="sm-all-head">' +
+    '    <div>' +
+    '      <h3 class="sm-all-title">All semester subject sets <span class="sm-all-count" id="sm-all-count">' + list.length + '</span></h3>' +
+    '      <p class="sm-all-sub">Select any card to open and manage its subjects, slots, and approval workflow.</p>' +
+    '    </div>' +
+    '    <div class="sm-all-search-wrap">' +
+    '      <re-icon icon="search" size="14"></re-icon>' +
+    '      <input type="search" id="sm-all-search" class="sm-all-search" placeholder="Search dept, batch, subject, status…" value="' + escapeHtml(query || '') + '" oninput="filterAllSemesterSets(this.value)" aria-label="Filter subject sets">' +
+    '    </div>' +
+    '  </div>' +
+    '  <div id="sm-all-grid-host">' + smSetCardsHtml(list) + '</div>' +
+    '</div>';
+}
+
+function filterAllSemesterSets(rawQuery) {
+  var q = String(rawQuery || '').trim().toLowerCase();
+  var all = Array.isArray(_smData.allSets) ? _smData.allSets : [];
+  var filtered = !q ? all : all.filter(function (set) {
+    var deptObj = set.deptId && typeof set.deptId === 'object' ? set.deptId : null;
+    var parts = [
+      deptObj && deptObj.name, deptObj && deptObj.code, set.deptName, set.deptCode,
+      set.batch, set.year, set.semester, set.regulation, set.status,
+      smStatusMeta(set.status).label
+    ];
+    (Array.isArray(set.subjects) ? set.subjects : []).forEach(function (item) {
+      var sub = item.subjectId && typeof item.subjectId === 'object' ? item.subjectId : null;
+      parts.push(sub && sub.name, sub && sub.code, sub && sub.shortName, item.name, item.code);
+    });
+    return parts.filter(Boolean).join(' ').toLowerCase().indexOf(q) !== -1;
+  });
+  var countEl = document.getElementById('sm-all-count');
+  if (countEl) countEl.textContent = String(filtered.length);
+  var host = document.getElementById('sm-all-grid-host');
+  if (host) host.innerHTML = smSetCardsHtml(filtered);
+}
+
+async function openSemesterSetFromAll(setId) {
+  var set = (_smData.allSets || []).find(function (s) { return String(s._id) === String(setId); });
+  if (!set) return;
+  var deptId = set.deptId && typeof set.deptId === 'object' ? set.deptId._id : set.deptId;
+  var regEl = document.getElementById('sm-filter-reg');
+  var deptEl = document.getElementById('sm-filter-dept');
+  var batchEl = document.getElementById('sm-filter-batch');
+  var yearEl = document.getElementById('sm-filter-year');
+
+  if (regEl && set.regulation) regEl.value = String(set.regulation);
+  if (deptEl && deptId) deptEl.value = String(deptId);
+  if (batchEl && set.batch) batchEl.value = String(set.batch);
+  if (yearEl && set.year) yearEl.value = String(set.year);
+  syncSmYearSemPair('sm-filter-year', 'sm-filter-sem', set.semester);
+
+  if (typeof SearchableDropdown !== 'undefined') {
+    ['sm-filter-reg', 'sm-filter-dept', 'sm-filter-batch', 'sm-filter-year', 'sm-filter-sem'].forEach(function (id) {
+      SearchableDropdown.sync(id);
+    });
+  }
+
+  _smData.viewMode = 'single';
+  syncSmAllBtn();
   await fetchActiveSemesterSet();
 }
 

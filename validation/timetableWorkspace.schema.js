@@ -254,6 +254,10 @@ module.exports = {
       forkFrom: z.union([f.ref, z.object({ kind: optText(32, 'kind') }).passthrough()]).nullable().optional()
     }).strict()
   },
+  'GET /workspaces/coming': { query: z.object({ _t: optCacheBuster }).strict() },
+  'POST /workspaces/coming': {
+    body: z.object({ academicYear: f.academicYear, half: z.enum(['Odd', 'Even']) }).strict()
+  },
   'GET /workspaces/shared-with-me': { query: z.object({ _t: optCacheBuster }).strict() },
   'GET /shares/shared-with-me': { query: z.object({ _t: optCacheBuster }).strict() },
   'GET /shares/mine': { query: z.object({ _t: optCacheBuster }).strict() },

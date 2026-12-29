@@ -11,6 +11,8 @@
       why: 'Leave requests and attendance warnings of these classes have nobody to go to.' },
     { key: 'subjects', icon: 'book', title: 'Subjects without a teacher', none: 'Every subject has a teacher.', fix: 'Open the timetable', href: '/timetable/classes',
       why: 'Nobody can take attendance for these subjects.' },
+    { key: 'registers', icon: 'calendar', title: 'Registers in the wrong semester', none: 'Every register has the semester of its date.', fix: 'Open the semester dates', href: '/manage/years',
+      why: 'These classes count in the wrong semester until the dates and the registers agree.' },
     { key: 'rooms', icon: 'monitor', title: 'Rooms without a smart board', none: 'Every room has a smart board.', fix: 'Open smart boards', href: '/rooms/boards',
       why: 'The QR code and notices cannot be shown in these rooms.' }
   ];

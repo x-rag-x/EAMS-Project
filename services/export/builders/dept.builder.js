@@ -11,7 +11,8 @@ const {
   resolveScopedStudents,
   getSubjectAndTeacherMaps,
   getStudentComplianceMaps,
-  summarizeStudentAttendance
+  summarizeStudentAttendance,
+  inSemester
 } = require('./helpers');
 
 /**
@@ -179,7 +180,7 @@ async function buildDeptClassComparison(ctx) {
     if (start) attQuery.date.$gte = start;
     if (end) attQuery.date.$lte = end;
   }
-  const attDocs = await M.ClassAttendance.find(attQuery).limit(3000).lean();
+  const attDocs = await M.ClassAttendance.find(await inSemester(attQuery, filters)).limit(3000).lean();
 
   const sessCountByClass = new Map();
   const finCountByClass = new Map();
@@ -308,8 +309,8 @@ async function buildDeptSubjectComparison(ctx) {
   }
 
   const [attDocs, assignments] = await Promise.all([
-    M.ClassAttendance.find(attQuery).limit(3000).lean(),
-    M.Assignment ? M.Assignment.find({}).lean().catch(() => []) : []
+    M.ClassAttendance.find(await inSemester(attQuery, filters)).limit(3000).lean(),
+    M.Assignment ? M.Assignment.find({ endedAt: null }).lean().catch(() => []) : []
   ]);
 
   const idToSubj = new Map();

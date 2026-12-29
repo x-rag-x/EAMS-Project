@@ -12,7 +12,8 @@ const {
   getDepartmentMap,
   resolveScopedClasses,
   buildClassAttendanceKeys,
-  getSubjectAndTeacherMaps
+  getSubjectAndTeacherMaps,
+  inSemester
 } = require('./helpers');
 
 async function resolveScopedTeachers(filters = {}, options = {}, req = null) {
@@ -51,7 +52,7 @@ async function buildTeacherSummary(ctx) {
     resolveScopedTeachers(filters, options, req),
     getDepartmentMap(),
     resolveScopedClasses(filters, req),
-    M.Assignment ? M.Assignment.find({}).lean().catch(() => []) : [],
+    M.Assignment ? M.Assignment.find({ endedAt: null }).lean().catch(() => []) : [],
     M.WorkloadPolicy ? M.WorkloadPolicy.find({}).lean().catch(() => []) : [],
     M.TeacherLeaveRequest ? M.TeacherLeaveRequest.find({ status: { $in: ['Approved', 'approved'] } }).lean().catch(() => []) : []
   ]);
@@ -72,7 +73,7 @@ async function buildTeacherSummary(ctx) {
     if (start) attQuery.date.$gte = start;
     if (end) attQuery.date.$lte = end;
   }
-  const attDocs = await M.ClassAttendance.find(attQuery).limit(3000).lean();
+  const attDocs = await M.ClassAttendance.find(await inSemester(attQuery, filters)).limit(3000).lean();
 
   // Map WorkloadPolicy designation rules
   const policyRuleMap = new Map();
@@ -225,7 +226,7 @@ async function buildTeacherClasses(ctx) {
     resolveScopedTeachers(filters, options, req),
     resolveScopedClasses(filters, req),
     getSubjectAndTeacherMaps(),
-    M.Assignment ? M.Assignment.find({}).lean().catch(() => []) : []
+    M.Assignment ? M.Assignment.find({ endedAt: null }).lean().catch(() => []) : []
   ]);
 
   const { start, end } = parseDateBounds(dateRange);
@@ -237,7 +238,7 @@ async function buildTeacherClasses(ctx) {
   }
 
   const [attDocs, classSessions] = await Promise.all([
-    M.ClassAttendance.find(sessQuery).limit(3000).lean(),
+    M.ClassAttendance.find(await inSemester(sessQuery, filters)).limit(3000).lean(),
     M.ClassSession ? M.ClassSession.find(sessQuery).limit(3000).lean().catch(() => []) : []
   ]);
 
@@ -371,7 +372,7 @@ async function buildTeacherAttendanceAnalysis(ctx) {
   }
 
   const [attDocs, classSessions] = await Promise.all([
-    M.ClassAttendance.find(attQuery).limit(3500).lean(),
+    M.ClassAttendance.find(await inSemester(attQuery, filters)).limit(3500).lean(),
     M.ClassSession ? M.ClassSession.find(attQuery).limit(3500).lean().catch(() => []) : []
   ]);
 

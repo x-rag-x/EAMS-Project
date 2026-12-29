@@ -1108,7 +1108,7 @@ router.post('/:id/override-period', validate(S['POST /:id/override-period']), as
       return res.status(403).json({ error: 'Requested period is outside the approved leave periods' });
     }
 
-    await reconcilePeriodOverride({
+    const changed = await reconcilePeriodOverride({
       classId: String(request.classId),
       dateStr,
       periodNumber,
@@ -1118,6 +1118,7 @@ router.post('/:id/override-period', validate(S['POST /:id/override-period']), as
       actorTrackId: req.user.trackId,
       actorRole: req.user.role
     });
+    if (changed.frozen) return res.status(409).json({ error: changed.message });
 
     if (!Array.isArray(request.overriddenPeriods)) request.overriddenPeriods = [];
     request.overriddenPeriods.push({

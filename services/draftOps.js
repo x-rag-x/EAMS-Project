@@ -18,6 +18,7 @@ const mongoose = require('mongoose');
 const M = require('../models');
 const TTBlocks = require('../utils/spanBlocks');
 const { todayIST } = require('../utils/institutionTime');
+const { targetOf } = require('./terms/target');
 
 const DEFAULT_BUCKET_MINUTES = 30;
 const VERSION_TTL_DAYS = 20;
@@ -50,6 +51,13 @@ function normalizeSlotKey(day, period) {
   const d = String(day).trim();
   const capDay = d.charAt(0).toUpperCase() + d.slice(1).toLowerCase();
   return `${capDay}_${period}`;
+}
+
+/** A class outside the workspace of a coming semester has no draft there, and its live timetable must not become one. */
+async function refuseUndrafted(workspaceId) {
+  if (await targetOf(workspaceId)) {
+    throw Object.assign(new Error('This class is not in the workspace of the new semester. Open the workspace again after its dates are entered.'), { statusCode: 409, code: 'TERM_NOT_PLANNED' });
+  }
 }
 
 const isStoreQueryable = (model, methods = ['findOne']) => {
@@ -290,6 +298,7 @@ async function applyDraftOps(draftRef, ops, actor = {}) {
       // First action on a class: fork its draft from Production (task 1.3). Starting from an empty
       // grid would drop every period the class already has, and the Development view shows
       // Production until a draft exists.
+      await refuseUndrafted(workspaceId || draftId);
       const sec = await M.SectionTimetable.findOne({ classId }).select('className headTrackId headSeq slots').lean();
       const cls = sec && sec.className ? null : await M.Class.findById(classId).select('name').lean();
       draftClass = new M.WorkspaceClassDraft({

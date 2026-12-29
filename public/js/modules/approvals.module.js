@@ -1810,6 +1810,7 @@
       today.setHours(0, 0, 0, 0);
 
       function isDateKeyValid(key) {
+        if (calendarData?.fixed) return { ok: Boolean(calendarData.fixed.dateKey), reason: calendarData.fixed.reason };
         if (!key) return { ok: false, reason: 'Choose a working date' };
         if (isAnyDateDev()) {
           const dt = parseKey(key);
@@ -2026,7 +2027,10 @@
             combNoteEl.hidden = true;
           }
         }
-        if (!selectedDate || !isDateKeyValid(selectedDate).ok) {
+        if (calendarData?.fixed) {
+          selectedDate = calendarData.fixed.dateKey;
+          if (hintEl) hintEl.textContent = 'First day of the new semester';
+        } else if (!selectedDate || !isDateKeyValid(selectedDate).ok) {
           selectedDate = (calendarData && calendarData.earliestDateKey) || computeQuickDates().tomKey;
         }
         if (!viewMonth) {
@@ -2037,6 +2041,8 @@
 
       function renderDateControls() {
         if (hiddenDateInput) hiddenDateInput.value = selectedDate || '';
+        const pillsEl = containerEl.querySelector('.tt-pub-pills');
+        if (pillsEl) pillsEl.hidden = Boolean(calendarData?.fixed);
         const qd = computeQuickDates();
         const tomPill = containerEl.querySelector('.tt-pub-pill[data-k="tom"]');
         if (tomPill) tomPill.textContent = qd.tomLabel;
@@ -2055,7 +2061,7 @@
         if (statusEl) {
           statusEl.classList.toggle('is-bad', !v.ok);
           if (v.ok && selectedDate) {
-            statusEl.innerHTML = `Effective from <b>${esc(fmtKey(selectedDate))}</b>`;
+            statusEl.innerHTML = `Effective from <b>${esc(fmtKey(selectedDate))}</b>${calendarData?.fixed ? '. It cannot start on another day.' : ''}`;
           } else {
             statusEl.innerHTML = `Effective date unavailable: <b>${esc(v.reason || 'Please select a working day')}</b>`;
           }

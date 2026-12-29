@@ -19,6 +19,7 @@ const { escapeRegex } = require('../utils/sanitizeQuery');
 const { trustActionLimiter } = require('../utils/rateLimiters');
 const { advisorClassIds, isAdvisorOfClass } = require('../services/trust/advisor');
 const { verifySessionOwner } = require('../utils/assignmentAuth');
+const { whyFrozen, correctionTerm } = require('../services/terms/termOf');
 
 router.use(authMiddleware);
 
@@ -1506,7 +1507,9 @@ router.post('/disputes/:id/decide', denyStudents, validate(S['POST /disputes/:id
     if (eventDate) classAttQuery.date = new Date(eventDate);
 
     const classAttDocs = await M.ClassAttendance.find(classAttQuery);
+    let frozen = false; // the register of a closed semester stays: the points are still given back
     for (const ca of classAttDocs) {
+      if (await whyFrozen(ca.classId, ca.date)) { frozen = true; continue; }
       let modified = false;
       for (const p of ca.periods || []) {
         for (const r of p.records || []) {
@@ -1527,7 +1530,7 @@ router.post('/disputes/:id/decide', denyStudents, validate(S['POST /disputes/:id
       }
       if (modified) await ca.save();
     }
-    dispute.resolution.attendanceCorrected = true;
+    dispute.resolution.attendanceCorrected = !frozen;
 
     // Restore Exact Trust Points via reversal event (original untouched)
     const student = await M.Student.findById(dispute.studentId);
@@ -1597,10 +1600,11 @@ router.post('/disputes/:id/decide', denyStudents, validate(S['POST /disputes/:id
     }
 
     // One-time +2 % Attendance Adjustment (AttendanceAdjustment, once per student per semester)
-    const curSem = student.currentSemester || student.sem || 1;
+    // In the semester of the disputed day, or the running one when that is closed
+    const term = await correctionTerm(student, { date: eventDate });
     const existingBonus = await M.AttendanceAdjustment.findOne({
       studentId: student._id,
-      semester: curSem,
+      ...(term.termId ? { termId: term.termId } : { semester: term.semester }),
       kind: 'DISPUTE_BONUS'
     });
 
@@ -1611,7 +1615,7 @@ router.post('/disputes/:id/decide', denyStudents, validate(S['POST /disputes/:id
       const adj = await M.AttendanceAdjustment.create({
         studentId: student._id,
         studentTrackId: student.trackId,
-        semester: curSem,
+        ...term,
         academicYear: student.admissionYear || '',
         deltaPct: bonusPct,
         kind: 'DISPUTE_BONUS',
@@ -1887,6 +1891,7 @@ router.post('/cases/:id/confirm', denyStudents, validate(S['POST /cases/:id/conf
       });
 
       for (const ca of classAttDocs) {
+        if (await whyFrozen(ca.classId, ca.date)) continue; // a closed semester is final
         let changed = false;
         for (const p of ca.periods || []) {
           for (const r of p.records || []) {
@@ -1948,11 +1953,11 @@ router.post('/cases/:id/confirm', denyStudents, validate(S['POST /cases/:id/conf
       }
 
       // -5% Attendance Adjustment (AttendanceAdjustment)
-      const sem = student.currentSemester || student.sem || 1;
+      const term = await correctionTerm(student);
       await M.AttendanceAdjustment.create({
         studentId: student._id,
         studentTrackId: student.trackId,
-        semester: sem,
+        ...term,
         academicYear: student.admissionYear || '',
         deltaPct: -numPenaltyPct,
         kind: 'DEVICE_SHARE_PENALTY',

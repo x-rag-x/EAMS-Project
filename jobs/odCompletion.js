@@ -1,5 +1,6 @@
 const M = require('../models');
 const { sendNotice } = require('../services/notify/legacy');
+const audience = require('../services/notify/audience');
 const { getTodayIST } = require('../middleware/scope');
 const { getSettings } = require('../utils/settingsCache');
 const { recordApprovalHistory } = require('../utils/approvalWorkflow');
@@ -126,6 +127,25 @@ async function runODCompletionJob() {
       previousState: 'awaiting_outcome',
       newState: 'evidence_overdue'
     });
+
+    if (M.Notification) {
+      try {
+        const advisorTarget = od.advisorTrackId
+          ? audience.teacherByTrackId(od.advisorTrackId, 'class_advisor')
+          : audience.classAdvisor(od.classId);
+        await sendNotice('od.reminder', {
+          type: 'info',
+          from: 'OD System',
+          fromRole: 'system',
+          message: `Evidence overdue for ${od.studentName || 'student'} (${od.eventDetails?.name || od.requestId}): outcome documents were not submitted by ${od.outcome?.dueAt?.toISOString()?.slice(0, 10) || 'the deadline'}.`,
+          priority: 'High',
+          status: 'Delivered',
+          dedupeKey: `od-evidence-overdue:${od._id}`
+        }, { to: [advisorTarget], once: true, subject: { kind: 'od', id: od._id } });
+      } catch (notifErr) {
+        console.warn('[OD Overdue Advisor Notification Error]:', notifErr.message);
+      }
+    }
 
     transitionedToOverdue++;
   }

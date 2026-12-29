@@ -209,9 +209,9 @@
       tabs: 'overview:overview calendar:calendar exam:exam subjects:subjects years:years',
       subs: { exam: 'dates:dates attendance:attendance' },
       pops: 'day:day-modal-bg:day exam:exam-modal-bg:exam exam-attendance:view-att-bg:exam ' +
-        'year:year-modal-bg batch:batch-modal-bg:batch regulation:reg-modal-bg new-subject-set:modal-sm-new-set ' +
+        'year:year-modal-bg regulation:reg-modal-bg new-subject-set:modal-sm-new-set ' +
         'add-set-subject:modal-sm-add-subj:subjectset amend-subject-set:modal-sm-amend:subjectset clone-subject-set:modal-sm-clone:subjectset',
-      legacyPops: '483vh9:day vwffrn:exam p3b7nf:exam-attendance nkwhc4:year dv39sk:batch fc8ffn:regulation ' +
+      legacyPops: '483vh9:day vwffrn:exam p3b7nf:exam-attendance nkwhc4:year fc8ffn:regulation ' +
         'cfm7r9:new-subject-set m5nnhb:add-set-subject 3gjfc6:amend-subject-set tsk7r5:clone-subject-set'
     },
     export: {

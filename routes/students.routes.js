@@ -19,8 +19,11 @@ const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { targetInScope, adminFilter } = require('../services/students/scope');
 const { trackIdsInBand } = require('../services/students/attendance');
 const { standingsOf, standingOf } = require('../services/students/standing');
+const { activeTerm } = require('../services/terms/termOf');
+const { withOpenTerms } = require('../services/terms/assignments');
 const account = require('../services/students/account');
 const { overview } = require('../services/students/overview');
+const { semestersOf } = require('../services/terms/results');
 const { studentAccessLimiter, studentResetLimiter } = require('../utils/rateLimiters');
 const { normalizeYearRange, toBatchTrackId, buildStudentTrackId } = require('../utils/yearFormat');
 const { sanitizeFullName, splitFirstLastName } = require('../utils/nameFormat');
@@ -184,12 +187,12 @@ router.get('/', authMiddleware, validate(S['GET /']), async (req, res) => {
             { 'subjectTeachers.teacherTrackId': req.user.trackId }
           ]
         }).select('_id classTrackId name').lean(),
-        M.Assignment.find({
+        M.Assignment.find(await withOpenTerms({
           $or: [
             { teacherId: { $in: teacherCandidates } },
             { teacherTrackId: { $in: teacherCandidates } }
           ]
-        }).select('classId').lean()
+        })).select('classId').lean()
       ]);
 
       const assignedClassIds = assignedRows.map(a => a.classId).filter(Boolean);
@@ -546,6 +549,37 @@ router.get('/exam-search', authMiddleware, validate(S['GET /exam-search']), asyn
 });
 
 // GET /api/students/:id -> Fetch single student by ID, trackId, or registerNo
+/** Why this person may not read this student, or ''. Students read themselves, staff their department, advisors their class. */
+async function whyNotReadable(req, student) {
+  if (req.user.role === 'student') {
+    const isSelf = Boolean(
+      (student.trackId && req.user.trackId && student.trackId === req.user.trackId) ||
+      (student.registerNo && req.user.registerNo && student.registerNo === req.user.registerNo) ||
+      (req.user._id && String(student._id) === String(req.user._id))
+    );
+    return isSelf ? '' : 'Access denied: You may only view your own student profile';
+  }
+  if (isSudo(req) || isSudoAdmin(req.user) || hasInstitutionReach(req.user) || req.user.role === 'admin' || req.user.role === 'principal' || req.user.isPrincipal) return '';
+  const studentDeptId = student.deptId && student.deptId._id ? student.deptId._id : student.deptId;
+  if (assertInScope(req, studentDeptId || student.department)) return '';
+  const rawClassId = student.classId && student.classId._id ? student.classId._id : student.classId;
+  if (rawClassId && req.user.trackId) {
+    const cls = await M.Class.findById(rawClassId).select('advisorTeacherTrackId secondaryAdvisorTeacherTrackId').lean();
+    if (cls && (cls.advisorTeacherTrackId === req.user.trackId || cls.secondaryAdvisorTeacherTrackId === req.user.trackId)) return '';
+  }
+  return 'Access denied: Student is outside your assigned department or class scope';
+}
+
+// GET /api/students/:id/terms: every semester with its percentage, the running one first
+router.get('/:id/terms', authMiddleware, validate(S['GET /:id/terms']), asyncHandler(async (req, res) => {
+  const ref = req.params.id;
+  const student = await M.Student.findOne({ $or: [...(mongoose.isValidObjectId(ref) ? [{ _id: ref }] : []), { trackId: ref }, { registerNo: ref }] }).select('trackId registerNo classId batch deptId department').lean();
+  if (!student) return res.status(404).json({ error: 'Student not found' });
+  const refused = await whyNotReadable(req, student);
+  if (refused) return res.status(403).json({ error: refused });
+  return res.json({ ok: true, data: await semestersOf(student) });
+}));
+
 router.get('/:id', authMiddleware, validate(S['GET /:id']), async (req, res) => {
   try {
     const rawId = sanitizeToString(req.params.id);
@@ -569,32 +603,8 @@ router.get('/:id', authMiddleware, validate(S['GET /:id']), async (req, res) => 
     if (!student) return res.status(404).json({ error: 'Student not found' });
 
     // Authorization & IDOR Guard
-    if (req.user.role === 'student') {
-      const isSelf = Boolean(
-        (student.trackId && req.user.trackId && student.trackId === req.user.trackId) ||
-        (student.registerNo && req.user.registerNo && student.registerNo === req.user.registerNo) ||
-        (req.user._id && String(student._id) === String(req.user._id))
-      );
-      if (!isSelf) {
-        return res.status(403).json({ error: 'Access denied: You may only view your own student profile' });
-      }
-    } else if (!isSudo(req) && !isSudoAdmin(req.user) && !hasInstitutionReach(req.user) && req.user.role !== 'admin' && req.user.role !== 'principal' && !req.user.isPrincipal) {
-      const studentDeptId = student.deptId && student.deptId._id ? student.deptId._id : student.deptId;
-      const inDeptScope = assertInScope(req, studentDeptId || student.department);
-      if (!inDeptScope) {
-        const rawClassId = student.classId && student.classId._id ? student.classId._id : student.classId;
-        let isClassStaff = false;
-        if (rawClassId && req.user.trackId) {
-          const cls = await M.Class.findById(rawClassId).select('advisorTeacherTrackId secondaryAdvisorTeacherTrackId').lean();
-          if (cls && (cls.advisorTeacherTrackId === req.user.trackId || cls.secondaryAdvisorTeacherTrackId === req.user.trackId)) {
-            isClassStaff = true;
-          }
-        }
-        if (!isClassStaff) {
-          return res.status(403).json({ error: 'Access denied: Student is outside your assigned department or class scope' });
-        }
-      }
-    }
+    const refused = await whyNotReadable(req, student);
+    if (refused) return res.status(403).json({ error: refused });
 
     const shadow = await M.User.findOne({
       $or: [
@@ -613,13 +623,16 @@ router.get('/:id', authMiddleware, validate(S['GET /:id']), async (req, res) => 
 
     // ── Monthly Attendance Breakdown ──
     let monthlyAttendance = [];
+    const ownClass = student.classId && student.classId._id ? student.classId._id : student.classId;
+    const term = ownClass ? await activeTerm(String(ownClass)) : null;
+    const inTerm = term ? { termId: term.trackId } : {}; // months and subjects are those of the running semester
     try {
       const studentIdentifiers = [student.trackId, student.registerNo, String(student._id)].filter(Boolean);
       const rawClassId = student.classId && student.classId._id ? student.classId._id : student.classId;
       const attQueries = [{ 'periods.records.studentTrackId': { $in: studentIdentifiers } }];
       if (rawClassId) attQueries.push({ classId: rawClassId });
 
-      const attDocs = await M.ClassAttendance.find({ $or: attQueries })
+      const attDocs = await M.ClassAttendance.find({ $or: attQueries, ...inTerm })
         .select('date periods.records')
         .lean()
         .maxTimeMS(3000);
@@ -699,7 +712,7 @@ router.get('/:id', authMiddleware, validate(S['GET /:id']), async (req, res) => 
       if (rawClassId) attQueries.push({ classId: rawClassId });
 
       const [classAttDocs, allSubs] = await Promise.all([
-        M.ClassAttendance.find({ $or: attQueries }).lean().maxTimeMS(3000),
+        M.ClassAttendance.find({ $or: attQueries, ...inTerm }).lean().maxTimeMS(3000),
         M.Subject.find().lean().maxTimeMS(3000)
       ]).catch(() => [[], []]);
 

@@ -3,6 +3,10 @@
 const mongoose = require('mongoose');
 const M = require('../../../models');
 const { isSudo, isSudoAdmin } = require('../../../utils/access');
+const { toNumber, toRoman } = require('../../../utils/semester');
+const { normalizeYearRange } = require('../../../utils/yearFormat');
+const { runningTerms } = require('../../terms/termOf');
+const { standingsInTerm } = require('../../terms/results');
 
 const ROW_LIMIT = 5000;
 
@@ -219,8 +223,8 @@ async function resolveScopedClasses(filters = {}, req = null) {
     }
   }
   if (filters.year && filters.year !== 'all') {
-    const yr = Number(filters.year);
-    if (Number.isFinite(yr)) query.year = yr;
+    const yr = toNumber(String(filters.year).replace(/year/i, ''));
+    if (yr) query.year = { $in: [toRoman(yr), String(yr)] };
   }
   if (filters.batch && filters.batch !== 'all') {
     query.batch = String(filters.batch).trim();
@@ -229,8 +233,14 @@ async function resolveScopedClasses(filters = {}, req = null) {
     query.section = String(filters.section).trim();
   }
   if (filters.semester && filters.semester !== 'all') {
-    const sm = Number(filters.semester);
-    if (Number.isFinite(sm)) query.sem = sm;
+    const sem = toNumber(filters.semester);
+    if (sem) {
+      const now = { sem: { $in: [toRoman(sem), String(sem)] } };
+      // A chosen class or batch can also be asked for a semester it has finished
+      const chosen = (filters.classId && filters.classId !== 'all') || query.batch;
+      const past = chosen ? await M.Term.find({ semester: sem, status: { $in: ['correcting', 'closed'] } }).distinct('batch') : [];
+      query.$and = [past.length ? { $or: [now, { batch: { $in: past } }] } : now];
+    }
   }
 
   const classes = await M.Class.find(query).sort({ deptCode: 1, year: 1, section: 1, name: 1 }).lean();
@@ -243,6 +253,17 @@ async function resolveScopedClasses(filters = {}, req = null) {
     if (c.name) byKey.set(String(c.name), c);
   });
   return { classes, byId, byKey };
+}
+
+/**
+ * Registers of one semester only: the one chosen, or the running one of each batch. A chosen range of days is left alone.
+ * Registers of batches without terms have no term and stay in.
+ */
+async function inSemester(query, filters = {}) {
+  if (query.date) return query;
+  const sem = filters.semester && filters.semester !== 'all' ? toNumber(filters.semester) : null;
+  const terms = await M.Term.find(sem ? { semester: sem, status: { $ne: 'planned' } } : { status: 'active' }).distinct('trackId');
+  return terms.length ? { ...query, termId: { $in: [...terms, null] } } : query;
 }
 
 /**
@@ -372,14 +393,44 @@ async function getSubjectAndTeacherMaps() {
 }
 
 /**
+ * The totals of an earlier semester, in the shape of StudentAttendance: the saved results once it is closed.
+ * Empty for the running semester and for batches without terms, whose totals are in StudentAttendance.
+ * @returns {Promise<Map<string, { att: object, correction: number }>>} by _trackKey
+ */
+async function earlierSemester(students, sem) {
+  const out = new Map();
+  if (!sem) return out;
+  const classIds = [...new Set(students.map(s => String(s.classId?._id || s.classId || '')).filter(id => mongoose.isValidObjectId(id)))];
+  const classes = await M.Class.find({ _id: { $in: classIds } }).select('batch').lean();
+  const batchOf = new Map(classes.map(c => [String(c._id), normalizeYearRange(c.batch)]));
+  const terms = await M.Term.find({ batch: { $in: [...new Set(batchOf.values())] }, semester: sem, status: { $in: ['correcting', 'closed'] } }).lean();
+  for (const term of terms) {
+    const group = students.filter(s => batchOf.get(String(s.classId?._id || s.classId || '')) === term.batch);
+    const standings = await standingsInTerm(group, term);
+    for (const s of group) {
+      const st = standings.get(String(s._id));
+      out.set(String(s._trackKey), {
+        correction: st.correction,
+        att: { noClasses: !st.held, records: st.subjects.map(r => ({ subjectTrackId: r.subjectTrackId, sem, classesHeld: r.held, classesAttended: r.present })) }
+      });
+    }
+  }
+  return out;
+}
+
+/**
  * Loads StudentAttendance, AttendanceAdjustment, ODRequest, LeaveRequest maps for a set of students.
  */
 async function getStudentComplianceMaps(students, semFilter) {
+  const sem = toNumber(semFilter);
   const trackIds = students.map(s => s._trackKey).filter(Boolean);
   if (!trackIds.length) {
     return { attMap: new Map(), adjMap: new Map(), odMap: new Map(), leaveMap: new Map() };
   }
 
+  const past = await earlierSemester(students, sem);
+  const running = await runningTerms(students);
+  const termIdOf = new Map(students.map(s => [String(s._trackKey), running.get(String(s._id))?.trackId]));
   const [attDocs, adjDocs, odDocs, leaveDocs] = await Promise.all([
     M.StudentAttendance.find({ studentTrackId: { $in: trackIds } }).lean(),
     M.AttendanceAdjustment ? M.AttendanceAdjustment.find({ studentTrackId: { $in: trackIds } }).lean().catch(() => []) : [],
@@ -389,11 +440,16 @@ async function getStudentComplianceMaps(students, semFilter) {
 
   const attMap = new Map();
   attDocs.forEach(a => attMap.set(String(a.studentTrackId), a));
+  past.forEach((p, k) => attMap.set(k, p.att));
 
   const adjMap = new Map();
+  past.forEach((p, k) => adjMap.set(k, p.correction));
   (adjDocs || []).forEach(a => {
-    if (semFilter && a.semester && String(a.semester) !== String(semFilter)) return;
     const k = String(a.studentTrackId);
+    if (past.has(k)) return;
+    if (sem && a.semester && toNumber(a.semester) !== sem) return;
+    // Without a semester, the running one: the totals of the student are those of it
+    if (!sem && termIdOf.get(k) && a.termId !== termIdOf.get(k)) return;
     adjMap.set(k, (adjMap.get(k) || 0) + (Number(a.deltaPct) || 0));
   });
 
@@ -418,12 +474,13 @@ async function getStudentComplianceMaps(students, semFilter) {
  * Computes attendance totals for a single student from StudentAttendance + Adjustments.
  */
 function summarizeStudentAttendance(student, attDoc, deltaPct = 0, semFilter = null) {
+  const sem = toNumber(semFilter);
   let held = 0;
   let attended = 0;
   const bySubject = [];
   if (attDoc && Array.isArray(attDoc.records)) {
     attDoc.records.forEach(r => {
-      if (semFilter && r.sem && String(r.sem) !== String(semFilter)) return;
+      if (sem && r.sem && toNumber(r.sem) !== sem) return;
       const h = Number(r.classesHeld) || 0;
       const a = Number(r.classesAttended) || 0;
       held += h;
@@ -437,13 +494,16 @@ function summarizeStudentAttendance(student, attDoc, deltaPct = 0, semFilter = n
       });
     });
   }
-  const basePct = held > 0
+  // Totals without any class of the semester asked for: the overall percentage is not an answer
+  const noClasses = Boolean(!held && (attDoc?.noClasses || (sem && attDoc?.records?.length)));
+  const basePct = held > 0 || noClasses
     ? calcPct(attended, held)
     : (Number.isFinite(Number(attDoc?.overallPercentage))
       ? Number(attDoc.overallPercentage)
       : (Number.isFinite(Number(student.attendancePercentage)) ? Number(student.attendancePercentage) : 0));
-  const finalPct = Math.min(100, Math.max(0, Math.round((basePct + (Number(deltaPct) || 0)) * 10) / 10));
+  const finalPct = noClasses ? 0 : Math.min(100, Math.max(0, Math.round((basePct + (Number(deltaPct) || 0)) * 10) / 10));
   return {
+    noClasses,
     held,
     attended,
     absent: Math.max(0, held - attended),
@@ -477,6 +537,7 @@ module.exports = {
   getDepartmentMap,
   resolveScopedClasses,
   buildClassAttendanceKeys,
+  inSemester,
   resolveScopedStudents,
   getSubjectAndTeacherMaps,
   getStudentComplianceMaps,

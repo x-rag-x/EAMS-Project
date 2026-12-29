@@ -12,7 +12,8 @@ const countService = require('../services/countService');
 const { sanitizeToString, escapeRegex } = require('../utils/sanitizeQuery');
 const { normalizeYearRange } = require('../utils/yearFormat');
 const { timingSetCodeForYear } = require('../utils/timingSet');
-const { toRomanYear, toRomanSem, syncYearFromClass } = require('../services/batchSemesterSync');
+const { toRomanYear, toRomanSem } = require('../services/batchSemesterSync');
+const { runningSemester, placeInBatch, placeOf } = require('../services/terms/batches');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/classes.schema');
 const BoardSignal = require('../public/js/shared/boardSignal.shared');
@@ -284,6 +285,14 @@ async function checkBatchYearSemester(batch, year, sem) {
   return null;
 }
 
+/** Why a batch can never be in this year and semester, or null. Silent when the batch itself is off the calendar. */
+async function impossiblePlace(batch, year, sem, exceptClassId = null) {
+  const running = await runningSemester(batch, exceptClassId);
+  const own = running ? placeOf(running) : null;
+  if (own && await checkBatchYearSemester(batch, own.year, own.sem)) return null;
+  return checkBatchYearSemester(batch, year, sem);
+}
+
 const allowedClassFields = [
   'name', 'deptId', 'deptName', 'deptCode', 'year', 'batch',
   'section', 'sem', 'roomId', 'hallNo', 'advisorTeacherId',
@@ -319,10 +328,20 @@ router.post('/', authMiddleware, requirePage('admin', 'create', { tab: 'struct' 
       if (rm) safeData.hallNo = rm.hallNo;
     }
     if (safeData.batch) safeData.batch = normalizeYearRange(safeData.batch);
-    const bysErr = await checkBatchYearSemester(safeData.batch, safeData.year, safeData.sem);
+    let place = null;
+    let refused = null;
+    try {
+      place = await placeInBatch(safeData.batch, safeData);
+    } catch (err) {
+      refused = err;
+    }
+    if (place) Object.assign(safeData, place);
+    // A year the batch can never be in is a typing mistake, and the message says which year it is
+    const bysErr = place ? null : await impossiblePlace(safeData.batch, safeData.year, safeData.sem);
     if (bysErr) {
       return res.status(400).json({ error: bysErr });
     }
+    if (refused) throw refused;
     if (!safeData.section && safeData.name) {
       const m = safeData.name.match(/(?:SEC\s*|[- ])([A-Za-z0-9]{1,3})$/i);
       if (m) safeData.section = m[1].toUpperCase();
@@ -402,27 +421,19 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'struct' 
       if (rm) safeUpdate.hallNo = rm.hallNo;
     }
     if (safeUpdate.batch) safeUpdate.batch = normalizeYearRange(safeUpdate.batch);
-    const effBatch = safeUpdate.batch !== undefined ? safeUpdate.batch : before?.batch;
-    const effYear = safeUpdate.year !== undefined ? safeUpdate.year : before?.year;
-    const effSem = safeUpdate.sem !== undefined ? safeUpdate.sem : before?.sem;
-    if (safeUpdate.batch !== undefined || safeUpdate.year !== undefined || safeUpdate.sem !== undefined) {
-      const bysErr = await checkBatchYearSemester(effBatch, effYear, effSem);
-      if (bysErr) {
-        return res.status(400).json({ error: bysErr });
+    if (before) {
+      // Year and semester belong to the batch. A class can only move to a batch in the same semester.
+      const batch = safeUpdate.batch !== undefined ? safeUpdate.batch : before.batch;
+      const moved = safeUpdate.batch !== undefined && normalizeYearRange(before.batch) !== safeUpdate.batch;
+      if (moved && await runningSemester(batch, before._id)) await placeInBatch(batch, before, before._id);
+      const asked = (value, own, roman) => value !== undefined && roman(value) !== roman(own);
+      if (asked(safeUpdate.year, before.year, toRomanYear) || asked(safeUpdate.sem, before.sem, toRomanSem)) {
+        const bysErr = await impossiblePlace(batch, safeUpdate.year ?? before.year, safeUpdate.sem ?? before.sem);
+        if (bysErr) return res.status(400).json({ error: bysErr });
+        return res.status(409).json({ error: 'The year and semester of a class change with its batch, on Manage, Years.', code: 'USE_SEMESTER_SWITCH' });
       }
-      if (safeUpdate.year !== undefined) {
-        const ry = toRomanYear(safeUpdate.year);
-        if (ry) {
-          safeUpdate.year = ry;
-          const prevYear = toRomanYear(before?.year);
-          const ts = timingSetCodeForYear(ry);
-          if (ts && prevYear !== ry) safeUpdate.timingSetCode = ts;
-        }
-      }
-      if (safeUpdate.sem !== undefined) {
-        const rs = toRomanSem(safeUpdate.sem);
-        if (rs) safeUpdate.sem = rs;
-      }
+      delete safeUpdate.year;
+      delete safeUpdate.sem;
     }
     if (!safeUpdate.section && safeUpdate.name) {
       const m = safeUpdate.name.match(/(?:SEC\s*|[- ])([A-Za-z0-9]{1,3})$/i);
@@ -485,22 +496,6 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'struct' 
     const cls = await M.Class.findByIdAndUpdate(req.params.id, safeUpdate, { returnDocument: 'after' })
       .populate({ path: 'roomId', populate: { path: 'buildingId' } })
       .lean();
-    let batchSync = { yearUpdated: false, siblingClassesUpdated: 0 };
-    if (
-      before &&
-      cls &&
-      cls.status !== 'archived' &&
-      (safeUpdate.year !== undefined || safeUpdate.sem !== undefined) &&
-      (toRomanYear(before.year) !== toRomanYear(cls.year) || toRomanSem(before.sem) !== toRomanSem(cls.sem))
-    ) {
-      batchSync = await syncYearFromClass({
-        batch: cls.batch,
-        year: cls.year,
-        sem: cls.sem,
-        updatedBy: req.user.trackId || req.user.name,
-        excludeClassId: cls._id
-      });
-    }
     if (cls && cls.roomId) {
       const board = await M.SmartBoard.findOne({ roomId: cls.roomId._id, status: { $ne: 'Inactive' } }).lean();
       if (board) cls.roomId.board = board;
@@ -530,7 +525,6 @@ router.put('/:id', authMiddleware, requirePage('admin', 'edit', { tab: 'struct' 
         subType: 'field-edit',
         trackId: req.user.trackId,
         actingWithAdminRights: req.user.actingWithAdminRights,
-        batchSync,
         changes: { before, after: cls }
       }
     );

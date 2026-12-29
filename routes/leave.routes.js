@@ -10,7 +10,7 @@ const requestNotices = require('../services/notify/requests');
 const { authMiddleware } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/leave.schema');
-const { isSudoAdmin, hasInstitutionReach } = require('../utils/access');
+const { isSudoAdmin, isPrincipalUser, hasInstitutionReach } = require('../utils/access');
 const { matchesUserDept, isFacultyLeaveOwner, canHodActOnFacultyLeave } = require('../utils/leaveAuth');
 const { getDatesInRange } = require('../utils/dateRange');
 const { logAction } = require('../utils/logAction');
@@ -32,7 +32,7 @@ const { calculateFacultyLeaveBalance, calculateLOPSplit } = require('../utils/le
 const { syncActingRoles } = require('../jobs/actingRoles');
 const { todayInInstitutionTz } = require('../utils/institutionTime');
 const { buildLeaveTracker } = require('../utils/requestTracker');
-const { getStudentRequestSummary } = require('../utils/studentRequestSummary');
+const { getStudentRequestSummary, getAttendanceSnapshot } = require('../utils/studentRequestSummary');
 const { getTimetable, getBatchTimetables } = require('../services/timetableEffective');
 const { releaseSubstitutionsFromMatrices, syncAcceptedSubstitutionToMatrices } = require('../services/substitutionSyncService');
 const { coverCounts } = require('../services/coverDuties');
@@ -111,9 +111,10 @@ const studentOf = user => M.Student.findOne({
   ]
 }).lean();
 
-/** The principal's sign-in account; the Sudo Admin's when no principal is set. */
+/** The principal's sign-in account (never falls back to Sudo Admin). */
 async function findPrincipalUser() {
-  const principal = await M.Teacher.findOne({ 'specials.option': 'isPrincipal' }).lean() || await M.Teacher.findOne(SUDO_TEACHER_QUERY).lean();
+  const candidates = await M.Teacher.find({ 'specials.option': 'isPrincipal' }).lean();
+  const principal = candidates.find(t => !isSudoAdmin(t) && isPrincipalUser(t)) || null;
   return principal ? M.User.findOne({ $or: [{ trackId: principal.trackId }, { username: principal.username }] }).lean() : null;
 }
 
@@ -195,7 +196,7 @@ async function confirmSubstitutes(leaveReq, { title, sourceType, approvedBy, ass
 async function canViewStudentLeave(req, leaveReq) {
   const u = req.user;
   if (!u || !leaveReq) return false;
-  if (isSudoAdmin(u) || u.isPrincipal || u.role === 'principal' || u.role === 'sudo') return true;
+  if (!isSudoAdmin(u) && u.role !== 'sudo' && (u.isPrincipal || u.role === 'principal' || isPrincipalUser(u))) return true;
 
   const isOwner = (leaveReq.studentId && u._id && String(leaveReq.studentId) === String(u._id)) ||
     (leaveReq.studentTrackId && u.trackId && leaveReq.studentTrackId === u.trackId);
@@ -585,25 +586,8 @@ router.get('/detail/:id', authMiddleware, studentLeaveGuard, validate(S['GET /de
   const studentId = String(leaveReq.studentId);
   const identifiers = [studentTrackId, studentId, leaveReq.studentRegNo].filter(Boolean);
 
-  // Query ClassAttendance for periods records matching this student
-  const attDocs = await M.ClassAttendance.find({
-    'periods.records.studentTrackId': { $in: identifiers }
-  }).lean();
-
-  let totalClasses = 0;
-  let attendedClasses = 0;
-
-  for (const doc of attDocs) {
-    for (const period of doc.periods || []) {
-      const myRecord = (period.records || []).find(r => identifiers.includes(r.studentTrackId));
-      if (myRecord) {
-        totalClasses++;
-        if (myRecord.status === 'P') attendedClasses++;
-      }
-    }
-  }
-
-  const overallPercentage = totalClasses > 0 ? Math.round((attendedClasses / totalClasses) * 100) : 100;
+  // The percentage every page shows, for the running semester
+  const { attendedClasses, totalClasses, overallPercentage } = await getAttendanceSnapshot(identifiers);
 
   // Count past approved leaves and permissions for this student
   const [pastLeaves, pastPermissions] = await Promise.all([
@@ -686,7 +670,6 @@ router.put('/review/:id', authMiddleware, studentLeaveGuard, validate(S['PUT /re
     // Verify approver authorization (Checklist N18)
     const hasExplicitSudo = req.user.role === 'sudo' ||
       req.user.isSudoAdmin === true ||
-      Boolean(req.user.isPrincipal) ||
       (req.user.pageRights && !Array.isArray(req.user.pageRights) && req.user.pageRights.accessRole === 'sudoAdmin') ||
       (req.user.role === 'admin' && !req.user.deptId && isSudoAdmin(req.user));
     const isDeptScopedAdminAccount = Boolean(req.user.deptId) &&
@@ -761,10 +744,9 @@ router.get('/approved-for-date', authMiddleware, studentLeaveGuard, validate(S['
   const { classId, date } = req.query;
   if (!date) return res.status(400).json({ error: 'Date is required' });
 
-  const isInstStaff = isSudoAdmin(req.user) ||
-    req.user.role === 'sudo' ||
-    req.user.role === 'principal' ||
-    req.user.isPrincipal === true;
+  const isInstStaff = !isSudoAdmin(req.user) &&
+    req.user.role !== 'sudo' &&
+    (req.user.role === 'principal' || req.user.isPrincipal === true || isPrincipalUser(req.user));
 
   const query = {
     status: 'Approved',
@@ -794,8 +776,8 @@ router.get('/approved-for-date', authMiddleware, studentLeaveGuard, validate(S['
         let isAssignedTeacher = false;
         if (!inSameDept && !isAdvisor && M.Assignment && (req.user.roleId || req.user._id || req.user.trackId)) {
           const teacherFilter = req.user.trackId
-            ? { classId: clsDoc._id, $or: [{ teacherId: req.user.roleId || req.user._id }, { teacherTrackId: req.user.trackId }] }
-            : { classId: clsDoc._id, teacherId: req.user.roleId || req.user._id };
+            ? { classId: clsDoc._id, endedAt: null, $or: [{ teacherId: req.user.roleId || req.user._id }, { teacherTrackId: req.user.trackId }] }
+            : { classId: clsDoc._id, endedAt: null, teacherId: req.user.roleId || req.user._id };
           isAssignedTeacher = Boolean(await M.Assignment.exists(teacherFilter));
         }
         if (!inSameDept && !isAdvisor && !isAssignedTeacher) {
@@ -1505,7 +1487,7 @@ router.put('/teacher/cancel/:id', authMiddleware, staffLeaveGuard, validate(S['P
 // GET /api/leave/policy — Get department leave policy
 router.get('/policy', authMiddleware, staffLeaveGuard, validate(S['GET /policy']), asyncHandler(async (req, res) => {
   const deptCode = sanitizeToString(req.query.deptCode || req.query.dept);
-  const isPrincipal = isSudoAdmin(req.user) || req.user.isPrincipal;
+  const isPrincipal = !isSudoAdmin(req.user) && req.user.role !== 'sudo' && Boolean(isPrincipalUser(req.user) || req.user.isPrincipal);
   if (isPrincipal && !deptCode) {
     const policies = await M.FacultyLeavePolicy.find({}).lean();
     return res.json({ ok: true, policies });
@@ -1578,17 +1560,18 @@ router.put('/policy', authMiddleware, staffLeaveGuard, validate(S['PUT /policy']
       to: { $gte: today }
     }).lean();
 
-    if (actingRole && !isSudoAdmin(req.user) && !req.user.isPrincipal) {
+    const isPrincipalStrict = !isSudoAdmin(req.user) && req.user.role !== 'sudo' && Boolean(isPrincipalUser(req.user) || req.user.isPrincipal);
+    if (actingRole && !isPrincipalStrict) {
       return res.status(403).json({ error: 'Acting HOD is not permitted to modify department leave policy' });
     }
 
     const isHodForDept = (req.user.isHod && String(req.user.deptCode || '').toUpperCase() === cleanDept) ||
-      isSudoAdmin(req.user) || req.user.isPrincipal;
+      isPrincipalStrict;
     if (!isHodForDept) {
-      return res.status(403).json({ error: `Only the HOD of ${cleanDept} or Admin can modify policy` });
+      return res.status(403).json({ error: `Only the HOD of ${cleanDept} or Principal can modify policy` });
     }
     // The Sudo Admin can take this right away from HODs (Controller, Management, Rights)
-    if (!isSudoAdmin(req.user) && !req.user.isPrincipal && !controllerRights.resolve('hod', await getSetting('controllerRights')).setDeptLeavePolicy) {
+    if (!isPrincipalStrict && !controllerRights.resolve('hod', await getSetting('controllerRights')).setDeptLeavePolicy) {
       return res.status(403).json({ error: 'The Sudo Admin has turned off changing the leave policy for HODs' });
     }
 
@@ -2034,7 +2017,7 @@ router.post('/faculty', authMiddleware, staffLeaveGuard, validate(S['POST /facul
 
 // GET /api/leave/faculty/pending — Get faculty leaves pending review for HOD or Principal
 router.get('/faculty/pending', authMiddleware, staffLeaveGuard, validate(S['GET /faculty/pending']), asyncHandler(async (req, res) => {
-  const isPrincipal = isSudoAdmin(req.user) || req.user.isPrincipal;
+  const isPrincipal = !isSudoAdmin(req.user) && req.user.role !== 'sudo' && Boolean(isPrincipalUser(req.user) || req.user.isPrincipal);
   const filter = {};
 
   if (isPrincipal) {
@@ -2069,10 +2052,7 @@ router.get('/faculty/:id', authMiddleware, staffLeaveGuard, validate(S['GET /fac
 
   const canView =
     isFacultyLeaveOwner(req.user, leaveReq) ||
-    isSudoAdmin(req.user) ||
-    req.user.isPrincipal ||
-    req.user.role === 'principal' ||
-    req.user.role === 'sudo' ||
+    (!isSudoAdmin(req.user) && req.user.role !== 'sudo' && (req.user.isPrincipal || req.user.role === 'principal' || isPrincipalUser(req.user))) ||
     ((req.user.isHod || req.user.role === 'hod') && matchesUserDept(req.user, leaveReq));
   if (!canView) {
     return res.status(403).json({ error: 'Access denied: You are not authorized to view this faculty leave request' });
@@ -2309,9 +2289,9 @@ router.post('/faculty/:id/hod-return', authMiddleware, staffLeaveGuard, validate
 // POST /api/leave/faculty/:id/principal-approve — Principal grants final approval
 router.post('/faculty/:id/principal-approve', authMiddleware, staffLeaveGuard, validate(S['POST /faculty/:id/principal-approve']), asyncHandler(async (req, res, next) => {
   try {
-    const isPrincipal = isSudoAdmin(req.user) || req.user.isPrincipal;
+    const isPrincipal = !isSudoAdmin(req.user) && req.user.role !== 'sudo' && Boolean(isPrincipalUser(req.user) || req.user.isPrincipal);
     if (!isPrincipal) {
-      return res.status(403).json({ error: 'Principal or Admin authorization required' });
+      return res.status(403).json({ error: 'Principal authorization required' });
     }
 
     const leaveReq = await facultyLeaveById(req.params.id);
@@ -2393,9 +2373,9 @@ router.post('/faculty/:id/principal-approve', authMiddleware, staffLeaveGuard, v
 
 // POST /api/leave/faculty/:id/principal-reject — Principal rejects faculty leave
 router.post('/faculty/:id/principal-reject', authMiddleware, staffLeaveGuard, validate(S['POST /faculty/:id/principal-reject']), asyncHandler(async (req, res) => {
-  const isPrincipal = isSudoAdmin(req.user) || req.user.isPrincipal;
+  const isPrincipal = !isSudoAdmin(req.user) && req.user.role !== 'sudo' && Boolean(isPrincipalUser(req.user) || req.user.isPrincipal);
   if (!isPrincipal) {
-    return res.status(403).json({ error: 'Principal or Admin authorization required' });
+    return res.status(403).json({ error: 'Principal authorization required' });
   }
 
   const reason = sanitizeToString(req.body.reason || req.body.remarks);

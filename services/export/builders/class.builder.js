@@ -17,6 +17,7 @@ const {
   getStudentComplianceMaps,
   summarizeStudentAttendance
 } = require('./helpers');
+const { toNumber } = require('../../../utils/semester');
 
 /**
  * 5. class-daily-register — Daily Attendance Register (Tier 1)
@@ -319,7 +320,7 @@ async function buildClassSemester(ctx) {
   students.forEach(s => {
     const att = attMap.get(s._trackKey);
     (att?.records || []).forEach(r => {
-      if (semVal && r.sem && String(r.sem) !== String(semVal)) return;
+      if (toNumber(semVal) && r.sem && toNumber(r.sem) !== toNumber(semVal)) return;
       if (r.subjectTrackId) subjectIdsSet.add(String(r.subjectTrackId));
     });
   });
@@ -436,7 +437,7 @@ async function buildClassDefaulters(ctx) {
   students.forEach(s => {
     const delta = adjMap.get(s._trackKey) || 0;
     const summary = summarizeStudentAttendance(s, attMap.get(s._trackKey), delta, semFilter);
-    if (summary.finalPct >= threshold) return;
+    if (summary.noClasses || summary.finalPct >= threshold) return;
 
     const isCritical = summary.finalPct < Math.max(0, threshold - 10);
     if (severity === 'critical' && !isCritical) return;

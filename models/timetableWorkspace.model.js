@@ -48,6 +48,11 @@ const TimetableWorkspaceSchema = new Schema({
   ownerName:     { type: String, default: '', maxlength: 120, trim: true },
   academicYear:  { type: String, default: '', maxlength: 64, trim: true },
   semester:      { type: Schema.Types.Mixed, default: 'Odd' },
+  // Only on the workspace of a coming semester (services/terms/target.js). The normal one is for the running semester.
+  targetTerm: {
+    academicYear: { type: String, default: '', maxlength: 64, trim: true },
+    half:         { type: String, enum: ['Odd', 'Even', ''], default: '', maxlength: 8 }
+  },
   label:         { type: String, default: '', maxlength: 120, trim: true },
   status:        { type: String, enum: ['open', 'archived'], default: 'open', maxlength: 64, trim: true },
   isAutogenOnly: { type: Boolean, default: false },
@@ -108,6 +113,8 @@ TimetableWorkspaceSchema.index({ deptId: 1, slug: 1 }, { unique: true });
 TimetableWorkspaceSchema.index({ deptId: 1, status: 1 });
 TimetableWorkspaceSchema.index({ deptId: 1, isAutogenOnly: 1, status: 1 });
 TimetableWorkspaceSchema.index({ deptId: 1, isDefault: 1 }, { unique: true, partialFilterExpression: { isDefault: true } });
+// One workspace per department for each coming semester
+TimetableWorkspaceSchema.index({ deptId: 1, 'targetTerm.academicYear': 1, 'targetTerm.half': 1 }, { unique: true, name: 'one_workspace_per_term', partialFilterExpression: { 'targetTerm.half': { $gt: '' }, status: 'open', isAutogenOnly: false } });
 TimetableWorkspaceSchema.index({ ownerId: 1, status: 1 });
 TimetableWorkspaceSchema.index({ 'collaborators.teacherId': 1 });
 
@@ -118,6 +125,7 @@ const WorkspaceClassDraftSchema = new Schema({
   className:         { type: String, default: '', maxlength: 120, trim: true },
   trackId:           { type: String, default: null, maxlength: 64, trim: true }, // e.g. TR-DDTT-0001
   startedEmpty:      { type: Boolean, default: false }, // created empty (services/devDrafts.js isPristineDraft)
+  termId:            { type: String, default: null, maxlength: 64, trim: true }, // the coming semester it is for; null for the running one
   grid:              { type: [GridSlotSchema], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'grid exceeds max length 2000' } },
   baseTrackId:       { type: String, default: null, maxlength: 64, trim: true },
   baseSeq:           { type: Number, default: 0 },
@@ -133,6 +141,7 @@ const WorkspaceClassDraftSchema = new Schema({
 
 WorkspaceClassDraftSchema.index({ workspaceId: 1, classId: 1 }, { unique: true });
 WorkspaceClassDraftSchema.index({ classId: 1 });
+WorkspaceClassDraftSchema.index({ termId: 1 }, { partialFilterExpression: { termId: { $type: 'string' } } });
 WorkspaceClassDraftSchema.index({ trackId: 1 }, { unique: true, partialFilterExpression: { trackId: { $type: 'string' } } });
 
 // ── WorkspaceDraftCopy: a main Development draft set aside when a new one took its place ──

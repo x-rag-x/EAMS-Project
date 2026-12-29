@@ -10,8 +10,8 @@ const ROMAN_SEMS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
 const batchItemSchema = z.object({
   batchTrackId: f.trackId.optional(),
   batch: f.batch,
-  currentYear: z.enum(ROMAN_YEARS),
-  currentSem: z.enum(ROMAN_SEMS),
+  currentYear: z.enum(ROMAN_YEARS).optional(), // the server fills in the running semester
+  currentSem: z.enum(ROMAN_SEMS).optional(),
   regulation: optText(64, 'regulation').optional()
 }).passthrough();
 
@@ -67,7 +67,8 @@ module.exports = {
       batches: z.array(batchItemSchema).min(1).max(20),
       semesterDates: z.array(semDateItemSchema).max(20).optional(),
       regulations: z.array(regulationItemSchema).max(20).optional(),
-      isCurrent: z.boolean().optional()
+      isCurrent: z.boolean().optional(),
+      effectiveFrom: z.union([f.dateYmd, z.literal('')]).optional()
     }).strict()
   },
   'PUT /:id': {
@@ -77,7 +78,9 @@ module.exports = {
       batches: z.array(batchItemSchema).min(1).max(20).optional(),
       semesterDates: z.array(semDateItemSchema).max(20).optional(),
       regulations: z.array(regulationItemSchema).max(20).optional(),
-      isCurrent: z.boolean().optional()
+      isCurrent: z.boolean().optional(),
+      effectiveFrom: z.union([f.dateYmd, z.literal('')]).optional(),
+      hidden: z.boolean().optional()
     }).strict()
   },
   'DELETE /:id': {

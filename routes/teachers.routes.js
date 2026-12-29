@@ -101,7 +101,8 @@ router.get('/me/roster', authMiddleware, validate(S['GET /me/roster']), asyncHan
 
   // Fetch this teacher's assignments
   const assignments = await M.Assignment.find({
-    teacherId: { $in: myTeacherIds }
+    teacherId: { $in: myTeacherIds },
+    endedAt: null
   }).lean();
 
   const classIdsSet = new Set();
@@ -1018,8 +1019,8 @@ router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'tea
     await terminateUserSessions(teacher.trackId, 'account_deactivated');
   }
   
-  // Also delete assignments
-  await M.Assignment.deleteMany({ $or: [{ teacherId: teacher._id }, { teacherTrackId: teacher.trackId }] });
+  // Also delete their current assignments; the ended ones are the history of their classes
+  await M.Assignment.deleteMany({ endedAt: null, $or: [{ teacherId: teacher._id }, { teacherTrackId: teacher.trackId }] });
   
   await logAction(
     req.user.trackId || req.user._id,

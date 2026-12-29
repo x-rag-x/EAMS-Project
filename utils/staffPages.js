@@ -63,7 +63,7 @@ function getAccessibleStaffPages(userDoc, resolvedAccess, portalPagesSettings = 
 
     let allowed = false;
     if (isSudo) {
-      allowed = meta.key !== 'timetable-share';
+      allowed = meta.key !== 'timetable-share' && meta.key !== 'controller';
     } else if (meta.key === 'hostel') {
       allowed = Boolean(pages.hostel || warden);
     } else if (meta.key === 'timetable-share') {

@@ -26,6 +26,8 @@ function recordPdf({ person, records, viewer, at = new Date() }) {
     };
     const totals = (records.StudentAttendance || [])[0];
     section('Attendance', totals ? [`Overall ${text(totals.overallPercentage)}%`, ...(totals.records || []).map(r => `${r.subjectTrackId}: ${r.classesAttended} of ${r.classesHeld}`)] : []);
+    const terms = (records.TermResult || []).slice().sort((a, b) => a.semester - b.semester);
+    if (terms.length) section('Attendance by semester', terms.map(t => `Semester ${t.semester}: ${t.pct === null ? 'no classes' : `${text(t.pct)}%`}, ${t.present} of ${t.held} periods`));
     section('Leave', (records.LeaveRequest || []).map(l => `${text(l.leaveType || 'Leave')} ${text(l.fromDate)} to ${text(l.toDate)} · ${text(l.status)}`));
     section('On duty', (records.ODRequest || []).map(o => `${text(o.eventDetails && o.eventDetails.name)} · ${text((o.dates || []).join(', '))} · ${text(o.status)}`));
     section('Trust ledger', (records.TrustEvent || []).map(e => `${day(e.at)} · ${text(e.type)} · ${e.delta > 0 ? '+' : ''}${e.delta}`));

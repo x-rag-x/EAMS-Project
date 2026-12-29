@@ -18,7 +18,9 @@ const AssignmentSchema = new mongoose.Schema({
   deptCode:         { type: String, maxlength: 64, trim: true, match: /^(?:$|[A-Za-z0-9._:/ -]+)$/ },
   remarks:          { type: String, default: '', trim: true, maxlength: 500 },
   source:           { type: String, enum: ['timetable', 'manual'], default: 'manual', maxlength: 64, trim: true },
-  timetableTrackId: { type: String, default: null, maxlength: 64, trim: true }
+  timetableTrackId: { type: String, default: null, maxlength: 64, trim: true },
+  termId:           { type: String, default: null, maxlength: 64, trim: true },
+  endedAt:          { type: Date, default: null } // rows of an old term are ended, never deleted
 }, { timestamps: true });
 
 AssignmentSchema.index({ subjectId: 1 });

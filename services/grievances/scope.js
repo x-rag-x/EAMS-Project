@@ -21,7 +21,8 @@ function staffOnly(req, res, next) {
 }
 
 function seesAll(req) {
-  return isSudo(req) || req.user.isPrincipal === true || Boolean(isPrincipalUser && isPrincipalUser(req.user));
+  if (isSudo(req) || req.user?.role === 'sudo') return false;
+  return req.user?.isPrincipal === true || Boolean(isPrincipalUser && isPrincipalUser(req.user));
 }
 
 /** The admin's department in every form a ticket may carry it. */

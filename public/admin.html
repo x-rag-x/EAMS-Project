@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Poppins:wght@300;400;500;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=JetBrains+Mono:wght@500&family=Gabarito:wght@600;700&display=swap"
     rel="stylesheet">
   
-  <script src="/js/shared/route.shared.js?v=3.14.0"></script>
+  <script src="/js/shared/route.shared.js?v=3.16.0"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js"></script>
   <script src="/js/shared/disabledTip.shared.js?v=3.11.4" defer></script>
@@ -1164,27 +1164,14 @@
                     </select>
                   </div>
                   <div class="c4">
-                    <label class="lb cls-lbl" for="nc-yr">Year <em>*</em></label>
-                    <select class="in sel cls-inp" id="nc-yr" onchange="onNcYearChange()">
-                      <option value="I Year">I Year</option>
-                      <option value="II Year">II Year</option>
-                      <option value="III Year">III Year</option>
-                      <option value="IV Year">IV Year</option>
-                    </select>
+                    <label class="lb cls-lbl" for="nc-yr">Year</label>
+                    <input type="text" class="in cls-inp" id="nc-yr" readonly aria-describedby="nc-place-note">
                   </div>
                   <div class="c4">
                     <label class="lb cls-lbl" for="nc-sem">Semester</label>
-                    <select class="in sel cls-inp" id="nc-sem" onchange="ncAutoName()">
-                      <option value="I">I</option>
-                      <option value="II">II</option>
-                      <option value="III">III</option>
-                      <option value="IV">IV</option>
-                      <option value="V">V</option>
-                      <option value="VI">VI</option>
-                      <option value="VII">VII</option>
-                      <option value="VIII">VIII</option>
-                    </select>
+                    <input type="text" class="in cls-inp" id="nc-sem" readonly aria-describedby="nc-place-note">
                   </div>
+                  <div class="c12 hint" id="nc-place-note">Year and semester come from the batch. They change for the whole batch on Manage, Years.</div>
                 </div>
               </section>
 
@@ -1339,25 +1326,11 @@
                 </div>
                 <div class="fg">
                   <label for="ec-yr" class="fl">Year</label>
-                  <select class="fc2" id="ec-yr">
-                    <option>I Year</option>
-                    <option>II Year</option>
-                    <option>III Year</option>
-                    <option>IV Year</option>
-                  </select>
+                  <input type="text" class="fc2" id="ec-yr" readonly title="Changes for the whole batch on Manage, Years" style="background:#f8fafc;color:var(--tmu);cursor:not-allowed;">
                 </div>
                 <div class="fg">
                   <label for="ec-sem" class="fl">Semester</label>
-                  <select class="fc2" id="ec-sem">
-                    <option>I</option>
-                    <option>II</option>
-                    <option>III</option>
-                    <option>IV</option>
-                    <option>V</option>
-                    <option>VI</option>
-                    <option>VII</option>
-                    <option>VIII</option>
-                  </select>
+                  <input type="text" class="fc2" id="ec-sem" readonly title="Changes for the whole batch on Manage, Years" style="background:#f8fafc;color:var(--tmu);cursor:not-allowed;">
                 </div>
                 <div class="fg">
                   <label for="ec-room" class="fl">Assigned Room / Hall</label>
@@ -3368,7 +3341,7 @@
 <script src="/js/core/session.js?v=3.12.0"></script>
 <script src="/js/shared/fieldRules.js"></script>
   <script src="/js/core/api.js"></script>
-  <script src="/js/shared/phonePortal.shared.js?v=3.14.0"></script>
+  <script src="/js/shared/phonePortal.shared.js?v=3.16.0"></script>
   <script src="/js/shared/exportTrigger.shared.js?v=3.8.2"></script>
 <script src="/js/core/toast.js?v=20261217"></script>
 <script src="/js/core/modal.js?v=3.14.0"></script>
@@ -3384,12 +3357,12 @@
 <script src="/js/shared/exportLibs.shared.js?v=1.0.0"></script>
 <script src="/js/pages/admin.grievance.js"></script>
 <script src="/js/shared/studentDayView.shared.js?v=3.11.5"></script>
-<script src="/js/pages/admin.students.js?v=3.14.0"></script>
-<script src="/js/pages/admin.attendance.js?v=20261227a"></script>
+<script src="/js/pages/admin.students.js?v=3.16.0"></script>
+<script src="/js/pages/admin.attendance.js?v=3.16.0"></script>
 <script src="/js/core/notifications.page.js?v=20261226a"></script>
 <script src="/js/pages/admin.dashboard.js?v=3.14.0"></script>
 <script src="/js/pages/admin.record.js?v=3.11.4"></script>
-<script src="/js/pages/admin.page.js?v=20261227c"></script>
+<script src="/js/pages/admin.page.js?v=3.16.0"></script>
 <script src="/js/pages/admin.accounts.js?v=20261227b"></script>
 <script src="/js/pages/admin.roles.js?v=3.14.0"></script>
 <script src="/js/pages/admin.trust.js?v=20261227d"></script>

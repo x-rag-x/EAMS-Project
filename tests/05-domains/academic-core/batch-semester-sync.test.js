@@ -10,8 +10,10 @@ const { mintAuthSession } = require('../../_infra/auth');
 const { createDepartment, createClass } = require('../../_infra/factories');
 const M = require('../../../models');
 
-describe('Bidirectional Year <-> Class semester sync', () => {
-  let app, dept, sudo, yearDoc, clsA, clsB, clsArchived;
+// Until v3.15 a saved year moved the classes of its batches, and a saved class moved its batch. The semester change
+// plan closes both ways (phase 3): one semester is changed for a whole batch, on its date, by the switch.
+describe('A saved year or class does not change a semester', () => {
+  let app, dept, sudo, yearDoc, clsA;
 
   before(async () => {
     await startMongo({ replicaSet: true });
@@ -28,99 +30,48 @@ describe('Bidirectional Year <-> Class semester sync', () => {
       ]
     });
     clsA = await createClass(dept, { name: '25-29 SYN-A', batch: '2025-2029', year: 'II', sem: 'III' });
-    clsB = await createClass(dept, { name: '25-29 SYN-B', batch: '2025-2029', year: 'II', sem: 'III' });
-    clsArchived = await createClass(dept, { name: '25-29 SYN-OLD', batch: '2025-2029', year: 'II', sem: 'III', status: 'archived' });
+    await createClass(dept, { name: '25-29 SYN-B', batch: '2025-2029', year: 'II', sem: 'III' });
+    await createClass(dept, { name: '25-29 SYN-OLD', batch: '2025-2029', year: 'II', sem: 'III', status: 'archived' });
   });
 
   after(async () => {
     await stopMongo({ drop: true });
   });
 
-  it('updating Year.batches[].currentSem updates all active classes in that batch and skips archived ones', async () => {
-    const batches = yearDoc.batches.map(b =>
-      b.batchTrackId === 'TR-BATCH-2529'
-        ? { batchTrackId: b.batchTrackId, batch: b.batch, currentYear: 'II', currentSem: 'IV', regulation: '' }
-        : { batchTrackId: b.batchTrackId, batch: b.batch, currentYear: b.currentYear, currentSem: b.currentSem, regulation: '' }
-    );
-    const res = await request(app)
-      .put(`/api/year/${yearDoc._id}`)
-      .set(sudo.authHeader)
-      .send({ batches });
-    assert.equal(res.status, 200, JSON.stringify(res.body));
+  const same = async () => {
+    const classes = await M.Class.find({ batch: '2025-2029' }).sort({ name: 1 }).lean();
+    assert.deepEqual(classes.map(c => [c.year, c.sem]), [['II', 'III'], ['II', 'III'], ['II', 'III']]);
+  };
+  const put = (path, body) => request(app).put(path).set(sudo.authHeader).send(body);
 
-    const [a, b, old] = await Promise.all([
-      M.Class.findById(clsA._id).lean(),
-      M.Class.findById(clsB._id).lean(),
-      M.Class.findById(clsArchived._id).lean()
-    ]);
-    assert.equal(a.sem, 'IV');
-    assert.equal(b.sem, 'IV');
-    assert.equal(old.sem, 'III', 'archived class must not be modified');
+  it('refuses another semester for a batch of the current year', async () => {
+    const batches = yearDoc.batches.map(b => ({ batchTrackId: b.batchTrackId, batch: b.batch, currentYear: b.currentYear, currentSem: b.batchTrackId === 'TR-BATCH-2529' ? 'IV' : b.currentSem }));
+    const res = await put(`/api/year/${yearDoc._id}`, { batches });
+    assert.deepEqual([res.status, res.body.code], [409, 'USE_SEMESTER_SWITCH'], JSON.stringify(res.body));
+    await same();
   });
 
-  it('updating one active class sem updates Year.batches[].currentSem, records history, and syncs sibling classes', async () => {
-    const res = await request(app)
-      .put(`/api/classes/${clsA._id}`)
-      .set(sudo.authHeader)
-      .send({ sem: 'III' });
-    assert.equal(res.status, 200, JSON.stringify(res.body));
-
-    const [freshYear, b, old] = await Promise.all([
-      M.Year.findById(yearDoc._id).lean(),
-      M.Class.findById(clsB._id).lean(),
-      M.Class.findById(clsArchived._id).lean()
-    ]);
-    const entry = freshYear.batches.find(x => x.batchTrackId === 'TR-BATCH-2529');
-    assert.equal(entry.currentSem, 'III');
-    assert.ok(freshYear.history.some(h => h.field === 'batches.TR-BATCH-2529.currentSem' && h.oldValue === 'IV' && h.newValue === 'III'));
-    assert.equal(b.sem, 'III');
-    assert.equal(old.sem, 'III');
+  it('refuses another semester for a class, and keeps its batch and its neighbours', async () => {
+    const res = await put(`/api/classes/${clsA._id}`, { sem: 'IV' });
+    assert.deepEqual([res.status, res.body.code], [409, 'USE_SEMESTER_SWITCH'], JSON.stringify(res.body));
+    assert.equal((await M.Year.findById(yearDoc._id).lean()).batches[0].currentSem, 'III');
+    await same();
   });
 
-  it('editing a non-current historical academic year does not modify active classes', async () => {
-    const histYear = await M.Year.create({
-      academicYear: '2025-2026',
-      isCurrent: false,
-      batches: [{ batch: '2025-2029', batchTrackId: 'TR-BATCH-2529', currentYear: 'I', currentSem: 'I' }]
-    });
-    const res = await request(app)
-      .put(`/api/year/${histYear._id}`)
-      .set(sudo.authHeader)
-      .send({ batches: [{ batch: '2025-2029', batchTrackId: 'TR-BATCH-2529', currentYear: 'I', currentSem: 'II' }] });
+  it('a past academic year is a record: saving it moves nothing', async () => {
+    const past = await M.Year.create({ academicYear: '2025-2026', isCurrent: false, batches: [{ batch: '2025-2029', batchTrackId: 'TR-BATCH-2529', currentYear: 'I', currentSem: 'I' }] });
+    const res = await put(`/api/year/${past._id}`, { batches: [{ batch: '2025-2029', batchTrackId: 'TR-BATCH-2529', currentYear: 'I', currentSem: 'II' }] });
     assert.equal(res.status, 200, JSON.stringify(res.body));
-
-    const a = await M.Class.findById(clsA._id).lean();
-    assert.equal(a.year, 'II');
-    assert.equal(a.sem, 'III');
+    assert.equal(res.body.batches[0].currentSem, 'II');
+    await same();
   });
 
-  it('switching isCurrent to a new academic year syncs active classes and updates timingSetCode when year changes', async () => {
-    const nextYear = await M.Year.create({
-      academicYear: '2027-2028',
-      isCurrent: false,
-      batches: [{ batch: '2025-2029', batchTrackId: 'TR-BATCH-2529', currentYear: 'III', currentSem: 'V' }]
-    });
-    const res = await request(app)
-      .put(`/api/year/${nextYear._id}`)
-      .set(sudo.authHeader)
-      .send({ isCurrent: true });
+  it('a new current academic year shows the running semester and moves no class', async () => {
+    const next = await M.Year.create({ academicYear: '2027-2028', isCurrent: false, batches: [{ batch: '2025-2029', batchTrackId: 'TR-BATCH-2529', currentYear: 'III', currentSem: 'V' }] });
+    const res = await put(`/api/year/${next._id}`, { isCurrent: true });
     assert.equal(res.status, 200, JSON.stringify(res.body));
-
-    const a = await M.Class.findById(clsA._id).lean();
-    assert.equal(a.year, 'III');
-    assert.equal(a.sem, 'V');
-    assert.equal(a.timingSetCode, 'SET_2');
-
-    // Move batch to IV Year -> SET_1
-    const res2 = await request(app)
-      .put(`/api/year/${nextYear._id}`)
-      .set(sudo.authHeader)
-      .send({ batches: [{ batch: '2025-2029', batchTrackId: 'TR-BATCH-2529', currentYear: 'IV', currentSem: 'VII' }] });
-    assert.equal(res2.status, 200, JSON.stringify(res2.body));
-
-    const a2 = await M.Class.findById(clsA._id).lean();
-    assert.equal(a2.year, 'IV');
-    assert.equal(a2.sem, 'VII');
-    assert.equal(a2.timingSetCode, 'SET_1');
+    assert.deepEqual([res.body.isCurrent, res.body.batches[0].currentYear, res.body.batches[0].currentSem], [true, 'II', 'III']);
+    assert.equal(await M.Year.countDocuments({ isCurrent: true }), 1);
+    await same();
   });
 });

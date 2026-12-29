@@ -13,6 +13,8 @@ const ttChecks = require('./ttChecks');
 const ttAccess = require('./ttAccess');
 const ttRulebook = require('./ttRulebook');
 const timingSetsService = require('./timingSets.service');
+const { targetOf } = require('./terms/target');
+const { todayIST } = require('../utils/institutionTime');
 const {
   validateEffectiveDate,
   normalizeRomanYear,
@@ -242,7 +244,22 @@ async function resolveCombinedMemberInfo(workspaceId, initialClassIds = []) {
 }
 
 /**
+ * The day a push for a coming semester takes effect: always the first day of that semester. The lead time of PUB-8 is
+ * not asked again once that day has come or a switch was blocked, or a fix after a blocked switch would close the batch for another week.
+ */
+function newTermDate(target, classDocs) {
+  const without = classDocs.filter(c => !target.termOf(c));
+  if (without.length) return { problem: `The semester ${target.label} of ${without.map(c => c.name).join(', ')} has no dates yet. Enter them on Manage, Years.` };
+  const days = [...new Set(classDocs.map(c => target.termOf(c).startDate))];
+  if (days.length > 1) return { problem: `These classes start the new semester on different days (${days.sort().join(', ')}). Send one batch at a time.` };
+  const blocked = classDocs.some(c => (target.termOf(c).history || []).some(h => ['switch blocked', 'switch undone'].includes(h.change)));
+  return { dateKey: days[0] || '', arrived: Boolean(days[0]) && (blocked || days[0] <= todayIST()) };
+}
+
+/**
  * Evaluate all nine PUB-3 submit checks across target classes and effective date.
+ * `atGoLive`: the date was checked when the push was sent, and is not judged again on the night itself.
+ * `moving`: the batches that change semester with this push, when the switch job asks.
  */
 async function evaluateSubmitChecks({
   workspaceId,
@@ -252,7 +269,9 @@ async function evaluateSubmitChecks({
   now = new Date(),
   calendarContext = null,
   minLeadDays = null,
-  enabledRules: overrideEnabledRules = null
+  enabledRules: overrideEnabledRules = null,
+  atGoLive = false,
+  moving = null
 } = {}) {
   const enabledRules = overrideEnabledRules || await ttRulebook.getEnabledRulesMap();
   await timingSetsService.getTimingSets();
@@ -301,13 +320,24 @@ async function evaluateSubmitChecks({
     calCtx = { classDocs, classYears, calendarRows, exams };
   }
 
+  const target = workspaceId ? await targetOf(workspaceId) : null;
+  const newTerm = target ? newTermDate(target, calCtx.classDocs || []) : null;
+  if (target) {
+    effectiveDate = newTerm.dateKey || '';
+    calCtx = { ...calCtx, classYears: [...new Set((calCtx.classDocs || []).map(c => normalizeRomanYear(target.asTarget(c).year)).filter(Boolean))] };
+  }
+
   const isProjectDev = process.env.NODE_ENV === 'development';
   const resolvedMinLeadDays = Number.isFinite(Number(minLeadDays)) && minLeadDays !== null
     ? Number(minLeadDays)
     : (isProjectDev ? 0 : 7);
 
   let effResult;
-  if (!pub2Enabled) {
+  if (newTerm && newTerm.problem) {
+    effResult = { ok: false, code: 'TERM_NOT_PLANNED', reason: newTerm.problem, dateKey: '' };
+  } else if ((newTerm && newTerm.arrived) || (atGoLive && parseDateKey(effectiveDate))) {
+    effResult = { ok: true, code: null, reason: '', dateKey: parseDateKey(effectiveDate) };
+  } else if (!pub2Enabled) {
     effResult = { ok: true, code: null, reason: '', dateKey: parseDateKey(effectiveDate) || '' };
   } else if (!pub8Enabled) {
     const parsedKey = parseDateKey(effectiveDate);
@@ -343,7 +373,7 @@ async function evaluateSubmitChecks({
         all: pub9Enabled ? [{ id: 'PUB-9', level: 'Hard', when: 'submit', message: `Class ${cName} has no draft in this workspace yet` }] : []
       };
     } else {
-      evalRes = await ttChecks.evaluateDraft(workspaceId, cId, 'both', { enforceCompleteness: true, enabledRules });
+      evalRes = await ttChecks.evaluateDraft(workspaceId, cId, 'both', { enforceCompleteness: true, enabledRules, moving });
     }
 
     const classFindings = [...(evalRes.all || [])];
@@ -455,6 +485,7 @@ async function loadCalendarContextForClasses(classIds = []) {
 
 module.exports = {
   classIndex,
+  newTermDate,
   SUBMIT_CHECK_DEFS,
   SUBMIT_INTEGRITY_HARD_RULE_IDS,
   loadCalendarContextForClasses,

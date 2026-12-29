@@ -45,6 +45,7 @@
     loadNumbers();
     loadWorst();
     loadComing();
+    loadNextSemester();
     get('dashboard').then(function (d) { global.renderTrendChart(d.trendChart || []); })
       .catch(function () { failed('chart-bars-wrap', 'the last 7 days'); });
   }
@@ -183,6 +184,34 @@
     if (id) global.openStudentRecordModal(id);
   }
 
+  // The card of the coming semester: days left, and for each class what is still missing.
+  var ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
+  function nextClass(c) {
+    var ready = !c.problems.length;
+    var chosen = [c.hallNo ? 'Hall ' + c.hallNo : '', c.reps ? c.reps + (c.reps === 1 ? ' class rep' : ' class reps') : ''].filter(Boolean).join(', ');
+    return '<li><b>' + esc(c.name) + '</b><span>' + (ready ? '<em class="is-ok">Ready</em>' : c.problems.map(function (p) { return '<em class="is-bad">' + esc(p.message) + '</em>'; }).join('')) +
+      c.warnings.map(function (w) { return '<em>' + esc(w) + '</em>'; }).join('') + (chosen ? '<em>' + esc(chosen) + '</em>' : '') + '</span>' +
+      '<button type="button" class="btn btn-sec" data-next-plan="' + esc(c.classId) + '" aria-label="Hall and reps of ' + esc(c.name) + '">Hall and reps</button></li>';
+  }
+  function nextBatch(b, all) {
+    var ready = b.classes.filter(function (c) { return !c.problems.length; }).length;
+    var line = b.blocked ? 'The change did not run. Attendance is refused until it does.'
+      : !b.booked ? 'The date is planned, the change is not booked yet.'
+        : b.closesAt ? 'Muster closes on ' + new Date(b.closesAt).toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }) + '.' : '';
+    var days = b.daysLeft === 0 ? 'today' : b.daysLeft + (b.daysLeft === 1 ? ' day left' : ' days left');
+    var lines = b.classes.slice().sort(function (x, y) { return y.problems.length - x.problems.length; }).map(nextClass).join('');
+    return '<div class="ov-next-batch"><h3>' + esc(b.batch) + ' to semester ' + ROMAN[b.semester] + '<small>' + esc(shortDate(b.startDate)) + ', ' + days + '</small></h3>' +
+      '<p class="' + (b.blocked ? 'is-bad' : '') + '">' + ready + ' of ' + b.classes.length + (b.classes.length === 1 ? ' class' : ' classes') + ' ready. ' + esc(line) + (all && ready < b.classes.length ? ' <a class="cx-link" href="/timetable/workspaces">Open timetable</a>' : '') + '</p>' + (all ? '<ul>' + lines + '</ul>' : '') + '</div>';
+  }
+  function loadNextSemester() {
+    var dept = global.selectedDeptFilter;
+    global.apiCall('GET', '/class-terms' + (dept ? '?deptId=' + encodeURIComponent(dept) : '')).then(function (res) {
+      var all = !global.isCtrlPrincipal() || Boolean(dept); // for the whole college only the numbers
+      byId('ov-next').hidden = !res.data.coming.length;
+      put('ov-next-list', res.data.coming.map(function (b) { return nextBatch(b, all); }).join(''));
+    }).catch(function () { byId('ov-next').hidden = false; failed('ov-next-list', 'the next semester'); });
+  }
+
   function closeTeacher() { global.closeModal('staff-panel'); }
 
   // The last sidebar item is "My Department" for an HOD and "Departments" for the Principal.
@@ -205,6 +234,7 @@
     else if ((el = hit('[data-ov-item]'))) { global._selectedInboxId = el.getAttribute('data-ov-item'); global.nav('inbox'); }
     else if (hit('[data-ov-open-inbox]')) global.nav('inbox');
     else if (hit('[data-ov-retry]')) loadOverview();
+    else if ((el = hit('[data-next-plan]'))) global.MusterClassPlan.open(el.getAttribute('data-next-plan'), { onSaved: loadNextSemester });
     else if ((el = hit('[data-ov-class]'))) global.openClassDrawer(el.getAttribute('data-ov-class'));
     else if ((el = hit('[data-ov-dept]'))) {
       var select = byId('global-dept-select');

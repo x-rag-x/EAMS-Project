@@ -35,7 +35,7 @@
 
   function attendanceCell(pct) {
     var b = band(pct);
-    if (!b) return '<span class="stx-att none" title="No classes recorded yet">—</span>';
+    if (!b) return '<span class="stx-att none" title="No classes recorded yet">No classes yet</span>';
     return '<span class="stx-att ' + b.cls + '" title="' + b.text + '"><span class="bar"><i style="width:' + Math.max(0, Math.min(100, Number(pct))) + '%"></i></span><b>' + Number(pct) + '%</b></span>';
   }
 
@@ -113,6 +113,16 @@
   var listRow = function (title, sub, right) { return '<div class="stx-item"><span><b>' + title + '</b><small>' + sub + '</small></span><span>' + right + '</span></div>'; };
   var when = function (a) { return a.from ? (a.from === a.to || !a.to ? date(a.from) : date(a.from) + ' to ' + date(a.to)) : '—'; };
 
+  /** Every semester of the student, once the batch has semester dates; the running one first. */
+  function semestersHtml(a) {
+    var list = a.semesters || [];
+    if (!list.length) return '';
+    return section('By semester', list.map(function (s) {
+      var state = s.status === 'active' ? 'Running' : s.status === 'correcting' ? 'Can be corrected until ' + date(s.correctionClosesOn) : 'Final';
+      return listRow('Semester ' + Number(s.semester), state + (s.held ? ' · ' + Number(s.present) + ' of ' + Number(s.held) + ' periods' : ''), attendanceCell(s.pct));
+    }).join(''));
+  }
+
   var DRAWER = {
     overview: function (d) {
       var p = d.profile, a = d.attendance;
@@ -130,9 +140,9 @@
     },
     attendance: function (d) {
       var a = d.attendance;
-      if (!a.held) return none('No classes have been recorded for this student yet.');
+      if (!a.held) return none('No classes yet' + ((a.semesters || []).length ? ' in this semester.' : '.')) + semestersHtml(a);
       return '<div class="stx-summary">' + ring(a.percentage) + tile('Held', a.held, 'periods') + tile('Present', a.present, 'periods') + tile('Absent', a.absent, 'periods') + (a.correction ? tile('Correction', (a.correction > 0 ? '+' : '−') + Math.abs(Number(a.correction)) + '%', 'part of the percentage') : '') + '</div>' +
-        section('By subject, all semesters', a.bySubject.map(function (s) {
+        semestersHtml(a) + section((a.semesters || []).length ? 'By subject, this semester' : 'By subject, all semesters', a.bySubject.map(function (s) {
           return listRow(val(s.name), val(s.code, ' ') + ' · ' + Number(s.present) + ' of ' + Number(s.held), attendanceCell(s.percentage));
         }).join(''));
     },

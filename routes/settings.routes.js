@@ -8,6 +8,7 @@ const M = require('../models');
 const { authMiddleware, getRoleModel, requirePage, requireRole } = require('../middleware/auth');
 const { validate } = require('../middleware/validate');
 const S = require('../validation/settings.schema');
+const { isSwitching } = require('../services/terms/holds');
 const { logAction } = require('../utils/logAction');
 const { actorRole } = require('../utils/access');
 const { sendError } = require('../utils/sendError');
@@ -304,6 +305,20 @@ async function buildLiveBroadcastFeed({ settingsBroadcast, caller = null, public
             pushUnique(entry);
           }
         }
+      }
+    } catch (_) {}
+  }
+
+  // 3a. A batch that changes semester within a week
+  if (!publicOnly) {
+    try {
+      const { comingSwitches } = require('../services/terms/banners');
+      for (const line of await comingSwitches()) {
+        const entry = normalizeLiveBroadcastEntry({
+          ...line, category: 'announcement', emergency: false, statusTier: 'imp', pushPriority: 'P2', level: 'info', tag: 'admin', source: 'semester_switch',
+          targetRoles: ['all'], expiresAt: line.endsAt, senderName: 'Academic office'
+        });
+        if (broadcastItemMatchesCaller(entry, caller, false)) pushUnique(entry);
       }
     } catch (_) {}
   }
@@ -1181,11 +1196,15 @@ async function updateSettingDomain(key, incomingValue, user, ip, sessionId) {
         mergedValue.extendedAt = nowIso;
       }
     } else if (wasActive && !willBeActive) {
+      if (await isSwitching(prevValue.scheduledWindowTrackId)) {
+        throw Object.assign(new Error('A batch is moving to its next semester. The portal opens when that is done. Open Manage, Years to continue or undo it.'), { status: 409, code: 'TERM_SWITCH_RUNNING', expose: true });
+      }
       mergedValue.postBackOnlineUntil = new Date(Date.now() + 15 * 60 * 1000).toISOString();
       mergedValue.originalEndTime = null;
       mergedValue.extendedByMinutes = 0;
       mergedValue.extendedAt = null;
       mergedValue.closingSummary = null;
+      mergedValue.sudoOnly = false; // set by a semester switch for its own window only
     }
   }
 
@@ -1392,6 +1411,7 @@ router.put('/', authMiddleware, validate(S['PUT /']), requirePage('settings', 'e
     if (err.status === 400) {
       return res.status(400).json({ error: 'Invalid settings payload', details: err.details });
     }
+    if (err.code === 'TERM_SWITCH_RUNNING') return sendError(res, err, 409);
     sendError(res, err, 500);
   }
 });
@@ -1416,6 +1436,7 @@ router.put('/:key', authMiddleware, validate(S['PUT /:key']), requireSettingsOrM
     if (err.status === 400) {
       return res.status(400).json({ error: 'Invalid settings payload', details: err.details });
     }
+    if (err.code === 'TERM_SWITCH_RUNNING') return sendError(res, err, 409);
     sendError(res, err, 500);
   }
 });

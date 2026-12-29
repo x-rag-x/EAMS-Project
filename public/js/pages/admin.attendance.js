@@ -103,10 +103,10 @@
   /** What the numbers cover, in one line. */
   function noteText() {
     var d = state.data;
-    if (!d) return 'Attendance of this academic year, up to yesterday.';
+    if (!d) return 'Attendance of the running semester, up to yesterday.';
     if (!d.days) return 'No academic year is set in Settings, so there is nothing to count.';
     var range = day(d.days.from) + ' to ' + day(d.days.to);
-    return (d.days.wholeYear ? 'Academic year ' + d.days.label + ', ' + range + ', with corrections.' : range + '. Corrections belong to the whole year and are not counted here.') +
+    return (d.days.perTerm ? 'The running semester of each batch, up to ' + day(d.days.to) + ', with corrections.' : d.days.wholeYear ? 'Academic year ' + d.days.label + ', ' + range + ', with corrections.' : range + '. Corrections belong to the whole semester and are not counted here.') +
       ' Minimum ' + d.minimum + '%, unless the regulation has its own.';
   }
 

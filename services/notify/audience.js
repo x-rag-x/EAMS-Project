@@ -9,7 +9,7 @@ const mongoose = require('mongoose');
 const M = require('../../models');
 const { resolveAccess } = require('../../utils/resolveAccess');
 const { isSudoAdmin, isHodUser, isPrincipalUser } = require('../../utils/access');
-const { holdsAdminTab } = require('../../utils/notificationScope');
+const { holdsAdminTab, holdsTab } = require('../../utils/notificationScope');
 
 const SELECTED = Symbol('selected-by-audience');
 
@@ -119,7 +119,7 @@ async function teachersOfClass(classId) {
   if (!valid(classId)) return [];
   const cls = await M.Class.findById(classId).select('name classTrackId').lean();
   if (!cls) return [];
-  const rows = await M.Assignment.find({ classId: { $in: [String(classId), cls.classTrackId].filter(Boolean) } }).lean();
+  const rows = await M.Assignment.find({ classId: { $in: [String(classId), cls.classTrackId].filter(Boolean) }, endedAt: null }).lean();
   const refs = [...new Set(rows.map(r => String(r.teacherId || '')).filter(Boolean))];
   if (!refs.length) return [];
   const docs = await M.Teacher.find({
@@ -172,8 +172,17 @@ async function finalize(entries) {
   return list.filter(e => keep.has(`${e.model}:${e.id}`));
 }
 
+/** Everyone who may change one tab of a page, the sudo admins aside. */
+async function pageEditors(page, tab) {
+  const docs = await adminCandidates();
+  return teachers(docs.filter(doc => {
+    const access = accessOf(doc);
+    return !isSudoDoc(doc, access) && holdsTab(access, page, tab, 'edit');
+  }), 'chosen');
+}
+
 module.exports = {
-  user, student, classAdvisor, hodOf, adminsWithTab, sudoAdmins,
+  pageEditors, user, student, classAdvisor, hodOf, adminsWithTab, sudoAdmins,
   teachersOfClass, studentsOfClass, staffOfDept, workspaceMembers,
   teacherByTrackId, studentByTrackId, userRef, principals, grievanceHandlers,
   finalize, isSelected

@@ -1,8 +1,9 @@
 const mongoose = require('mongoose');
 const M = require('../models');
+const { todayIST } = require('./institutionTime');
 
 // What the totals need from a register; the marks' history and sources stay in the database
-const REGISTER_FIELDS = 'sem periods.subjectTrackId periods.periodNumbers periods.records.studentTrackId periods.records.studentId periods.records.status';
+const REGISTER_FIELDS = 'date sem periods.subjectTrackId periods.periodNumbers periods.records.studentTrackId periods.records.studentId periods.records.status';
 
 /** Every id a register may hold a class by: the values given, and the class's own _id and track id. */
 async function resolveClassIds(refs) {
@@ -21,6 +22,7 @@ async function resolveClassIds(refs) {
 
 /** Adds one register to the totals of the students in it. `byId` maps every id of a student to their sums. */
 function addRegister(doc, byId) {
+  const day = todayIST(doc.date);
   for (const period of doc.periods || []) {
     const weight = Array.isArray(period.periodNumbers) && period.periodNumbers.length > 0 ? period.periodNumbers.length : 1;
     const subject = period.subjectTrackId || 'DEFAULT';
@@ -28,7 +30,7 @@ function addRegister(doc, byId) {
     for (const rec of period.records || []) {
       const sums = byId.get(rec.studentTrackId) || byId.get(String(rec.studentId)) || [];
       for (const sum of sums) {
-        if (counted.has(sum)) continue;
+        if (counted.has(sum) || day < sum.from) continue;
         counted.add(sum);
         if (!sum.subjects[subject]) {
           sum.subjects[subject] = { subjectTrackId: subject, sem: doc.sem || 1, classesHeld: 0, classesAttended: 0 };
@@ -47,7 +49,8 @@ function addRegister(doc, byId) {
 /**
  * Computes the attendance totals of a group of students from one read of their registers, and keeps them:
  * per subject in StudentAttendance, and the percentage in Student for the fast reports (Finding A13).
- * Registers of an earlier class count too.
+ * Registers of an earlier class count too. Once the batch has terms, only its running semester counts: the earlier
+ * ones are in TermResult.
  * @param {Iterable<string>} studentIds - Student trackIds or ObjectIds
  * @param {string} [targetClassId] - Optional explicit classId
  * @returns {Promise<Map<string, { overallPercentage: number, totalHeld: number, totalAttended: number, subjects: Array }>>}
@@ -71,6 +74,7 @@ async function computeStudentsAttendance(studentIds, targetClassId) {
   const frozen = await M.StudentAttendance.find({ studentTrackId: { $in: students.map(trackIdOf) }, frozenAt: { $ne: null } }).lean();
   const frozenOf = new Map(frozen.map(f => [f.studentTrackId, f]));
 
+  const terms = await require('../services/terms/termOf').runningTerms(students);
   const byId = new Map();
   const sums = [];
   for (const student of students) {
@@ -86,7 +90,7 @@ async function computeStudentsAttendance(studentIds, targetClassId) {
       });
       continue;
     }
-    const sum = { student, held: 0, attended: 0, subjects: {} };
+    const sum = { student, from: terms.get(String(student._id))?.startDate || '', held: 0, attended: 0, subjects: {} };
     sums.push(sum);
     for (const id of new Set([trackIdOf(student), student.registerNo, String(student._id)].filter(Boolean))) {
       byId.set(id, [...(byId.get(id) || []), sum]);

@@ -49,6 +49,7 @@ const SemesterSubjectSetSchema = new mongoose.Schema({
   batch:             { type: String, required: true, trim: true, set: v => normalizeYearRange(v), maxlength: 64 },
   year:              { type: String, enum: ['I', 'II', 'III', 'IV'], required: true, maxlength: 64, trim: true },
   semester:          { type: String, enum: ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'], required: true, maxlength: 64, trim: true },
+  termId:            { type: String, default: null, maxlength: 64, trim: true },
   classIds:          [{ type: mongoose.Schema.Types.ObjectId, ref: 'Class' }],
   subjects:          { type: [SubjectEntrySchema], validate: { validator: v => !Array.isArray(v) || v.length <= 200, message: 'subjects exceeds max length 200' } },
   perClassOverrides: { type: [ClassOverrideSchema], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'perClassOverrides exceeds max length 2000' } },
@@ -62,6 +63,8 @@ const SemesterSubjectSetSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 SemesterSubjectSetSchema.index({ deptId: 1, batch: 1, year: 1, semester: 1 });
+// One set per department and term. Sets without a term are checked when they are created.
+SemesterSubjectSetSchema.index({ deptId: 1, termId: 1 }, { unique: true, name: 'one_set_per_term', partialFilterExpression: { termId: { $type: 'string' } } });
 SemesterSubjectSetSchema.index({ status: 1 });
 SemesterSubjectSetSchema.index({ regulation: 1 });
 

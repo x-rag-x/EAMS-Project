@@ -54,6 +54,7 @@ function isRealSudoUser(user) {
 
 function isPrincipalUser(user) {
   if (!user) return false;
+  if (isRealSudoUser(user) || user.role === 'sudo') return false;
   if (user.isPrincipal === true || user.accessRole === 'principal') return true;
   return Array.isArray(user.specials) &&
     user.specials.some(s => s && s.option === 'isPrincipal' && s.value !== false && s.value !== 'false');

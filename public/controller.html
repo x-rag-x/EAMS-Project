@@ -11,7 +11,7 @@
   <link
     href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700;800&family=Poppins:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Gabarito:wght@600;700&display=swap"
     rel="stylesheet">
-  <script src="/js/shared/route.shared.js?v=3.14.0"></script>
+  <script src="/js/shared/route.shared.js?v=3.16.0"></script>
   <script src="/js/shared/router.shared.js?v=5.1.2-ctrl"></script>
   <script src="/js/core/escape.js?v=5.0.0-ctrl"></script>
   <script src="/js/shared/disabledTip.shared.js?v=3.11.4" defer></script>
@@ -28,14 +28,14 @@
   <link rel="stylesheet" href="/css/profile.shared.css?v=5.0.0-ctrl">
   <link rel="stylesheet" href="/css/notifications.css?v=20261226a">
   <link rel="stylesheet" href="/css/accountSecurity.css?v=3.11.0">
-  <link rel="stylesheet" href="/css/controller.screens.css?v=3.11.5">
+  <link rel="stylesheet" href="/css/controller.screens.css?v=3.16.0">
   <link rel="stylesheet" href="/css/controller.manage.css?v=3.11.4">
   <link rel="stylesheet" href="/css/controller.motion.css?v=3.11.4">
   <link rel="stylesheet" href="/css/controller.attendance.css?v=1.0.1">
   <link rel="stylesheet" href="/css/timetable.dashboard.css?v=3.5.4">
   <link rel="stylesheet" href="/css/controller.day.css?v=5.0.12-ctrl">
   <link rel="stylesheet" href="/css/sidebar.css?v=3.11.4">
-  <link rel="stylesheet" href="/css/popup.css?v=3.12.1">
+  <link rel="stylesheet" href="/css/popup.css?v=3.16.0">
   <link rel="stylesheet" href="/css/phone.bar.css?v=3.11.0" media="(max-width:720px)">
   <link rel="stylesheet" href="/css/phone.portal.css?v=3.11.4" media="(max-width:720px)">
   <script src="/js/shared/sidebar.boot.js?v=5.0.0-ctrl"></script>
@@ -217,6 +217,7 @@
 
         <div id="ov-day"></div>
         <div class="ov-nums cx-nums" id="ov-nums" aria-live="polite"></div>
+        <section class="card cx-card ov-next" id="ov-next" aria-labelledby="ov-next-title" hidden><div class="cx-card-hd"><h2 id="ov-next-title">Next semester</h2></div><div id="ov-next-list"></div></section>
         <div class="ov-grid">
           <section class="card cx-card"><div class="cx-card-hd"><h2>Waiting for you</h2><span class="cx-note" id="ov-waiting-note"></span></div><div id="ov-waiting" class="ov-list"></div></section>
           <section class="card cx-card"><div class="cx-card-hd"><h2>Coming up</h2></div><div id="ov-coming" class="ov-list"></div></section>
@@ -318,11 +319,6 @@
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="refresh" size="14"></re-icon></span>
                   <span class="ix-rail-label">Substitutions</span>
                   <span class="ix-rail-count" id="inbox-count-unresolved_substitution">&mdash;</span>
-                </button>
-                <button type="button" class="filter-chip ix-rail-item" onclick="filterInbox('evidence_overdue', this)">
-                  <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="clock" size="14"></re-icon></span>
-                  <span class="ix-rail-label">Evidence Overdue</span>
-                  <span class="ix-rail-count" id="inbox-count-evidence_overdue">&mdash;</span>
                 </button>
                 <button type="button" class="filter-chip ix-rail-item" onclick="filterInbox('role_access', this)">
                   <span class="ix-rail-ico" aria-hidden="true"><re-icon icon="shield" size="14"></re-icon></span>
@@ -2032,7 +2028,7 @@
   <script src="/js/core/session.js?v=3.12.0"></script>
   <script src="/js/shared/fieldRules.js?v=5.0.0-ctrl"></script>
   <script src="/js/core/api.js?v=3.14.0"></script>
-  <script src="/js/shared/phonePortal.shared.js?v=3.14.0"></script>
+  <script src="/js/shared/phonePortal.shared.js?v=3.16.0"></script>
   <script src="/js/shared/exportTrigger.shared.js?v=5.0.0-ctrl"></script>
   <script src="/js/core/toast.js?v=5.0.0-ctrl"></script>
   <script src="/js/core/btnState.js?v=3.14.0"></script>
@@ -2052,17 +2048,18 @@
   <script src="/js/core/notifications.page.js?v=20261226a"></script>
   <script src="/js/shared/subPicker.shared.js?v=3.11.4"></script>
   <script src="/js/pages/controller.access.js?v=3.11.0"></script>
-  <script src="/js/od-detail-renderer.js?v=5.0.0-ctrl"></script>
+  <script src="/js/od-detail-renderer.js?v=3.16.0"></script>
   <script src="/js/shared/studentDayView.shared.js?v=3.11.5"></script>
-  <script src="/js/pages/admin.students.js?v=3.14.0"></script>
-  <script src="/js/pages/controller.page.js?v=3.14.0"></script>
+  <script src="/js/pages/admin.students.js?v=3.16.0"></script>
+  <script src="/js/pages/controller.page.js?v=3.16.0"></script>
   <script src="/js/pages/controller.enhancements.js?v=5.0.4-ctrl"></script>
   <script src="/js/pages/controller.motion.js?v=3.11.4"></script>
   <script src="/js/pages/controller.attendance.js?v=1.0.0"></script>
   <script src="/js/shared/slotTip.shared.js?v=1.0.1"></script>
   <script src="/js/pages/timetable.dashboard.js?v=20261225"></script>
   <script src="/js/pages/controller.day.js?v=5.0.8-ctrl"></script>
-  <script src="/js/pages/controller.screens.js?v=3.11.4"></script>
+  <script src="/js/shared/classPlan.shared.js?v=3.16.0"></script>
+  <script src="/js/pages/controller.screens.js?v=3.16.0"></script>
   <script src="/js/pages/controller.manage.js?v=3.11.0"></script>
   <script src="/js/pages/controller.ui.js?v=3.14.0"></script>
   <script src="/js/pages/controller.routes.js?v=3.11.0"></script>

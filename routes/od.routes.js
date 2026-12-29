@@ -26,7 +26,8 @@ const {
 const {
   reconcileOnODApproved,
   reconcileOnODRejected,
-  previewODRejection
+  previewODRejection,
+  closedDates
 } = require('../utils/reconcileAttendance');
 const { classOf, advisorContact } = require('../utils/studentAdvisor');
 const { getTodayIST } = require('../middleware/scope');
@@ -770,13 +771,11 @@ function canReviewOd(user, request) {
   if (!user || !request) return false;
   if (user.role === 'student') return false;
 
-  // Principal, Sudo Admin, and unscoped legacy admin have institution-wide review scope
+  // Principal and unscoped non-sudo admin have institution-wide review scope (strict separation from Sudo Admin)
   if (
-    user.isPrincipal ||
-    user.role === 'principal' ||
-    isSudoAdmin(user) ||
-    user.role === 'sudo' ||
-    (user.role === 'admin' && !user.deptId)
+    !isSudoAdmin(user) &&
+    user.role !== 'sudo' &&
+    (user.isPrincipal || user.role === 'principal' || isPrincipalUser(user) || (user.role === 'admin' && !user.deptId))
   ) {
     return true;
   }
@@ -816,13 +815,16 @@ async function isStageApprover(user, request, stage) {
   if (!user || !request) return false;
   if (user.role === 'student') return false;
 
-  // Principal / Sudo Admin can approve any stage; Dept Super Admin for own dept
+  const currentStage = (stage || request.currentStage || '').toLowerCase();
+
+  // Principal stage: strictly Principal only (Sudo Admin is blocked)
+  if (currentStage === 'principal') {
+    return !isSudoAdmin(user) && user.role !== 'sudo' && Boolean(isPrincipalUser(user) || user.isPrincipal || user.role === 'principal');
+  }
+
+  // Principal can approve any stage; Dept Super Admin for own dept (Sudo Admin is never treated as Principal)
   if (
-    user.isPrincipal ||
-    user.role === 'principal' ||
-    isSudoAdmin(user) ||
-    user.role === 'sudo' ||
-    (user.role === 'admin' && !user.deptId) ||
+    (!isSudoAdmin(user) && user.role !== 'sudo' && (user.isPrincipal || user.role === 'principal' || isPrincipalUser(user) || (user.role === 'admin' && !user.deptId))) ||
     isSuperAdminForDept(user, request.deptId) ||
     (user.role === 'admin' && user.deptId && request.deptId && String(user.deptId) === String(request.deptId))
   ) {
@@ -830,7 +832,6 @@ async function isStageApprover(user, request, stage) {
   }
 
   const userTrackId = user.trackId || '';
-  const currentStage = (stage || request.currentStage || '').toLowerCase();
 
   // HOD stage: caller must be HOD of the department
   if (currentStage === 'hod') {
@@ -908,16 +909,17 @@ async function isStageApprover(user, request, stage) {
 // ═══════════════════════════════════════════════════════════════════════════
 function isRetroApprover(user) {
   if (!user) return false;
+  if (isSudoAdmin(user) || user.role === 'sudo') return false;
   const role = String(user.role || '').toLowerCase();
-  if (['sudo', 'principal', 'admin', 'superadmin', 'controller', 'hod'].includes(role)) return true;
-  if (user.isHod || user.isPrincipal || user.isSudo || user.isController) return true;
-  if (Array.isArray(user.specials) && user.specials.some(s => ['isHod', 'isPrincipal', 'isSudo', 'isController'].includes(s))) return true;
+  if (['principal', 'admin', 'superadmin', 'controller', 'hod'].includes(role)) return true;
+  if (user.isHod || user.isPrincipal || user.isController) return true;
+  if (Array.isArray(user.specials) && user.specials.some(s => ['isHod', 'isPrincipal', 'isController'].includes(s))) return true;
   return false;
 }
 
 async function resolveUserDeptScope(user) {
   const role = String(user?.role || '').toLowerCase();
-  if (['sudo', 'principal', 'admin', 'superadmin', 'controller'].includes(role) || user?.isPrincipal || user?.isSudo) {
+  if (!isSudoAdmin(user) && role !== 'sudo' && (['principal', 'admin', 'superadmin', 'controller'].includes(role) || user?.isPrincipal)) {
     return null; // Institution-wide
   }
   const dept = user?.deptCode || user?.departmentCode || user?.department || '';
@@ -1119,7 +1121,7 @@ router.get('/retro-claims/:id/preview', validate(S['GET /retro-claims/:id/previe
   if (!claim) return res.status(404).json({ error: 'Retroactive claim not found' });
 
   const { deptScope } = review;
-  const isInst = Boolean(req.user.isSudoAdmin || req.user.isPrincipal || req.user.role === 'sudo' || req.user.role === 'principal');
+  const isInst = Boolean(!isSudoAdmin(req.user) && req.user.role !== 'sudo' && (req.user.isPrincipal || req.user.role === 'principal' || isPrincipalUser(req.user)));
   if (!isInst && (!deptScope || !claim.deptCode || claim.deptCode !== deptScope)) {
     return res.status(403).json({ error: 'Access denied: claim belongs to another department' });
   }
@@ -1147,7 +1149,7 @@ router.post('/retro-claims/:id/approve', validate(S['POST /retro-claims/:id/appr
   }
 
   const { deptScope } = review;
-  const isInst = Boolean(req.user.isSudoAdmin || req.user.isPrincipal || req.user.role === 'sudo' || req.user.role === 'principal');
+  const isInst = Boolean(!isSudoAdmin(req.user) && req.user.role !== 'sudo' && (req.user.isPrincipal || req.user.role === 'principal' || isPrincipalUser(req.user)));
   if (!isInst && (!deptScope || !claim.deptCode || claim.deptCode !== deptScope)) {
     return res.status(403).json({ error: 'Access denied: claim belongs to another department' });
   }
@@ -1176,7 +1178,7 @@ router.post('/retro-claims/:id/approve', validate(S['POST /retro-claims/:id/appr
 
   res.json({
     ok: true,
-    message: `Approved ${claimed.claimId}: converted ${summary.periodsConverted} absent period(s) across ${summary.affectedSubjects.length} subject(s) for ${summary.studentsCredited} student(s).`,
+    message: `Approved ${claimed.claimId}: converted ${summary.periodsConverted} absent period(s) across ${summary.affectedSubjects.length} subject(s) for ${summary.studentsCredited} student(s).${summary.frozenDates.length ? ` ${summary.frozenDates.join(', ')} did not change: that semester is closed.` : ''}`,
     claim: claimed,
     summary
   });
@@ -1197,7 +1199,7 @@ router.post('/retro-claims/:id/reject', validate(S['POST /retro-claims/:id/rejec
   }
 
   const { deptScope } = review;
-  const isInst = Boolean(req.user.isSudoAdmin || req.user.isPrincipal || req.user.role === 'sudo' || req.user.role === 'principal');
+  const isInst = Boolean(!isSudoAdmin(req.user) && req.user.role !== 'sudo' && (req.user.isPrincipal || req.user.role === 'principal' || isPrincipalUser(req.user)));
   if (!isInst && (!deptScope || !claim.deptCode || claim.deptCode !== deptScope)) {
     return res.status(403).json({ error: 'Access denied: claim belongs to another department' });
   }
@@ -1279,6 +1281,8 @@ router.get('/:id', validate(S['GET /:id']), async (req, res) => {
 
     const enrichedRequest = {
       ...request,
+      // The approver is told before confirming: these days no longer change a percentage
+      closedDates: isReviewer && request.status === 'pending' ? await closedDates(String(request.classId || ''), request.dates) : [],
       eventSelection: request.eventId ? 'Registered Academic Event' : 'Custom Event Entry',
       coverageLabel: formatCoverageLabel(request.coverage, request.periods),
       workflowSteps: buildOdWorkflowSteps(request)
@@ -1386,7 +1390,7 @@ router.post('/:id/approve', validate(S['POST /:id/approve']), asyncHandler(async
       await od.save();
 
       // Final approval: Reconcile attendance & create entitlements
-      await reconcileOnODApproved({
+      const { frozenDates } = await reconcileOnODApproved({
         odRequestId: od.requestId,
         studentTrackId: od.studentTrackId,
         classId: String(od.classId),
@@ -1404,7 +1408,7 @@ router.post('/:id/approve', validate(S['POST /:id/approve']), asyncHandler(async
 
       return res.json({
         ok: true,
-        message: `OD request ${od.requestId} fully approved and locked as Present`,
+        message: `OD request ${od.requestId} fully approved and locked as Present${frozenDates.length ? `. The attendance of ${frozenDates.join(', ')} did not change: that semester is closed` : ''}`,
         request: od
       });
     }
@@ -1938,7 +1942,7 @@ router.post('/group-invites/:id/faculty-finalize', validate(S['POST /group-invit
     });
 
     if (!invite) return res.status(404).json({ error: 'Invite not found' });
-    const canOverrideInvite = isSudoAdmin(req.user) || isPrincipalUser(req.user) || hasInstitutionReach(req.user);
+    const canOverrideInvite = !isSudoAdmin(req.user) && req.user.role !== 'sudo' && (isPrincipalUser(req.user) || req.user.isPrincipal);
     if (invite.facultyTrackId !== req.user.trackId && !canOverrideInvite) {
       return res.status(403).json({ error: 'Unauthorized to finalize this invite' });
     }

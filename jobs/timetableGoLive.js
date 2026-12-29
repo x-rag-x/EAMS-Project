@@ -228,6 +228,7 @@ async function checkAndDeployScheduledCommits() {
     const dueCommits = canQueryCommits && typeof M.TimetableCommit.find === 'function'
       ? await M.TimetableCommit.find({
           status: 'committed',
+          forNewTerm: { $ne: true }, // those go live with the semester switch
           goLiveAt: { $ne: null, $lte: now }
         }).sort({ goLiveAt: 1 })
       : [];

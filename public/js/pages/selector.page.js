@@ -63,11 +63,12 @@ function hasSpecial(user, option) {
 function readFlags(access, user) {
   var flags = (access && access.flags) || {}, tier = (access && access.accessRole) || '';
   var controller = ((access && access.pages) || {}).controller;
+  var sudo = Boolean(flags.isSudo || tier === 'sudoAdmin' || isSudoAdmin(user));
   return {
-    sudo: Boolean(flags.isSudo || tier === 'sudoAdmin' || isSudoAdmin(user)),
+    sudo: sudo,
     super: Boolean(flags.isSuper || tier === 'superAdmin'),
     sub: Boolean(flags.isSub || tier === 'subAdmin'),
-    principal: Boolean(flags.isPrincipal || user.isPrincipal || user.adminFlag === 'principal'),
+    principal: !sudo && Boolean(flags.isPrincipal || user.isPrincipal || user.adminFlag === 'principal'),
     hod: Boolean(flags.isHod || flags.isActingHod || user.isHod || user.isActingHod || (controller && controller.via === 'acting-hod')),
     ttc: Boolean(flags.isTimeTableCoordinator || user.isTimeTableCoordinator || hasSpecial(user, 'isTimeTableCoordinator')),
     warden: Boolean(flags.isWarden || hasSpecial(user, 'isWarden') || /warden/i.test(String(user.designation || ''))),
@@ -101,7 +102,7 @@ function readSpaces(access, user, is) {
   var bulkGrant = grantOf('bulk'), bulkOff = Boolean(bulkGrant && !bulkGrant.enabled), shareEdit = Boolean(pages.timetable && pages.timetable.via === 'share:edit');
 
   add('teacher', 'pageTeachers', user.role === 'teacher' || !is.sudo);
-  add('controller', 'pageController', is.principal || is.hod || pages.controller);
+  add('controller', 'pageController', !is.sudo && (is.principal || is.hod || pages.controller));
   add('admin', '', is.sudo || is.super || pages.admin);
   add('manage', 'pageManage', is.sudo || pages.manage);
   add('timetable', 'pageTimeTable', is.sudo || pages.timetable || is.ttc);

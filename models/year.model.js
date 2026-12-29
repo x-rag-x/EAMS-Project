@@ -32,7 +32,9 @@ const YearSchema = new mongoose.Schema({
     updatedBy    : { type: String, default: '', maxlength: 64, trim: true },
     updatedAt    : { type: Date, default: null }
   }], validate: { validator: v => !Array.isArray(v) || v.length <= 2000, message: 'history exceeds max length 2000' } },
-  isCurrent    : { type: Boolean, default: false }
+  isCurrent    : { type: Boolean, default: false },
+  effectiveFrom: { type: String, default: '', maxlength: 10, match: /^(?:$|\d{4}-\d{2}-\d{2})$/ }, // the day it becomes the current year
+  hidden       : { type: Boolean, default: false } // a year with semesters cannot be deleted
 });
 
 YearSchema.pre('save', function (next) {

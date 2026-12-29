@@ -6,18 +6,18 @@
 
 <p> <strong>Electronic Attendance, Weft Timetable Studio &amp; Campus Operations Platform</strong><br /> <em>One unified, zero-framework institutional platform for students, faculty, coordinators, HODs, principals, smart boards, and admins.</em> </p>
 
-<p> <a href="https://github.com/x-rag-x/EAMS-Project/actions/workflows/ci.yml"><img src="https://github.com/x-rag-x/EAMS-Project/actions/workflows/ci.yml/badge.svg" alt="CI" /></a> <img src="https://img.shields.io/badge/release-v3.15-1b5e20?style=flat-square" alt="Release v3.15" /> <img src="https://img.shields.io/badge/runtime-Node.js%2024%20%2B%20Express%204-2e7d32?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 24 and Express 4" /> <img src="https://img.shields.io/badge/database-MongoDB%20%C2%B7%20Mongoose%209-388e3c?style=flat-square&logo=mongodb&logoColor=white" alt="MongoDB Mongoose 9" /> <img src="https://img.shields.io/badge/realtime-4%20WebSocket%20Channels-388e3c?style=flat-square" alt="4 WebSocket Channels" /> <img src="https://img.shields.io/badge/frontend-Zero--Framework%20HTML%2FCSS%2FJS-4caf50?style=flat-square" alt="Zero-Framework Frontend" /> <img src="https://img.shields.io/badge/qa-10--Ring%20Audit%20%2B%20Playwright-1b5e20?style=flat-square" alt="10-Ring QA" /> </p>
+<p> <a href="https://github.com/x-rag-x/EAMS-Project/actions/workflows/ci.yml"><img src="https://github.com/x-rag-x/EAMS-Project/actions/workflows/ci.yml/badge.svg" alt="CI" /></a> <img src="https://img.shields.io/badge/release-v3.16-1b5e20?style=flat-square" alt="Release v3.16" /> <img src="https://img.shields.io/badge/runtime-Node.js%2024%20%2B%20Express%204-2e7d32?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 24 and Express 4" /> <img src="https://img.shields.io/badge/database-MongoDB%20%C2%B7%20Mongoose%209-388e3c?style=flat-square&logo=mongodb&logoColor=white" alt="MongoDB Mongoose 9" /> <img src="https://img.shields.io/badge/realtime-4%20WebSocket%20Channels-388e3c?style=flat-square" alt="4 WebSocket Channels" /> <img src="https://img.shields.io/badge/frontend-Zero--Framework%20HTML%2FCSS%2FJS-4caf50?style=flat-square" alt="Zero-Framework Frontend" /> <img src="https://img.shields.io/badge/qa-10--Ring%20Audit%20%2B%20Playwright-1b5e20?style=flat-square" alt="10-Ring QA" /> </p>
 
 <p> <a href="#core-pillars">Highlights</a> &nbsp;&bull;&nbsp; <a href="#system-architecture">Architecture</a> &nbsp;&bull;&nbsp; <a href="#deep-engineering">Engineering</a> &nbsp;&bull;&nbsp; <a href="#portals--role-matrix">19 Portals</a> &nbsp;&bull;&nbsp; <a href="#security--defense-in-depth">Security</a> &nbsp;&bull;&nbsp; <a href="#10-ring-audit--qa-architecture">10-Ring QA</a> &nbsp;&bull;&nbsp; <a href="#codebase-anatomy">Codebase</a> &nbsp;&bull;&nbsp; <a href="#design-system">Design System</a> &nbsp;&bull;&nbsp; <a href="#release-history">Releases</a> &nbsp;&bull;&nbsp; <a href="#author">Author</a> </p>
 
 <br />
 
-<table> <tr> <td align="center" width="25%"><strong>19</strong><br /><sub>Role-Scoped Portals</sub></td> <td align="center" width="25%"><strong>~1,065</strong><br /><sub><code>/api</code> REST Handlers</sub></td> <td align="center" width="25%"><strong>69 · 184 · 71</strong><br /><sub>Models · Services · Zod Schemas</sub></td> <td align="center" width="25%"><strong>23 Jobs · 4 WS</strong><br /><sub>Workers &amp; Realtime Channels</sub></td> </tr> </table>
+<table> <tr> <td align="center" width="25%"><strong>19</strong><br /><sub>Role-Scoped Portals</sub></td> <td align="center" width="25%"><strong>~1,065</strong><br /><sub><code>/api</code> REST Handlers</sub></td> <td align="center" width="25%"><strong>69 · 184 · 71</strong><br /><sub>Models · Services · Zod Schemas</sub></td> <td align="center" width="25%"><strong>26 Jobs · 4 WS</strong><br /><sub>Workers &amp; Realtime Channels</sub></td> </tr> </table>
 
 </div>
 
 > [!NOTE]
-> This repository is published as a **view-only architectural and codebase showcase** of **Muster (`v3.15`)**. Browse the source tree, engineering notes, and 10-Ring audit architecture below to explore how the platform is built.
+> This repository is published as a **view-only architectural and codebase showcase** of **Muster (`v3.16`)**. Browse the source tree, engineering notes, and 10-Ring audit architecture below to explore how the platform is built.
 
 ---
 
@@ -47,13 +47,13 @@ flowchart TB
     WS["Unified WS Upgrade (/ws/board · /ws/monitor · /ws/timetable · /ws/notify)"]
   end
 
-  subgraph Core["184 Domain Services, Worker Pool & 23 Background Jobs"]
+  subgraph Core["184 Domain Services, Worker Pool & 26 Background Jobs"]
     ATT["Attendance Capture, ECDSA P-256 Trust Engine & Geofencing"]
     TT["Weft Engine, 141-Rule Rulebook, MxM & AutoGen Worker Threads"]
     EXP["Export Center (ExcelJS / PDFKit / pdfmake) & SHA-256 Handshake"]
     OPS["OD/Leave, Retro Credit, Auto-Substitution, Bulk Import & Grievances"]
     ARC["Encrypted .mvault Archive Vault & Backup/Restore"]
-    JOBS["23 Scheduled Jobs + 5 Core Schedulers"]
+    JOBS["26 Scheduled Jobs + 5 Core Schedulers"]
   end
 
   subgraph Persistence["Storage & External Integrations (Settings-Gated)"]
@@ -166,11 +166,11 @@ Finished student batches are archived off live MongoDB into a custom AES-256-GCM
 
 ### 6. Automated Background Workers (`jobs/`, `server.js`)
 
-<details> <summary><b>Inspect all 23 Background Jobs &amp; 5 Core Schedulers</b></summary>
+<details> <summary><b>Inspect all 26 Background Jobs &amp; 5 Core Schedulers</b></summary>
 
 **5 Core Schedulers:** `bellScheduler` (30s) · `subAdminExpiryService` (60s) · `trustDailyService` (24h) · `bulk/sweeper` · `timetableGoLive`
 
-**23 Background Jobs (`jobs/*.js`):**
+**26 Background Jobs (`jobs/*.js`):**
 
 | Job | Cadence | Responsibility |
 | :--- | :--- | :--- |
@@ -196,6 +196,9 @@ Finished student batches are archived off live MongoDB into a custom AES-256-GCM
 | `archiveIntegrity.js` | Nightly | Verifies every `.mvault` size/checksum + 1 full decrypt round-trip |
 | `grievanceArchive.js` | Daily | Moves closed aged grievances to archival storage |
 | `notifyRetention.js` | Daily | Enforces notification retention policy (`N5.2`) |
+| `termRollover.js` | `20s` | Runs, resumes and takes back booked semester switches; warns HODs 7 and 2 days before |
+| `academicYear.js` | `5m` | Makes the next academic year the current one on its date |
+| `termClose.js` | `60m` | Closes a semester when its 15 correction days are over and saves the final results |
 | `timetableGoLive.js` | Continuous | Promotes approved `TimetableCommit`s to Production at `goLiveAt` |
 
 </details>
@@ -255,7 +258,7 @@ Muster is verified by **`muster-test`** (`tests/_tool/`), a custom **10-Ring tes
 | **3** | `03-contracts` | Automatic route discovery (~1,065 `/api` handlers; 1,078 total), RBAC policy manifest & contract enforcement |
 | **4** | `04-middleware` | All 18 middleware modules & invariant spies |
 | **5** | `05-domains` | 13 end-to-end API domain suites (Academic, Archive, Attendance, Auth, AutoGen, Bulk, Controller, Exports, Hostel/Trust, MxM, Notify, Requests, Timetable) |
-| **6** | `06-realtime-and-jobs` | Idempotency across all 23 background jobs & all 4 WebSocket protocols |
+| **6** | `06-realtime-and-jobs` | Idempotency across all 26 background jobs & all 4 WebSocket protocols |
 | **7** | `07-security-and-chaos` | 8-suite `sec-*` battery + OWASP API Top 10 & chaos tests (10 files: Auth/JWT, BOLA/BFLA, NoSQL injection, CSP/Uploads/SSRF, Crypto/Logs, DoS/Pagination, Zero-Write Schema Fuzzing, Ownership & Boards) |
 | **8** | `08-browser-e2e` | Playwright normal-desktop browser verification across all 19 portals |
 | **9** | `09-perf-and-soak` | Performance benchmarks & soak stability |
@@ -275,7 +278,7 @@ Muster is verified by **`muster-test`** (`tests/_tool/`), a custom **10-Ring tes
 
 ```text
 EAMS-Project/
-├── server.js             # HTTP server, unified WS upgrade router, 23 background jobs & graceful shutdown
+├── server.js             # HTTP server, unified WS upgrade router, 26 background jobs & graceful shutdown
 ├── app.js                # Express pipeline, CSP nonces, inputGuard, static gzip cache, /livez, /healthz & /readyz
 ├── config/               # Env invariants, MongoDB init, pageRegistry, defaultSettings (6 files)
 ├── middleware/           # Auth, RBAC, scope, inputGuard, rateLimiter, archive & lock guards (18 files)
@@ -283,7 +286,7 @@ EAMS-Project/
 ├── routes/               # Mounted REST API domains & bulk sub-routers (78 modules + 2 index.js, ~1,065 /api handlers)
 ├── validation/           # Zod schemas for REST & WebSocket payloads (71 files)
 ├── services/             # Domain engines: autogen/, archive/, bulk/, export/, notify/, grievances/ (184 files)
-├── jobs/                 # Scheduled maintenance, go-live, backup, warning, retention & integrity workers (23 files)
+├── jobs/                 # Scheduled maintenance, go-live, backup, warning, retention & integrity workers (26 files)
 ├── utils/                # Crypto, deviceTrust, geofence, mailer, drive, timetable & attendance math (110 files)
 ├── public/               # 19 HTML portals, 73 CSS files, 179 JS files, logos & SVG brand assets (278 files)
 ├── scripts/              # Dev runner, setup CLI, HTML/XSS/sidebar/route auditors & DB migrations (70 files)
@@ -311,11 +314,11 @@ See [CHANGELOG.md](CHANGELOG.md) for the complete version log.
 
 | Version | Date | Highlights |
 | :---: | :--- | :--- |
+| **`v3.16`** | 28 Dec 2026 | Full per-semester term lifecycle (`Term`, `ClassTerm`, `TermResult`, `TermRollover`, 4-step switch, 15-day correction window & `scripts/migrateTerms.js`), strict Sudo Admin/Principal separation, advisor-only OD overdue alerts, merged double/lab tiles, Subjects *All* card view, and Bulk skeleton fixes |
 | **`v3.15`** | 27 Dec 2026 | Unified atomic `CODE-YY-NNNNNN` tracking IDs (with legacy support), split/merge multi-period teacher cover & searchable substitute finder, Roster off-day views, button watchdog, Trust `'disabled'` enum fix, and Ring 8 phone/popup fixes |
 | **`v3.14`** | 28 Dec 2026 | Closed all 34 open `v3.13` bugs (popups & hold-to-save, half-day leave & class cover, teacher/workload counts, logs, Smart Boards, backups & calendar), restored Admin *Attendance* lists with unified percentage & minimum rules, and consolidated CI on Node.js 24 |
 | **`v3.13`** | 27 Dec 2026 | Fixed all 100 `v3.12` audit bugs (leave/cover, drafts, calendar & working Saturdays, official counts, Rep Share/QR, backups & Smart Boards), added in-app Google Drive/Gmail linking & batch-semester sync, bell back-navigation, and go-live readiness |
 | **`v3.12`** | 26 Dec 2026 | Frontend improvements: cross-portal UI repairs, phone layouts & card tables for staff pages, unified popup frame (`popup.css`) & keyboard focus handling, hover-only tooltips |
-| **`v3.11`** | 25 Dec 2026 | Smart Board class materials & live cast, Forgot Password & session security, Controller Hub & 17 rights overhaul, 5-step Weft AutoGen (141 rules), combined-class attendance & weak-network mode, export safety, Node 22 & `/livez` |
 
 ---
 

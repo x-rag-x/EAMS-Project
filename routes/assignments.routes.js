@@ -11,11 +11,28 @@ const S = require('../validation/assignments.schema');
 const { logAction } = require('../utils/logAction');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { syncClassSubjectSet } = require('../services/subjectSetService');
+const { activeTerm } = require('../services/terms/termOf');
+const { toRoman } = require('../utils/semester');
+
+const runningTermId = async classId => ((await activeTerm(classId)) || {}).trackId || null;
+
+/** The subject list of a class follows its current rows. */
+async function syncSubjects(classId, user) {
+  const rows = await M.Assignment.find({ classId, endedAt: null }).lean();
+  await syncClassSubjectSet(classId, rows, user).catch(e => console.warn('[SubjectSet Sync Warn]:', e.message));
+}
+
+/** Whether the class is outside the department of a department admin. */
+async function outsideScope(req, classId) {
+  if (req.user?.isSudoAdmin || !req.scope?.deptId || !mongoose.isValidObjectId(classId)) return false;
+  const cls = await M.Class.findById(classId).select('deptId').lean();
+  return Boolean(cls && String(cls.deptId) !== String(req.scope.deptId));
+}
 
 // The Admin page asks for everyone's allocations. Its admins are stored as teachers, so the role alone says nothing.
 const adminForAll = requirePage('admin', 'view');
 router.get('/', authMiddleware, validate(S['GET /']), (req, res, next) => (req.query.all === 'true' ? adminForAll(req, res, next) : next()), asyncHandler(async (req, res) => {
-  const filter = {};
+  const filter = { endedAt: null };
   if (req.query.all === 'true') {
     if (req.scope?.type === 'department') {
       if (!req.scope.deptId) return res.json([]);
@@ -34,8 +51,16 @@ router.get('/', authMiddleware, validate(S['GET /']), (req, res, next) => (req.q
   else if (!req.query.subjectId && !req.query.classId && req.user.role === 'teacher')
     filter.teacherId = req.user.roleId || req.user._id;
   if (req.query.classId) filter.classId = sanitizeToString(req.query.classId);
+  if (req.query.ended === 'true') return res.json(await endedRows(filter));
   res.json(await M.Assignment.find(filter).sort({ teacherName: 1 }));
 }));
+
+/** The rows of earlier semesters, newest first, each with its semester. */
+async function endedRows(filter) {
+  const rows = await M.Assignment.find({ ...filter, endedAt: { $ne: null } }).sort({ endedAt: -1, teacherName: 1 }).limit(500).lean();
+  const terms = new Map((await M.Term.find({ trackId: { $in: rows.map(r => r.termId).filter(Boolean) } }).select('trackId semester').lean()).map(t => [t.trackId, t.semester]));
+  return rows.map(r => ({ ...r, semester: toRoman(terms.get(r.termId)) || '' }));
+}
 
 router.post('/', authMiddleware, validate(S['POST /']), requirePage('admin', 'create', { tab: 'struct' }), asyncHandler(async (req, res) => {
   const teacherId = sanitizeToString(req.body.teacherId);
@@ -55,7 +80,7 @@ router.post('/', authMiddleware, validate(S['POST /']), requirePage('admin', 'cr
     }
   }
 
-  const existing = await M.Assignment.findOne({ teacherId, classId, subjectId });
+  const existing = await M.Assignment.findOne({ teacherId, classId, subjectId, endedAt: null });
   if (existing) return res.status(409).json({ error: 'Assignment already exists' });
   const allowedFields = [
     'teacherId', 'teacherName', 'classId', 'className',
@@ -73,11 +98,9 @@ router.post('/', authMiddleware, validate(S['POST /']), requirePage('admin', 'cr
   if (req.body.teacherName) safeData.teacherName = String(req.body.teacherName).trim();
   if (req.body.className) safeData.className = String(req.body.className).trim();
   if (req.body.subjectName) safeData.subjectName = String(req.body.subjectName).trim();
+  safeData.termId = await runningTermId(classId);
   const asgn = await M.Assignment.create(safeData);
-  if (classId) {
-    const allForClass = await M.Assignment.find({ classId }).lean();
-    await syncClassSubjectSet(classId, allForClass, req.user).catch(e => console.warn('[SubjectSet Sync Warn]:', e.message));
-  }
+  await syncSubjects(classId, req.user);
   await logAction(req.user._id, req.user.name, req.user.role, 'Assignment Created', `${safeData.subjectName || req.body.subjectName || ''} → ${safeData.className || req.body.className || ''}`, 'data', 'info', req.ip);
   res.status(201).json(asgn);
 }));
@@ -125,6 +148,19 @@ function buildSafeAssignmentRow(a, fallbackClassId, fallbackSubjectId, fallbackT
   return row;
 }
 
+/** Replaces the current rows of a subject, class or teacher. The rows of earlier semesters stay. */
+async function replaceCurrent(filter, rows, user) {
+  const deleted = await M.Assignment.deleteMany({ ...filter, endedAt: null });
+  const terms = new Map();
+  for (const row of rows) {
+    if (!terms.has(row.classId)) terms.set(row.classId, await runningTermId(row.classId));
+    row.termId = terms.get(row.classId);
+  }
+  const saved = await M.Assignment.insertMany(rows);
+  for (const classId of terms.keys()) await syncSubjects(classId, user);
+  return { saved, deleted };
+}
+
 router.post('/bulk', authMiddleware, validate(S['POST /bulk']), requirePage('admin', 'create', { tab: 'struct' }), asyncHandler(async (req, res, next) => {
   try {
     const { subjectId, classId, teacherId, assignments } = req.body;
@@ -158,16 +194,7 @@ router.post('/bulk', authMiddleware, validate(S['POST /bulk']), requirePage('adm
       if (uniqueIds.size !== classIds.length)
         return res.status(409).json({ error: 'Duplicate section detected — each class must appear only once per subject' });
 
-      // Replace: delete old assignments for this subject
-      const deleted = await M.Assignment.deleteMany({ subjectId });
-
-      // Insert all new rows in one shot
-      const saved = await M.Assignment.insertMany(prepared);
-      const affectedClassIds = [...new Set(saved.map(s => s.classId).filter(Boolean))];
-      for (const cid of affectedClassIds) {
-        const allForClass = await M.Assignment.find({ classId: cid }).lean();
-        await syncClassSubjectSet(cid, allForClass, req.user).catch(e => console.warn('[SubjectSet Sync Warn]:', e.message));
-      }
+      const { saved, deleted } = await replaceCurrent({ subjectId }, prepared, req.user);
 
       await logAction(
         req.user._id, req.user.name, req.user.role,
@@ -184,16 +211,7 @@ router.post('/bulk', authMiddleware, validate(S['POST /bulk']), requirePage('adm
       if (uniqueIds.size !== subjectIds.length)
         return res.status(409).json({ error: 'Duplicate subject detected — each subject must appear only once per class' });
 
-      // Replace: delete old assignments for this class
-      const deleted = await M.Assignment.deleteMany({ classId });
-
-      // Insert all new rows in one shot
-      const saved = await M.Assignment.insertMany(prepared);
-      const affectedClassIds = [...new Set(saved.map(s => s.classId).filter(Boolean))];
-      for (const cid of affectedClassIds) {
-        const allForClass = await M.Assignment.find({ classId: cid }).lean();
-        await syncClassSubjectSet(cid, allForClass, req.user).catch(e => console.warn('[SubjectSet Sync Warn]:', e.message));
-      }
+      const { saved, deleted } = await replaceCurrent({ classId }, prepared, req.user);
 
       await logAction(
         req.user._id, req.user.name, req.user.role,
@@ -218,16 +236,7 @@ router.post('/bulk', authMiddleware, validate(S['POST /bulk']), requirePage('adm
         }
       }
     }
-    // Replace: delete old assignments for this teacher
-    const deleted = await M.Assignment.deleteMany({ teacherId });
-
-      // Insert all new rows in one shot
-      const saved = await M.Assignment.insertMany(prepared);
-      const affectedClassIds = [...new Set(saved.map(s => s.classId).filter(Boolean))];
-      for (const cid of affectedClassIds) {
-        const allForClass = await M.Assignment.find({ classId: cid }).lean();
-        await syncClassSubjectSet(cid, allForClass, req.user).catch(e => console.warn('[SubjectSet Sync Warn]:', e.message));
-      }
+      const { saved, deleted } = await replaceCurrent({ teacherId }, prepared, req.user);
 
       await logAction(
         req.user._id, req.user.name, req.user.role,
@@ -244,15 +253,27 @@ router.post('/bulk', authMiddleware, validate(S['POST /bulk']), requirePage('adm
   }
 }));
 
+// POST /:id/copy: puts a hand-made row of an earlier semester into the running one. The old row stays as it was.
+router.post('/:id/copy', authMiddleware, validate(S['POST /:id/copy']), requirePage('admin', 'create', { tab: 'struct' }), asyncHandler(async (req, res) => {
+  const old = await M.Assignment.findById(req.params.id).lean();
+  if (!old) return res.status(404).json({ error: 'Assignment not found' });
+  if (await outsideScope(req, old.classId)) return res.status(403).json({ error: 'Access denied: class is outside your department scope' });
+  if (!old.endedAt || old.source !== 'manual') return res.status(409).json({ error: 'Only an assignment made by hand in an earlier semester can be copied. Others come with the timetable.', code: 'NOT_COPYABLE' });
+  const same = { teacherId: old.teacherId, classId: old.classId, subjectId: old.subjectId };
+  if (await M.Assignment.exists({ ...same, endedAt: null })) return res.status(409).json({ error: 'Assignment already exists' });
+  const { _id, trackId, createdAt, updatedAt, __v, ...row } = old;
+  const actor = { userId: req.user._id, name: req.user.name, trackId: req.user.trackId || '' };
+  const copy = await M.Assignment.create({ ...row, termId: await runningTermId(old.classId), endedAt: null, createdBy: actor, updatedBy: actor });
+  await syncSubjects(old.classId, req.user);
+  await logAction(req.user._id, req.user.name, req.user.role, 'Assignment Copied', `${old.subjectName || ''} → ${old.className || ''}, from an earlier semester`, 'data', 'info', req.ip);
+  res.status(201).json({ ok: true, message: 'Copied to this semester', data: copy });
+}));
+
 router.delete('/:id', authMiddleware, validate(S['DELETE /:id']), requirePage('admin', 'delete', { tab: 'struct' }), asyncHandler(async (req, res) => {
   const asgn = await M.Assignment.findById(req.params.id).lean();
   if (asgn) {
-    if (!req.user?.isSudoAdmin && req.scope?.deptId && asgn.classId && mongoose.isValidObjectId(asgn.classId)) {
-      const clsChk = await M.Class.findById(asgn.classId).select('deptId').lean();
-      if (clsChk && String(clsChk.deptId) !== String(req.scope.deptId)) {
-        return res.status(403).json({ error: 'Access denied: assignment is outside your department scope' });
-      }
-    }
+    if (await outsideScope(req, asgn.classId)) return res.status(403).json({ error: 'Access denied: assignment is outside your department scope' });
+    if (asgn.endedAt) return res.status(409).json({ error: 'This assignment belongs to an earlier semester and is kept as history.', code: 'ASSIGNMENT_ENDED' });
     await M.UndoLog.create({
       collectionName: 'assignments',
       label: `Assignment: ${asgn.subjectName || asgn.subjectId || 'Subject'} (${asgn.className || asgn.classId || 'Class'})`,
@@ -261,10 +282,7 @@ router.delete('/:id', authMiddleware, validate(S['DELETE /:id']), requirePage('a
       expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
     }).catch(err => console.warn('[UndoLog Error]:', err.message));
     await M.Assignment.findByIdAndDelete(req.params.id);
-    if (asgn.classId) {
-      const remaining = await M.Assignment.find({ classId: asgn.classId }).lean();
-      await syncClassSubjectSet(asgn.classId, remaining, req.user).catch(e => console.warn('[SubjectSet Sync Warn]:', e.message));
-    }
+    if (asgn.classId) await syncSubjects(asgn.classId, req.user);
   }
   await logAction(req.user._id, req.user.name, req.user.role, 'Assignment Removed', asgn?.subjectName || req.params.id, 'data', 'warning', req.ip);
   res.json({ deleted: true });

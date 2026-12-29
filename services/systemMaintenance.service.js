@@ -52,6 +52,7 @@ async function getMaintSettingValue() {
 function isUserSpecialAccess(user, access, state) {
   if (!user) return false;
   if (access?.flags?.isSudo || isSudoAdmin(user) || user.role === 'sudo') return true;
+  if (state?.sudoOnly) return false;
   const tid = resolveUserTrackId(user);
   if (!tid) return false;
   const list = Array.isArray(state?.specialUsers) ? state.specialUsers : [];
@@ -174,6 +175,7 @@ async function getScheduledMaintenancePhase(now = new Date()) {
       affectedRoles: Array.isArray(maintSetting.affectedRoles) ? maintSetting.affectedRoles : ['teacher', 'student'],
       message: maintSetting.message || 'System is under maintenance.',
       specialUsers: baseSpecialUsers,
+      sudoOnly: maintSetting.sudoOnly === true,
       closingSummary: maintSetting.closingSummary || null,
       postBackOnlineUntil: null
     };
@@ -259,6 +261,8 @@ async function getScheduledMaintenancePhase(now = new Date()) {
       affectedRoles: Array.isArray(next.affectedRoles) ? next.affectedRoles : ['teacher', 'student'],
       message: next.message || 'System is under scheduled maintenance. Please try again later.',
       specialUsers: specialList,
+      // Until everyone is signed out, special access works as it always does
+      sudoOnly: inSignOutClose && next.sudoOnly === true,
       closingSummary: next.freezeFlags ? {
         attendanceSavedCount: Number(next.freezeFlags.autoClosedAttendanceCount) || 0,
         jobsStoppedCount: Number(next.freezeFlags.autoClosedJobCount) || 0,
@@ -286,7 +290,7 @@ async function isPreMaintenanceAttendanceLocked(now = new Date()) {
   return { locked: false, window: null, msUntilStart: null };
 }
 
-async function scheduleWindow({ startTime, endTime, durationMinutes, durationPreset, headsUpMinutes, freezeMinutes, signOutMinutes, affectedRoles, message, actor, req }) {
+async function scheduleWindow({ startTime, endTime, durationMinutes, durationPreset, headsUpMinutes, freezeMinutes, signOutMinutes, affectedRoles, message, sudoOnly = false, actor, req }) {
   const start = new Date(startTime);
   const end = new Date(endTime);
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
@@ -332,6 +336,7 @@ async function scheduleWindow({ startTime, endTime, durationMinutes, durationPre
     specialUsers: currentSpecials,
     affectedRoles: Array.isArray(affectedRoles) && affectedRoles.length ? affectedRoles : ['teacher', 'student'],
     message: (message || '').trim() || 'System is under scheduled maintenance. Please try again later.',
+    sudoOnly,
     status: 'scheduled',
     createdBy: {
       userId: actor?._id || null,
@@ -1386,6 +1391,41 @@ function closeMaintenanceSockets(state) {
   try { require('./timetable.socket').closeBlockedSocketsForSystemMaintenance(state, isExempt); } catch (_) {}
 }
 
+/** Starts a window: saves what is open, signs people out and closes the portal. Steps already taken before are not repeated. */
+async function startWindow(win, nowDate = new Date()) {
+  if (!win.signOutTriggeredAt) {
+    await signOutForWindow(win, nowDate);
+    win.freezeTriggeredAt = win.freezeTriggeredAt || nowDate;
+  }
+  win.status = 'active';
+  win.startedAt = nowDate;
+  await win.save();
+  clearScheduledCache();
+  await activateMaintenanceFromWindow(win);
+}
+
+/** The sign-out before a window: open attendance is saved, running jobs stop, and nearly everyone is signed out. */
+async function signOutForWindow(win, nowDate) {
+  const closed = await forceSaveAndCloseOpenAttendanceAndJobs(win.trackId, nowDate);
+  const signOutCount = await signOutNonSudoSessions(win.sudoOnly ? [] : win.specialUsers).catch(() => 0);
+  win.freezeFlags = {
+    autoClosedAttendanceCount: closed.autoClosedAttendanceCount,
+    autoClosedJobCount: closed.autoClosedJobCount,
+    signOutCount,
+    signedOutAt: nowDate
+  };
+  win.signOutTriggeredAt = nowDate;
+}
+
+/** Ends a window and opens the portal again. */
+async function endWindow(win, nowDate = new Date()) {
+  win.status = 'completed';
+  win.completedAt = nowDate;
+  await win.save();
+  clearScheduledCache();
+  await completeMaintenanceFromWindow(win);
+}
+
 async function activateMaintenanceFromWindow(win) {
   const current = await getMaintSettingValue();
   const specialUsers = Array.isArray(win.specialUsers) && win.specialUsers.length
@@ -1405,6 +1445,7 @@ async function activateMaintenanceFromWindow(win) {
     freezeMinutes: leads.freezeMinutes,
     signOutMinutes: leads.signOutMinutes,
     specialUsers,
+    sudoOnly: win.sudoOnly === true,
     closingSummary: win.freezeFlags ? {
       attendanceSavedCount: Number(win.freezeFlags.autoClosedAttendanceCount) || 0,
       jobsStoppedCount: Number(win.freezeFlags.autoClosedJobCount) || 0,
@@ -1427,7 +1468,8 @@ async function activateMaintenanceFromWindow(win) {
     phase: 'active',
     message: payload.message,
     endsAt: payload.endTime,
-    specialUsers
+    specialUsers,
+    sudoOnly: payload.sudoOnly
   });
 
   await logAction(
@@ -1459,6 +1501,7 @@ async function completeMaintenanceFromWindow(win) {
       extendedAt: null,
       postBackOnlineUntil: backUntil,
       closingSummary: null,
+      sudoOnly: false,
       scheduledWindowTrackId: null
     });
     await M.Settings.findOneAndUpdate(
@@ -1484,6 +1527,9 @@ async function completeMaintenanceFromWindow(win) {
 }
 
 module.exports = {
+  startWindow,
+  signOutForWindow,
+  endWindow,
   clearScheduledCache,
   normalizePhaseLeads,
   isUserSpecialAccess,

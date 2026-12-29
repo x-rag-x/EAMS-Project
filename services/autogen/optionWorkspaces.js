@@ -12,6 +12,7 @@ const mongoose = require('mongoose');
 const M = require('../../models');
 const TTBlocks = require('../../public/js/shared/ttBlocks.shared');
 const ttAccess = require('../ttAccess');
+const { isComing } = require('../terms/target');
 const { recordHistoryEvents } = require('../draftOps');
 const { isActivity, roomIdOf, partOf, partKeyOf } = require('./slotKit');
 
@@ -151,6 +152,7 @@ async function ensureOptionWorkspacesForRun(runInput, snapshot = null) {
 
   const targetClassIds = [run.targetClassIds, snapshot?.targetClassIds].find(ids => Array.isArray(ids) && ids.length) || parentWs?.classIds || [];
   const baseByClass = byClassId(run.baseVersions || snapshot?.baseVersions);
+  const termIds = new Map(isComing(parentWs) ? (await M.WorkspaceClassDraft.find({ workspaceId: parentWs._id }).select('classId termId').lean()).map(d => [String(d.classId), d.termId]) : []);
 
   for (const optNum of OPTIONS) {
     const idKey = `option${optNum}WorkspaceId`;
@@ -178,6 +180,7 @@ async function ensureOptionWorkspacesForRun(runInput, snapshot = null) {
       label: `AutoGen Option ${optNum} (${run.strategy || 'overwrite'})`,
       status: 'open',
       isAutogenOnly: true,
+      ...(isComing(parentWs) ? { targetTerm: parentWs.targetTerm } : {}), // checked for the same semester
       autogenMeta: {
         runId: run._id,
         runTrackId: run.trackId || '',
@@ -217,6 +220,7 @@ async function ensureOptionWorkspacesForRun(runInput, snapshot = null) {
             className: cfg?.className || bv?.className || '',
             grid: seedGrid,
             baseTrackId: bv?.prodHeadTrackId || null,
+            termId: termIds.get(cidStr) || null,
             baseSeq: 0,
             slotRevs: {},
             revision: 1,

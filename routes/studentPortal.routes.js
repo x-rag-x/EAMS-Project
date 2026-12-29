@@ -16,6 +16,8 @@ const { loadTodayPlan } = require('../services/studentPortal/todayPlan');
 const { getDashboard, getAttendanceSummary, createSelfAbsent, undoSelfAbsent } = require('../services/studentPortal/studentData');
 const { marginOf } = require('../services/studentPortal/attendanceSummary');
 const { standingOf, getAcademicConfig } = require('../services/students/standing');
+const { semestersOf } = require('../services/terms/results');
+const { toRoman } = require('../utils/semester');
 const { getTimetable } = require('../services/timetableEffective');
 const { attendanceUpdateLimiter } = require('../utils/rateLimiters');
 const { logAction } = require('../utils/logAction');
@@ -203,7 +205,7 @@ router.get('/me', authMiddleware, checkMaintenance, validate(S['GET /me']), asyn
 
     // Minimum attendance requirement from settings (supports regulation-specific thresholds)
     const academicCfg = (await getSetting('academic')) || {};
-    const { minAttendance: minRequired } = await getAcademicConfig(student);
+    const { minAttendance: minRequired, term } = await getAcademicConfig(student);
 
     if (!student) {
       // No Student profile record found — return safe fallback so portal loads
@@ -291,7 +293,8 @@ router.get('/me', authMiddleware, checkMaintenance, validate(S['GET /me']), asyn
     if (student.class) classQueries.push({ classId: student.class });
     classQueries.push({ 'periods.records.studentTrackId': { $in: studentIdentifiers } });
 
-    const classAttDocs = await M.ClassAttendance.find({ $or: classQueries }).lean();
+    // With terms, the subjects are those of the running semester; earlier ones come from their saved results
+    const classAttDocs = await M.ClassAttendance.find({ $or: classQueries, ...(term ? { termId: term.trackId } : {}) }).lean();
 
     const allSubjects = await M.Subject.find().lean();
     const subjectMapLookup = new Map();
@@ -356,7 +359,11 @@ router.get('/me', authMiddleware, checkMaintenance, validate(S['GET /me']), asyn
       }).lean(),
       M.StudentAttendance.findOne({ studentTrackId: studentTrackId }).lean()
     ]);
-    const academicYears = computeFourYearAttendance(student, cls, classAttDocs, adjustments, studentAttDoc, minRequired, studentIdentifiers, standing);
+    const semesters = (await semestersOf(student)).map(s => ({
+      ...s, roman: toRoman(s.semester), label: `Sem ${toRoman(s.semester)}`,
+      subjects: s.subjects.map(r => ({ name: subjectMapLookup.get(r.subjectTrackId)?.name || r.subjectTrackId, held: r.held, present: r.present }))
+    }));
+    const academicYears = semesters.length ? [] : computeFourYearAttendance(student, cls, classAttDocs, adjustments, studentAttDoc, minRequired, studentIdentifiers, standing);
 
     res.json({
       user: {
@@ -377,9 +384,11 @@ router.get('/me', authMiddleware, checkMaintenance, validate(S['GET /me']), asyn
         totalClasses,
         rawOverall: standing.rawPct ?? 0,
         overall: standing.pct ?? 0,
+        noClasses: !standing.held,
+        semester: term ? `Sem ${toRoman(term.semester)}` : '',
         adjustmentDelta: standing.correction,
         ...marginOf(standing),
-        adjustments: adjustments.map(a => ({
+        adjustments: adjustments.filter(a => !term || a.termId === term.trackId).map(a => ({
           kind: a.kind,
           deltaPct: a.deltaPct,
           reason: a.reason,
@@ -387,6 +396,7 @@ router.get('/me', authMiddleware, checkMaintenance, validate(S['GET /me']), asyn
         })),
         minRequired,
         academicYears,
+        semesters,
       },
     });
   } catch (err) {

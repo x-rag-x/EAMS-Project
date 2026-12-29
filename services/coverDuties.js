@@ -11,8 +11,10 @@ const { normalizeYearRange } = require('../utils/yearFormat');
 
 const UNDECIDED = ['pending_hod', 'pending_principal', 'Pending'];
 
-/** First day of the semester that `date` falls in. Years start on different days, so the earliest running one counts. */
+/** First day of the semester that `date` falls in. Batches start on different days, so the earliest running one counts. */
 async function semesterStart(date) {
+  const first = await M.Term.findOne({ status: 'active', startDate: { $lte: date } }).sort({ startDate: 1 }).select('startDate').lean();
+  if (first) return first.startDate;
   const cfg = await getAcademicConfig(null);
   const year = await M.Year.findOne({ academicYear: normalizeYearRange(cfg.label) }).select('semesterDates').lean();
   const terms = ((year && year.semesterDates) || []).filter(t => t.startDate).map(t => ({ from: todayIST(t.startDate), to: t.endDate ? todayIST(t.endDate) : '9999' }));

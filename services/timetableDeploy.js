@@ -17,7 +17,8 @@
 const mongoose = require('mongoose');
 const M = require('../models');
 const { gridToSlotsObj } = require('./timetableEffective');
-const { isModelQueryable } = require('../utils/dbQuery');
+const { isModelQueryable, isDbConnected } = require('../utils/dbQuery');
+const { activeTerm } = require('./terms/termOf');
 const { sendNotice, alreadySent } = require('./notify/legacy');
 const { diffGrids, applyChangedSlotsToGrid } = require('./timetableDiff');
 const TTBlocks = require('../utils/spanBlocks');
@@ -38,6 +39,8 @@ const { syncClassSubjectSet } = require('./subjectSetService');
  * @param {Map|Object} [options.classGrids] - Optional map of classId -> grid (e.g. from legacy publish adapter)
  * @param {Object} [options.injectedFailure] - For test verification: { stage: Number, error: String }
  * @param {boolean} [options.autoApprove] - Automatically approve if exempt/legacy
+ * @param {{dateKey: string, moving: Map}} [options.termSwitch] - Set by the semester switch only: its day, and the
+ *   term each moving batch goes into. A push for a new semester goes live no other way
  * @returns {Promise<Object>} { ok, commit, deployRun, error }
  */
 async function executeDeployPipeline(commitIdOrDoc, options = {}) {
@@ -101,6 +104,9 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
     }
   }
 
+  const { termSwitch = null } = options;
+  const termOfClass = await termsOfCommit(commit);
+
   // Fetch grids for all classes in this commit
   const resolvedClassGrids = new Map();
   for (const cId of commit.classIds) {
@@ -124,7 +130,7 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
 
     if (classGrids[sId]) {
       resolvedClassGrids.set(sId, TTBlocks.blocksOf(classGrids[sId]));
-    } else if (ttRulebook.isEnabledInMap(enabledRules, 'PUB-17') && Array.isArray(changedSlots) && changedSlots.length > 0) {
+    } else if (!commit.forNewTerm && ttRulebook.isEnabledInMap(enabledRules, 'PUB-17') && Array.isArray(changedSlots) && changedSlots.length > 0) {
       const secQ = M.SectionTimetable.findOne({ classId: cId });
       const sec = await (typeof secQ?.lean === 'function' ? secQ.lean() : secQ);
       resolvedClassGrids.set(sId, applyChangedSlotsToGrid(sec?.slots || {}, changedSlots));
@@ -163,6 +169,11 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
       throw new Error(injectedFailure.error || 'Simulated failure at Stage 0 (Gate)');
     }
 
+    if (commit.forNewTerm && !termSwitch) {
+      throw new Error(`Gate failed: ${commit.trackId} is for a new semester and goes live with the semester switch only`);
+    }
+    if (!commit.forNewTerm) await refuseEndedTerm(commit, termOfClass);
+
     if (autoApprove && (commit.status === 'pending_approval' || commit.status === 'approved')) {
       commit.status = 'committed';
       commit.committedAt = commit.committedAt || new Date();
@@ -183,7 +194,7 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
 
     // F4 / PUB-23: Maintenance window enforcement when PUB-23 is active
     const now = options?.now ? new Date(options.now) : new Date();
-    if (!options?.skipWindowCheck && ttRulebook.isEnabledInMap(enabledRules, 'PUB-23')) {
+    if (!options?.skipWindowCheck && !termSwitch && ttRulebook.isEnabledInMap(enabledRules, 'PUB-23')) {
       let activeWindow = options?.window || null;
       if (!activeWindow && M.MaintenanceWindow && typeof M.MaintenanceWindow.find === 'function') {
         try {
@@ -222,7 +233,9 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
           classIds: commit.classIds,
           effectiveDate: commit.effectiveDateKey || commit.effectiveDate,
           expandCombined: true,
-          enabledRules
+          enabledRules,
+          atGoLive: true,
+          moving: termSwitch && termSwitch.moving
         });
         if (!checksResult.ok && checksResult.hardBlocks && checksResult.hardBlocks.length > 0) {
           throw new Error(`Gate failed (PUB-10): ${checksResult.hardBlocks[0].message || 'Readiness checks failed'}`);
@@ -236,12 +249,12 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
     }
 
     // Check scheduled go-live: forward only
-    if (commit.goLiveAt && new Date(commit.goLiveAt) > now) {
+    if (!termSwitch && commit.goLiveAt && new Date(commit.goLiveAt) > now) {
       throw new Error(`Gate stopped: Scheduled go-live time (${commit.goLiveAt.toISOString()}) is in the future`);
     }
 
     // Stale-base check: ensure none of the classes have moved under us
-    if (commit.resolution !== 'keep-mine' && commit.workspaceId && M.WorkspaceClassDraft) {
+    if (!commit.forNewTerm && commit.resolution !== 'keep-mine' && commit.workspaceId && M.WorkspaceClassDraft) {
       for (const cId of commit.classIds) {
         const draft = await M.WorkspaceClassDraft.findOne({ workspaceId: commit.workspaceId, classId: cId }).lean();
         const sec = await M.SectionTimetable.findOne({ classId: cId }).lean();
@@ -256,7 +269,8 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
       const conflicts = await detectConflictsV2({
         workspaceId: commit.workspaceId,
         classIds: commit.classIds,
-        checkUnresolved: true
+        checkUnresolved: true,
+        on: termSwitch
       });
       const hardConflicts = conflicts.filter(c => c.severity === 'hard');
       if (hardConflicts.length > 0) {
@@ -335,7 +349,9 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
       const oldHeadTrackId = currentSec?.headTrackId || null;
       const hasExistingSlots = Boolean(currentSec?.headTrackId || (currentSec?.slots && Object.keys(currentSec.slots).length > 0));
       const baselineVersion = Math.max(1, currentSec?.headVersion || 1);
-      const newVersion = hasExistingSlots ? (baselineVersion + 1) : 1;
+      // The semester switch repeats a deployment that a stopped server left half done: the version it wrote is kept
+      const again = Boolean(termSwitch && oldHeadTrackId === commit.trackId);
+      const newVersion = again ? baselineVersion : (hasExistingSlots ? (baselineVersion + 1) : 1);
 
       const slotsObj = gridToSlotsObj(grid, className);
       const diffResult = diffGrids(currentSec?.slots || {}, grid);
@@ -353,7 +369,7 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
           prodTrackId,
           headSeq: commit.seq,
           headVersion: newVersion,
-          deployedAt: new Date(),
+          ...(again ? {} : { deployedAt: new Date() }),
           updatedBy: actor.name || commit.author?.name || 'Deploy Pipeline',
           ...(cls ? { deptId: cls.deptId, deptName: cls.deptName } : {})
         },
@@ -379,7 +395,7 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
             className,
             deptId: cls?.deptId || null,
             version: newVersion,
-            parentTrackId: oldHeadTrackId,
+            ...(again ? {} : { parentTrackId: oldHeadTrackId }),
             ...(prodTrackId ? { prodTrackId } : {}),
             grid,
             diff: {
@@ -394,7 +410,7 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
       }
 
       // Preserve outgoing slots for first deploy / baseline history before writing new version
-      if (hasExistingSlots && isModelQueryable(M.TimetableVersion, 'findOne') && isModelQueryable(M.TimetableVersion, 'create')) {
+      if (hasExistingSlots && !again && isModelQueryable(M.TimetableVersion, 'findOne') && isModelQueryable(M.TimetableVersion, 'create')) {
         const existingOldVer = await M.TimetableVersion.findOne({
           classId: cId,
           type: 'production',
@@ -422,7 +438,7 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
       }
 
       // HIS-4: Production history entry with pusher, approving HODs, effective date, source dev version, and new version id
-      if (isModelQueryable(M.TimetableVersion, 'create')) {
+      if (!again && isModelQueryable(M.TimetableVersion, 'create')) {
         const approvingHods = Array.isArray(commit.approvals)
           ? commit.approvals.filter(a => a && a.status === 'approved').map(a => ({
               hodId: a.hodId,
@@ -454,6 +470,7 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
           effectiveDate: commit.effectiveDate || null,
           effectiveDateKey: commit.effectiveDateKey || '',
           sourceDevVersion: commit.seq || 1,
+          termId: termOfClass.get(sId) || null,
           approvingHods,
           snapshot: { slots: slotsObj }
         }], { session: dbSession || undefined });
@@ -503,6 +520,28 @@ async function executeDeployPipeline(commitIdOrDoc, options = {}) {
     commit,
     deployRun
   };
+}
+
+/** The term each class of a push is for. Pushes sent before there were terms take the running one. */
+async function termsOfCommit(commit) {
+  const rows = isModelQueryable(M.TimetableCommitClass, 'find') ? await safeLeanFind(M.TimetableCommitClass, { commitTrackId: commit.trackId }) : [];
+  const saved = new Map(rows.map(r => [String(r.classId), r.termId]));
+  const out = new Map();
+  for (const id of (commit.classIds || []).map(String)) {
+    out.set(id, saved.get(id) || (isDbConnected() ? ((await activeTerm(id)) || {}).trackId : null) || null);
+  }
+  return out;
+}
+
+/** A push made for a semester that has ended since must not replace the timetable of the new one. */
+async function refuseEndedTerm(commit, termOfClass) {
+  if (!isDbConnected()) return;
+  for (const [classId, termId] of termOfClass) {
+    const running = termId ? await activeTerm(classId) : null;
+    if (running && running.trackId !== termId) {
+      throw new Error(`Gate failed: ${commit.trackId} was made for a semester that has ended`);
+    }
+  }
 }
 
 async function safeLeanFind(model, query = {}) {
@@ -573,6 +612,7 @@ async function runStage2_Assignments(commit, resolvedClassGrids, deployRun, inje
       }
     }
 
+    const termOfClass = await termsOfCommit(commit);
     const isObjectIdStr = (val) => /^[0-9a-fA-F]{24}$/.test(String(val || '').trim());
 
     for (const cId of commit.classIds) {
@@ -580,6 +620,7 @@ async function runStage2_Assignments(commit, resolvedClassGrids, deployRun, inje
       const grid = resolvedClassGrids.get(sId) || [];
       const cls = await M.Class.findById(cId).lean();
       if (!cls) continue;
+      const termId = termOfClass.get(sId) || null;
 
       const fallbackHall = String((cls.roomId && cls.roomId.hallNo) || cls.hallNo || '').trim();
 
@@ -669,10 +710,13 @@ async function runStage2_Assignments(commit, resolvedClassGrids, deployRun, inje
         const existing = await M.Assignment.findOne({
           classId: sId,
           subjectId: item.subjectId,
-          teacherId: item.teacherId
+          teacherId: item.teacherId,
+          endedAt: null
         });
 
         if (existing) {
+          const untagged = Boolean(termId && !existing.termId);
+          if (untagged) existing.termId = termId;
           if (existing.source !== 'manual') {
             existing.source = 'timetable';
             existing.timetableTrackId = commit.trackId;
@@ -689,7 +733,7 @@ async function runStage2_Assignments(commit, resolvedClassGrids, deployRun, inje
             repointed++;
           } else {
             // Preserve manual source, but sync hall / room / periods if updated in timetable
-            let manualChanged = false;
+            let manualChanged = untagged;
             if (hallNo && hallNo !== existing.hallNo) {
               existing.hallNo = hallNo;
               manualChanged = true;
@@ -723,6 +767,7 @@ async function runStage2_Assignments(commit, resolvedClassGrids, deployRun, inje
             deptCode: safeDeptCode,
             source: 'timetable',
             timetableTrackId: commit.trackId,
+            termId,
             remarks: 'Auto-synchronized from approved production timetable'
           });
           created++;
@@ -733,19 +778,22 @@ async function runStage2_Assignments(commit, resolvedClassGrids, deployRun, inje
       const currentKeys = new Set(Array.from(targetMap.keys()));
       const oldTimetableAssignments = await M.Assignment.find({
         classId: sId,
-        source: 'timetable'
+        source: 'timetable',
+        endedAt: null
       });
 
       for (const oldRow of oldTimetableAssignments) {
         const rowKey = `${oldRow.subjectId}_${oldRow.teacherId}`;
         if (!currentKeys.has(rowKey)) {
-          await M.Assignment.deleteOne({ _id: oldRow._id });
+          // In a class with semesters the row is kept with its last day: that teacher may still mark earlier classes
+          if (termId) await M.Assignment.updateOne({ _id: oldRow._id }, { $set: { termId: oldRow.termId || termId, endedAt: new Date() } });
+          else await M.Assignment.deleteOne({ _id: oldRow._id });
           removed++;
         }
       }
 
       if (isModelQueryable(M.ClassSubjectSet, 'findOne')) {
-        const allForClass = await safeLeanFind(M.Assignment, { classId: sId });
+        const allForClass = await safeLeanFind(M.Assignment, { classId: sId, endedAt: null });
         await syncClassSubjectSet(sId, allForClass, deployRun.startedBy || {}).catch(() => {});
       }
     }
@@ -880,7 +928,7 @@ async function runStage5_Notify(commit, resolvedClassGrids, deployRun, actor, in
 
       // Old staff: find teachers in previous timetable/assignments for this class
       try {
-        const oldAssignments = await M.Assignment.find({ classId: sId, source: 'timetable' }).select('teacherId').lean();
+        const oldAssignments = await M.Assignment.find({ classId: sId, source: 'timetable', $or: [{ endedAt: null }, { endedAt: { $gte: deployRun.createdAt || new Date() } }] }).select('teacherId').lean();
         for (const a of (oldAssignments || [])) {
           if (a?.teacherId) teacherIds.add(String(a.teacherId));
         }

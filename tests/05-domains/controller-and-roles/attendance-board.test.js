@@ -101,6 +101,7 @@ describe('Controller · attendance board', () => {
     assert.deepEqual(d.columns.map(c => c.key), ['P1', 'P2', 'P3', 'P4']);
     assert.deepEqual(row(d, 'II-CSE-B').cells.map(c => c.state), ['missed', 'missed', 'now', 'later']);
     assert.deepEqual([cell(d, 'II-CSE-B', 'P1').subject, cell(d, 'II-CSE-B', 'P1').teacher], ['Subject 1', 'Anu Raman']);
+    assert.deepEqual([cell(d, 'II-CSE-B', 'P1').periodNumber, cell(d, 'II-CSE-B', 'P1').span, cell(d, 'II-CSE-B', 'P1').teacherTrackId], [1, 1, 'TR-TCH-1']);
     assert.deepEqual(row(d, 'II-CSE-A').cells, [null, null, null, null]);
   });
 

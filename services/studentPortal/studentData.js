@@ -13,6 +13,8 @@ const { normalizeYearRange } = require('../../utils/yearFormat');
 const StudentDay = require('../../public/js/shared/studentDay.shared.js');
 const { buildSummary } = require('./attendanceSummary');
 const { standingOf, getAcademicConfig, academicWindow } = require('../students/standing');
+const { toRoman } = require('../../utils/semester');
+const { semestersOf } = require('../terms/results');
 const { loadTodayPlan } = require('./todayPlan');
 const SA = require('./selfAbsent');
 
@@ -61,7 +63,11 @@ function foldAttendance(docs, ids) {
 
 async function loadSummary(student, cls, nowP) {
   const cfg = await getAcademicConfig(student);
-  const win = academicWindow(cfg);
+  const year = academicWindow(cfg);
+  // The running semester. Without terms, the academic year as before.
+  const win = cfg.term
+    ? { start: cfg.term.startDate, end: nowP.dateStr, label: `Sem ${toRoman(cfg.term.semester)}`, longLabel: `Semester ${toRoman(cfg.term.semester)}`, semester: cfg.term.semester }
+    : year;
   if (!win) return { error: { status: 409, message: 'The academic year is not configured (settings.academic.academicYear).' } };
 
   const ids = studentIdentifiers(student);
@@ -109,7 +115,9 @@ async function getAttendanceSummary(reqUser, nowP) {
   if (plan.error) return { error: plan.error };
   const r = await loadSummary(plan.student, plan.cls, nowP);
   if (r.error) return { error: r.error };
-  return { data: Object.assign({ now: nowInfo(nowP) }, r.summary) };
+  // The running semester first, then the earlier ones. Empty while the batch has no terms
+  const semesters = (await semestersOf(plan.student)).map(({ semester, status, held, present, pct, minimum, below, correctionClosesOn }) => ({ label: `Sem ${toRoman(semester)}`, status, held, present, pct, minimum, below, correctionClosesOn }));
+  return { data: Object.assign({ now: nowInfo(nowP), semesters }, r.summary) };
 }
 
 // ── requests tile ────────────────────────────────────────────────────────────────────────────────

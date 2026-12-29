@@ -1,5 +1,6 @@
 const M = require('../models');
 const { getSettings } = require('./settingsCache');
+const { activeTerm } = require('../services/terms/termOf');
 
 /**
  * Computes the Participation Record score (0–100) based on student's historical participation and attendance.
@@ -75,11 +76,13 @@ async function calculateParticipationRecord(studentTrackId) {
     } else {
       // Check StudentAttendance model first (stores precomputed overallPercentage)
       const studentAtt = await M.StudentAttendance.findOne({ studentTrackId }).lean();
-      if (studentAtt && typeof studentAtt.overallPercentage === 'number') {
+      if (studentAtt && studentAtt.records?.length && typeof studentAtt.overallPercentage === 'number') {
         attendancePct = studentAtt.overallPercentage;
       } else {
         // Calculate from ClassAttendance records
-        const attRecords = await M.ClassAttendance.find({ 'periods.records.studentTrackId': studentTrackId })
+        const own = await M.Student.findOne({ trackId: studentTrackId }).select('classId').lean();
+        const term = own && own.classId ? await activeTerm(String(own.classId)) : null;
+        const attRecords = await M.ClassAttendance.find({ 'periods.records.studentTrackId': studentTrackId, ...(term ? { termId: term.trackId } : {}) })
           .sort({ date: -1 })
           .limit(100)
           .lean();

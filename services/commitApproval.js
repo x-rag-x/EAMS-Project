@@ -12,7 +12,8 @@ const M = require('../models');
 const { sendNotice } = require('./notify/legacy');
 const ttAccess = require('./ttAccess');
 const submitLock = require('./submitLock');
-const { loadCalendarContextForClasses, evaluateSubmitChecks, SUBMIT_CHECK_DEFS } = require('./submitChecks');
+const { loadCalendarContextForClasses, evaluateSubmitChecks, newTermDate, SUBMIT_CHECK_DEFS } = require('./submitChecks');
+const { targetOf } = require('./terms/target');
 const { addDaysToDateKey } = require('./timetableEffective');
 const { getCoordinator } = require('../utils/departmentCoordinator');
 const { endAutoSharesForWorkspace } = require('./ttShareSync');
@@ -269,10 +270,19 @@ function getCommitEffectiveDateKey(commit) {
 function isEffectiveDatePassed(commit, now = new Date()) {
   const effKey = getCommitEffectiveDateKey(commit);
   const { dateKey: todayIstKey, hhmm } = getIstClockParts(now);
-  if (!effKey) return { passed: false, effKey: '', todayIstKey, hhmm };
+  // A new semester's push starts with its semester, however late a blocked switch makes that
+  if (!effKey || commit.forNewTerm) return { passed: false, effKey, todayIstKey, hhmm };
   // Development: a push dated today stays usable after 07:15.
   const passed = effKey < todayIstKey || (!skipsDateWait() && effKey === todayIstKey && hhmm >= '07:15');
   return { passed, effKey, todayIstKey, hhmm };
+}
+
+/** Whether the semester a push is for still starts on the day the push was sent with. */
+async function termDateStillHolds(commit, classDocs, effKey) {
+  const target = await targetOf(commit.workspaceId);
+  const { problem, dateKey } = target ? newTermDate(target, classDocs) : { problem: 'its workspace is no longer for a new semester' };
+  if (problem) return { ok: false, reason: problem };
+  return { ok: dateKey === effKey, reason: `the semester now starts on ${dateKey}` };
 }
 
 /**
@@ -309,7 +319,7 @@ async function validateCommitEffectiveDateOnApprove(commit, now = new Date()) {
   }
 
   const refSendDate = commit.createdAt ? new Date(commit.createdAt) : now;
-  const effCheck = validateEffectiveDate(
+  const effCheck = commit.forNewTerm ? await termDateStillHolds(commit, calCtx.classDocs || [], effKey) : validateEffectiveDate(
     effKey,
     refSendDate,
     calCtx.calendarRows || [],
@@ -889,6 +899,7 @@ async function applyNewEffectiveDate({ commit, req, effectiveDate, now: nowOpt }
         $set: {
           effectiveDate: effObj,
           effectiveDateKey: effKey,
+          ...(commit.forNewTerm ? { goLiveAt: effObj } : {}),
           needsNewEffectiveDate: false,
           lateApprovalAt: null,
           lateApprovalReason: '',
@@ -1285,7 +1296,7 @@ async function applyAtomicCommit({ commit, req, now: nowOpt }) {
   }
 
   const viewRun = computeViewRunSchedule(commit, classDocs, now);
-  const windowBooking = computeWindowBookingEnvelope(commit, now);
+  const windowBooking = commit.forNewTerm ? { open: false, status: 'unbooked', windowId: null } : computeWindowBookingEnvelope(commit, now);
   const committedBy = {
     id: req.user._id || null,
     name: req.user.name || req.user.fullName || req.user.username || 'Coordinator',
@@ -1361,7 +1372,7 @@ async function applyAtomicCommit({ commit, req, now: nowOpt }) {
     String(committedBy.name || 'Coordinator'),
     String(req.user.role || 'teacher'),
     'Commit Committed',
-    `Committed approved push ${updatedCommit.trackId}; view run scheduled for ${viewRun.scheduledAt ? viewRun.scheduledAt.toISOString() : 'next break'} and maintenance window booking opened`,
+    `Committed approved push ${updatedCommit.trackId}; view run scheduled for ${viewRun.scheduledAt ? viewRun.scheduledAt.toISOString() : 'next break'} ${commit.forNewTerm ? 'it goes live with the semester switch' : 'and maintenance window booking opened'}`,
     'data',
     'info',
     req.ip || '127.0.0.1',
@@ -1371,7 +1382,7 @@ async function applyAtomicCommit({ commit, req, now: nowOpt }) {
       subType: 'commit-commit',
       commitTrackId: updatedCommit.trackId,
       viewRunScheduledAt: viewRun.scheduledAt || null,
-      windowBookingOpen: true
+      windowBookingOpen: !commit.forNewTerm
     }
   );
 

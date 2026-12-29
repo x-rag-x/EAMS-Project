@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const M = require('../models');
 const { computeStudentAttendance } = require('../utils/attendanceCalculator');
+const { whyFrozen } = require('./terms/termOf');
 const { logAction } = require('../utils/logAction');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -93,11 +94,13 @@ async function previewRetroImpact({ students, dates, periodNumbers = [] }) {
     });
   }
   const subjectSet = new Set();
+  const frozenDates = new Set();
   let periodsToConvert = 0;
 
   for (const doc of attDocs) {
     const docDate = doc.date ? new Date(doc.date).toISOString().slice(0, 10) : '';
     if (!dateSet.has(docDate)) continue;
+    if (await whyFrozen(doc.classId, docDate)) { frozenDates.add(docDate); continue; }
     for (const period of (doc.periods || [])) {
       const pNum = period.periodNumber || (Array.isArray(period.periodNumbers) ? period.periodNumbers[0] : null);
       if (periodNumbers.length > 0 && !periodNumbers.includes(pNum)) continue;
@@ -118,6 +121,7 @@ async function previewRetroImpact({ students, dates, periodNumbers = [] }) {
     studentsAffected: byStudent.filter(x => x.periodsToConvert > 0).length,
     periodsToConvert,
     affectedSubjects: [...subjectSet],
+    frozenDates: [...frozenDates].sort(),
     byStudent
   };
 }
@@ -165,11 +169,13 @@ async function applyRetroactiveCredit({ claim, actorTrackId, actorName, actorRol
   }
 
   const affectedSubjects = new Set();
+  const frozenDates = new Set();
   let totalPeriodsConverted = 0;
 
   for (const doc of attDocs) {
     const docDate = doc.date ? new Date(doc.date).toISOString().slice(0, 10) : '';
     if (!dateSet.has(docDate)) continue;
+    if (await whyFrozen(doc.classId, docDate)) { frozenDates.add(docDate); continue; } // that semester is final
     let docModified = false;
 
     for (const period of (doc.periods || [])) {
@@ -266,6 +272,7 @@ async function applyRetroactiveCredit({ claim, actorTrackId, actorName, actorRol
     studentsCredited: details.length,
     periodsConverted: totalPeriodsConverted,
     affectedSubjects: [...affectedSubjects],
+    frozenDates: [...frozenDates].sort(),
     entitlementsUpserted: totalEntitlements,
     details,
     creditedAt: new Date()

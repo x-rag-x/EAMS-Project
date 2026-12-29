@@ -97,6 +97,10 @@ module.exports = {
       _t: optCacheBuster
     }).strict()
   },
+  'GET /:id/terms': {
+    params: z.object({ id: f.ref }).strict(),
+    query: z.object({ _t: optCacheBuster }).strict()
+  },
   'GET /:id': {
     params: z.object({ id: f.ref }).strict(),
     query: z.object({ _t: optCacheBuster }).strict()

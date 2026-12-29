@@ -21,6 +21,8 @@ const { blocksIn, isEmptyDraft, isPristineDraft } = require('./pristineDraft');
 const ttAccess = require('./ttAccess');
 const { getNextTrackId, getNextTrackIds } = require('../utils/requestIds');
 const { applyGridToDraft } = require('./draftApply');
+const { targetOf, isComing, halfOf, labelOf, noteOf, COMING } = require('./terms/target');
+const { normalizeYearRange } = require('../utils/yearFormat');
 
 const WORKSPACE_PREFIX = 'TR-WKSP';
 const DRAFT_PREFIX = 'TR-DDTT';
@@ -99,10 +101,11 @@ async function productionIdFor(commitTrackId, classId) {
 }
 
 /**
- * Creates the missing drafts of a workspace, empty. Existing drafts are never touched.
+ * Creates the missing drafts of a workspace, empty. Existing drafts are never touched. In the workspace of a coming
+ * semester a draft names its term, and the live timetable is not its base.
  * @returns {Promise<number>} how many were created
  */
-async function createEmptyDrafts({ workspaceId, classes, actor = {} }) {
+async function createEmptyDrafts({ workspaceId, classes, actor = {}, target = null }) {
   if (!classes || !classes.length) return 0;
   const ids = classes.map(c => c._id);
   const [existing, heads] = await Promise.all([
@@ -116,13 +119,14 @@ async function createEmptyDrafts({ workspaceId, classes, actor = {} }) {
 
   const trackIds = await nextDraftIds(missing.length);
   const docs = missing.map((cls, i) => {
-    const head = headByClass.get(String(cls._id));
+    const head = target ? null : headByClass.get(String(cls._id));
     return {
       workspaceId,
       classId: cls._id,
       className: cls.name || '',
       ...(trackIds[i] ? { trackId: trackIds[i] } : {}),
       startedEmpty: true,
+      termId: target ? target.termOf(cls).trackId : null,
       grid: [],
       baseTrackId: (head && head.headTrackId) || null,
       baseSeq: (head && head.headSeq) || 0,
@@ -279,6 +283,68 @@ async function ensureDefaultWorkspace({ deptId, deptName = '', ownerId = null, o
   return promise;
 }
 
+/** The classes of a department that will be in each coming semester, by academic year and half. */
+async function comingSemesters(deptId) {
+  const [classes, terms, open] = await Promise.all([
+    lean(M.Class.find({ deptId, status: { $ne: 'archived' } }).select('name batch')),
+    lean(M.Term.find({ status: { $in: COMING } })),
+    lean(M.TimetableWorkspace.find({ deptId, status: 'open', isAutogenOnly: { $ne: true }, 'targetTerm.half': { $in: ['Odd', 'Even'] } }).select('name trackId targetTerm'))
+  ]);
+  const found = new Map();
+  for (const term of terms.sort((a, b) => a.startDate.localeCompare(b.startDate))) {
+    const mine = classes.filter(c => normalizeYearRange(c.batch) === term.batch);
+    if (!mine.length) continue;
+    const targetTerm = { academicYear: term.academicYear, half: halfOf(term.semester) };
+    const label = labelOf(targetTerm);
+    if (!found.has(label)) {
+      const ws = open.find(w => labelOf(w.targetTerm) === label);
+      found.set(label, { ...targetTerm, label, workspaceId: ws ? String(ws._id) : null, classes: [] });
+    }
+    found.get(label).classes.push(...mine.map(c => ({ _id: String(c._id), name: c.name, batch: term.batch, semester: term.semester, termId: term.trackId, startDate: term.startDate, note: noteOf(term) })));
+  }
+  return [...found.values()];
+}
+
+/** Refuses classes whose coming semester has no dates: their draft would point at no term. */
+function assertPlanned(target, classes) {
+  const without = classes.filter(c => !target.termOf(c));
+  if (without.length) {
+    throw new DraftError(409, 'TERM_NOT_PLANNED', `Enter the dates of the new semester of ${without.map(c => c.name).join(', ')} on Manage, Years first.`, { classIds: without.map(c => String(c._id)) });
+  }
+}
+
+/**
+ * Opens the department's workspace for a coming semester. The first call makes it, later ones add the classes whose
+ * semester was planned since.
+ */
+async function openComing({ deptId, deptName = '', ownerId = null, ownerName = '', actor = {}, academicYear, half }) {
+  const label = labelOf({ academicYear, half });
+  const coming = (await comingSemesters(deptId)).find(c => c.label === label);
+  if (!coming) throw new DraftError(409, 'TERM_NOT_PLANNED', `No class of the department has dates for ${label} yet. Enter them on Manage, Years first.`);
+  const where = { deptId, status: 'open', isAutogenOnly: { $ne: true }, 'targetTerm.academicYear': academicYear, 'targetTerm.half': half };
+  let ws = await M.TimetableWorkspace.findOne(where);
+  let created = false;
+  if (!ws) {
+    try {
+      ws = await M.TimetableWorkspace.create({
+        trackId: await getNextTrackId(WORKSPACE_PREFIX), name: label, slug: await freeSlug(deptId, label.toLowerCase().replace(' ', '-')),
+        deptId, deptName, ownerId: ownerId || deptId, ownerName, academicYear, semester: half, targetTerm: { academicYear, half },
+        status: 'open', classIds: [], lastActivityAt: new Date(), createdBy: actor._id || undefined
+      });
+      created = true;
+    } catch (err) {
+      if (!err || err.code !== 11000) throw err;
+      ws = await M.TimetableWorkspace.findOne(where); // someone else opened it at the same moment
+      if (!ws) throw err;
+    }
+  }
+  const target = await targetOf(ws);
+  const classes = await lean(M.Class.find({ _id: { $in: coming.classes.map(c => c._id) } }).select('_id name batch'));
+  await createEmptyDrafts({ workspaceId: ws._id, classes, actor, target });
+  ws = await M.TimetableWorkspace.findOneAndUpdate({ _id: ws._id }, { $addToSet: { classIds: { $each: classes.map(c => c._id) } } }, { returnDocument: 'after' });
+  return { ws, created, classes };
+}
+
 /** Class ids of the main drafts that were edited and can go to Production. */
 async function editedClassIds(workspaceId) {
   const drafts = (await lean(M.WorkspaceClassDraft.find({ workspaceId }))) || [];
@@ -378,6 +444,7 @@ async function writeMain({ defaultWs, main, grid, baseTrackId, baseSeq, trackId,
  * @param {Object} o.actor        { _id, name }
  */
 async function publishToDefault({ ws, defaultWs, classes, actor = {} }) {
+  if (isComing(ws)) throw new DraftError(409, 'SUBMIT_DIRECTLY', 'These drafts are for a new semester. Submit them from this workspace; they never go through the main drafts.');
   const plan = new Map((await publishPlan(ws, defaultWs)).map(p => [p.classId, p]));
   const wanted = new Map();
   for (const c of classes || []) wanted.set(String(c.classId), c.mode || null);
@@ -439,6 +506,46 @@ async function publishToDefault({ ws, defaultWs, classes, actor = {} }) {
   return { published };
 }
 
+/** Every logged change of a draft names a user. A job has none, so its changes stand under the owner's id with its own name. */
+const asPerson = (actor, ws) => ({ ...actor, _id: actor._id || ws.ownerId });
+
+/**
+ * A new semester began: the main draft of a class starts from its new live timetable, or empty. The draft of the
+ * semester before is set aside and can be made the main draft again.
+ */
+async function startMainAgain({ cls, section, reason, actor = {} }) {
+  const defaultWs = await findDefaultWorkspace(cls.deptId);
+  const main = defaultWs && await lean(M.WorkspaceClassDraft.findOne({ workspaceId: defaultWs._id, classId: cls._id }));
+  if (!main || (main.baseTrackId || null) === (section.headTrackId || null)) return false; // none, or done before
+  const { headTrackId: baseTrackId = null, headSeq: baseSeq = 0 } = section;
+  const by = asPerson(actor, defaultWs);
+  if (isEmptyDraft(main)) {
+    await M.WorkspaceClassDraft.updateOne({ _id: main._id }, { $set: { baseTrackId, baseSeq } });
+    return true;
+  }
+  try {
+    await setAside(main, defaultWs, actor, reason);
+  } catch (err) {
+    if (err.code !== 11000) throw err; // set aside by a run that stopped right after it
+  }
+  const [trackId] = await nextDraftIds(1);
+  await writeMain({ defaultWs, main, grid: TTBlocks.blocksOf(section.slots || {}), baseTrackId, baseSeq, trackId, allocations: [], actor: by, label: 'new-semester' });
+  return true;
+}
+
+/** Takes that back: the draft that was set aside for `reason` is the main draft again. */
+async function undoStartAgain({ cls, section, reason, actor = {} }) {
+  const defaultWs = await findDefaultWorkspace(cls.deptId);
+  if (!defaultWs) return false;
+  const copy = await lean(M.WorkspaceDraftCopy.findOne({ workspaceId: defaultWs._id, classId: cls._id, reason }));
+  if (copy) {
+    await activateCopy({ defaultWs, classId: cls._id, trackId: copy.trackId, actor: asPerson(actor, defaultWs) });
+    return true;
+  }
+  await M.WorkspaceClassDraft.updateOne({ workspaceId: defaultWs._id, classId: cls._id, state: 'editing', trackId: { $nin: [null, ''] }, grid: { $size: 0 } }, { $set: { baseTrackId: section.headTrackId || null, baseSeq: section.headSeq || 0 } });
+  return false;
+}
+
 /** Earlier main drafts of a class that were set aside. */
 async function listCopies(defaultWs, classId = null) {
   const rows = (await lean(M.WorkspaceDraftCopy.find({ workspaceId: defaultWs._id, ...(classId ? { classId } : {}) }).sort({ createdAt: -1 }).limit(200))) || [];
@@ -478,6 +585,9 @@ module.exports = {
   nextDraftIds,
   productionIdFor,
   createEmptyDrafts,
+  comingSemesters,
+  assertPlanned,
+  openComing,
   backfillDraftIds,
   findDefaultWorkspace,
   ensureDefaultWorkspace,
@@ -487,5 +597,7 @@ module.exports = {
   publishToDefault,
   listCopies,
   activateCopy,
+  startMainAgain,
+  undoStartAgain,
   _resetForTest: () => { _lastSync.clear(); _inFlightSync.clear(); }
 };

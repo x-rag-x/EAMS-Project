@@ -1,3 +1,39 @@
+## 🔹 `v3.16` — 28 December 2026 *(Per-Semester Records & Portal Polish)*
+
+This release introduces isolated per-semester term records so attendance, timetables, and assignments stay separated across semester switches, while strictly separating Sudo Admin from Principal access, routing OD overdue alerts solely to Class Advisors, merging consecutive period tiles on the daily Attendance board, adding an *All* card view in Subjects Manager, and fixing Bulk skeleton loaders. Existing data must be migrated with `scripts/migrateTerms.js` before scheduling the first switch.
+
+### **Per-Semester Records & Attendance Isolation**
+- **Unified Semester Parsing**: Standardized semester parsing (numbers, Roman numerals, and labels such as *Sem IV*) in `utils/semester.js`, fixing bugs where *Sem IV* registers were stored as semester 5 and dispute corrections or bonuses always saved as semester 1; existing stored registers are corrected by the migration script.
+- **Term Records & Migration**: Added per-batch semester records (`Term`, `ClassTerm`, `TermResult`, `TermRollover`) with server-derived semester assignment from class date (never client-supplied), plus dry-run-by-default `scripts/migrateTerms.js` (`--apply` to commit; stops on missing dates or mismatched counts without guessing) while keeping batches without terms on the legacy flow.
+- **Isolated Attendance & 15-Day Correction Window**: Scoped attendance percentages across all portals to the active semester (starting new semesters at *No classes yet* while keeping prior semesters intact), permitted marks, On-Duty credit, leave, disputes, and HOD corrections within a 15-day post-semester window before locking the term read-only for everyone including Sudo Admins, and closed completed terms with frozen final results.
+- **Student Cards, Historical Timetables & Exports**: Replaced the four year cards with per-semester cards on desktop and phone, resolved historical dates against the timetable in force on that date instead of the latest one, and fixed semester/year export filters (defaulting to the running semester when no dates are chosen and reading saved results for closed semesters).
+
+### **Manage → Years & Academic Setup**
+- **Read-Only Year & Semester Fields**: Removed year and semester editing from every form and import, rejecting direct changes with `409 USE_SEMESTER_SWITCH` and adding a static check that fails if new code writes them.
+- **Redesigned Years Page & Effective-Date Academic Years**: Rebuilt *Manage → Years* to show each batch's current status, semester dates with change history, regulations, and academic years (hiding years with semesters or attendance instead of deleting them; removing the star toggle, *Advance to Next Sem*, and auto-fill). Academic years now use an *Effective from* date that activates at 12:05 AM without shifting classes, timetables, or percentages, and saving an academic year preserves each batch's regulation and minimum attendance.
+- **Validated Semester Dates & Changes**: Added a semester dates table that rejects Sundays, holidays, exam days, and overlapping semesters with the next available date. Date edits preview their impact and move any scheduled switch, window, and timetables; Sudo Admins can adjust a running semester's start date within its first 15 days (with reason and password), updating only the registers in between.
+
+### **Advance Timetables & Assignments**
+- **Next-Semester Timetable Preparation**: Enabled coordinators to draft, submit, and approve next-semester timetables while the active semester remains live and editable, scoping Workspaces, AutoGen, the staff allocator, and clash checks to the selected semester.
+- **Preserved Teaching Assignments & Subject Sets**: Retained previous teaching assignments with an end date instead of removing them so teachers can still mark or correct dates they taught, and tied every locked subject set to its semester.
+
+### **Semester Switch & Portal Views**
+- **Scheduled Batch Switch**: Added a four-step *Move to Next Semester* flow in *Manage → Years* (batches, dates, maintenance window, review) with live step progress and an idempotent, single-instance overnight pipeline covering checks, backup, results, classes, assignments, timetables, trust resets, and final verification counts.
+- **Readiness Gates & Student Resets**: Held back any batch with unlocked subjects or unapproved timetables (notifying HODs 7 and 2 days ahead and blocking attendance from the new start date until moved). Switching resets student trust scores, device locks, class reps, and home halls while keeping class advisors assigned.
+- **Sudo Admin Recovery Controls**: Restricted *Force*, *Resume*, and *Undo* to Sudo Admins; *Force* and *Undo* require a reason and password, and *Undo* works until the first register of the new semester is saved.
+- **HOD, Advisor & Student Visibility**: Added a *Next semester* card to the HOD overview showing countdown, missing items, halls, and reps; moved advisor rep selection to *My Classes* alongside the old-semester correction deadline; added a 7-day pre-switch banner for all users; and listed every semester's attendance on the student *Attendance* page.
+
+### **Access Control, Notifications & Portal Polish**
+- **Sudo Admin & Principal Separation**: Strictly separated Sudo Admin from Principal access across RBAC, middleware, routes, and portal views—even on dual-role accounts. Sudo Admin no longer receives Principal approvals, institution-wide Controller authority, the `/home` Controller card, or access to the Controller Portal and `/api/controller/rights`.
+- **Advisor-Only OD Overdue Alerts**: Removed *Evidence Overdue* items and counts from the HOD and Principal Controller inbox and rail, and updated `jobs/odCompletion.js` to dispatch the overdue reminder solely to the Class Advisor (once per OD).
+- **Merged Double & Lab Period Tiles**: Rendered consecutive merged periods (doubles, labs, and adjacent matching blocks) as one combined tile and detail card on the *Attendance → Summary* daily board, with full `colspan` keyboard navigation and softer hover styling.
+- **Subjects Manager *All* Card View**: Added an *All* toggle button to *Subjects Manager* showing all accessible semester subject sets in a searchable card grid with status pills, counts, and lab/blend subject chips; clicking any card opens that set directly in the editor.
+- **Bulk Imports Skeleton Loaders**: Aligned Bulk page skeleton loaders with `.bulk-app` layout spacing and notification-bell clearance, removed duplicate nested loading bars, compacted the sidebar list skeleton, and tightened mobile responsive styling.
+
+### `Total 215 Files changed and updated in v3.16`
+
+---
+
 ## 🔹 `v3.15` — 27 December 2026 *(Unified Tracking IDs & Release Fixes)*
 
 This release unifies request, workflow, and audit tracking IDs across Muster into one year-scoped `CODE-YY-NNNNNN` format with legacy compatibility, adds split-period substitution controls and improved leave and class screens for teachers, refines Class Roster holiday views and button feedback, and closes the Trust band enum mismatch and remaining Ring 8 desktop and phone issues.

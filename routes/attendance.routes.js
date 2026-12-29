@@ -31,35 +31,14 @@ const { markLiveAttendanceByPasscode } = require('../services/liveAttendanceMark
 const { getSetting } = require('../utils/settingsCache');
 const { covers, forenoonPeriods } = require('../utils/staffLeave');
 const { sendError } = require('../utils/sendError');
+const { isDbConnected } = require('../utils/dbQuery');
 const { todayInInstitutionTz, todayIST, getStartOfInstitutionDaySync, getEndOfInstitutionDaySync } = require('../utils/institutionTime');
 const { verifyDestructiveAuth } = require('../utils/deleteAuth');
 const ttRulebook = require('../services/ttRulebook');
 const { getTeacherInsights, getTeacherSummary, daysBetween, MAX_DAYS } = require('../services/attendanceInsights');
 const { areAllSessionClassesSaved } = require('../utils/combinedClasses');
-
-function parseYearNum(val) {
-  if (typeof val === 'number') return val;
-  if (!val) return 1;
-  const str = String(val).toUpperCase();
-  if (str.includes('IV') || str === '4') return 4;
-  if (str.includes('III') || str === '3') return 3;
-  if (str.includes('II') || str === '2') return 2;
-  if (str.includes('I') || str === '1') return 1;
-  const num = parseInt(str, 10);
-  return isNaN(num) ? 1 : num;
-}
-
-function parseSemNum(val) {
-  if (typeof val === 'number') return val;
-  if (!val) return 1;
-  const str = String(val).toUpperCase();
-  const romanMap = { VIII: 8, VII: 7, VI: 6, V: 5, IV: 4, III: 3, II: 2, I: 1 };
-  for (const [r, n] of Object.entries(romanMap)) {
-    if (str.includes(r)) return n;
-  }
-  const num = parseInt(str, 10);
-  return isNaN(num) ? 1 : num;
-}
+const { withOpenTerms } = require('../services/terms/assignments');
+const { assertWritable, inCatchUp, whyFrozen, isRefusal, assertNoClosedRegisters } = require('../services/terms/termOf');
 
 function normalizeStatus(status) {
   if (!status) return 'P';
@@ -308,12 +287,12 @@ async function resolveAttendanceScope(req, qClassId, qTeacherId) {
         { 'subjectTeachers.teacherTrackId': req.user.trackId }
       ]
     }).select('_id trackId classTrackId name advisorTeacherId advisorTeacherTrackId').lean(),
-    M.Assignment.find({
+    M.Assignment.find(await withOpenTerms({
       $or: [
         { teacherId: { $in: callerTeacherCandidates } },
         { teacherTrackId: { $in: callerTeacherCandidates } }
       ]
-    }).select('classId subjectId subjectTrackId').lean()
+    })).select('classId subjectId subjectTrackId').lean()
   ]);
 
   scope.assignedRows = assignedRows;
@@ -788,6 +767,8 @@ router.put('/period-notes/:docId/:periodIndex', authMiddleware, requireRole('tea
     if (!doc || !doc.periods || !doc.periods[pIdx]) {
       return res.status(404).json({ error: 'Period attendance record not found' });
     }
+    const frozen = await whyFrozen(doc.classId, doc.date);
+    if (frozen) return sendError(res, frozen, frozen.status);
 
     const period = doc.periods[pIdx];
     const isSudo = isSudoAdmin(req.user) || Boolean(req.access && req.access.flags?.isSudo);
@@ -959,6 +940,7 @@ async function appendAttendanceChangeToDailyLog(classId, dateStr, periodNum, stu
  */
 async function hasActiveLockExtension(classId, dateStr, periodNumber) {
   if (!M.ClassSession || typeof M.ClassSession.findOne !== 'function' || !classId || !dateStr) return false;
+  if (isDbConnected() && await inCatchUp(classId, dateStr)) return true;
   const classCandidates = [String(classId)];
   if (M.Class && typeof M.Class.findOne === 'function') {
     let cls = null;
@@ -1006,6 +988,10 @@ async function authorizeAndApplyRecordEdit(req, attDoc, period, rec, { status, r
   const attConfig = (await getSetting('attendance')) || {};
   const dStr = attDoc.date ? (typeof attDoc.date === 'string' ? attDoc.date.split('T')[0] : todayIST(attDoc.date)) : (dateFallback || '');
   const pNum = period.periodNumber || (pIdx + 1);
+
+  // Nobody changes a closed semester, the sudo admin included
+  const frozen = await whyFrozen(attDoc.classId, dStr);
+  if (frozen) return { status: frozen.status, error: frozen.message };
 
   if (!isSudoAdmin(req.user)) {
     if (attConfig.allowAttendanceEdit === false) {
@@ -1276,8 +1262,6 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['PO
 
     const targetClassId = cls.trackId || cls.classTrackId || String(cls._id);
     const batch = cls.batch || '2025-2029';
-    const year = parseYearNum(cls.year) || 1;
-    const sem = parseSemNum(cls.sem) || 1;
     const departmentCode = cls.deptCode || cls.deptName || 'GEN';
 
     // Resolve Subject
@@ -1393,6 +1377,9 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['PO
 
     // Normalize session date to UTC midnight
     const sessionDate = new Date(dateInput + 'T00:00:00.000Z');
+
+    // The semester comes from the class date, never from the browser
+    const term = await assertWritable(cls, dateInput);
 
     // Find existing ClassAttendance document for this class and date
     let classAttDoc = await M.ClassAttendance.findOne({
@@ -1597,8 +1584,7 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['PO
           {
             $setOnInsert: {
               batch,
-              year,
-              sem,
+              ...term,
               classId: targetClassId,
               departmentCode,
               date: sessionDate,
@@ -1949,6 +1935,7 @@ router.delete('/all', authMiddleware, requirePage('control', 'delete', { tab: 'd
     if (!authCheck.ok) {
       return res.status(403).json({ error: authCheck.error });
     }
+    await assertNoClosedRegisters({});
     const res1 = await M.ClassAttendance.deleteMany({});
     const res2 = await M.StudentAttendance.deleteMany({});
     await countService.setCount('attendanceRecords', 0).catch(() => {});
@@ -1965,7 +1952,7 @@ router.delete('/all', authMiddleware, requirePage('control', 'delete', { tab: 'd
       { module: 'teacher', subType: 'attendance' }
     );
     res.json({ deleted: res1.deletedCount + res2.deletedCount });
-  } catch (e) { return sendError(res, e, 500, 'Failed to process attendance request'); }
+  } catch (e) { return sendError(res, e, isRefusal(e) ? e.status : 500, 'Failed to process attendance request'); }
 });
 
 // Delete attendance records within a date range (inclusive)
@@ -1983,6 +1970,7 @@ router.delete('/clear', authMiddleware, requirePage('control', 'delete', { tab: 
     const start = getStartOfInstitutionDaySync(from);
     const end = getEndOfInstitutionDaySync(to);
     const filter = { date: { $gte: start, $lte: end } };
+    await assertNoClosedRegisters(filter);
     const res1 = await M.ClassAttendance.deleteMany(filter);
     const res2 = await M.StudentAttendance.deleteMany(filter);
     if (res1 && res1.deletedCount > 0) { await countService.modifyCount('attendanceRecords', -res1.deletedCount).catch(() => {}); }
@@ -1999,7 +1987,7 @@ router.delete('/clear', authMiddleware, requirePage('control', 'delete', { tab: 
       { module: 'teacher', subType: 'attendance' }
     );
     res.json({ deleted: res1.deletedCount + res2.deletedCount });
-  } catch (e) { return sendError(res, e, 500, 'Failed to process attendance request'); }
+  } catch (e) { return sendError(res, e, isRefusal(e) ? e.status : 500, 'Failed to process attendance request'); }
 });
 
 // PUT /api/attendance/:id — Update individual attendance record status or remarks
@@ -2085,6 +2073,7 @@ router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'rep
       if (!assertInScope(req, targetDept)) {
         return res.status(403).json({ error: 'Access denied: Attendance session is outside your department scope' });
       }
+      await assertWritable(att.classId, att.date);
       await M.UndoLog.create({
         collectionName: 'attendance',
         label: `Attendance Session: ${att.className || att.classId || 'Class'} (${att.date ? new Date(att.date).toLocaleDateString('en-IN') : 'Date'}) - Period ${att.period || ''}`,
@@ -2110,7 +2099,7 @@ router.delete('/:id', authMiddleware, requirePage('admin', 'delete', { tab: 'rep
       );
     }
     res.json({ deleted: true });
-  } catch (e) { return sendError(res, e, 500, 'Failed to process attendance request'); }
+  } catch (e) { return sendError(res, e, isRefusal(e) ? e.status : 500, 'Failed to process attendance request'); }
 });
 
 router.get('/unmarked-teachers', authMiddleware, requirePage('admin', 'view', { tab: 'reports' }), validate(S['GET /unmarked-teachers']), async (req, res) => {
@@ -2121,7 +2110,7 @@ router.get('/unmarked-teachers', authMiddleware, requirePage('admin', 'view', { 
     const monday = new Date(today);
     monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
     const weekDates = Array.from({ length: 5 }, (_, i) => { const d = new Date(monday); d.setDate(monday.getDate() + i); return todayIST(d); });
-    const assignments = await M.Assignment.find().lean();
+    const assignments = await M.Assignment.find({ endedAt: null }).lean();
     const startMonday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate());
     const endFriday = new Date(startMonday.getTime() + 5 * 86400000);
     const classAttDocs = await M.ClassAttendance.find({

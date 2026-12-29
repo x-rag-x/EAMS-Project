@@ -14,6 +14,7 @@ const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { normalizeYearRange } = require('../utils/yearFormat');
 const { computeCapacity } = require('../services/capacityMeter');
 const { getNextTrackId } = require('../utils/requestIds');
+const { termOfSet } = require('../services/terms/subjectSets');
 
 /**
  * Permissions:
@@ -149,7 +150,6 @@ router.post('/', authMiddleware, validate(S['POST /']), asyncHandler(async (req,
   const existing = await M.SemesterSubjectSet.findOne({
     deptId,
     batch: normBatch,
-    year,
     semester
   }).lean();
 
@@ -172,6 +172,7 @@ router.post('/', authMiddleware, validate(S['POST /']), asyncHandler(async (req,
     batch: normBatch,
     year,
     semester,
+    termId: await termOfSet({ batch: normBatch, semester }),
     classIds: Array.isArray(classIds) ? classIds : [],
     subjects: Array.isArray(subjects) ? subjects : [],
     perClassOverrides: Array.isArray(perClassOverrides) ? perClassOverrides : [],
@@ -436,7 +437,6 @@ router.post('/:id/clone', authMiddleware, validate(S['POST /:id/clone']), asyncH
   const existing = await M.SemesterSubjectSet.findOne({
     deptId: source.deptId,
     batch: normBatch,
-    year: targetYear,
     semester: targetSemester
   }).lean();
 
@@ -457,6 +457,7 @@ router.post('/:id/clone', authMiddleware, validate(S['POST /:id/clone']), asyncH
     batch: normBatch,
     year: targetYear,
     semester: targetSemester,
+    termId: await termOfSet({ batch: normBatch, semester: targetSemester }),
     classIds: [],
     subjects: source.subjects || [],
     perClassOverrides: [],

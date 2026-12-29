@@ -13,9 +13,10 @@ async function hostelScopeMiddleware(req, res, next) {
   try {
     const specials = Array.isArray(req.user.specials) ? req.user.specials : [];
     const isAdmin = isSudoAdmin(req.user);
-    const isPrincipal = isAdmin ||
+    const isPrincipal = !isAdmin && req.user.role !== 'sudo' && (
       req.user.isPrincipal === true ||
-      specials.some(s => s && s.option === 'isPrincipal' && s.value !== false && s.value !== 'false');
+      specials.some(s => s && s.option === 'isPrincipal' && s.value !== false && s.value !== 'false')
+    );
 
     const wardenSpecials = specials.filter(s => s && s.option === 'isWarden' && s.value !== false && s.value !== 'false');
     const isWarden = wardenSpecials.length > 0;

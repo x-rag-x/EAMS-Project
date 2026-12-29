@@ -7,6 +7,8 @@
 const M = require('../../models');
 const { standingOf } = require('./standing');
 const { findSubjects } = require('../attendanceInsights');
+const { activeTerm } = require('../terms/termOf');
+const { semestersOf } = require('../terms/results');
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const isPresent = status => status === 'P' || status === 'PRESENT' || status === 'present';
@@ -49,10 +51,12 @@ async function profile(stu) {
 }
 
 async function attendance(stu, identifiers) {
-  const [standing, record, docs] = await Promise.all([
+  const term = stu.classId ? await activeTerm(String(stu.classId)) : null; // the months are those of the running semester
+  const [standing, semesters, record, docs] = await Promise.all([
     standingOf(stu),
+    semestersOf(stu),
     M.StudentAttendance.findOne({ studentTrackId: stu.trackId }).lean(),
-    M.ClassAttendance.find({ 'periods.records.studentTrackId': { $in: identifiers } }).select('date periods').limit(2000).lean()
+    M.ClassAttendance.find({ 'periods.records.studentTrackId': { $in: identifiers }, ...(term ? { termId: term.trackId } : {}) }).select('date periods').limit(2000).lean()
   ]);
   const records = (record && record.records) || [];
 
@@ -87,7 +91,7 @@ async function attendance(stu, identifiers) {
     .map(m => ({ month: m.month, year: m.year, held: m.held, present: m.present, percentage: Math.round((m.present / m.held) * 100) }));
 
   const { pct, held, present, correction, minimum } = standing;
-  return { percentage: pct, held, present, absent: held - present, correction, minimum, bySubject, byMonth };
+  return { percentage: pct, held, present, absent: held - present, correction, minimum, bySubject, byMonth, semesters: semesters.map(({ subjects: _subjects, ...s }) => s) };
 }
 
 function safeHref(url) {

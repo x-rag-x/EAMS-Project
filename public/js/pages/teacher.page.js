@@ -3318,11 +3318,11 @@ var _memStore = {};
       var infoEl = document.getElementById('lr-student-info');
       if (infoEl) infoEl.textContent = req.studentName + ' (' + req.studentRegNo + ') — ' + req.className;
 
-      var pct = stats.overallPercentage !== undefined ? stats.overallPercentage : 100;
+      var pct = stats.overallPercentage === undefined ? null : stats.overallPercentage;
       var pctEl = document.getElementById('lr-stat-pct');
       if (pctEl) {
-        pctEl.textContent = pct + '%';
-        pctEl.style.color = pct >= 75 ? 'var(--gD)' : '#dc2626';
+        pctEl.textContent = pct === null ? 'No classes yet' : pct + '%';
+        pctEl.style.color = pct === null || pct >= 75 ? 'var(--gD)' : '#dc2626';
       }
 
       var classesEl = document.getElementById('lr-stat-classes');
@@ -12289,7 +12289,37 @@ window.HardOverduePrompt = HardOverduePrompt;
     window.addEventListener('resize', function() { hideMcFilterTip(el); });
   }
 
+  // My classes: the old semester that can still be corrected, and for an advisor the class reps of the next one.
+  var _semesterNotesAt = 0;
+  function loadSemesterNotes(force) {
+    var box = document.getElementById('mc-semesters');
+    if (!box || (!force && Date.now() - _semesterNotesAt < 60000)) return;
+    _semesterNotesAt = Date.now();
+    var roman = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
+    var day = function(ymd) { return new Date(ymd + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' }); };
+    apiCall('GET', '/class-terms?mine=1').then(function(res) {
+      var lines = res.data.open.map(function(o) {
+        return '<p>Sem ' + roman[o.semester] + ', open for correction until ' + day(o.until) + ': ' + escapeHtml(o.classes.join(', ')) + '</p>';
+      });
+      res.data.coming.forEach(function(b) {
+        b.classes.forEach(function(c) {
+          lines.push('<p>' + escapeHtml(c.name) + ' moves to Sem ' + roman[b.semester] + ' on ' + day(b.startDate) + '. ' + (c.reps ? c.reps + (c.reps === 1 ? ' class rep' : ' class reps') + ' chosen.' : 'No class reps chosen yet.') +
+            ' <button type="button" class="mc-sem-btn" data-plan-class="' + escapeHtml(c.classId) + '">' + (c.reps ? 'Change' : 'Choose reps') + '</button></p>');
+        });
+      });
+      box.innerHTML = lines.join('');
+      box.hidden = !lines.length;
+    }).catch(function(err) { _semesterNotesAt = 0; console.error('The semester notes could not be loaded:', err); });
+    if (box.dataset.bound) return;
+    box.dataset.bound = '1';
+    box.addEventListener('click', function(event) {
+      var button = event.target.closest('[data-plan-class]');
+      if (button) window.MusterClassPlan.open(button.dataset.planClass, { onSaved: function() { loadSemesterNotes(true); } });
+    });
+  }
+
   function initMyClassesPage() {
+    loadSemesterNotes(false);
     var clsSelect = document.getElementById('mc-filter-class');
     var activeClass = '';
     if (clsSelect) {

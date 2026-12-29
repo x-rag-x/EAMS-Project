@@ -432,3 +432,7 @@
 @media(max-width:620px){.sxr .sx-requests{--w:min(200px,calc((100vw - 44px)/2))}.sxr .sx-requests .g3,.sxr .sx-requests .g4{grid-template-columns:minmax(0,1fr)}.sxr .sx-requests .two2{grid-template-columns:minmax(0,1fr)}.sxr .sx-requests .card{padding:20px 18px}.sxr .sx-requests .seg label{font-size:12px;padding:0 4px;min-width:0;white-space:normal;text-align:center;line-height:1.2}.sxr .sx-requests .seg label svg{display:none}.sxr .sx-requests .sx-actions{flex-direction:column;align-items:stretch}}
 
 @media(prefers-reduced-motion:reduce){.sxr *{animation:none!important;transition:none!important}}
+
+/* Attendance: one card for each semester */
+.sxr .sx-attendance .sems{margin-top:20px}
+.sxr .sx-attendance .sems .mos{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}

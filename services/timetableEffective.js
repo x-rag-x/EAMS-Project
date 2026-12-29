@@ -7,6 +7,7 @@ const { todayIST } = require('../utils/institutionTime');
 const { isPristineDraft } = require('./pristineDraft');
 const { skipsDateWait } = require('../public/js/shared/ttEffectiveDate.shared');
 const ttRulebook = require('./ttRulebook');
+const { targetOf, timetablesOn } = require('./terms/target');
 
 // LRU / TTL cache for effective read model
 const effectiveCache = new Map();
@@ -133,7 +134,8 @@ async function getEffective({ env = 'production', workspaceId = null, deptId = n
     throw new Error(`Workspace not found: ${workspaceId}`);
   }
 
-  // Load drafts for this workspace
+  // Load drafts for this workspace. One for a coming semester has no Production behind its drafts.
+  const target = await targetOf(ws);
   const draftQuery = { workspaceId: ws._id };
   if (filterClassIds.length > 0) {
     draftQuery.classId = filterClassIds.length === 1 ? filterClassIds[0] : { $in: filterClassIds };
@@ -141,7 +143,7 @@ async function getEffective({ env = 'production', workspaceId = null, deptId = n
   const drafts = await M.WorkspaceClassDraft.find(draftQuery).lean();
   const draftMap = new Map();
   for (const d of drafts) {
-    if (!showUntouched && isPristineDraft(d)) continue;
+    if (!showUntouched && !target && isPristineDraft(d)) continue;
     draftMap.set(String(d.classId), d);
   }
 
@@ -166,7 +168,14 @@ async function getEffective({ env = 'production', workspaceId = null, deptId = n
   const allTargetIds = Array.from(targetClassIdSet);
 
   // Fetch production copies for all candidate classes
-  const prodDocs = await M.SectionTimetable.find({ classId: { $in: allTargetIds } }).lean();
+  let prodDocs = await M.SectionTimetable.find({ classId: { $in: allTargetIds } }).lean();
+  const setOf = new Map();
+  if (target) {
+    const classes = await M.Class.find({ _id: { $in: allTargetIds } }).lean();
+    const view = await timetablesOn(target.dateFor(classes), { classes, prodDocs, workspaceId: ws._id });
+    prodDocs = view.prodDocs;
+    view.classes.forEach(c => setOf.set(String(c._id), c.timingSetCode));
+  }
   const prodMap = new Map();
   for (const p of prodDocs) {
     prodMap.set(String(p.classId), p);
@@ -244,7 +253,7 @@ async function getEffective({ env = 'production', workspaceId = null, deptId = n
     }
   }
 
-  return results;
+  return target ? results.map(r => ({ ...r, timingSetCode: setOf.get(String(r.classId)) || null })) : results;
 }
 
 /**
@@ -338,7 +347,7 @@ async function resolveCommittedMatrixForClass(commit, classId, className, prodSl
   let changedSlots = Array.isArray(commitClassMeta?.changedSlots) ? commitClassMeta.changedSlots : null;
   let ccGrid = Array.isArray(commitClassMeta?.grid) ? commitClassMeta.grid : null;
 
-  if ((!changedSlots || !changedSlots.length) && (!ccGrid || !ccGrid.length) && isModelQueryable(M.TimetableCommitClass, 'findOne')) {
+  if ((commit.forNewTerm || !changedSlots || !changedSlots.length) && (!ccGrid || !ccGrid.length) && isModelQueryable(M.TimetableCommitClass, 'findOne')) {
     const ccDoc = await safeExec(M.TimetableCommitClass.findOne({ commitTrackId: commit.trackId, classId }));
     if (ccDoc) {
       if (Array.isArray(ccDoc.changedSlots) && ccDoc.changedSlots.length > 0) changedSlots = ccDoc.changedSlots;
@@ -348,7 +357,13 @@ async function resolveCommittedMatrixForClass(commit, classId, className, prodSl
 
   let grid = [];
   let slots = {};
-  if (Array.isArray(changedSlots) && changedSlots.length > 0) {
+  if (commit.forNewTerm) {
+    // The live timetable is of the old semester: a push for a new one is always the whole timetable
+    const draft = commit.workspaceId && isModelQueryable(M.WorkspaceClassDraft, 'findOne')
+      ? await safeExec(M.WorkspaceClassDraft.findOne({ workspaceId: commit.workspaceId, classId, submittedTrackId: commit.trackId })) : null;
+    grid = TTBlocks.blocksOf((draft && draft.grid) || ccGrid || []);
+    slots = gridToSlotsObj(grid, className);
+  } else if (Array.isArray(changedSlots) && changedSlots.length > 0) {
     grid = TTBlocks.blocksOf(applyChangedSlotsToGrid(prodSlots || {}, changedSlots));
     slots = gridToSlotsObj(grid, className);
   } else if (Array.isArray(ccGrid) && ccGrid.length > 0) {
@@ -447,6 +462,18 @@ function buildCommitNotice(commit, classId, windowOrNow = null, maybeNow = null,
 }
 
 /**
+ * The production version in force on a day: the latest effective date on or before it, and of the same date the newest.
+ * A version without a date is the baseline, older than every dated one.
+ */
+function versionOn(versions, dateKey) {
+  const keyOf = v => v.effectiveDateKey || '';
+  return (versions || []).filter(v => keyOf(v) <= dateKey).reduce((best, v) => {
+    if (!best || keyOf(v) > keyOf(best)) return v;
+    return keyOf(v) === keyOf(best) && Number(v.version || 0) > Number(best.version || 0) ? v : best;
+  }, null);
+}
+
+/**
  * Shared internal resolution logic for resolving a single class on a target calendar date.
  */
 async function resolveClassTimetableInternal({
@@ -533,8 +560,12 @@ async function resolveClassTimetableInternal({
 
   // 2. If a deployed commit exists and target date is BEFORE its effective date
   // (e.g. evening window on 14th deployed for 15th, and target date is 14th)
-  if (deployedCommit && deployedCommit.effKey && targetDateKey < deployedCommit.effKey) {
-    let olderVersion = versionsMap.get(String(classId));
+  // The version that is live names its own first day; a class left without a timetable by a semester switch has only that
+  const versions = versionsMap.get(String(classId)) || [];
+  const liveVersion = currentHeadTrackId && versions.find(v => v.commitTrackId === currentHeadTrackId);
+  const liveFrom = (liveVersion && liveVersion.effectiveDateKey) || (deployedCommit && deployedCommit.effKey) || '';
+  if (liveFrom && targetDateKey < liveFrom) {
+    let olderVersion = versionOn(versionsMap.get(String(classId)), targetDateKey);
     const isVerFindOneMocked = M.TimetableVersion && (Object.prototype.hasOwnProperty.call(M.TimetableVersion, 'findOne') || (mongoose.Model && M.TimetableVersion.findOne !== mongoose.Model.findOne));
     if (!olderVersion && (mongoose.isValidObjectId(classId) || isVerFindOneMocked) && isModelQueryable(M.TimetableVersion, 'findOne')) {
       try {
@@ -542,6 +573,7 @@ async function resolveClassTimetableInternal({
           M.TimetableVersion.findOne({
             classId,
             type: 'production',
+            status: { $ne: 'withdrawn' },
             version: { $lt: currentHeadVersion },
             $or: [
               { effectiveDateKey: { $ne: '', $lte: targetDateKey } },
@@ -549,7 +581,7 @@ async function resolveClassTimetableInternal({
               { effectiveDateKey: null },
               { effectiveDateKey: { $exists: false } }
             ]
-          }).sort({ version: -1, createdAt: -1 })
+          }).sort({ effectiveDateKey: -1, version: -1, createdAt: -1 })
         );
       } catch (_) {}
     }
@@ -577,8 +609,8 @@ async function resolveClassTimetableInternal({
     }
 
     // Fallback: invert changedSlots delta from TimetableCommitClass if available
-    const ccKey = `${deployedCommit.commit.trackId}:${String(classId)}`;
-    const commitClass = commitClassesMap.get(ccKey) || (isModelQueryable(M.TimetableCommitClass, 'findOne')
+    const ccKey = deployedCommit ? `${deployedCommit.commit.trackId}:${String(classId)}` : '';
+    const commitClass = commitClassesMap.get(ccKey) || (deployedCommit && isModelQueryable(M.TimetableCommitClass, 'findOne')
       ? await safeExec(M.TimetableCommitClass.findOne({ commitTrackId: deployedCommit.commit.trackId, classId }))
       : null);
     if (commitClass && Array.isArray(commitClass.changedSlots) && commitClass.changedSlots.length > 0) {
@@ -726,13 +758,13 @@ async function getBatchTimetables(classIds = [], date = null, options = {}) {
     try {
       const rawVersions = await safeExec(M.TimetableVersion.find({
         classId: { $in: validVersionClassIds },
-        type: 'production'
+        type: 'production',
+        status: { $ne: 'withdrawn' } // of a semester switch that was undone
       }).sort({ version: -1, createdAt: -1 }));
       for (const v of (rawVersions || [])) {
         const cid = String(v.classId);
-        if (!versionsMap.has(cid)) {
-          versionsMap.set(cid, v);
-        }
+        if (!versionsMap.has(cid)) versionsMap.set(cid, []);
+        versionsMap.get(cid).push(v);
       }
     } catch (_) {}
   }

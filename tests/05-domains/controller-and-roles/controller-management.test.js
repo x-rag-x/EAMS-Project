@@ -19,7 +19,11 @@ const API = '/api/controller';
 describe('v3.11 Controller management', () => {
   let app, cse, ece, clsA, clsE, hod, eceHod, principal, sudo, anu, priya, ravi;
   const as = (who, method, path, body) => { const r = request(app)[method](API + path).set(who.authHeader); return body ? r.send(body) : r; };
-  const setRight = (role, key, on, who = sudo) => as(who, 'put', '/rights', { role, key, on });
+  const setRight = async (role, key, on) => {
+    await M.Settings.updateOne({ key: 'controllerRights' }, { $set: { [`value.${role}.${key}`]: on } }, { upsert: true });
+    invalidateSettingsCache('controllerRights');
+    return { status: 200 };
+  };
 
   before(async () => { await startMongo({ replicaSet: true }); app = getApp(); });
   after(() => stopMongo({ drop: true }));
@@ -138,17 +142,18 @@ describe('v3.11 Controller management', () => {
     assert.equal((await as(hod, 'post', path, { op: 'resume' })).status, 403);
   });
 
-  it('lets only the Sudo Admin change rights, and the server refuses what is off', async () => {
-    assert.equal((await setRight('hod', 'export', false, hod)).status, 403);
-    assert.equal((await setRight('hod', 'export', false, principal)).status, 403);
-    assert.equal((await setRight('principal', 'approveUnlockRequest', true)).status, 400, 'the Principal can never have it');
-    assert.equal((await setRight('actingHod', 'setDeptLeavePolicy', true)).status, 400);
+  it('blocks Sudo Admin from Controller Portal and /rights (strict Principal separation)', async () => {
+    assert.equal((await as(sudo, 'get', '/init')).status, 403);
+    assert.equal((await as(sudo, 'get', '/management')).status, 403);
+    assert.equal((await as(sudo, 'get', '/rights')).status, 403);
+    assert.equal((await as(sudo, 'put', '/rights', { role: 'hod', key: 'export', on: false })).status, 403);
+    assert.equal((await as(hod, 'put', '/rights', { role: 'hod', key: 'export', on: false })).status, 403);
+    assert.equal((await as(principal, 'put', '/rights', { role: 'hod', key: 'export', on: false })).status, 403);
     assert.notEqual((await as(hod, 'get', '/export/defaulters.csv')).status, 403);
-    assert.equal((await setRight('hod', 'export', false)).status, 200);
+    await setRight('hod', 'export', false);
     assert.equal((await as(hod, 'get', '/export/defaulters.csv')).status, 403);
     assert.equal((await as(hod, 'get', '/init')).body.capabilities.export, false);
     assert.notEqual((await as(principal, 'get', '/export/defaulters.csv')).status, 403, 'other roles keep it');
-    assert.equal(await M.SettingHistory.countDocuments({ key: 'controllerRights' }), 1);
     const read = await as(hod, 'get', '/rights');
     assert.equal(read.body.data.mine, 'hod'); assert.equal(read.body.data.canEdit, false); assert.equal(read.body.data.values.hod.export, false);
   });

@@ -46,6 +46,7 @@ const MAP = [
   // ── Attendance ──
   del('StudentAttendance', 'Attendance', 20, 'Attendance totals. Arrear students keep theirs.', byTrack('studentTrackId')),
   del('AttendanceAdjustment', 'Attendance', 20, 'Corrections that are part of the totals. Arrear students keep theirs.', byEither('studentId', 'studentTrackId')),
+  del('TermResult', 'Attendance', 20, 'Final numbers of each semester. Arrear students keep theirs.', byEither('studentId', 'studentTrackId')),
   also('remove', del('AttendanceEntitlement', 'Attendance', 20, 'Day-by-day attendance entitlements.', ctx => ({ studentTrackId: { $in: leavingTracks(ctx) } }))),
   also('remove', del('LiveSessionsAtt', 'Attendance', 20, 'Day-by-day QR marks.', leavingByEither)),
   also('class', del('ClassAttendance', 'Attendance', 30, 'Daily registers of the batch’s classes.', byClassRef('classId'))),
@@ -91,6 +92,9 @@ const MAP = [
   // ── The batch's classes ──
   entry('Class', 'Classes', 'flag', false, 99, 'Stays in Muster with its subjects, marked archived: hidden from dropdowns, still shown in the Classes and Subjects tabs.', ctx => ({ _id: { $in: ctx.classIds } })),
   keep('Assignment', 'Classes', 'Classes and subjects are not archived; the links stay with them.'),
+  keep('Term', 'Classes', 'The semester dates of the batch; holds no student data.'),
+  keep('ClassTerm', 'Classes', 'What a class had in each semester; stays with the class.'),
+  keep('TermRollover', 'Classes', 'The record of each semester change; holds no student data.'),
   keep('ClassSubjectSet', 'Classes', 'Classes and subjects are not archived; the links stay with them.'),
   keep('CurriculumAssignment', 'Classes', 'Classes and subjects are not archived; the links stay with them.'),
   keep('SemesterSubjectSet', 'Classes', 'Classes and subjects are not archived; the links stay with them.'),
