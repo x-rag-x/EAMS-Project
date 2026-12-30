@@ -18,8 +18,8 @@ const helpers = require('../../../services/export/builders/helpers');
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
 
 describe('Semester change, phase 0', () => {
-  let app; let cse; let sudo; const classes = {}; const students = {};
-  const send = (method, path, body) => request(app)[method](path).set('Authorization', `Bearer ${sudo.token}`).send(body);
+  let app; let cse; let sudo; let principal; const classes = {}; const students = {};
+  const send = (method, path, body, who = sudo) => request(app)[method](path).set('Authorization', `Bearer ${who.token}`).send(body);
 
   before(async () => {
     await startMongo({ replicaSet: true });
@@ -27,6 +27,7 @@ describe('Semester change, phase 0', () => {
     app = getApp();
     cse = await createDepartment({ code: 'CSE', name: 'Computer Science' });
     sudo = await mintAuthSession('sudo', { fullName: 'QA Sudo' });
+    principal = await mintAuthSession('principal', { fullName: 'QA Principal' });
     for (const [i, sem] of ROMAN.entries()) {
       classes[sem] = await createClass(cse, { name: `SEM ${sem} A`, year: ROMAN[Math.floor(i / 2)], sem, batch: `${2026 - Math.floor(i / 2)}-${2030 - Math.floor(i / 2)}` });
       students[sem] = await M.Student.create({
@@ -115,7 +116,7 @@ describe('Semester change, phase 0', () => {
       batch: classes.VI.batch, year: 3, sem: 6, classId: String(classes.VI._id), departmentCode: 'CSE', date: day,
       periods: [1, 2].map(n => ({ periodNumbers: [n], subjectTrackId: 'S', teacherTrackId: 'T', markedBy: 'QA', markedAt: day, records: [{ studentTrackId: 'TR-S-VI', status: n === 1 ? 'P' : 'AB' }] }))
     });
-    const res = await send('post', '/api/controller/defaulters/adjust', { studentTrackIds: ['TR-S-VI'], mode: 'target', targetPct: 75, reason: 'Medical reasons' });
+    const res = await send('post', '/api/controller/defaulters/adjust', { studentTrackIds: ['TR-S-VI'], mode: 'target', targetPct: 75, reason: 'Medical reasons' }, principal);
     assert.equal(res.status, 200, JSON.stringify(res.body));
     const saved = await M.AttendanceAdjustment.findOne({ studentTrackId: 'TR-S-VI' }).lean();
     assert.equal(saved && saved.semester, 6, JSON.stringify(res.body));

@@ -1,13 +1,5 @@
 /* global getUserRoleCategory */ // js/core/session.js
-function escapeHtml(str) {
-  if (str === null || str === undefined) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+/* Global escapeHtml is provided by js/core/session.js (loaded before teacher.page.js). */
 
 // State
 var _memStore = {};
@@ -12686,21 +12678,22 @@ window.HardOverduePrompt = HardOverduePrompt;
   window.renderDefaultersListMC = renderDefaultersListMC;
 
   function exportMyClassesActiveTab() {
+    let rows;
     if (_myClassesActiveTab === 'stu') {
-      var rows = [['#', 'Reg No', 'Name', 'Class', 'Section', 'Department']];
+      rows = [['#', 'Reg No', 'Name', 'Class', 'Section', 'Department']];
       (_mcCachedData.stu || []).forEach(function(s, i) {
         rows.push([i + 1, s.regNo || '', s.name || s.fullName || '', s.className || '', s.section || 'A', s.deptName || '']);
       });
       downloadCSV(rows, 'MyClasses_Students');
     } else if (_myClassesActiveTab === 'att') {
-      var rows = [['#', 'Student Name', 'Reg No', 'Class', 'Subject', 'Total Hours', 'Present Hours', 'Attendance %']];
+      rows = [['#', 'Student Name', 'Reg No', 'Class', 'Subject', 'Total Hours', 'Present Hours', 'Attendance %']];
       (_mcCachedData.att || []).forEach(function(r, i) {
         var pct = r.total ? Math.round(r.present / r.total * 100) : 0;
         rows.push([i + 1, r.studentName || '', r.regNo || '', r.className || '', r.subjectName || '', r.total || 0, r.present || 0, pct + '%']);
       });
       downloadCSV(rows, 'MyClasses_Attendance');
     } else if (_myClassesActiveTab === 'def') {
-      var rows = [['#', 'Name', 'Reg No', 'Class', 'Subject', 'Present', 'Total', '%']];
+      rows = [['#', 'Name', 'Reg No', 'Class', 'Subject', 'Present', 'Total', '%']];
       (_mcCachedData.def || []).forEach(function(r, i) {
         rows.push([i + 1, r.name || r.fullName || '', r.regNo || '', r.className || '', r.subjectName || '', r.present || 0, r.total || 0, r.pct + '%']);
       });

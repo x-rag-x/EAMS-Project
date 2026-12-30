@@ -69,7 +69,8 @@ test('BUG-115 for a double class only teachers who are free in both periods are 
   const list = page.locator('#fsf-faculty-list');
   await expect(list).toContainText('Sita Raman');
   await expect(list).not.toContainText('Ravi Shankar');
-  await page.locator('#fsf-period').selectOption('2');
+  await page.locator('#cdd-trig-fsf-period').click();
+  await page.locator('.tt-custom-dropdown.is-open .tt-dropdown-item[data-val="2"]').click();
   await expect(page.locator('#fsf-results-summary')).toContainText('free in period 2 on');
   await expect(list).toContainText('Ravi Shankar');
 });
@@ -77,21 +78,21 @@ test('BUG-115 for a double class only teachers who are free in both periods are 
 test('BUG-116 a clash is named, and declining asks for a reason', async ({ page }) => {
   await askFor('ravi', seed.dates.monday, 1);
   await open(page, 'ravi', '/teacher/leaves');
-  await page.locator('#tab-tl-sub-inbox').click();
-  const row = page.locator('#tl-sub-inbox-tbody tr').filter({ hasText: 'Meena Lakshmi' });
+  await page.locator('#tab-tl-duties').click();
+  const row = page.locator('#tl-pending-subs-wrap .tl-pending-sub-card').filter({ hasText: 'Meena Lakshmi' });
   await row.getByRole('button', { name: 'Accept' }).click();
   await expect(page.locator('body')).toContainText('Schedule clash: you already have II CSE D');
   await expect(row).not.toContainText('Retry');
   await expect(row.getByRole('button', { name: 'Accept' })).toBeEnabled();
 
-  await row.getByRole('button', { name: 'Reject' }).click();
+  await row.getByRole('button', { name: 'Decline' }).click();
   const ask = page.locator('#eams-popup-window-bg');
   await ask.locator('#eams-popup-confirm-btn').click();
   await expect(ask).toBeVisible();
   await expect(ask.getByRole('alert')).toHaveText('Please enter a reason before declining.');
   await ask.locator('#eams-popup-input').fill('I have a class then');
   await ask.locator('#eams-popup-confirm-btn').click();
-  await expect(row).toContainText('Declined: I have a class then');
+  await expect(row).toHaveCount(0);
 });
 
 test('BUG-055 the week view shows the periods that are really taken over', async ({ page, browser }) => {
@@ -179,9 +180,11 @@ test('BUG-120 the dashboard shows a dash until the server has answered', async (
 
 test('BUG-121 every tab of My Leaves has its own address', async ({ page }) => {
   await open(page, 'ravi', '/teacher/leaves/substitutes');
-  await expect(page.locator('#tab-tl-sub-inbox')).toHaveClass(/\bact\b/);
-  await expect(page.locator('#cont-tl-sub-inbox')).toBeVisible();
+  await expect(page.locator('#tab-tl-duties')).toHaveClass(/\bact\b/);
+  await expect(page.locator('#cont-tl-duties')).toBeVisible();
   await expect(page.locator('#cont-tl-apps')).toBeHidden();
+  await page.locator('#tab-tl-apps').click();
+  await expect(page).toHaveURL(/\/teacher\/leaves\/applications$/);
   await page.locator('#tab-tl-duties').click();
   await expect(page).toHaveURL(/\/teacher\/leaves\/duties$/);
   await page.reload();

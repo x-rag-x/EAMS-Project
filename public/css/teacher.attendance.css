@@ -1,5 +1,5 @@
 /* teacher.attendance.css: the redesigned Take Attendance tab and its session views.
- * Generated mechanically from dev/plan/ongoing/teacher-take-attendance/*.dc.html (tokens, sizes, radii, shadows,
+ * Generated mechanically from dev/plan/ongoing/teacher-take-attendance/ (dc.html files) (tokens, sizes, radii, shadows,
  * pills, tiles, save bar, animations and breakpoints are the design's own). Everything is scoped under #pg-att so
  * nothing leaks into other tabs. Differences from the design: the design's .pg container is #pg-att itself;
  * keyframes are prefixed ta-; the sidebar/top bar rules are dropped (the existing shell stays);
@@ -336,7 +336,7 @@
 #pg-att .ring::before{content:"";position:absolute;inset:8px;border-radius:50%;background:var(--rb,#12301a)}
 #pg-att .ring span{position:relative;font-size:22px;font-weight:700}
 #pg-att .ring small{position:relative;display:block;margin-top:-4px;font-size:10px;font-weight:600;opacity:.75;text-align:center}
-@keyframes ta-pulse{from{box-shadow:0 0 0 0 rgba(245,158,11,.55)}to{box-shadow:0 0 0 10px rgba(245,158,11,0)}}
+@keyframes ta-pulse-ring{from{box-shadow:0 0 0 0 rgba(245,158,11,.55)}to{box-shadow:0 0 0 10px rgba(245,158,11,0)}}
 @keyframes ta-blink{50%{opacity:.35}}
 @keyframes ta-inrow{from{opacity:0;transform:translateY(-6px);background:#fff8e1}to{opacity:1;transform:none}}
 @media(max-width:900px){#pg-att .cnts{grid-template-columns:repeat(2,minmax(0,1fr))}#pg-att .two{grid-template-columns:minmax(0,1fr)}}
@@ -368,7 +368,7 @@
 #pg-att .nt.now{background:#fff3d6;color:#92400e}
 #pg-att .nt.sub{background:#efe9ff;color:#5b21b6}
 #pg-att .nt.later{background:#f1f5f0;color:#6b7f6b}
-#pg-att .nt.now i{width:8px;height:8px;border-radius:50%;background:#f59e0b;animation:ta-pulse 1.6s ease-out infinite}
+#pg-att .nt.now i{width:8px;height:8px;border-radius:50%;background:#f59e0b;animation:ta-pulse-ring 1.6s ease-out infinite}
 #pg-att .rd{width:20px;height:20px;border-radius:50%;border:2px solid #c4d2c1}
 #pg-att .srow[aria-pressed="true"] .rd{border:6px solid #2e7d32}
 #pg-att .srow:disabled .rd{border-style:dashed}

@@ -784,7 +784,6 @@
 
 @keyframes rbTextFlashOnce {
   0%, 45% { color: #9a3412; }
-  100%    {}
 }
 
 a.tt-rule-link {

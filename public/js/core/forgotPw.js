@@ -38,12 +38,33 @@
     var opts = options || {};
     var state = { resetId: '', token: '', username: opts.username || '', email: opts.email || '', until: 0, timer: 0 };
 
-    function screen(title, lead, fields, submitLabel, onSubmit, extra) {
+    var CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5.5 12.5 4.3 4.3L18.5 8"></path></svg>';
+    var BACK_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"></path></svg>';
+
+    function makeProg(step) {
+      var wrap = el('div', { class: 'fp-prog', 'aria-hidden': 'true' });
+      for (var i = 1; i <= 3; i++) {
+        wrap.appendChild(el('i', { class: i < step ? 'd' : (i === step ? 'on' : '') }));
+      }
+      wrap.appendChild(el('span', { text: 'Step ' + step + ' of 3' }));
+      return wrap;
+    }
+
+    function screen(title, lead, fields, submitLabel, onSubmit, extra, stepNum, backFn) {
       clearInterval(state.timer);
       box.textContent = '';
+      var backBtn = el('button', { type: 'button', class: 'fp-mob-back', 'aria-label': 'Back', onclick: function () {
+        clearInterval(state.timer);
+        if (backFn) backFn();
+        else if (opts.onCancel) opts.onCancel();
+      } });
+      backBtn.innerHTML = BACK_SVG;
+      var mobHead = el('div', { class: 'fp-mob-hd' }, [backBtn, el('h2', { text: 'Forgot password' })]);
       var error = el('div', { class: 'fp-error', role: 'alert', hidden: true });
       var button = el('button', { type: 'submit', class: 'fp-main', text: submitLabel });
       var form = el('form', { class: 'fp-form', novalidate: true }, [
+        mobHead,
+        stepNum ? makeProg(stepNum) : null,
         el('h2', { class: 'fp-title', text: title }), el('p', { class: 'fp-lead', text: lead }), error
       ].concat(fields.map(function (f) { return f.row || f; }), [button, extra || null]));
       form.addEventListener('submit', function (e) {
@@ -79,30 +100,52 @@
     function stepWho() {
       var user = field('fp-user', 'Username', { type: 'text', autocomplete: 'username', maxlength: 120, value: state.username });
       var mail = field('fp-mail', 'Email on your account', { type: 'email', autocomplete: 'email', maxlength: 254, value: state.email });
-      screen('Forgot your password?', 'We send a 6-digit code to the email saved on your account.', [user, mail], 'Send the code', function () {
+      screen('Which account is it?', 'We send a 6-digit code to the email saved on your account.', [user, mail], 'Send the code', function () {
         state.username = user.input.value.trim();
         state.email = mail.input.value.trim();
         if (!state.username || !state.email) throw new Error('Enter your username and email.');
         return send();
-      }, back(opts.cancelLabel));
+      }, back(opts.cancelLabel), 1, opts.onCancel);
     }
 
     function stepCode() {
-      var code = field('fp-code', '6-digit code', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, class: 'fp-input fp-code', placeholder: '••••••' });
-      code.input.addEventListener('input', function () { code.input.value = code.input.value.replace(/\D/g, '').slice(0, 6); });
+      var codeInput = el('input', { id: 'fp-code', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, class: 'fp-input fp-code', placeholder: '••••••', required: true });
+      var boxes = el('div', { class: 'fp-otp-boxes', 'aria-hidden': 'true' });
+      var boxEls = [];
+      for (var bi = 0; bi < 6; bi++) {
+        var sp = el('span', { class: bi === 0 ? 'on' : '' });
+        boxEls.push(sp);
+        boxes.appendChild(sp);
+      }
+      function syncBoxes() {
+        var v = codeInput.value;
+        boxEls.forEach(function (sp, idx) {
+          sp.textContent = v[idx] || '';
+          sp.className = v[idx] ? 'f' : (idx === v.length ? 'on' : '');
+        });
+      }
+      codeInput.addEventListener('input', function () {
+        codeInput.value = codeInput.value.replace(/\D/g, '').slice(0, 6);
+        syncBoxes();
+      });
+      var otpWrap = el('div', { class: 'fp-otp-wrap' }, [codeInput, boxes]);
+      var code = { input: codeInput, row: el('div', { class: 'fp-field' }, [el('label', { for: 'fp-code', text: '6-digit code' }), otpWrap]) };
       var again = el('button', { type: 'button', class: 'fp-link', disabled: true });
       again.addEventListener('click', function () {
         again.disabled = true;
         send().catch(function (err) { again.textContent = err.message; });
       });
-      screen('Check your email', 'If the username and email belong together, a code is on its way. It works for ' + (state.minutes || 10) + ' minutes. No email? Look in spam, or ask your department office which email is saved.',
-        [code], 'Check the code', function () {
+      var tip = el('div', { class: 'fp-tip-box' });
+      tip.appendChild(el('b', { text: 'No email? ' }));
+      tip.appendChild(document.createTextNode('Look in spam, or ask your department office which email is saved.'));
+      screen('Check your email', 'If the username and email belong together, a code is on its way. It works for ' + (state.minutes || 10) + ' minutes.',
+        [code, tip], 'Check the code', function () {
           if (code.input.value.length !== 6) throw new Error('Enter all 6 digits.');
           return post('verify', { resetId: state.resetId, code: code.input.value }).then(function (res) {
             state.token = res.data.token;
             stepPassword();
           });
-        }, el('div', { class: 'fp-links' }, [again, back(opts.cancelLabel)]));
+        }, el('div', { class: 'fp-links' }, [again, back(opts.cancelLabel)]), 2, stepWho);
       state.until = Date.now() + 60000;
       function tick() {
         var left = Math.ceil((state.until - Date.now()) / 1000);
@@ -117,16 +160,43 @@
     function stepPassword() {
       var next = field('fp-new', 'New password', { type: 'password', autocomplete: 'new-password', maxlength: 72 });
       var again = field('fp-again', 'New password again', { type: 'password', autocomplete: 'new-password', maxlength: 72 });
+      var ruleSpecs = [
+        ['8 characters', function (v) { return v.length >= 8; }],
+        ['Capital letter', function (v) { return /[A-Z]/.test(v); }],
+        ['Small letter', function (v) { return /[a-z]/.test(v); }],
+        ['Number', function (v) { return /\d/.test(v); }],
+        ['Symbol', function (v) { return /[^A-Za-z0-9]/.test(v); }]
+      ];
+      var rulesList = el('ul', { class: 'fp-rules', 'aria-label': 'Password strength progress' });
+      var ruleItems = ruleSpecs.map(function (spec) {
+        var li = el('li');
+        li.innerHTML = CHECK_SVG;
+        li.appendChild(document.createTextNode(spec[0]));
+        rulesList.appendChild(li);
+        return { el: li, test: spec[1] };
+      });
+      var sameNote = el('p', { class: 'fp-same', 'aria-live': 'polite' });
+      function syncProgress() {
+        var v = next.input.value;
+        var v2 = again.input.value;
+        // Chips show progress only — never disable the Save button (server enforces policy).
+        ruleItems.forEach(function (r) { r.el.classList.toggle('ok', r.test(v)); });
+        if (!v2) { sameNote.textContent = ''; }
+        else if (v === v2) { sameNote.textContent = 'Both are the same'; sameNote.style.color = '#1b5e20'; }
+        else { sameNote.textContent = 'The two passwords are not the same yet'; sameNote.style.color = '#b42318'; }
+      }
+      next.input.addEventListener('input', syncProgress);
+      again.input.addEventListener('input', syncProgress);
       var show = el('input', { type: 'checkbox', id: 'fp-show' });
       show.addEventListener('change', function () { next.input.type = again.input.type = show.checked ? 'text' : 'password'; });
-      screen('Choose a new password', 'Use at least 8 characters with a capital letter, a small letter, a number and a symbol.',
-        [next, again, el('label', { class: 'fp-check', for: 'fp-show' }, [show, el('span', { text: 'Show password' })])], 'Save the new password', function () {
+      screen('Choose a new password', 'Pick one you have not used on Muster before.',
+        [next, rulesList, again, sameNote, el('label', { class: 'fp-check', for: 'fp-show' }, [el('span', { text: 'Show password' }), show])], 'Save the new password', function () {
           if (next.input.value !== again.input.value) throw new Error('The two passwords are not the same.');
           return post('finish', { resetId: state.resetId, token: state.token, newPassword: next.input.value }).then(function (res) {
             box.textContent = '';
             if (opts.onDone) opts.onDone(res.message, state.username);
           });
-        }, back(opts.cancelLabel));
+        }, back(opts.cancelLabel), 3, opts.onCancel);
     }
 
     if (opts.username && opts.email && opts.auto) {

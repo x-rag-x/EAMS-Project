@@ -33,7 +33,7 @@ test('BUG-041 the facility audit trail lists a change of a room', async ({ page 
   expect(answer.error, JSON.stringify(answer)).toBeUndefined();
   await open(page, 'sudo', '/rooms/audit');
   const row = page.locator('#tbody-audit-logs tr, table:visible tbody tr').first();
-  await expect(row).toContainText('TR-LOG-');
+  await expect(row).toContainText(/AUD-\d{2}-\d{6}/);
   await expect(row).toContainText('Room Capacity Changed');
   await expect(row).toContainText('Test sudo');
 });

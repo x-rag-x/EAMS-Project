@@ -228,4 +228,24 @@
 @keyframes mkShow{to{visibility:visible}}
 /* carried over from /home: it is already on screen, so nothing comes in again */
 .pl-cont.pl-card .plm{animation:none}
+/* Mobile App Hub & loader palette (<= 768px only; desktop stays untouched) */
+@media (max-width: 768px) {
+  .ws-controller { --c: #1b5e20; --k: #ffffff; --mix: 14%; }
+  .ws-teacher    { --c: #a5d6a7; --k: #0c3311; --mix: 26%; }
+  .ws-timetable  { --c: #2e7d32; --k: #ffffff; --mix: 14%; }
+  .ws-rooms      { --c: #dde7da; --k: #1a2e1a; --mix: 36%; --s2: #c9d8c5; }
+  .ws-share      { --c: #cfe6d0; --k: #0c3311; --mix: 34%; --s2: #b9dbb9; }
+  .ws-bulk       { --c: #e3eae1; --k: #3c553c; --mix: 40%; }
+  .ws-export     { --c: #d6ead6; --k: #0c3311; --mix: 38%; }
+  .ws-admin      { --c: #1b5e20; --k: #ffffff; --mix: 12%; }
+  .ws-manage     { --c: #cfe6d0; --k: #0c3311; --mix: 34%; }
+  .ws-control    { --c: #2e7d32; --k: #ffffff; --mix: 14%; }
+  .ws-settings   { --c: #d6ead6; --k: #0c3311; --mix: 38%; }
+  .ws-logs       { --c: #e3eae1; --k: #1a2e1a; --mix: 40%; --s2: #c2d2be; }
+  .ws-hostel     { --c: #1b5e20; --k: #ffffff; --mix: 10%; }
+  .ws-controller .c-bar svg { background: #66bb6a !important; }
+  .ws-controller .c-bar:nth-child(3) svg { background: #f0a92e !important; }
+  .ws-controller .hb-art path[fill="#15173D"] { fill: #66bb6a; }
+  .ws-controller .hb-art path[fill="#FF5B3D"] { fill: #f0a92e; }
+}
 @media print{.plr{display:none!important}}

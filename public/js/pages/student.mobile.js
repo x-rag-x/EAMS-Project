@@ -17,6 +17,7 @@
   var shown = '';        // the open view
   var pulse = null;      // the last answer of /api/student/pulse, which student.page.js asks for
   var homeNow = null;    // {root, ctx} of the last drawing of Home
+  var heroBarIdx = -1;   // user-selected period bar on Home hero
   var profileData = null;
 
   function $(id) { return document.getElementById(id); }
@@ -35,12 +36,20 @@
   function periodsText(b) { return periodWords(b.periods[0], b.periods[b.periods.length - 1]); }
 
   function topHtml(d) {
-    if (!d) return '<section class="mob-top"><p class="mob-top-w">Today</p><h2 class="mob-wait">Loading your day</h2><div class="mob-strip">' + '<span class="mob-seg"></span>'.repeat(6) + '</div></section>';
+    if (!d) return '<section class="mob-top hero"><div class="hero-t"><p class="mob-top-w hero-k">Today</p><h2 class="mob-wait">Loading your day</h2></div><div class="bars">' + '<span class="bar"></span>'.repeat(6) + '</div></section>';
     var s = d.summary || {}, now = d.now.nowMin, by = {}, breaks = {}, when = '', title, sub, blocks = d.dayKind === 'classes' ? d.blocks || [] : [];
     blocks.forEach(function (b) { by[b.id] = b; });
     (d.breaks || []).forEach(function (b) { breaks[b.beforeBlockId] = true; });
     var live = by[s.live], next = by[s.next];
-    if (d.dayKind === 'holiday') { title = 'No classes today'; sub = d.holidayReason || 'It is a holiday.'; }
+    var picked = heroBarIdx >= 0 && heroBarIdx < blocks.length ? blocks[heroBarIdx] : null;
+    if (picked) {
+      var pst = stateOf(picked), left = picked.endMin - now;
+      when = (picked.status === 'live' ? 'Now, ' : '') + capital(periodsText(picked)) + (pst[1] && picked.status !== 'live' ? ', ' + pst[1].toLowerCase() : '');
+      title = nameOf(picked);
+      sub = picked.status === 'live'
+        ? (picked.staff ? picked.staff + ', until ' : 'Until ') + t(picked.endMin) + ', ' + (left < 60 ? left + ' min left' : SD.dur(left))
+        : (picked.staff ? picked.staff + ', ' : '') + t(picked.startMin) + ' to ' + t(picked.endMin);
+    } else if (d.dayKind === 'holiday') { title = 'No classes today'; sub = d.holidayReason || 'It is a holiday.'; }
     else if (d.dayKind === 'no_class') { title = 'We could not find your class'; sub = 'Ask your class advisor to check your class.'; }
     else if (d.dayKind === 'no_timetable' || s.dayState === 'no_classes') { title = 'No classes today'; sub = 'Nothing is on your timetable.'; }
     else if (live) { when = 'Now, ' + periodsText(live); title = nameOf(live); sub = (live.staff ? live.staff + ', u' : 'U') + 'ntil ' + t(live.endMin); }
@@ -48,15 +57,16 @@
     else if (s.dayState === 'rest_absent') { title = 'No more classes for you today'; sub = 'You marked yourself absent for the rest of the day.'; }
     else { title = 'That is all for today'; sub = s.doneCount + ' of ' + s.slotCount + ' classes finished.'; }
 
-    return '<section class="mob-top" aria-label="Your day">' + (when ? '<p class="mob-top-w">' + esc(when) + '</p>' : '') + '<h2>' + esc(title) + '</h2><p class="mob-top-s">' + esc(sub) + '</p>' +
-      (blocks.length ? M.strip(blocks.map(function (b) {
+    return '<section class="mob-top hero" aria-label="Your day"><div class="hero-t">' + (when ? '<p class="mob-top-w hero-k">' + esc(when) + '</p>' : '') + '<h2>' + esc(title) + '</h2><p class="mob-top-s hero-s">' + esc(sub) + '</p></div>' +
+      (blocks.length ? M.strip(blocks.map(function (b, idx) {
         var st = stateOf(b), a = b.periods[0], z = b.periods[b.periods.length - 1], on = b.status === 'live', left = b.endMin - now;
         return {
-          t: a === z ? String(a) : a + '–' + z, n: b.periodCount, k: st[0], brk: breaks[b.id], p: on ? b.progress : null,
+          t: a === z ? String(a) : a + '–' + z, n: b.periodCount, k: st[0], brk: breaks[b.id], p: on ? b.progress : null, on: heroBarIdx >= 0 ? idx === heroBarIdx : on,
           note: on ? (left < 60 ? left + ' min left' : SD.dur(left)) : '', say: periodsText(b) + ' ' + (st[1] || 'to come').toLowerCase()
         };
-      }), 'Your periods today') : '') + '</section>';
+      }), 'Your periods today', 'hero-bar') : '') + '</section>';
   }
+  M.actions['hero-bar'] = function (b) { heroBarIdx = Number(b.getAttribute('data-idx')); homeAgain(); };
 
   /** What needs the student now. The old dashboard keeps these in a view that is no longer shown. */
   function alertHtml(kind, icon, title, text, button) {
@@ -69,7 +79,7 @@
     var p = pulse || {}, qp = p.quickPass || {}, live = p.liveSession || {}, rep = p.repShare || {}, trust = window._studentTrustData || {}, out = '';
     var qpName = qp.subjectName || (qp.session && qp.session.subjectName) || 'your class';
     if (qp.active) out += qp.alreadyMarked ? alertHtml('ok', 'check-circle', 'You are marked present', 'For ' + qpName + '.')
-      : alertHtml('go', 'bolt', 'Attendance is open', 'Enter the code your teacher is showing for ' + qpName + '.', '<a class="mob-btn" href="/attendance">Enter the code</a>');
+      : alertHtml('go', 'bolt', 'Attendance is open', 'Enter the code your teacher is showing for ' + qpName + '.', '<a class="btn" href="/attendance"><span class="lbl">Enter the code</span><span class="cap">' + M.icon('bolt', 20) + '</span></a>');
     if (live.active) out += live.alreadyMarked ? alertHtml('ok', 'check-circle', 'You are marked present', 'For ' + (live.subjectName || 'your class') + '.')
       : alertHtml('go', 'camera', 'Attendance is open', 'Scan the code on the board for ' + (live.subjectName || 'your class') + ' with your phone camera.');
     if (rep.hasPending) out += alertHtml('go', 'clipboard-check', 'Mark your class', ['You are the class rep. Take attendance', rep.subjectName].filter(Boolean).join(' for ') + '.', '<button type="button" class="mob-btn" data-mob="view" data-view="rep-att">Open the list</button>');
@@ -95,7 +105,7 @@
       out += '<li><a class="mob-li" href="/student/requests/' + (r.leavePending && !r.withApprovers && !r.waitingMentor && !r.certificatesDue ? 'leave' : 'od') + '"><span class="mob-li-t"><b>' + (r.inProgress ? plural(r.inProgress, 'request') + ' in progress' : 'Leave and on-duty') + '</b><span>' +
         (due ? '<strong class="mob-due">' + esc(due) + '</strong>' + (bits.length ? '. ' : '') : '') + esc(bits.length ? capital(bits.join(', ')) : due ? '' : 'Nothing is waiting. Apply here.') + '</span></span>' + M.svg.next + '</a></li>';
     }
-    return out ? '<ul class="mob-list">' + out + '</ul>' : '';
+    return out ? '<ul class="mob-list mob-home-tiles">' + out + '</ul>' : '';
   }
 
   function classesHtml(d, c) {
@@ -113,7 +123,7 @@
     return '<section class="mob-sec" aria-labelledby="mob-tc"><div class="mob-h"><h2 id="mob-tc">Today’s classes</h2><span>' + plural(d.blocks.filter(function (b) { return !b.cancelled; }).length, 'class', 'classes') + '</span></div>' +
       (ui.msg ? '<p class="mob-good" role="status">' + esc(ui.msg) + '</p>' : '') + (ui.undoErr ? '<p class="mob-err" role="alert">' + esc(ui.undoErr) + '</p>' : '') +
       '<ol class="mob-day">' + rows + '</ol>' +
-      (d.summary && d.summary.canMarkSelfAbsent ? '<button type="button" class="mob-btn soft wide mob-absent" data-sx="toggle" aria-haspopup="dialog">I can’t attend a class today</button>' : '') + '</section>';
+      (d.summary && d.summary.canMarkSelfAbsent ? '<div class="mob-absent-wrap"><button type="button" class="btn soft mob-absent" data-sx="toggle" aria-haspopup="dialog"><span class="lbl">I can’t attend a class today</span><span class="cap">' + M.svg.dash + '</span></button></div>' : '') + '</section>';
   }
 
   function home(root, c) {
@@ -148,7 +158,7 @@
       return '<button type="button" class="mob-chip" data-sx="reason" data-reason="' + esc(r) + '" aria-pressed="' + (ui.reason === r) + '">' + esc(r) + '</button>';
     }).join('') + '</div>' + (ui.err ? '<p class="mob-err" role="alert">' + esc(ui.err) + '</p>' : '');
     absent.foot.hidden = false;
-    absent.foot.innerHTML = '<button type="button" class="mob-btn stop wide" data-sx="confirm"' + (!picked.length || ui.busy ? ' disabled' : '') + '>' + (ui.busy ? 'Saving…' : n ? 'Mark me absent for ' + plural(n, 'period') : 'Pick a class') + '</button>' +
+    absent.foot.innerHTML = '<button type="button" class="btn red" data-sx="confirm"' + (!picked.length || ui.busy ? ' disabled' : '') + '><span class="lbl">' + (ui.busy ? 'Saving…' : n ? 'Mark me absent for ' + plural(n, 'period') : 'Pick a class') + '</span><span class="cap">' + M.svg.dash + '</span></button>' +
       '<button type="button" class="mob-tx mob-wide" data-mob="view" data-view="leave">Missing the whole day? Apply for leave</button>';
     absent.open();
     if (again && absent.el.querySelector(again)) absent.el.querySelector(again).focus({ preventScroll: true });
@@ -179,10 +189,25 @@
     }
     function step(to, label, icon) { return '<button type="button" class="mob-ib" data-mob="att-month" data-ym="' + esc(months[to] || '') + '" aria-label="' + label + '"' + (months[to] ? '' : ' disabled') + '>' + icon + '</button>'; }
     var on = by[att.day];
-    return '<section class="mob-sec" aria-labelledby="mob-cal"><div class="mob-wkh"><b id="mob-cal" class="mob-calt">' + MONTH[m - 1] + ' ' + y + '</b>' + step(at - 1, 'Month before', M.svg.prev) + step(at + 1, 'Next month', M.svg.next) + '</div>' +
+    return '<section class="mob-sec" aria-labelledby="mob-cal"><div class="mob-h mob-att-cal-hd"><h2 id="mob-cal" class="mob-calt">' + MONTH[m - 1] + ' ' + y + '</h2><div class="mob-cal-nav">' + step(at - 1, 'Month before', M.svg.prev) + step(at + 1, 'Next month', M.svg.next) + '</div></div>' +
       '<div class="mob-calb"><div class="mob-dows" aria-hidden="true">' + ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(function (l) { return '<span>' + l + '</span>'; }).join('') + '</div><div class="mob-cal">' + cells + '</div>' +
-      '<div class="mob-cdt" aria-live="polite">' + (on ? '<div><b>' + (on.today ? 'Today, ' + dm(on.d) : esc(on.label.replace(/ \d{4}$/, ''))) + '</b><span>' + esc(dayWords(on)) + '</span></div>' + (on.ref ? '<button type="button" class="mob-tx" data-mob="att-req" data-type="' + esc(on.ref.type) + '" data-id="' + esc(on.ref.requestId) + '">Open request</button>' : '') : '<div><span>No classes were counted this month.</span></div>') + '</div></div>' +
-      '<ul class="mob-key"><li><i class="l4"></i>Present</li><li><i class="l2"></i>Part of the day</li><li><i class="ab"></i>Absent</li><li><i class="od"></i>On-duty</li><li><i class="lv"></i>Leave</li></ul></section>';
+      '<div class="mob-cdt" aria-live="polite">' + (on ? '<div><b>' + (on.today ? 'Today, ' + dm(on.d) : esc(on.label.replace(/ \d{4}$/, ''))) + '</b><span>' + esc(dayWords(on)) + '</span></div>' + (on.ref ? '<button type="button" class="b2" data-mob="att-req" data-type="' + esc(on.ref.type) + '" data-id="' + esc(on.ref.requestId) + '">Open request</button>' : '') : '<div><span>No classes were counted this month.</span></div>') + '</div>' +
+      '<ul class="mob-key"><li><i class="l4"></i>Present</li><li><i class="l2"></i>Part of the day</li><li><i class="ab"></i>Absent</li><li><i class="od"></i>On-duty</li><li><i class="lv"></i>Leave</li></ul></div></section>';
+  }
+  function arcSvg(pct, min, low) {
+    var R = 130, len = Math.PI * R, clamped = Math.max(0, Math.min(100, Number(pct) || 0)), mClamped = Math.max(0, Math.min(100, Number(min) || 75));
+    var vLen = (len * clamped / 100).toFixed(1);
+    var theta = Math.PI * (1 - mClamped / 100);
+    var cx = 175, cy = 172;
+    var x1 = (cx + (R - 18) * Math.cos(theta)).toFixed(1), y1 = (cy - (R - 18) * Math.sin(theta)).toFixed(1);
+    var x2 = (cx + (R + 18) * Math.cos(theta)).toFixed(1), y2 = (cy - (R + 18) * Math.sin(theta)).toFixed(1);
+    var lx = (cx + (R + 30) * Math.cos(theta)).toFixed(1), ly = (cy - (R + 28) * Math.sin(theta)).toFixed(1);
+    return '<div class="mob-arc-box"><svg class="arc' + (low ? ' low' : '') + '" viewBox="0 0 350 186" width="350" height="186" role="img" aria-label="' + esc(clamped + ' percent, ' + mClamped + ' percent is needed') + '">' +
+      '<path class="t" d="M45 172A130 130 0 0 1 305 172"></path>' +
+      '<path class="v" style="--v:' + vLen + '" d="M45 172A130 130 0 0 1 305 172"></path>' +
+      '<path class="m" d="M' + x1 + ' ' + y1 + 'L' + x2 + ' ' + y2 + '"></path>' +
+      '<text x="' + lx + '" y="' + ly + '" fill="#fff" font-size="13" font-weight="500" text-anchor="middle">' + esc(mClamped) + '%</text></svg>' +
+      '<div class="mob-arc-num"><b>' + (pct == null ? '—' : esc(pct) + '<small>%</small>') + '</b><span>' + (pct == null ? 'No classes yet' : low ? 'Below the minimum' : 'Eligible for exams') + '</span></div></div>';
   }
   function attendance(root, c) {
     att.root = root; att.ctx = c;
@@ -195,16 +220,15 @@
           : 'Attend the next ' + plural(a.need, 'period') + (a.needDays ? ', about ' + plural(a.needDays, 'day') : '') + ', to reach ' + min + '%.';
     if (a.correction) say += ' The percentage includes a correction of ' + (a.correction > 0 ? '+' : '−') + Math.abs(a.correction) + '%.';
     var months = d.months.filter(function (m) { return m.pct != null; }).reverse();
-    draw(root, '<section class="mob-score' + (low ? ' low' : '') + '" aria-label="Overall attendance"><div class="mob-score-h"><b>' + (a.pct == null ? '—' : esc(a.pct) + '<small>%</small>') + '</b><span>' + (none ? 'No classes yet' : low ? 'Below the minimum' : 'Eligible for exams') + '</span></div>' +
-      '<div class="mob-gauge big' + (low ? ' low' : '') + '" style="--p:' + (Number(a.pct) || 0) + '%;--m:' + Number(min) + '%"><i></i><em>' + esc(min) + '% needed</em></div><p>' + esc(say) + '</p></section>' +
-      '<dl class="mob-facts"><div><dt>Periods attended</dt><dd>' + esc(a.present) + ' of ' + esc(a.total) + '</dd></div>' + '<div><dt>Full days missed</dt><dd>' + esc(a.absentDays) + '</dd></div><div><dt>Days in a row</dt><dd>' + esc(d.streaks.current) + '</dd></div></dl>' +
+    draw(root, '<section class="mob-score hero' + (low ? ' low' : '') + '" aria-label="Overall attendance">' + arcSvg(a.pct, min, low) + '<p>' + esc(say) + '</p></section>' +
+      '<div class="mob-panel"><dl class="mob-facts"><div><dt>Attended</dt><dd>' + esc(a.present) + ' of ' + esc(a.total) + '</dd></div>' + '<div><dt>Missed</dt><dd>' + esc(a.absentDays) + ' days</dd></div><div><dt>In a row</dt><dd>' + esc(d.streaks.current) + ' days</dd></div></dl>' +
       calendarHtml(d, c.cls) +
       ((d.semesters || []).length > 1 ? '<section class="mob-sec"><div class="mob-h"><h2>By semester</h2></div><ul class="mob-list mob-months mob-years">' + d.semesters.map(function (s) {
         return '<li><div class="mob-li"><b>' + esc(s.label) + '</b>' + (s.pct == null ? '<span class="mob-pct">No classes yet</span>' : gauge(s.pct, s.minimum) + '<span class="mob-pct' + (s.below ? ' low' : '') + '">' + esc(s.pct) + '%</span>') + '</div></li>';
       }).join('') + '</ul></section>' : '') +
       (months.length ? '<section class="mob-sec"><div class="mob-h"><h2>By month</h2><span>' + esc(d.academicYear.label) + '</span></div><ul class="mob-list mob-months">' + months.map(function (m) {
         return '<li><button type="button" class="mob-li" data-mob="att-month" data-ym="' + esc(m.ym) + '" data-up="1"><b>' + esc(m.name) + '</b>' + gauge(m.pct, min) + '<span class="mob-pct' + (m.low ? ' low' : '') + '">' + esc(m.pct) + '%</span></button></li>';
-      }).join('') + '</ul></section>' : ''));
+      }).join('') + '</ul></section>' : '') + '</div>');
   }
   function attAgain(focus) {
     attendance(att.root, att.ctx);
@@ -287,7 +311,7 @@
       M.week(strip, 'tt-day') +
       '<section class="mob-sec mob-ttd"><div class="mob-h"><h2>' + esc(DAY[dow(tt.date)] + ', ' + dm(tt.date, true)) + '</h2>' + (day && day.saturdayFollows ? '<span>' + esc(day.saturdayFollows) + '’s classes</span>' : '') + '</div>' +
       (!week ? (tt.err ? failed(tt.err, 'data-mob="tt-again"') : wait(4)) : !week.published ? notOut(tt.date) : day ? dayHtml(day, week) : M.empty('No classes', '')) + '</section>' +
-      (typeof window.isPersonalIcsEnabled === 'function' && window.isPersonalIcsEnabled() ? '<button type="button" class="mob-btn soft wide mob-ics" data-action="export-timetable-ics">Add my classes to the phone calendar</button>' : ''));
+      (typeof window.isPersonalIcsEnabled === 'function' && window.isPersonalIcsEnabled() ? '<div class="mob-ics-wrap"><button type="button" class="btn soft mob-ics" data-action="export-timetable-ics"><span class="lbl">Add my classes to the phone calendar</span><span class="cap">' + M.icon('calendar-days', 20) + '</span></button></div>' : ''));
     if (!box._swipe) { box._swipe = true; M.swipe(box, function (way) { goDay(weekday(addDays(tt.date, way), way)); }); }
   }
   /** Shows what is known at once. The server is asked when the week is new, or when the page is opened again. */
@@ -353,13 +377,14 @@
   /** One tab: what is approved and waiting, the button to apply, then the requests with the open ones first. */
   function requestsTab(k, data, err, sum, live, card) {
     var top = $('sx-' + k + '-tiles'), box = $('sx-' + k + '-hist'), locked = $('sx-' + k + '-form').classList.contains('muster-locked-form'), kind = k === 'o' ? 'od' : 'leave';
-    draw(top, (rq.sent === kind ? '<p class="mob-good" role="status">Sent. You can follow it here.</p>' : '') + (sum ? '<p class="mob-rq-sum">' + sum + '</p>' : '') +
-      '<button type="button" class="mob-btn wide" data-mob="rq-form" data-kind="' + kind + '"' + (locked ? ' disabled' : '') + '>' + (kind === 'od' ? 'Apply for on-duty' : 'Apply for leave') + '</button>');
+    draw(top, '<div class="mob-rq-top">' + (rq.sent === kind ? '<p class="mob-good" role="status">Sent. You can follow it here.</p>' : '') +
+      '<button type="button" class="btn" data-mob="rq-form" data-kind="' + kind + '"' + (locked ? ' disabled' : '') + '><span class="lbl">' + (kind === 'od' ? 'Apply for on-duty' : 'Apply for leave') + '</span><span class="cap">' + M.icon('send', 20) + '</span></button>' +
+      (sum ? '<p class="mob-rq-sum">' + sum + '</p>' : '') + '</div>');
     if (!data) { draw(box, err ? failed(err, 'data-sx="' + k + '-retry"') : wait(3)); return; }
     var all = data.requests || [], now = all.filter(live), old = all.filter(function (r) { return !live(r); }), cut = rq.all[k] ? old.length : 8;
     function part(title, n, list) { return '<section class="mob-sec"><div class="mob-h"><h2>' + title + '</h2><span>' + n + '</span></div><ul class="mob-rqs">' + list.map(card).join('') + '</ul></section>'; }
     draw(box, !all.length ? M.empty('No requests yet', kind === 'od' ? 'Your on-duty requests are listed here.' : 'Your leave requests are listed here.')
-      : (now.length ? part('In progress', now.length, now) : '') + (old.length ? part(now.length ? 'Earlier' : 'Your requests', old.length, old.slice(0, cut)) + (cut < old.length ? '<button type="button" class="mob-btn soft wide mob-all" data-mob="rq-all" data-k="' + k + '">Show all ' + old.length + '</button>' : '') : ''));
+      : (now.length ? part('In progress', now.length, now) : '') + (old.length ? part(now.length ? 'Earlier' : 'Your requests', old.length, old.slice(0, cut)) + (cut < old.length ? '<div class="mob-all-wrap"><button type="button" class="btn soft mob-all" data-mob="rq-all" data-k="' + k + '"><span class="lbl">Show all ' + old.length + '</span><span class="cap">' + M.svg.next + '</span></button></div>' : '') : ''));
   }
   function requests(c) {
     rq.ctx = c;
@@ -411,11 +436,11 @@
     }
     draw(box, '<section class="mob-id"><span class="mob-av">' + esc(SX.initials(s.name)) + '</span><div><h2>' + esc(s.name || '') + '</h2><p>' + esc([s.regNo, s.className].filter(Boolean).join(', ')) + '</p>' + (s.isClassRep ? '<span class="mob-pl ok">Class rep</span>' : '') + '</div></section>' +
       (trust && chip && !chip.hidden ? '<section class="mob-sec"><div class="mob-h"><h2>Marking your own attendance</h2></div><div class="mob-trust"><div class="mob-trust-s"><b>' + esc(trust.score) + '</b><div><b>Trust score</b><p>' + esc(trust.isLocked ? lockText(trust) : trust.score < 40 ? 'Below 40, your teacher marks you by hand.' : 'You can mark yourself present.') + '</p></div></div>' +
-        '<div class="mob-trust-p"><div><b>' + esc(dev ? dev.model || dev.os || 'Your phone' : 'No phone registered') + '</b><p>' + (dev ? 'This is your registered phone.' : 'Meet your class advisor to register your phone.') + '</p></div><button type="button" class="mob-tx" ' + call('openReplacementModal') + '>' + (dev ? 'Replace' : 'Ask advisor') + '</button></div>' +
+        '<div class="mob-trust-p"><div><b>' + esc(dev ? dev.model || dev.os || 'Your phone' : 'No phone registered') + '</b><p>' + (dev ? 'This is your registered phone.' : 'Meet your class advisor to register your phone.') + '</p></div><button type="button" class="b2" ' + call('openReplacementModal') + '>' + (dev ? 'Replace' : 'Ask advisor') + '</button></div>' +
         ((trust.history || []).length ? '<details><summary>Changes to your score</summary><ul>' + trust.history.slice(0, 10).map(function (h) { return '<li><b' + (h.delta < 0 ? ' class="low"' : '') + '>' + (h.delta > 0 ? '+' : '') + esc(h.delta) + '</b><span>' + esc(h.reason || h.type) + '<small>' + esc(h.at ? dm(SX.ymdOf(h.at)) : '') + '</small></span></li>'; }).join('') + '</ul><p>If a change is wrong, ask your class advisor to raise it for you.</p></details>' : '') + '</div></section>' : '') +
       (years.length ? '<section class="mob-sec"><div class="mob-h"><h2>Attendance by ' + (sems.length ? 'semester' : 'year') + '</h2><span>' + esc(min) + '% needed</span></div><ul class="mob-list mob-months mob-years">' + years.map(function (y) { var need = y.min || min; return '<li><div class="mob-li"' + (y.note ? ' title="' + esc(y.note) + '"' : '') + '><b>' + esc(y.label || 'Year ' + y.roman) + '</b>' + (y.finalPct == null ? '<span class="mob-pct">No classes yet</span>' : gauge(y.finalPct, need) + '<span class="mob-pct' + (y.finalPct < need ? ' low' : '') + '">' + esc(y.finalPct) + '%</span>') + '</div></li>'; }).join('') + '</ul></section>' : '') +
       '<section class="mob-sec"><div class="mob-h"><h2>Your details</h2></div><dl class="mob-dl">' + facts.map(function (f) { return '<div><dt>' + f[0] + '</dt><dd>' + esc(f[1]) + '</dd></div>'; }).join('') + '</dl></section>' +
-      '<section class="mob-sec"><div class="mob-h"><h2>Account</h2></div><ul class="mob-list">' + item(call('openChangePw'), 'lock', 'Change password', '') + item(call('openLoginActivity'), 'smartphone', 'Recent sign-ins', 'Check that they were all you') + item(call('logoutAllDevices'), 'log-out', 'Sign out on all devices', '', true) + '</ul></section>');
+      '<section class="mob-sec"><div class="mob-h"><h2>Account</h2></div><ul class="mob-list">' + item(call('openChangePw'), 'lock', 'Change password', '') + item(call('openLoginActivity'), 'smartphone', 'Recent sign-ins', 'Check that they were all you') + '</ul><div class="mob-out-wrap"><button type="button" class="btn red" ' + call('logoutAllDevices') + '><span class="lbl">Sign out on all devices</span><span class="cap">' + M.icon('log-out', 20) + '</span></button></div></section>');
   }
 
   // ── views ────────────────────────────────────────────────────────────────────────────────────────

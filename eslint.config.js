@@ -15,7 +15,7 @@ const frontendGlobals = {
   recordSessionActivity: 'readonly',
   doLogout: 'readonly',
   SESSION: 'readonly',
-  currentUser: 'readonly',
+  currentUser: 'writable',
   Guard: 'readonly',
   DeviceKey: 'readonly',
 
@@ -73,7 +73,7 @@ const frontendGlobals = {
   DB: 'readonly',
   YEAR_CONFIG: 'readonly',
   UIStates: 'readonly',
-  TIMING_SETS: 'readonly',
+  TIMING_SETS: 'writable',
   STUDENT: 'readonly',
   _masterData: 'writable',
   _teacherData: 'writable',
@@ -121,7 +121,7 @@ const frontendGlobals = {
   getSelectedClassId: 'readonly',
   render: 'readonly',
   updateWorkspaceMode: 'readonly',
-  controllerContext: 'readonly',
+  controllerContext: 'writable',
 
   // Third-party & UMD
   MusterLibs: 'readonly',
@@ -210,7 +210,29 @@ module.exports = [
       }
     },
     rules: {
-      'no-undef': 'error'
+      'no-undef': 'error',
+      'no-func-assign': 'error',
+      'no-dupe-keys': 'error',
+      'no-dupe-args': 'error',
+      'no-duplicate-case': 'error',
+      'no-unreachable': 'error',
+      'no-self-assign': 'error',
+      'no-self-compare': 'error',
+      'no-unsafe-negation': 'error',
+      'use-isnan': 'error',
+      'valid-typeof': 'error',
+      'no-debugger': 'error',
+      'no-eval': 'error',
+      'no-implied-eval': 'error',
+      'no-script-url': 'error',
+      'no-shadow-restricted-names': 'error',
+      'no-global-assign': 'error',
+      'no-obj-calls': 'error',
+      'no-unreachable-loop': 'error',
+      'no-unsafe-optional-chaining': 'error',
+      'for-direction': 'error',
+      'getter-return': 'error',
+      'no-async-promise-executor': 'error'
     }
   },
   // c) Tests

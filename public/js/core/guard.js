@@ -1757,7 +1757,7 @@
         // Check if accessVersion changed (grant edited, revoked, or expired)
         if (data.accessVersion !== undefined && self.currentAccessVersion !== null) {
           if (data.accessVersion !== self.currentAccessVersion) {
-            console.log('[Muster Guard]: Access version changed (' + self.currentAccessVersion + ' -> ' + data.accessVersion + '). Refreshing access...');
+            console.debug('[Muster Guard]: Access version changed (' + self.currentAccessVersion + ' -> ' + data.accessVersion + '). Refreshing access...');
             self.refreshAccess().catch(function (err) {
               console.error('[Muster Guard Refresh Error]:', err);
             });

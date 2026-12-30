@@ -94,9 +94,9 @@ async function buildBoardSessionPayload(roomId) {
     const baseUrl = require('./siteUrl').siteUrl();
 
     const windows = [];
-    const firstWinStart = Math.floor(nowMs / intervalMs) * intervalMs;
+    const firstWinStart = startMs + Math.floor((nowMs - startMs) / intervalMs) * intervalMs;
     for (let t = firstWinStart; t < effectiveEndMs && windows.length < 20; t += intervalMs) {
-      const wInfo = getQrWindowInfo(ls.qrSecret, intervalSec, DEFAULT_GRACE_PERIOD_SEC, t + 1);
+      const wInfo = getQrWindowInfo(ls.qrSecret, intervalSec, DEFAULT_GRACE_PERIOD_SEC, t + 1, startMs);
       const encQid = encryptQid(wInfo.currentQrTrackId);
       const qrPath = `/attendance?sid=${encodeURIComponent(encSid)}&qid=${encodeURIComponent(encQid)}`;
       const fullQrUrl = baseUrl + qrPath;

@@ -27,6 +27,7 @@
   --tr-gM: var(--gM, #388e3c);
   --tr-gB: var(--gB, #4caf50);
   --tr-gLt: var(--gLt, #e8f5e9);
+  --tr-gP: var(--gP, #f4f7f4);
   --tr-ok: var(--success, #16a34a);
   --tr-ok-lt: var(--success-lt, #f0fdf4);
   --tr-ok-br: var(--success-br, #bbf7d0);

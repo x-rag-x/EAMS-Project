@@ -278,9 +278,9 @@
 .fg3{ grid-template-columns:1fr 1fr 1fr; }
 
 /* ── SUBJECTS MANAGER (#pg-subjects & .sm-*) ────────────────────────────── */
-.sm-page-hd { align-items: flex-end; margin-bottom: 18px; }
+.sm-page-hd { align-items: flex-end; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
 .sm-page-title { font-family: 'Poppins', sans-serif !important; font-size: 27px; font-weight: 800; letter-spacing: -0.5px; color: var(--td, #14281c); }
-.sm-hd-actions { display: inline-flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.sm-hd-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 10px; max-width: 100%; }
 
 .sm-pill-btn {
   display: inline-flex;
@@ -739,6 +739,9 @@ select.fc2 option,
   margin-top: 2px;
 }
 @media (max-width: 640px) {
+  .sm-page-hd { align-items: flex-start; }
+  .sm-hd-actions { width: 100%; gap: 8px; }
+  .sm-hd-actions .sm-pill-btn { padding: 0 12px; font-size: 12px; }
   .sm-all-grid { grid-template-columns: minmax(0, 1fr); }
   .sm-all-search-wrap { max-width: none; width: 100%; }
 }

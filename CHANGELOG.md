@@ -1,3 +1,26 @@
+## 🔹 `v3.17` — 30 December 2026 *(Mobile Layout & Frontend Fixes)*
+
+This release rolls out redesigned Student, Teacher, Sign-in, and App Hub phone layouts (leaving desktop unchanged) with a floating dark-green pill dock, interactive period bars, and a semi-circular attendance arc gauge. It also fixes smart board QR timing, wraps *Subjects Manager* actions on narrow screens, fixes verified styling and live-board message bugs.
+
+### **Mobile Layout Redesign (Student & Teacher)**
+- **Shared Mobile Shell & Floating Pill Dock**: Updated the shared phone shell (768px and below) with a floating dark-green pill dock, sliding thumb, expanding active label, drag-scrubbing, upward-expanding white *More* drawer (*Low data* switch, profile, notifications, sign out), frosted backdrop, sliding weekly day pill, edge-to-edge white bands, capped pill buttons, and reduced-motion/low-data support.
+- **Student Mobile Portal**: Updated phone views across *Home*, *Attendance*, *Timetable*, *Leave & OD*, *Rep attendance*, and *Profile*; added interactive *Home* hero period-bar selection with active underline marker, replaced the *Attendance* linear meter with a semi-circular arc gauge and minimum marker, removed mobile corner notches and scrollbar strip, and upgraded key buttons to capped pills.
+- **Teacher Mobile Portal**: Updated phone views across *Home*, *Schedule*, *Take attendance* (Roll call, Quick Pass, Live Scan, Rep Share), *Approvals*, *My classes*, *Leaves & substitutes*, *Grievance*, *Roster/Registry*, *Workload*, *Class plan*, and *Profile*; added interactive *Home* hero period-bar selection, fitted the greeting, fixed *Attendance* day-strip spacing and *Approvals* clipping, stacked Leave Review metrics 2×2, kept status pills single-line, and isolated the attendance sheet styling.
+- **Subjects Manager Phone Wrapping**: Wrapped the *Subjects Manager* header and action buttons with tighter spacing on narrow screens so *All*, *Clone set*, and *New semester set* fit cleanly inside a phone viewport.
+
+### **Frontend Fixes, ESLint & Code Cleanup**
+- **Trust Tracks, Attendance Pulse & Board Safety**: Restored missing trust spread and score track colours, fixed a naming clash so the green saving dot keeps pulsing while attendance saves, and safely validated incoming smart board live messages to ignore malformed data.
+- **Code Checks & Duplicate Cleanup**: Enabled 22 bug-catching frontend lint rules, fixed reassigned functions, removed five duplicate text-escaping helpers and a duplicate row variable, deleted an empty animation stop, cleaned up stray comments, lowered an access-refresh console log to debug level, and added explicit button types on the attendance and logs pages.
+
+### **Sign-In, App Hub & Smart Board QR**
+- **Smart Board QR Window Fix**: Aligned smart board *Scan Live* QR code windows with the session start time so displayed codes are accepted even when a session starts on an odd second, backed by a new automated test.
+- **Mobile Sign-In, Password & Device Registration**: Added phone-only sign-in styling with an animated register mark hero, rounded inputs, alert banners, capped pill buttons, bottom-sheet location help, full-screen *New phone* registration (advisor code, expiry bar, completion), and a mint signed-in splash. Updated mobile *Forgot password* (progress pills, 6-box code input, *Show password* toggle) and *First sign-in* (keeping *Current / Temporary Password*, name badge, checks, error box, success view, countdown) with five progress-only rule chips that never disable saving.
+- **Mobile App Hub & Green Workspace Palette**: Added a phone-only green hero header, *Quick actions* sheet, inline expandable drawers (*Pages*, *Ask for access*, *Ask to extend*), floating role-and-search dock with waiting dots, and bottom-sheet search, notifications, and account menus; switched workspace colours on phones to the matching green palette across cards, search results, opening transitions, and page loaders (with brighter *Controller* bars on dark green).
+
+### `Total 45 Files changed and updated in v3.17`
+
+---
+
 ## 🔹 `v3.16` — 28 December 2026 *(Per-Semester Records & Portal Polish)*
 
 This release introduces isolated per-semester term records so attendance, timetables, and assignments stay separated across semester switches, while strictly separating Sudo Admin from Principal access, routing OD overdue alerts solely to Class Advisors, merging consecutive period tiles on the daily Attendance board, adding an *All* card view in Subjects Manager, and fixing Bulk skeleton loaders. Existing data must be migrated with `scripts/migrateTerms.js` before scheduling the first switch.

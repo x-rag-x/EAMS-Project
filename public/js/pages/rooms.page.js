@@ -2107,6 +2107,7 @@ function renderMaintenanceTable() {
 }
 
 function renderBoardsTable() {
+  try {
   const awaitingSec = document.getElementById('boards-awaiting-section');
   const awaitingBody = document.getElementById('tbody-boards-awaiting');
   const awaitingCount = document.getElementById('boards-awaiting-count');
@@ -2182,6 +2183,9 @@ function renderBoardsTable() {
         </td>
       </tr>`;
   }).join('');
+  } finally {
+    try { updateBoardsStaleAlertAndWall(); } catch (_) {}
+  }
 }
 
 async function approveBoardPairingOnly(boardId, btn) {
@@ -3281,20 +3285,6 @@ async function submitBoardBroadcast(active) {
     if (typeof dbToast === 'function') dbToast('Broadcast failed: ' + err.message, 'error', err);
   }
 }
-
-// Wrap renderBoardsTable to always refresh stale alerts & live wall
-(function hookRenderBoardsTable() {
-  if (typeof renderBoardsTable === 'function' && !renderBoardsTable._wallHooked) {
-    const orig = renderBoardsTable;
-    renderBoardsTable = function () {
-      const out = orig.apply(this, arguments);
-      try { updateBoardsStaleAlertAndWall(); } catch (_) {}
-      return out;
-    };
-    renderBoardsTable._wallHooked = true;
-  }
-})();
-
 
 // ─── EXAM HALL SHIFTS (/api/hall-shifts) ────────────────────────────────────
 let ALL_HALL_SHIFTS = [];

@@ -22,13 +22,19 @@
         <img src="/assets/logo.png" alt="Muster Logo" class="lg" style="object-fit:contain;border-radius:10px;">
         <span class="lb" id="login-inst-name">Muster</span>
       </div>
+      <svg class="lp-reg ent" id="lp-reg" viewBox="416 584 1215 961" aria-hidden="true" style="--o:150">
+        <path class="l" d="m444 612 519 324v581H444z"></path>
+        <path class="r" d="m1603 612-519 324v581h519z"></path>
+        <path class="b" d="M576 1108h255M576 1300h255"></path>
+        <path class="c" d="m1213 1212 105 134 177-261"></path>
+      </svg>
       <div class="lp-pitch">
         <!-- Typed in by login.page.js; the aria-label carries the full headline for screen readers -->
         <h1 class="lp-headline" aria-label="You're here. That counts."><span id="lp-typed" aria-hidden="true">You're
             here.<br>That counts.</span><span id="lp-caret" class="lp-caret blink" aria-hidden="true"></span></h1>
         <p class="lp-lede" id="lp-lede">Sign in to take the roll or check your attendance.</p>
       </div>
-      <div class="lp-version">Muster 3.16</div>
+      <div class="lp-version">Muster 3.17</div>
     </aside>
 
     <section class="lp-form">
@@ -70,18 +76,25 @@
 
 
           <div id="loc-help-drawer" class="loc-help-drawer" style="display:none;">
-            <div class="loc-help-header">
-              <strong><re-icon icon="alert-triangle"></re-icon> Location is blocked. Allow it before you sign in:</strong>
-              <button type="button" class="loc-help-close" onclick="toggleLocHelp(false)"
-                aria-label="Close help"><re-icon icon="x" size="14"></re-icon></button>
+            <div class="loc-help-scrim" onclick="toggleLocHelp(false)" aria-hidden="true"></div>
+            <div class="loc-help-sheet" role="dialog" aria-labelledby="loc-help-title">
+              <div class="loc-help-header">
+                <strong id="loc-help-title"><re-icon icon="alert-triangle"></re-icon> Location is blocked. Allow it before you sign in:</strong>
+                <span class="loc-help-mob-title" aria-hidden="true">Location is blocked</span>
+                <button type="button" class="loc-help-close" onclick="toggleLocHelp(false)"
+                  aria-label="Close help"><re-icon icon="x" size="14"></re-icon></button>
+              </div>
+              <p class="loc-help-warn">Muster signs you in only with your location. If it stays blocked, your account is locked for 1&nbsp;hour.</p>
+              <ol class="loc-help-steps">
+                <li><b class="loc-step-d">Click the <b>lock or tune icon</b> on the left of the address bar.</b><span class="loc-step-m"><b>Tap the icon beside the web address</b><span>It looks like a lock or two sliders</span></span></li>
+                <li><b class="loc-step-d">Set <b>Location</b> to <b>Allow</b>.</b><span class="loc-step-m"><b>Set Location to Allow</b><span>On some phones it is under Permissions</span></span></li>
+                <li><b class="loc-step-d">Reload this page and sign in.</b><span class="loc-step-m"><b>Come back and sign in</b><span>Your username stays filled in</span></span></li>
+              </ol>
+              <button type="button" class="loc-help-btn" onclick="toggleLocHelp(false)"><span>I have allowed it</span><span class="loc-help-cap" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21c4.5-4.3 7-7.9 7-11a7 7 0 0 0-14 0c0 3.1 2.5 6.7 7 11z"></path><circle cx="12" cy="10" r="2.5"></circle></svg></span></button>
             </div>
-            <ol class="loc-help-steps">
-              <li>Click the <b>lock or tune icon</b> on the left of the address bar.</li>
-              <li>Set <b>Location</b> to <b>Allow</b>.</li>
-              <li>Reload this page and sign in.</li>
-            </ol>
           </div>
 
+          <p class="lp-loc-tip"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21c4.5-4.3 7-7.9 7-11a7 7 0 0 0-14 0c0 3.1 2.5 6.7 7 11z"></path><circle cx="12" cy="10" r="2.5"></circle></svg><span>Your browser asks for your location. Please allow it, or you can&rsquo;t sign in.</span></p>
           <button type="submit" class="lbn lbn-glow" id="lbn"><span id="lbn-txt">Sign In</span></button>
           <button type="button" class="fp-link fp-open" id="fp-open">Forgot password?</button>
         </form>
@@ -89,6 +102,16 @@
       </div>
     </section>
   </main>
+  <div id="lp-signedin-flood" class="lp-flood" role="status" aria-live="polite" hidden>
+    <svg class="lp-reg ok" viewBox="416 584 1215 961" aria-hidden="true">
+      <path class="l" d="m444 612 519 324v581H444z"></path>
+      <path class="r" d="m1603 612-519 324v581h519z"></path>
+      <path class="b" d="M576 1108h255M576 1300h255"></path>
+      <path class="c" d="m1213 1212 105 134 177-261"></path>
+    </svg>
+    <h2 id="lp-flood-title">Welcome back</h2>
+    <p id="lp-flood-sub">Opening your page</p>
+  </div>
   <div id="db-toast"></div>
 
 

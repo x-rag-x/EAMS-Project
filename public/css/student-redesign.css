@@ -1,5 +1,5 @@
 /* student-redesign.css: the redesigned student portal (Dashboard, Attendance, Leave & OD).
- * Copied from dev/plan/ongoing/student-redesign/*.dc.html mechanically (no retyping): tokens, class names,
+ * Copied from dev/plan/ongoing/student-redesign/ (dc.html files) mechanically (no retyping): tokens, class names,
  * sizes, radii, shadows, animations, reduced-motion and breakpoints are the design's own.
  * Everything is scoped under body.sxr so it cannot leak into any other page. Differences from the design:
  *   - the page container .pg is .sx-pg (the page already uses .pg to show/hide a view)

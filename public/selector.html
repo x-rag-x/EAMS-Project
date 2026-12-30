@@ -69,7 +69,11 @@
 
     <nav class="hb-wrap hb-roles" aria-label="Role" hidden>
       <div class="hb-strip" id="hb-strip"></div>
+      <button class="hb-dock-find" id="hb-dock-find" type="button" aria-label="Find a page or action" aria-haspopup="dialog">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l4.5 4.5"/></svg>
+      </button>
     </nav>
+    <div class="hb-fog" aria-hidden="true"></div>
 
     <main>
       <section class="hb-wrap hb-top" aria-labelledby="welcome-title">
@@ -102,6 +106,7 @@
       <label class="hb-find-row">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l4.5 4.5"/></svg>
         <input id="hb-find-in" type="text" role="combobox" aria-expanded="true" aria-controls="hb-find-list" aria-autocomplete="list" aria-label="Find a page or action" placeholder="Try leave, reports or timetable" autocomplete="off" spellcheck="false">
+        <button type="button" class="hb-find-close" id="hb-find-close" aria-label="Close the search"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></svg></button>
       </label>
       <div class="hb-find-body">
         <div class="hb-find-list" id="hb-find-list" role="listbox" aria-label="Results"></div>

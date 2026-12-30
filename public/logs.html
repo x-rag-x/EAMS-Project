@@ -140,9 +140,9 @@
             <div class="page-sub" id="page-section-desc">Real-time audit trail of every session, edit, deletion, and security event.</div>
           </div>
           <div class="page-actions">
-            <button class="btn-out" onclick="refreshCurrentLogs()" title="Refresh Logs"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
-            <button class="btn-pri" onclick="exportFilteredCSV()"><re-icon icon="download"></re-icon> Export CSV</button>
-            <button class="btn-out" id="btn-clear-all" onclick="openClearLogsModal()" style="display:none;color:var(--danger);border-color:var(--danger-br);"><re-icon icon="trash2" size="14"></re-icon> ️ Clear Logs</button>
+            <button type="button" class="btn-out" onclick="refreshCurrentLogs()" title="Refresh Logs"><re-icon icon="refresh" size="14"></re-icon> Refresh</button>
+            <button type="button" class="btn-pri" onclick="exportFilteredCSV()"><re-icon icon="download"></re-icon> Export CSV</button>
+            <button type="button" class="btn-out" id="btn-clear-all" onclick="openClearLogsModal()" style="display:none;color:var(--danger);border-color:var(--danger-br);"><re-icon icon="trash2" size="14"></re-icon> ️ Clear Logs</button>
           </div>
         </div>
 
@@ -239,7 +239,7 @@
 
         
         <div id="load-more-wrap" style="text-align:center;padding:16px 0;display:none;">
-          <button class="btn-out" id="btn-load-more" onclick="loadMoreLogs()">Load More Activities ↓</button>
+          <button type="button" class="btn-out" id="btn-load-more" onclick="loadMoreLogs()">Load More Activities ↓</button>
         </div>
 
       </div>

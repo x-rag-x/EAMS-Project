@@ -1148,24 +1148,6 @@
       var active = $('.pal-o[data-i="' + cur + '"]', listEl);
       if (active) active.scrollIntoView({ block: 'nearest' });
     }
-    function paint() {
-      var q = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-      var seen = {};
-      hits = all.filter(function (c) {
-        var hay = (c.label + ' ' + c.group + ' ' + (c.hint || '')).toLowerCase();
-        return q.every(function (w) { return hay.indexOf(w) !== -1; });
-      }).filter(function (c) {
-        seen[c.group] = (seen[c.group] || 0) + 1;
-        return seen[c.group] <= (input.value ? 8 : 5);
-      });
-      cur = 0;
-      var g = '';
-      listEl.innerHTML = hits.length ? hits.map(function (c, i) {
-        var hdr = c.group !== g ? '<div class="pal-g">' + esc(g = c.group) + '</div>' : '';
-        return hdr + '<button type="button" class="pal-o" role="option" data-i="' + i + '">' + ico(c.icon) + '<span>' + esc(c.label) + '</span><small>' + esc(c.hint || '') + '</small></button>';
-      }).join('') : '<div class="empty">Nothing matches. Try a class, a teacher or a student.</div>';
-      mark();
-    }
     var run = function (i) { var c = hits[i]; if (!c) return; closeOverlay(); c.run(); };
     // BUG-010: Also search all enrolled students via /api/users?search= (not just defaulters)
     var _palSearchTimer = null, _palSeq = 0;
@@ -1179,8 +1161,7 @@
       }).join('') : '<div class="empty">Nothing matches. Try a class, a teacher or a student.</div>';
       mark();
     }
-    var origPaint = paint;
-    paint = function () {
+    function paint() {
       var rawQ = input.value.trim();
       var q = rawQ.toLowerCase().split(/\s+/).filter(Boolean);
       var seen = {};

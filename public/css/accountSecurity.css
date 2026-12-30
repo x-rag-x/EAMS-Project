@@ -40,3 +40,402 @@
 .rl-menu[hidden] { display: none; }
 .rl-menu button { width: 100%; padding: 9px 12px; border: 0; border-radius: 8px; background: none; color: #a61b1b; font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
 .rl-menu button:hover, .rl-menu button:focus-visible { background: #fdecec; outline: none; }
+
+/* Mobile-only password progress & header elements (hidden on desktop >= 769px) */
+.fp-mob-hd,
+.fp-prog,
+.fp-otp-boxes,
+.fp-rules,
+.fp-same,
+.fp-tip-box,
+.fpw-mob-hd,
+.fpw-rules,
+.fpw-same {
+  display: none;
+}
+
+/* ══════════════════════════════════════════════════════
+   PHONE FORGOT PASSWORD & FIRST PASSWORD (<= 768px only)
+   Desktop (>= 769px) stays untouched.
+   ══════════════════════════════════════════════════════ */
+@media (max-width: 768px) {
+  #fp-box:not([hidden]) {
+    position: fixed;
+    inset: 0;
+    z-index: 9970;
+    background: var(--gP, #f4f7f4);
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    animation: fpSlideIn .38s cubic-bezier(.2, .8, .2, 1);
+  }
+  @keyframes fpSlideIn { from { transform: translateX(100%); } }
+  #fp-box .fp-form {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+    padding: 0 24px 24px;
+  }
+  #fp-box .fp-mob-hd {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 70px;
+    margin: 0 -14px 4px -16px;
+    padding: 14px 10px 6px 8px;
+  }
+  #fp-box .fp-mob-back {
+    display: grid;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+    border: 0;
+    border-radius: 23px;
+    background: none;
+    color: var(--td, #1a2e1a);
+    cursor: pointer;
+  }
+  #fp-box .fp-mob-hd h2 {
+    flex: 1;
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -.02em;
+    color: var(--td, #1a2e1a);
+  }
+  #fp-box .fp-prog {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 10px 0 18px;
+    font-size: 13px;
+    color: #4b664b;
+  }
+  #fp-box .fp-prog i {
+    width: 9px;
+    height: 9px;
+    border-radius: 5px;
+    background: #c3d3c0;
+  }
+  #fp-box .fp-prog i.d { background: var(--gB, #4caf50); }
+  #fp-box .fp-prog i.on { width: 42px; background: var(--gD, #1b5e20); }
+  #fp-box .fp-prog span { margin-left: 8px; }
+  #fp-box .fp-title {
+    font-size: 29px;
+    line-height: 1.14;
+    letter-spacing: -.03em;
+    color: var(--td, #1a2e1a);
+  }
+  #fp-box .fp-lead {
+    margin: 8px 0 22px;
+    font-size: 14.5px;
+    color: #4b664b;
+  }
+  #fp-box .fp-field label {
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--td, #1a2e1a);
+    margin-bottom: 8px;
+  }
+  #fp-box .fp-input:not(.fp-code) {
+    height: 54px;
+    padding: 0 18px;
+    border: 1.5px solid #c4d2c1;
+    border-radius: 18px;
+    background: #fff;
+    font-size: 16px;
+    color: var(--td, #1a2e1a);
+  }
+  #fp-box .fp-input:not(.fp-code):focus {
+    border-color: var(--gK, #2e7d32);
+    outline: 3px solid var(--gLr, #a5d6a7);
+  }
+
+  /* 6-box visual OTP input (real <input> sits transparently over the boxes) */
+  #fp-box .fp-otp-wrap {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+  }
+  #fp-box .fp-otp-wrap .fp-code {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    font-size: 16px;
+    letter-spacing: 0;
+  }
+  #fp-box .fp-otp-boxes {
+    display: contents;
+  }
+  #fp-box .fp-otp-boxes > span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 66px;
+    border-radius: 18px;
+    background: #fff;
+    box-shadow: inset 0 0 0 1.5px #c4d2c1;
+    font: 700 26px/1 ui-monospace, Consolas, monospace;
+    color: var(--td, #1a2e1a);
+    transition: box-shadow .2s, background .2s;
+  }
+  #fp-box .fp-otp-boxes > span.f {
+    background: #e8f5e9;
+    box-shadow: inset 0 0 0 1.5px #9fcaa1;
+  }
+  #fp-box .fp-otp-wrap:focus-within .fp-otp-boxes > span.on {
+    background: #fff;
+    box-shadow: inset 0 0 0 2.5px var(--gK, #2e7d32), 0 0 0 4px var(--gLr, #a5d6a7);
+  }
+  #fp-box .fp-tip-box {
+    display: block;
+    margin-top: 18px;
+    padding: 12px 18px;
+    border-radius: 20px;
+    background: var(--gLt, #e8f5e9);
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--td, #1a2e1a);
+  }
+
+  /* Password rule progress chips (visual only — never disable Save) */
+  #fp-box .fp-rules,
+  #m-force-pw .fpw-rules {
+    list-style: none;
+    margin: -4px 0 18px;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  #fp-box .fp-rules li,
+  #m-force-pw .fpw-rules li {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 0 13px 0 10px;
+    border-radius: 17px;
+    background: #e6ede4;
+    color: #4b664b;
+    font-size: 13px;
+    font-weight: 500;
+    transition: background .25s, color .25s;
+  }
+  #fp-box .fp-rules li svg,
+  #m-force-pw .fpw-rules li svg {
+    width: 15px;
+    height: 15px;
+    opacity: .35;
+  }
+  #fp-box .fp-rules li.ok,
+  #m-force-pw .fpw-rules li.ok {
+    background: #c4e5c6;
+    color: #0c3311;
+  }
+  #fp-box .fp-rules li.ok svg,
+  #m-force-pw .fpw-rules li.ok svg {
+    opacity: 1;
+  }
+  #fp-box .fp-same,
+  #m-force-pw .fpw-same {
+    display: block;
+    min-height: 20px;
+    margin: -8px 0 14px;
+    font-size: 13.5px;
+    font-weight: 500;
+  }
+
+  /* Sliding toggle switch for Show password */
+  #fp-box .fp-check {
+    justify-content: space-between;
+    margin: 4px 0 20px;
+    font-size: 15px;
+    font-weight: 500;
+  }
+  #fp-box .fp-check input[type="checkbox"] {
+    order: 2;
+    appearance: none;
+    position: relative;
+    width: 58px;
+    height: 34px;
+    border-radius: 17px;
+    background: #a9baa7;
+    cursor: pointer;
+    transition: background .25s;
+    flex: none;
+  }
+  #fp-box .fp-check input[type="checkbox"]::after {
+    content: "";
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    width: 26px;
+    height: 26px;
+    border-radius: 13px;
+    background: #fff;
+    transition: transform .3s cubic-bezier(.3, 1.35, .5, 1);
+  }
+  #fp-box .fp-check input[type="checkbox"]:checked {
+    background: var(--gK, #2e7d32);
+  }
+  #fp-box .fp-check input[type="checkbox"]:checked::after {
+    transform: translateX(24px);
+  }
+
+  #fp-box .fp-main {
+    order: 99;
+    margin-top: auto;
+    height: 56px;
+    border-radius: 28px;
+    padding: 0 62px 0 24px;
+    font-size: 16px;
+    font-weight: 600;
+    text-align: left;
+    position: relative;
+  }
+  #fp-box .fp-main::after {
+    content: "";
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+    background-color: var(--gLr, #a5d6a7);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230c3311' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9.5 5.5 6.5 6.5-6.5 6.5'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: center;
+    background-size: 20px 20px;
+  }
+  #fp-box .fp-links {
+    order: 50;
+    margin: 12px 0 0;
+  }
+  #fp-box .fp-form > .fp-link {
+    display: none;
+  }
+  #fp-box .fp-links .fp-link:last-child {
+    display: none;
+  }
+  #fp-box .fp-error {
+    border-radius: 20px;
+    background: #fdecec;
+    color: #8c1a11;
+    padding: 13px 16px;
+    font-size: 14px;
+  }
+
+  /* FirstPassword modal (#m-force-pw) full-screen mobile layout */
+  #m-force-pw {
+    padding: 0 !important;
+    background: var(--gP, #f4f7f4) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    align-items: stretch !important;
+  }
+  #m-force-pw .modal {
+    max-width: none !important;
+    max-height: none !important;
+    height: 100dvh !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: var(--gP, #f4f7f4) !important;
+    padding: calc(env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) calc(24px + env(safe-area-inset-left, 0px)) !important;
+    display: flex !important;
+    flex-direction: column;
+  }
+  #m-force-pw .fpw-mob-hd {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 70px;
+    margin: 0 -14px 4px -16px;
+    padding: 14px 10px 6px 8px;
+  }
+  #m-force-pw .fpw-mob-hd h2 {
+    flex: 1;
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -.02em;
+    color: var(--td, #1a2e1a);
+  }
+  #m-force-pw .fpw-mob-back {
+    display: grid;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+    border: 0;
+    border-radius: 23px;
+    background: none;
+    color: var(--td, #1a2e1a);
+    cursor: pointer;
+  }
+  #m-force-pw .modal-hd {
+    border-bottom: 0 !important;
+    padding-bottom: 0 !important;
+    margin-bottom: 18px !important;
+  }
+  #m-force-pw #fpw-modal-title {
+    font-size: 29px !important;
+    font-weight: 700 !important;
+    line-height: 1.14 !important;
+    letter-spacing: -.03em !important;
+    color: var(--td, #1a2e1a) !important;
+  }
+  #m-force-pw #fpw-modal-title > span:first-child {
+    display: none !important;
+  }
+  #m-force-pw #fpw-modal-subtitle {
+    font-size: 14.5px !important;
+    color: #4b664b !important;
+    margin-top: 6px;
+  }
+  #m-force-pw input[type="password"],
+  #m-force-pw input[type="text"] {
+    height: 54px;
+    padding: 0 48px 0 18px !important;
+    border: 1.5px solid #c4d2c1 !important;
+    border-radius: 18px !important;
+    background: #fff !important;
+    font-size: 16px !important;
+  }
+  #m-force-pw #fpw-btn-submit {
+    height: 56px;
+    border-radius: 28px !important;
+    font-size: 15.5px !important;
+    font-weight: 600 !important;
+    padding: 0 22px !important;
+  }
+  #m-force-pw #fpw-btn-logout {
+    height: 56px;
+    border-radius: 28px !important;
+    background: var(--gLt, #e8f5e9) !important;
+    border: 0 !important;
+    color: var(--gD, #1b5e20) !important;
+  }
+  #m-force-pw #fpw-err-msg {
+    border: 0 !important;
+    border-radius: 20px !important;
+    background: #fdecec !important;
+    color: #8c1a11 !important;
+    padding: 13px 16px !important;
+    font-size: 14px !important;
+  }
+}
+
+@media (max-width: 768px) and (prefers-reduced-motion: reduce) {
+  #fp-box, #fp-box *, #m-force-pw, #m-force-pw * {
+    animation: none !important;
+    transition-duration: .01ms !important;
+  }
+}

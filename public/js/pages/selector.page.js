@@ -287,11 +287,19 @@ function greet(name) {
   title.innerHTML = hello + ',<span class="hb-name" aria-hidden="true">' + Array.from(name).map(function (ch, i) { return '<span style="--i:' + i + '">' + escapeHtml(ch) + '</span>'; }).join('') + '</span>';
 }
 
+function roleHasWaiting(role) {
+  var deck = hub.decks[role] || [];
+  return deck.some(function (id) {
+    return hub.spaces[id] && hub.spaces[id].state === 'open' && waitingIn(id).length > 0;
+  });
+}
+
 function drawRoles() {
   var strip = byId('hb-strip');
-  strip.parentElement.hidden = hub.roles.length < 2;
+  strip.parentElement.hidden = hub.roles.length < 2 && !(window.matchMedia && window.matchMedia('(max-width:768px)').matches);
   strip.innerHTML = '<span class="hb-pill" aria-hidden="true"></span>' + hub.roles.map(function (role) {
-    return '<button class="hb-lab" type="button" data-role="' + role + '" aria-pressed="' + (role === hub.role) + '">' + escapeHtml(HOME.ROLES[role].name) + '</button>';
+    var dot = roleHasWaiting(role) ? '<em class="hb-role-dot" aria-label="has requests waiting"></em>' : '';
+    return '<button class="hb-lab" type="button" data-role="' + role + '" aria-pressed="' + (role === hub.role) + '">' + escapeHtml(HOME.ROLES[role].name) + dot + '</button>';
   }).join('');
   MOTION.slideMarker(strip);
 }
@@ -450,6 +458,15 @@ function drawCounts() {
     var html = chipHtml(id, el.classList.contains('is-wide'));
     if (chip.outerHTML !== html) chip.outerHTML = html;
     el.querySelector('.hb-open').setAttribute('aria-label', openLabel(id));
+  });
+  document.querySelectorAll('#hb-strip .hb-lab').forEach(function (btn) {
+    var role = btn.dataset.role, hasDot = roleHasWaiting(role), existing = btn.querySelector('.hb-role-dot');
+    if (hasDot && !existing) {
+      var dot = document.createElement('em');
+      dot.className = 'hb-role-dot';
+      dot.setAttribute('aria-label', 'has requests waiting');
+      btn.appendChild(dot);
+    } else if (!hasDot && existing) existing.remove();
   });
   drawNow();
 }
@@ -672,10 +689,11 @@ function plainClick(e) { return e.button === 0 && !e.ctrlKey && !e.metaKey && !e
 
 // This page has the strict security rule, so no inline handlers
 document.addEventListener('click', function (e) {
-  var el = e.target.closest('[data-role],[data-do],[data-hit],[data-go],#hb-find,#hb-find-box');
+  var el = e.target.closest('[data-role],[data-do],[data-hit],[data-go],#hb-find,#hb-dock-find,#hb-find-close,#hb-find-box');
   if (!el) return;
   var slot = el.closest('.hb-slot');
-  if (el.id === 'hb-find') { openFind(); return; }
+  if (el.id === 'hb-find' || el.id === 'hb-dock-find') { openFind(); return; }
+  if (el.id === 'hb-find-close') { byId('hb-find-box').close(); return; }
   if (el.id === 'hb-find-box') { if (e.target === el) el.close(); return; } // outside the panel
   if (el.dataset.role) { setRole(el.dataset.role); return; }
   if (el.dataset.do) {

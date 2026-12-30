@@ -939,25 +939,37 @@ async function startDeviceRegistrationFlow(regData) {
   regPanel.style.display = 'block';
 
   var studentName = (regData.student && (regData.student.fullName || regData.student.username)) || 'Student';
+  var safeStudentName = typeof escapeHtml === 'function' ? escapeHtml(studentName) : String(studentName).replace(/[<>&"']/g, '');
   var pwaStatus = window.DeviceKey ? window.DeviceKey.checkIosPwaStatus() : { isIos: false, needsHomeScreen: false };
+  var xSvg = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></svg>';
+  var okSvg = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5.5 12.5 4.3 4.3L18.5 8"/></svg>';
+  var phSvg = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;margin-top:2px;"><rect x="6.5" y="2.5" width="11" height="19" rx="3"/><path d="M11 18.5h2"/></svg>';
 
   regPanel.innerHTML = `
-    <div style="text-align:center;padding:6px 0;">
-      <div style="font-size:36px;margin-bottom:8px;">📱</div>
-      <h3 style="font-size:16px;font-weight:700;margin:0 0 6px;color:var(--t,#1e293b);">Registering Phone</h3>
-      <p style="font-size:13px;color:var(--td,#475569);margin:0 0 16px;">Binding this phone to <b>${studentName}</b></p>
+    <div class="dr-head">
+      <button type="button" class="dr-x" id="dr-x-btn" aria-label="Cancel">${xSvg}</button>
+      <h2>New phone</h2>
+    </div>
+    <div class="dr-body">
+      <h1 class="dr-title">Registering this phone for ${safeStudentName}</h1>
+      <p class="dr-lead">Only a registered phone can mark your attendance.</p>
+      <ul class="dr-jobs" id="reg-jobs">
+        <li class="on"><em>${okSvg}</em>Making a key that stays on this phone</li>
+        <li class=""><em>${okSvg}</em>Sending it to Muster</li>
+        <li class=""><em>${okSvg}</em>Getting your code</li>
+      </ul>
       ${pwaStatus.needsHomeScreen ? `
-        <div style="background:#fffbeb;border:1px solid #fef3c7;border-radius:10px;padding:12px;text-align:left;font-size:12px;color:#92400e;margin-bottom:16px;line-height:1.5;">
-          <b><re-icon icon="alert-triangle"></re-icon> iPhone Safari Notice:</b><br>
-          To prevent iOS Safari from clearing registered device keys after 7 days, please tap <b>Share &rarr; Add to Home Screen</b> first, then open Muster from your Home Screen.
-        </div>
+        <div class="dr-ios">${phSvg}<span><b style="font-weight:600;">On an iPhone?</b> First tap Share, then Add to Home Screen, and open Muster from there. Safari clears the registration after 7 days otherwise.</span></div>
       ` : ''}
-      <div id="reg-status-spinner" style="display:flex;align-items:center;justify-content:center;gap:10px;font-size:13px;color:var(--td,#475569);margin:16px 0;">
-        <div class="spin" style="width:18px;height:18px;border:2px solid var(--br,#cbd5e1);border-top-color:var(--gM,#16a34a);border-radius:50%;animation:spin 0.8s linear infinite;"></div>
-        <span id="reg-status-msg">Generating secure device key…</span>
-      </div>
     </div>
   `;
+  var drX = document.getElementById('dr-x-btn');
+  if (drX) drX.onclick = function () { resetToSignInForm(); };
+
+  function setJobStep(n) {
+    var items = document.querySelectorAll('#reg-jobs li');
+    items.forEach(function (li, i) { li.className = i < n ? 'd' : (i === n ? 'on' : ''); });
+  }
 
   try {
     if (!window.DeviceKey) {
@@ -971,8 +983,7 @@ async function startDeviceRegistrationFlow(regData) {
     var deviceInfo = await window.DeviceKey.getDeviceInfo();
     var storedThumbprints = await window.DeviceKey.getAllStoredKeyThumbprints();
 
-    var statusMsg = document.getElementById('reg-status-msg');
-    if (statusMsg) statusMsg.textContent = 'Submitting device public key…';
+    setJobStep(1);
 
     // Submit public key to /api/devices/register/key
     var res = await fetch('/api/devices/register/key', {
@@ -995,42 +1006,46 @@ async function startDeviceRegistrationFlow(regData) {
       throw new Error(data.error || 'Failed to register device profile');
     }
 
+    setJobStep(2);
+
     // Show 6-digit verification code on student screen
-    var verifyCode = data.verifyCode;
+    var verifyCode = String(data.verifyCode || '');
+    var formattedCode = verifyCode.length === 6 ? (verifyCode.slice(0, 3) + ' ' + verifyCode.slice(3)) : verifyCode;
     var expiresInSec = data.expiresInSec || 300;
+    var totalExpSec = expiresInSec;
 
     regPanel.innerHTML = `
-      <div style="text-align:center;padding:6px 0;">
-        <div style="font-size:36px;margin-bottom:6px;">🔐</div>
-        <h3 style="font-size:16px;font-weight:700;margin:0 0 6px;color:var(--t,#1e293b);">Verification Code</h3>
-        <p style="font-size:12.5px;color:var(--td,#475569);margin:0 0 16px;">
-          Show this 6-digit code to your <b>Class Advisor</b> to complete phone registration:
-        </p>
-
-        <div style="background:var(--gLt,#f0fdf4);border:2px dashed var(--gM,#16a34a);border-radius:12px;padding:16px 10px;margin:0 auto 16px;max-width:280px;">
-          <div style="font-family:monospace;font-size:32px;font-weight:800;letter-spacing:6px;color:var(--gD,#15803d);">${verifyCode}</div>
-          <div style="font-size:11px;color:var(--tmu,#94a3b8);margin-top:6px;">Expires in <span id="reg-code-timer">05:00</span></div>
+      <div class="dr-head">
+        <button type="button" class="dr-x" id="dr-x-btn" aria-label="Cancel">${xSvg}</button>
+        <h2>New phone</h2>
+      </div>
+      <div class="dr-body">
+        <h1 class="dr-title">Show this code to your class advisor</h1>
+        <p class="dr-lead">They type it on their own phone to approve yours.</p>
+        <div class="dr-show">
+          <div class="dr-code" aria-label="${escapeHtml(verifyCode.split('').join(' '))}">${escapeHtml(formattedCode)}</div>
+          <div class="dr-bar" style="--p:100%"><i id="reg-code-bar"></i></div>
+          <div class="dr-exp">Works for <span id="reg-code-timer">${Math.floor(expiresInSec / 60)}:${String(expiresInSec % 60).padStart(2, '0')}</span></div>
         </div>
-
-        <div style="display:flex;align-items:center;justify-content:center;gap:8px;font-size:12px;color:var(--td,#475569);margin-bottom:18px;">
-          <div class="spin" style="width:14px;height:14px;border:2px solid var(--br,#cbd5e1);border-top-color:var(--gM,#16a34a);border-radius:50%;animation:spin 0.8s linear infinite;"></div>
-          <span>Waiting for advisor verification…</span>
-        </div>
-
-        <button type="button" class="lbn" id="reg-cancel-btn" style="background:none;border:1px solid var(--br,#cbd5e1);color:var(--td,#475569);font-weight:500;box-shadow:none;">
-          Cancel Registration
-        </button>
+        <div class="dr-wait" role="status"><i class="dr-beat"></i><span>Waiting for your advisor</span></div>
+      </div>
+      <div class="dr-foot">
+        <button type="button" class="dr-cancel" id="reg-cancel-btn">Cancel registration</button>
       </div>
     `;
 
-    document.getElementById('reg-cancel-btn').onclick = function () {
+    var cancelFn = function () {
       clearInterval(pollTimer);
       clearInterval(countTimer);
       resetToSignInForm();
     };
+    document.getElementById('reg-cancel-btn').onclick = cancelFn;
+    var drX2 = document.getElementById('dr-x-btn');
+    if (drX2) drX2.onclick = cancelFn;
 
     // Countdown timer
     var timerEl = document.getElementById('reg-code-timer');
+    var barEl = document.getElementById('reg-code-bar');
     var secondsLeft = expiresInSec;
     var countTimer = setInterval(function () {
       secondsLeft--;
@@ -1038,13 +1053,15 @@ async function startDeviceRegistrationFlow(regData) {
         clearInterval(countTimer);
         clearInterval(pollTimer);
         if (timerEl) timerEl.textContent = 'Expired';
+        if (barEl) barEl.style.width = '0%';
         msgToast('Verification code expired. Please request a new code from your advisor.', 'error');
         resetToSignInForm();
         return;
       }
-      var mins = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
+      var mins = Math.floor(secondsLeft / 60);
       var secs = String(secondsLeft % 60).padStart(2, '0');
       if (timerEl) timerEl.textContent = mins + ':' + secs;
+      if (barEl && totalExpSec > 0) barEl.style.width = ((secondsLeft / totalExpSec) * 100).toFixed(1) + '%';
     }, 1000);
 
     // Poll verification status every 2.5s (advisor types 6-digit code -> device TRUSTED)
@@ -1067,14 +1084,18 @@ async function startDeviceRegistrationFlow(regData) {
 
           // Confirmed!
           regPanel.innerHTML = `
-            <div style="text-align:center;padding:16px 0;">
-              <div style="width:54px;height:54px;border-radius:50%;background:#dcfce7;color:#16a34a;display:flex;align-items:center;justify-content:center;font-size:28px;margin:0 auto 12px;font-weight:bold;">✓</div>
-              <h3 style="font-size:18px;font-weight:700;margin:0 0 6px;color:var(--t,#1e293b);">Phone Registered!</h3>
-              <p style="font-size:13px;color:var(--td,#475569);margin:0 0 20px;line-height:1.5;">
-                Your device has been verified and trusted by your Class Advisor.<br>
-                You can now sign in with your regular password.
-              </p>
-              <button type="button" class="lbn" id="reg-done-btn">Sign In with Password</button>
+            <div class="dr-done">
+              <svg class="lp-reg ent ok" viewBox="416 584 1215 961" aria-hidden="true">
+                <path class="l" d="m444 612 519 324v581H444z"></path>
+                <path class="r" d="m1603 612-519 324v581h519z"></path>
+                <path class="b" d="M576 1108h255M576 1300h255"></path>
+                <path class="c" d="m1213 1212 105 134 177-261"></path>
+              </svg>
+              <h1 class="dr-title">Phone registered</h1>
+              <p>Your class advisor approved it. Now sign in with your usual password.</p>
+            </div>
+            <div class="dr-done-foot">
+              <button type="button" class="lbn" id="reg-done-btn"><span>Sign in with password</span></button>
             </div>
           `;
 
@@ -1095,11 +1116,13 @@ async function startDeviceRegistrationFlow(regData) {
 
   } catch (err) {
     regPanel.innerHTML = `
-      <div style="text-align:center;padding:16px 0;">
+      <div class="dr-done">
         <div style="font-size:36px;margin-bottom:8px;">❌</div>
-        <h3 style="font-size:16px;font-weight:700;margin:0 0 6px;color:#dc2626;">Registration Error</h3>
-        <p style="font-size:13px;color:var(--td,#475569);margin:0 0 18px;line-height:1.5;">${typeof escapeHtml === 'function' ? escapeHtml(err.message || 'Could not complete device registration.') : String(err.message || 'Could not complete device registration.').replace(/[<>&"']/g, '')}</p>
-        <button type="button" class="lbn" id="reg-retry-btn">Back to Sign In</button>
+        <h3 style="font-size:18px;font-weight:700;margin:0 0 6px;color:#b42318;">Registration Error</h3>
+        <p style="font-size:14px;color:var(--td,#475569);margin:0 0 18px;line-height:1.5;">${typeof escapeHtml === 'function' ? escapeHtml(err.message || 'Could not complete device registration.') : String(err.message || 'Could not complete device registration.').replace(/[<>&"']/g, '')}</p>
+      </div>
+      <div class="dr-done-foot">
+        <button type="button" class="lbn" id="reg-retry-btn"><span>Back to Sign In</span></button>
       </div>
     `;
     document.getElementById('reg-retry-btn').onclick = function () {
@@ -1119,6 +1142,27 @@ async function startDeviceRegistrationFlow(regData) {
 
 function doRedirect(url) {
   window._eamsLoginTiming.mark('redirect', { destination: url });
+  var isMobile = window.matchMedia && window.matchMedia('(max-width: 768px)').matches;
+  var flood = document.getElementById('lp-signedin-flood');
+  var isMaint = /maintenance/i.test(String(url || ''));
+  if (isMobile && flood && !isMaint) {
+    try {
+      var u = JSON.parse(sessionStorage.getItem('eams_user') || 'null');
+      var rawName = (u && (u.fullName || u.name || u.username)) || '';
+      var first = rawName ? rawName.trim().split(/\s+/)[0] : '';
+      var h = new Date().getHours();
+      var greet = h < 12 ? 'Good morning' : (h < 17 ? 'Good afternoon' : 'Good evening');
+      var ttl = document.getElementById('lp-flood-title');
+      var sub = document.getElementById('lp-flood-sub');
+      if (ttl) ttl.textContent = first ? (greet + ', ' + first) : greet;
+      if (sub) sub.textContent = /student/i.test(url) ? 'Opening your student page' : (/teacher/i.test(url) ? 'Opening your teacher page' : 'Opening your workspace');
+      var reg = document.getElementById('lp-reg');
+      if (reg) reg.classList.add('ok');
+      flood.hidden = false;
+      setTimeout(function () { window.location.href = url; }, 620);
+      return;
+    } catch (_) {}
+  }
   window.location.href = url;
 }
 
@@ -1272,8 +1316,18 @@ function resetSignInUI() {
         doSignIn();
       }
     });
+    el.addEventListener('input', syncLoginRegisterMark);
   }
 });
+
+function syncLoginRegisterMark() {
+  var reg = document.getElementById('lp-reg');
+  if (!reg) return;
+  var lu = document.getElementById('lu');
+  var lp = document.getElementById('lp');
+  var gap = (lu && lu.value.trim() ? 0 : 75) + (lp && lp.value ? 0 : 75);
+  reg.style.setProperty('--o', String(gap));
+}
 
 function togglePw(inputId, btn) {
   var inp = document.getElementById(inputId);

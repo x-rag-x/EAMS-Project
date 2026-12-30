@@ -273,9 +273,61 @@
     var formWrap = document.createElement('div');
     formWrap.id = 'fpw-form-wrap';
 
+    // Mobile-only top header (< First sign-in)
+    var mobHd = document.createElement('div');
+    mobHd.className = 'fpw-mob-hd';
+    var mobBack = document.createElement('button');
+    mobBack.type = 'button';
+    mobBack.className = 'fpw-mob-back';
+    mobBack.setAttribute('aria-label', isLoginContext() ? 'Back to Sign In' : 'Sign out');
+    mobBack.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>';
+    mobBack.addEventListener('click', handleSignOut);
+    var mobTitle = document.createElement('h2');
+    mobTitle.textContent = 'First sign-in';
+    mobHd.appendChild(mobBack);
+    mobHd.appendChild(mobTitle);
+
     formWrap.appendChild(makePwField('fpw-cur-pw', 'Current / Temporary Password *', 'Enter current or temporary password', 'current-password'));
     formWrap.appendChild(makePwField('fpw-new-pw', 'New Password *', 'Min. 8 chars (upper, lower, number, symbol)', 'new-password'));
+
+    // Progress-only rule chips (never disable Update Password — server decides policy)
+    var ruleSpecs = [
+      ['8 characters', function (v) { return v.length >= 8; }],
+      ['Capital letter', function (v) { return /[A-Z]/.test(v); }],
+      ['Small letter', function (v) { return /[a-z]/.test(v); }],
+      ['Number', function (v) { return /\d/.test(v); }],
+      ['Symbol', function (v) { return /[^A-Za-z0-9]/.test(v); }]
+    ];
+    var fpwRules = document.createElement('ul');
+    fpwRules.className = 'fpw-rules';
+    fpwRules.setAttribute('aria-label', 'Password strength progress');
+    var fpwRuleItems = ruleSpecs.map(function (spec) {
+      var li = document.createElement('li');
+      li.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5.5 12.5 4.3 4.3L18.5 8"/></svg>';
+      li.appendChild(document.createTextNode(spec[0]));
+      fpwRules.appendChild(li);
+      return { el: li, test: spec[1] };
+    });
+    formWrap.appendChild(fpwRules);
+
     formWrap.appendChild(makePwField('fpw-confirm-pw', 'Confirm New Password *', 'Re-enter your new password', 'new-password'));
+    var fpwSame = document.createElement('p');
+    fpwSame.className = 'fpw-same';
+    fpwSame.setAttribute('aria-live', 'polite');
+    formWrap.appendChild(fpwSame);
+
+    var fpwNewInp = formWrap.querySelector('#fpw-new-pw');
+    var fpwConfInp = formWrap.querySelector('#fpw-confirm-pw');
+    function syncFpwProgress() {
+      var nv = fpwNewInp ? fpwNewInp.value : '';
+      var cv = fpwConfInp ? fpwConfInp.value : '';
+      fpwRuleItems.forEach(function (r) { r.el.classList.toggle('ok', r.test(nv)); });
+      if (!cv) { fpwSame.textContent = ''; }
+      else if (nv === cv) { fpwSame.textContent = 'Both are the same'; fpwSame.style.color = '#1b5e20'; }
+      else { fpwSame.textContent = 'The two passwords are not the same yet'; fpwSame.style.color = '#b42318'; }
+    }
+    if (fpwNewInp) fpwNewInp.addEventListener('input', syncFpwProgress);
+    if (fpwConfInp) fpwConfInp.addEventListener('input', syncFpwProgress);
 
     var hint = document.createElement('div');
     hint.style.cssText = 'font-size:11.5px;color:var(--tmu,#64748b);margin-top:-4px;margin-bottom:18px;line-height:1.4;';
@@ -351,6 +403,7 @@
     body.appendChild(formWrap);
     body.appendChild(successWrap);
 
+    card.appendChild(mobHd);
     card.appendChild(hd);
     card.appendChild(errBox);
     card.appendChild(body);

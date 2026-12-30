@@ -1,13 +1,5 @@
 /* global getUserRoleCategory */ // js/core/session.js
-function escapeHtml(str) {
-  if (str === null || str === undefined) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+/* Global escapeHtml is provided by js/core/session.js (loaded before manage.page.js). */
 
 var currentUser  = null;
 var deptsData    = [];

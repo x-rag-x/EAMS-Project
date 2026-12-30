@@ -65,7 +65,12 @@
     if (!frame || socket || keyOf(row) !== asked) return;
     const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/board-view?ticket=${encodeURIComponent(ticket)}`);
     socket = ws;
-    ws.onmessage = (e) => { if (socket === ws) onFrame(JSON.parse(e.data)); };
+    ws.onmessage = (e) => {
+      if (socket !== ws) return;
+      let msg;
+      try { msg = JSON.parse(e.data); } catch (_) { return; }
+      if (msg && typeof msg === 'object') onFrame(msg);
+    };
     ws.onclose = (e) => {
       if (socket !== ws) return;
       socket = null;

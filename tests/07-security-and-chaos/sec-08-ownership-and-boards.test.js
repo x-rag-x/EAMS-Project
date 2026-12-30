@@ -208,7 +208,9 @@ describe('Ownership of leaves, materials, boards, casts and devices', () => {
 
     it('is given for the room the teacher has a class in today, and to the HOD of the room\'s department', async () => {
       const b = await board('SB-1', taught);
-      for (const who of [w.anu, w.hod, w.sudo]) assert.equal((await code(who, b)).status, 200);
+      const principal = await mintAuthSession('principal', { fullName: 'QA Principal' });
+      for (const who of [w.anu, w.hod, principal]) assert.equal((await code(who, b)).status, 200);
+      assert.equal((await code(w.sudo, b)).status, 403, 'Sudo Admin is strictly separated from Principal/college authority');
     });
     it('is refused for any other room, and to a limited admin', async () => {
       const b = await board('SB-2', other);

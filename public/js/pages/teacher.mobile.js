@@ -16,6 +16,7 @@
   var esc = M.esc, DAY = M.DAY, plural = M.plural, periodWords = M.periodWords, addDays = M.addDays;
   var shown = '';                              // the open page: dash, sched, att, ...
   var subs = { list: null, at: 0 };            // substitute requests waiting for this teacher
+  var heroBarIdx = -1;                         // user-selected period bar on Home hero
   var week = { asked: {}, failed: {} };        // weeks asked for here, by Monday
 
   function $(id) { return document.getElementById(id); }
@@ -77,37 +78,65 @@
   // ── Home ─────────────────────────────────────────────────────────────────────────────────────────
   /** All periods of the day; the free ones are faint numbers */
   function stripHtml(list) {
-    var set = (DB.get('timing-sets') || [])[0], last = 0, by = {}, prev = null, parts = [];
+    var set = (DB.get('timing-sets') || [])[0], last = 0, by = {}, prev = null, parts = [], idx = 0;
     ((set && set.periods) || []).forEach(function (p) { if (!p.isBreak) last = Math.max(last, Number(p.periodNumber || p.number || p.num) || 0); });
     list.forEach(function (b) { last = Math.max(last, b.last); by[b.first] = b; });
     for (var n = 1; n <= Math.min(last, 12); n++) {
       var b = by[n];
-      if (!b) { parts.push({ t: String(n), k: 'free' }); continue; }
+      if (!b) { parts.push({ t: String(n), k: 'free', on: heroBarIdx === idx, say: 'Period ' + n + ', free' }); idx++; continue; }
       parts.push({
-        t: numbers(b), n: b.last - b.first + 1, k: b.ph.k, p: b.ph.p, brk: Boolean(prev && prev.last === n - 1 && b.ph.from > prev.ph.to),
+        t: numbers(b), n: b.last - b.first + 1, k: b.ph.k, p: b.ph.p, on: heroBarIdx >= 0 ? heroBarIdx === idx : b.ph.running,
+        brk: Boolean(prev && prev.last === n - 1 && b.ph.from > prev.ph.to),
         note: b.ph.running ? inMinutes(b.ph.left) + ' left' : '', say: [periodsOf(b), b.className, b.ph.pill.toLowerCase()].join(' ').trim()
       });
-      prev = b; n = b.last;
+      prev = b; n = b.last; idx++;
     }
-    return M.strip(parts, 'Your periods today');
+    return { html: M.strip(parts, 'Your periods today', 'hero-bar'), byIdx: by, total: parts.length };
   }
   function topHtml(day, list, date) {
-    if (!day) return '<section class="mob-top"><p class="mob-top-w">Today</p><h2 class="mob-wait">Loading your day</h2><div class="mob-strip">' + '<span class="mob-seg"></span>'.repeat(6) + '</div></section>';
+    if (!day) return '<section class="mob-top hero"><div class="hero-t"><p class="mob-top-w hero-k">Today</p><h2 class="mob-wait">Loading your day</h2></div><div class="bars">' + '<span class="bar"></span>'.repeat(6) + '</div></section>';
     var when = '', title, sub, button = '', counted = list.filter(function (b) { return b.ph.k !== 'off'; });
     var live = counted.find(function (b) { return b.ph.running; }), next = counted.find(function (b) { return b.ph.k === 'next'; });
     var place = function (b) { return [b.subject, b.room].filter(Boolean).join(', '); };
-    if (day.isHoliday) { title = 'No classes today'; sub = day.holidayReason || 'It is a holiday.'; }
+    var strip = (day.isHoliday || !list.length) ? null : stripHtml(list);
+    // Find picked block if user tapped a period bar
+    var pickedBlock = null, pickedPeriod = null;
+    if (heroBarIdx >= 0 && strip) {
+      var set = (DB.get('timing-sets') || [])[0], last = 0, cIdx = 0;
+      ((set && set.periods) || []).forEach(function (p) { if (!p.isBreak) last = Math.max(last, Number(p.periodNumber || p.number || p.num) || 0); });
+      list.forEach(function (b) { last = Math.max(last, b.last); });
+      for (var n = 1; n <= Math.min(last, 12); n++) {
+        var bx = strip.byIdx[n];
+        if (cIdx === heroBarIdx) { if (bx) pickedBlock = bx; else pickedPeriod = n; break; }
+        if (bx) n = bx.last;
+        cIdx++;
+      }
+    }
+    if (pickedBlock) {
+      when = (pickedBlock.ph.running ? 'Now, ' : '') + M.capital(periodsOf(pickedBlock)) + (pickedBlock.ph.pill && !pickedBlock.ph.running ? ', ' + pickedBlock.ph.pill : '');
+      title = pickedBlock.className;
+      sub = place(pickedBlock) + ', ' + t(pickedBlock.start) + ' to ' + t(pickedBlock.end);
+      if (pickedBlock.canMark || pickedBlock.ph.saved) {
+        button = '<div class="mob-home-btn-slot"><button type="button" class="btn lite' + (pickedBlock.ph.saved ? ' done' : '') + '" ' + takeAttr(date, pickedBlock) + '><span class="lbl">' + (pickedBlock.ph.saved ? 'Open the list' : pickedBlock.ph.k === 'late' ? 'Mark it now' : 'Take attendance') + '</span><span class="cap">' + M.svg.check + '</span></button></div>';
+      } else {
+        button = '<div class="mob-home-btn-slot"><button type="button" class="btn lite" data-mob="plan" data-key="' + keyOf(date, pickedBlock) + '"><span class="lbl">Open the class plan</span><span class="cap">' + M.svg.next + '</span></button></div>';
+      }
+    } else if (pickedPeriod !== null) {
+      when = 'Period ' + pickedPeriod; title = 'Free'; sub = 'Nothing is on your timetable.';
+    } else if (day.isHoliday) { title = 'No classes today'; sub = day.holidayReason || 'It is a holiday.'; }
     else if (day.onLeave && !live && !next) { title = 'You are on leave today'; sub = 'Your classes are with your substitutes.'; }
     else if (!counted.length) { title = 'No classes today'; sub = 'Nothing is on your timetable.'; }
     else if (live) {
       var late = !live.ph.saved && $('overdue-banner') && $('overdue-banner').style.display !== 'none';
       when = 'Now, ' + periodsOf(live); title = live.className; sub = place(live) + ', until ' + t(live.end);
-      button = (late ? '<p class="mob-top-late">Attendance for this class is overdue.</p>' : '') + (live.canMark || live.ph.saved ? '<button type="button" class="mob-btn wide' + (live.ph.saved ? ' done' : '') + '" ' + takeAttr(date, live) + '>' + (live.ph.saved ? esc(live.ph.pill) + '. Open the list' : 'Take attendance') + '</button>' : '');
+      button = (late ? '<p class="mob-top-late">Attendance for this class is overdue.</p>' : '') +
+        '<div class="mob-home-btn-slot">' + (live.canMark || live.ph.saved ? '<button type="button" class="btn lite' + (live.ph.saved ? ' done' : '') + '" ' + takeAttr(date, live) + '><span class="lbl">' + (live.ph.saved ? esc(live.ph.pill) + '. Open the list' : 'Take attendance') + '</span><span class="cap">' + M.svg.check + '</span></button>' : '') + '</div>';
     } else if (next) { when = 'Next in ' + inMinutes(next.ph.from - TA.now().nowMin); title = next.className; sub = M.capital(periodsOf(next)) + ', ' + place(next) + ', ' + t(next.start) + ' to ' + t(next.end); }
     else { title = 'That is all for today'; sub = counted.filter(function (b) { return b.ph.saved; }).length + ' of ' + plural(counted.length, 'class', 'classes') + ' marked.'; }
-    return '<section class="mob-top" aria-label="Your day">' + (when ? '<p class="mob-top-w">' + esc(when) + '</p>' : '') + '<h2>' + esc(title) + '</h2><p class="mob-top-s">' + esc(sub) + '</p>' +
-      (day.isHoliday || !list.length ? '' : stripHtml(list)) + button + '</section>';
+    return '<section class="mob-top hero" aria-label="Your day"><div class="hero-t">' + (when ? '<p class="mob-top-w hero-k">' + esc(when) + '</p>' : '') + '<h2>' + esc(title) + '</h2><p class="mob-top-s hero-s">' + esc(sub) + '</p></div>' +
+      (strip ? strip.html : '') + button + '</section>';
   }
+  M.actions['hero-bar'] = function (b) { heroBarIdx = Number(b.getAttribute('data-idx')); home(); };
   function liHtml(attr, icon, kind, title, text) {
     return '<li><button type="button" class="mob-li" ' + attr + '><span class="mob-li-ic ' + kind + '">' + M.icon(icon, 20) + '</span><span class="mob-li-t"><b>' + esc(title) + '</b><span>' + esc(text) + '</span></span>' + M.svg.next + '</button></li>';
   }
@@ -116,7 +145,7 @@
     var out = '', rows = '';
     list.filter(function (b) { return b.ph.k === 'late' && b.canMark; }).forEach(function (b) {
       out += '<div class="mob-alert no" role="status"><span class="mob-alert-ic">' + M.icon('alert-triangle', 22) + '</span><div><b>' + esc(b.className) + ' is not marked</b><p>' + esc(M.capital(periodsOf(b)) + ', ' + b.subject + ', ended at ' + t(b.end) + '.') + '</p></div>' +
-        '<button type="button" class="mob-btn" ' + takeAttr(date, b) + '>Mark it now</button></div>';
+        '<div class="row"><button type="button" class="b2 w fl" ' + takeAttr(date, b) + '>Mark it now</button></div></div>';
     });
     var asks = Number(M.countOf($('sn-approvals'))) || 0;
     if (asks && M.allowed($('sn-approvals'))) {
@@ -199,7 +228,7 @@
         return { date: d, dow: DAY[M.dow(d)].slice(0, 3), day: Number(d.slice(8)), today: d === now.today, on: d === date, off: Boolean(x) && !list.length, dot: late ? 'no' : '', say: dayName(d) + (x ? ', ' + (list.length ? plural(list.length, 'class', 'classes') : 'no classes') : '') + (late ? ', attendance missing' : '') + (d === now.today ? ', today' : '') };
       }), 'sched-day') + '<section class="mob-sec mob-ttd"><div class="mob-h"><h2>' + esc(dayName(date)) + '</h2></div>' + dayHtml(date, days[date], { plain: false }) + '</section>';
     }
-    M.draw(box, seg + head + body + '<button type="button" class="mob-btn soft wide mob-boards" data-mob="boards">' + M.icon('tv', 18) + 'Boards and codes</button>');
+    M.draw(box, seg + head + body + '<div class="mob-boards-wrap"><button type="button" class="btn soft mob-boards" data-mob="boards"><span class="lbl">Boards and codes</span><span class="cap">' + M.icon('tv', 20) + '</span></button></div>');
     if (!box._swipe) { box._swipe = true; M.swipe(box, function (way) { if (currentSchedTab === 'day') goDate(weekday(addDays(shownDate(), way), way)); }); }
   }
   function weekday(date, way) { return M.dow(date) ? date : addDays(date, way || 1); }

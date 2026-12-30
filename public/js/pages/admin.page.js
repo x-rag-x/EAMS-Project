@@ -1,12 +1,4 @@
-function escapeHtml(str) {
-  if (str === null || str === undefined) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+/* Global escapeHtml is provided by js/core/session.js (loaded before admin.page.js). */
 
 // ─── DEPARTMENT ICON HELPER ──
 // Maps a department icon value to a <re-icon> element string.
