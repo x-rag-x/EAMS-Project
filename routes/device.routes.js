@@ -46,6 +46,18 @@ function generate12CharCredential() {
   };
 }
 
+function generate8CharOtp() {
+  const bytes = crypto.randomBytes(8);
+  let result = '';
+  for (let i = 0; i < 8; i++) {
+    result += CREDENTIAL_CHARSET[bytes[i] % CREDENTIAL_CHARSET.length];
+  }
+  return {
+    raw: result,
+    formatted: `${result.slice(0, 4)}-${result.slice(4, 8)}`
+  };
+}
+
 function sha256(str) {
   return crypto.createHash('sha256').update(String(str || '')).digest('hex');
 }
@@ -211,13 +223,30 @@ router.get('/advisor-classes', authMiddleware, validate(S['GET /advisor-classes'
   } else if (isSuper && req.user.deptId) {
     classes = await M.Class.find({ deptId: req.user.deptId }).sort({ name: 1 }).lean();
   } else {
-    // Find classes where teacher is advisor
-    classes = await M.Class.find({
-      $or: [
-        { advisorTeacherId: req.user._id },
-        { advisorTeacherTrackId: req.user.trackId }
-      ]
-    }).sort({ name: 1 }).lean();
+    // Find classes where teacher is primary advisor, secondary advisor, or active acting advisor
+    const orClauses = [
+      { advisorTeacherId: req.user._id },
+      { secondaryAdvisorTeacherId: req.user._id }
+    ];
+    if (req.user.trackId) {
+      orClauses.push({ advisorTeacherTrackId: req.user.trackId });
+      orClauses.push({ secondaryAdvisorTeacherTrackId: req.user.trackId });
+      const today = await todayInInstitutionTz();
+      const actingDocs = await M.ActingRole.find({
+        holderTrackId: req.user.trackId,
+        role: 'classAdvisor',
+        status: { $in: ['active', 'pending'] },
+        from: { $lte: today },
+        to: { $gte: today }
+      }).select('key').lean();
+      const actingKeys = (actingDocs || []).map(a => a.key).filter(Boolean);
+      if (actingKeys.length > 0) {
+        orClauses.push({ trackId: { $in: actingKeys } });
+        const actingObjIds = actingKeys.filter(k => mongoose.Types.ObjectId.isValid(String(k)));
+        if (actingObjIds.length > 0) orClauses.push({ _id: { $in: actingObjIds } });
+      }
+    }
+    classes = await M.Class.find({ $or: orClauses }).sort({ name: 1 }).lean();
   }
 
   // Attach registration window open status
@@ -896,6 +925,50 @@ router.post('/tickets/:id/verify', authMiddleware, validate(S['POST /tickets/:id
   };
   await pendingDevice.save();
 
+  // Issue a one-time login password (keeps student's existing password intact) and require password change on next login.
+  const studentDoc = await M.Student.findById(ticket.studentId).select('+password username trackId fullName').lean();
+  let oneTimePassword = '';
+  let oneTimePasswordRaw = '';
+  const otpTtlMin = 15;
+  if (studentDoc) {
+    const otp = generate8CharOtp();
+    oneTimePassword = otp.formatted;
+    oneTimePasswordRaw = otp.raw;
+    const otpExpiresAt = new Date(now.getTime() + otpTtlMin * 60 * 1000);
+    await M.Student.updateOne({ _id: studentDoc._id }, { $set: { mustChangePassword: true } });
+    if (studentDoc.trackId && M.Password) {
+      const existingPw = await M.Password.findOne({ trackId: studentDoc.trackId }).lean();
+      if (existingPw) {
+        await M.Password.updateOne({ trackId: studentDoc.trackId }, {
+          $set: {
+            mustChangePassword: true,
+            status: 'reset-required',
+            deviceRegOtpHash: sha256(otp.raw),
+            deviceRegOtpExpiresAt: otpExpiresAt,
+            deviceRegOtpAttempts: 0
+          }
+        });
+      } else if (studentDoc.password && studentDoc.username) {
+        await M.Password.findOneAndUpdate(
+          { trackId: studentDoc.trackId },
+          {
+            $set: {
+              trackId: studentDoc.trackId,
+              username: String(studentDoc.username).toLowerCase().trim(),
+              hash: studentDoc.password,
+              mustChangePassword: true,
+              status: 'reset-required',
+              deviceRegOtpHash: sha256(otp.raw),
+              deviceRegOtpExpiresAt: otpExpiresAt,
+              deviceRegOtpAttempts: 0
+            }
+          },
+          { upsert: true }
+        );
+      }
+    }
+  }
+
   await logAction(
     req.user.trackId || req.user._id,
     req.user.name || req.user.username,
@@ -921,6 +994,11 @@ router.post('/tickets/:id/verify', authMiddleware, validate(S['POST /tickets/:id
   return res.json({
     ok: true,
     message: 'Device verified and trusted successfully!',
+    oneTimePassword,
+    oneTimePasswordRaw,
+    oneTimePasswordExpiresInSec: otpTtlMin * 60,
+    studentUsername: studentDoc?.username || '',
+    studentName: studentDoc?.fullName || '',
     deviceTrackId: pendingDevice.deviceTrackId
   });
 }));

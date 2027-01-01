@@ -4,6 +4,9 @@ const { verifyCampusGeofence } = require('./geofence');
 const { deriveSessionState } = require('./sessionState');
 const { broadcastSSE } = require('./eventBus');
 const { getSettings } = require('./settingsCache');
+const { blockRows, blockTimeRange } = require('./sessionBlocks');
+
+const teacherTrackIdOf = t => String((t && typeof t === 'object' ? t.trackId : t) || '').trim();
 
 /**
  * Hook triggered when a teacher taps ▶ Start Class.
@@ -23,8 +26,8 @@ async function onStartClass({ sessionId, teacherTrackId, isAdmin = false, lat = 
 
   if (!isAdmin) {
     const callerId = String(teacherTrackId || '').trim();
-    const scheduled = String(session.scheduledTeacher || '').trim();
-    const actual = String(session.actualTeacher || '').trim();
+    const scheduled = teacherTrackIdOf(session.scheduledTeacher);
+    const actual = teacherTrackIdOf(session.actualTeacher);
     if (!callerId || (callerId !== scheduled && callerId !== actual)) {
       throw Object.assign(new Error('Forbidden: You are not assigned to start this class session'), { status: 403 });
     }
@@ -32,48 +35,59 @@ async function onStartClass({ sessionId, teacherTrackId, isAdmin = false, lat = 
 
   // Verify campus geofence
   const geoResult = await verifyCampusGeofence({ lat, lng, geoStatus });
+  const startedAt = new Date();
 
-  session.startClass = {
-    at: new Date(),
-    geo: geoResult.status // 'ok' | 'outside' | 'denied'
-  };
-
-  if (!Array.isArray(session.flags)) session.flags = [];
-  if (geoResult.status === 'outside' && !session.flags.includes('outside_campus')) {
-    session.flags.push('outside_campus');
-  }
-  if (geoResult.status === 'denied' && !session.flags.includes('location_denied')) {
-    session.flags.push('location_denied');
+  // Propagate start-class check-in across all periods of a double/lab block (Rule ATT-3)
+  let targetRows = [session];
+  if (Number(session.span || 1) > 1 && typeof M.ClassSession.find === 'function') {
+    const dayRows = await M.ClassSession.find({ classId: String(session.classId), date: String(session.date) });
+    const selfRow = dayRows.find(r => String(r._id) === String(session._id)) || session;
+    const grouped = blockRows(dayRows, selfRow);
+    if (grouped.length > 0) targetRows = grouped;
   }
 
-  session.updatedAt = new Date();
-  await session.save();
-
-  // Broadcast real-time update to Live Board
   const settings = await getSettings(['controller']);
-  const derived = deriveSessionState(session, new Date(), settings.controller);
-  broadcastSSE('session.update', {
-    sessionId: session._id,
-    session,
-    derived
-  }, session.deptCode);
+  for (const row of targetRows) {
+    row.startClass = {
+      at: startedAt,
+      geo: geoResult.status // 'ok' | 'outside' | 'denied'
+    };
+    if (!Array.isArray(row.flags)) row.flags = [];
+    if (geoResult.status === 'outside' && !row.flags.includes('outside_campus')) {
+      row.flags.push('outside_campus');
+    }
+    if (geoResult.status === 'denied' && !row.flags.includes('location_denied')) {
+      row.flags.push('location_denied');
+    }
+    row.updatedAt = startedAt;
+    await row.save();
 
+    const derived = deriveSessionState(row, startedAt, settings.controller);
+    broadcastSSE('session.update', {
+      sessionId: row._id,
+      session: row,
+      derived
+    }, row.deptCode);
+  }
+
+  const updatedMain = targetRows.find(r => String(r._id) === String(session._id)) || session;
   return {
-    session,
+    session: updatedMain,
     geoResult
   };
 }
 
 /**
- * Hook triggered whenever attendance is saved for a period.
+ * Hook triggered whenever attendance is saved for a period (or multi-period double/lab block).
  * @param {Object} params
  * @param {string} params.classId
  * @param {string} params.date - YYYY-MM-DD
  * @param {number} params.periodNumber
+ * @param {number[]} [params.periodNumbers] - All periods covered by the saved register (Rule ATT-3)
  * @param {string} params.savedBy - trackId or username
  * @param {Object} params.counts - { present, absent, od, leave, hostelLeave, total }
  */
-async function onAttendanceSaved({ classId, date, periodNumber, savedBy, counts, sessionId = null }) {
+async function onAttendanceSaved({ classId, date, periodNumber, periodNumbers = null, savedBy, counts, sessionId = null }) {
   let session = null;
   if (sessionId) {
     session = await M.ClassSession.findById(sessionId);
@@ -91,10 +105,30 @@ async function onAttendanceSaved({ classId, date, periodNumber, savedBy, counts,
     return null;
   }
 
+  // Expand to every period row in the double/lab block AND any explicit periodNumbers saved together (Rule ATT-3)
+  const explicitNums = Array.isArray(periodNumbers)
+    ? [...new Set(periodNumbers.map(Number).filter(n => Number.isInteger(n) && n > 0))]
+    : [];
+  let targetRows = [session];
+  if ((Number(session.span || 1) > 1 || explicitNums.length > 1) && typeof M.ClassSession.find === 'function') {
+    const dayRows = await M.ClassSession.find({ classId: String(session.classId), date: String(session.date) });
+    const rowById = new Map();
+    const selfRow = dayRows.find(r => String(r._id) === String(session._id)) || session;
+    for (const r of blockRows(dayRows, selfRow)) rowById.set(String(r._id), r);
+    if (explicitNums.length > 0) {
+      for (const r of dayRows) {
+        if (explicitNums.includes(Number(r.periodNumber))) rowById.set(String(r._id), r);
+      }
+    }
+    if (rowById.size > 0) {
+      targetRows = [...rowById.values()].sort((a, b) => Number(a.periodNumber) - Number(b.periodNumber));
+    }
+  }
+
   const settings = await getSettings(['controller']);
   const deadlineMin = Number(settings.controller?.attendanceDeadlineMin) || 10;
 
-  // Calculate minutes after slot start time
+  // Calculate minutes after the BLOCK's earliest start time (Rule ATT-3: marked once against block start)
   const now = new Date();
   const parts = new Intl.DateTimeFormat('en-IN', {
     timeZone: 'Asia/Kolkata',
@@ -102,29 +136,38 @@ async function onAttendanceSaved({ classId, date, periodNumber, savedBy, counts,
     minute: '2-digit',
     hour12: false
   }).formatToParts(now);
-  const hour = Number(parts.find(p => p.type === 'hour')?.value || 0);
+  const rawHour = parts.find(p => p.type === 'hour')?.value || '0';
+  const hour = Number(rawHour === '24' ? 0 : rawHour);
   const min = Number(parts.find(p => p.type === 'minute')?.value || 0);
   const currentMinutes = hour * 60 + min;
 
-  const [startH, startM] = (session.start || '00:00').split(':').map(Number);
+  const { start: blockStart } = blockTimeRange(targetRows);
+  const [startH, startM] = (blockStart || session.start || '00:00').split(':').map(Number);
   const startMinutes = (startH || 0) * 60 + (startM || 0);
   const minutesAfterStart = Math.max(0, currentMinutes - startMinutes);
   const onTime = minutesAfterStart <= deadlineMin;
 
-  if (session && typeof session === 'object') {
-    if (!session.productionVersionId) {
-      try {
-        const { getTimetable } = require('../services/timetableEffective');
-        const tt = await getTimetable(session.classId, session.date);
-        const ver = session.timetableVersion || tt?.headVersion || 1;
-        session.timetableVersion = ver;
-        // Rule ATT-1: derive per-class Production version ID from published timetable headTrackId + headVersion
-        session.productionVersionId = tt?.headTrackId ? `${tt.headTrackId}_v${ver}` : '';
-      } catch (_) {}
+  let prodVersionId = '';
+  if (targetRows.some(r => !r.productionVersionId)) {
+    try {
+      const { getTimetable } = require('../services/timetableEffective');
+      const tt = await getTimetable(session.classId, session.date);
+      const ver = session.timetableVersion || tt?.headVersion || 1;
+      prodVersionId = tt?.headTrackId ? `${tt.headTrackId}_v${ver}` : '';
+    } catch (_) {}
+  }
+
+  const isAlertQueryable = (mongoose.connection && mongoose.connection.readyState === 1) || (M.Alert && M.Alert.findOneAndUpdate !== mongoose.Model.findOneAndUpdate);
+  const resolvedPeriodNums = new Set([...explicitNums, ...targetRows.map(r => Number(r.periodNumber))]);
+
+  for (const row of targetRows) {
+    if (!row.productionVersionId && prodVersionId) {
+      row.timetableVersion = row.timetableVersion || session.timetableVersion || 1;
+      row.productionVersionId = prodVersionId;
     }
     // BUG-062: Keep the first save timestamp and on-time verdict when correcting an already-saved register
-    const prevAtt = session.attendance && session.attendance.savedAt ? session.attendance : null;
-    session.attendance = {
+    const prevAtt = row.attendance && row.attendance.savedAt ? row.attendance : null;
+    row.attendance = {
       savedAt: prevAtt ? prevAtt.savedAt : now,
       savedBy: prevAtt ? (prevAtt.savedBy || savedBy) : savedBy,
       lastEditedAt: prevAtt ? now : null,
@@ -138,47 +181,46 @@ async function onAttendanceSaved({ classId, date, periodNumber, savedBy, counts,
       hostelLeave: counts.hostelLeave || 0,
       total: counts.total || (counts.present + counts.absent)
     };
+
+    if (!Array.isArray(row.flags)) row.flags = [];
+    if (!row.startClass?.at && !row.flags.includes('no_start_tap')) {
+      row.flags.push('no_start_tap');
+    }
+
+    row.updatedAt = now;
+    await row.save();
+
+    // Broadcast session tile update to Live Board
+    const derived = deriveSessionState(row, now, settings.controller);
+    broadcastSSE('session.update', {
+      sessionId: row._id,
+      session: row,
+      derived
+    }, row.deptCode);
   }
 
-  if (!Array.isArray(session.flags)) session.flags = [];
-  if (!session.startClass?.at && !session.flags.includes('no_start_tap')) {
-    session.flags.push('no_start_tap');
-  }
-
-  session.updatedAt = now;
-  await session.save();
-
-  // Auto-resolve Alert A1 if it was open for this session
-  const alertKey = `A1:${date}:${classId}:${periodNumber}`;
-  let alertDoc = null;
-  const isAlertQueryable = (mongoose.connection && mongoose.connection.readyState === 1) || (M.Alert && M.Alert.findOneAndUpdate !== mongoose.Model.findOneAndUpdate);
+  // Auto-resolve Alert A1 for every period in the saved block
   if (isAlertQueryable && typeof M.Alert?.findOneAndUpdate === 'function') {
-    try {
-      alertDoc = await M.Alert.findOneAndUpdate(
-        { alertKey, status: 'active' },
-        {
-          status: 'resolved',
-          resolvedAt: now,
-          autoResolved: true
-        },
-        { returnDocument: 'after' }
-      );
-    } catch (_) {}
+    for (const pNum of resolvedPeriodNums) {
+      const alertKey = `A1:${date}:${classId}:${pNum}`;
+      try {
+        const alertDoc = await M.Alert.findOneAndUpdate(
+          { alertKey, status: 'active' },
+          {
+            status: 'resolved',
+            resolvedAt: now,
+            autoResolved: true
+          },
+          { returnDocument: 'after' }
+        );
+        if (alertDoc) {
+          broadcastSSE('alert.resolved', { alertId: alertDoc._id, alertKey }, session.deptCode);
+        }
+      } catch (_) {}
+    }
   }
 
-  if (alertDoc) {
-    broadcastSSE('alert.resolved', { alertId: alertDoc._id, alertKey }, session.deptCode);
-  }
-
-  // Broadcast session tile update to Live Board
-  const derived = deriveSessionState(session, now, settings.controller);
-  broadcastSSE('session.update', {
-    sessionId: session._id,
-    session,
-    derived
-  }, session.deptCode);
-
-  return session;
+  return targetRows.find(r => String(r._id) === String(session._id)) || targetRows[0];
 }
 
 module.exports = {

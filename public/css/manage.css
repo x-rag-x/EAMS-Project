@@ -215,8 +215,7 @@
 .yr-modal-hd{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:18px 22px; border-bottom:1px solid var(--brl); background:#fff; }
 .yr-modal-title{ font-size:16.5px; font-weight:700; color:var(--td); line-height:1.25; }
 .yr-modal-sub{ font-size:12px; color:var(--tmu); margin-top:2px; }
-.yr-modal-close{ width:32px; height:32px; border-radius:9px; border:1px solid rgba(27,94,32,0.22); background:var(--gLt,#e8f5e9); color:var(--gD,#1b5e20); display:inline-flex; align-items:center; justify-content:center; cursor:pointer; transition:all .2s; }
-.yr-modal-close:hover{ background:var(--gP); color:var(--td); }
+/* .yr-modal-close styling is unified in base.css / popup.css (Add Student 'x') */
 .yr-modal-body{ padding:20px 22px; max-height:72vh; overflow-y:auto; }
 .yr-modal-ft{ display:flex; align-items:center; justify-content:flex-end; gap:10px; padding:14px 22px; border-top:1px solid var(--brl); background:#fafcfa; }
 .yr-lbl{ display:block; font-size:12.5px; font-weight:600; color:var(--td); margin-bottom:6px; }
@@ -1044,20 +1043,7 @@ select.fc2 option,
   color: var(--tmu, #5f7264);
   line-height: 1.35;
 }
-.sm-m-close {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  border: 0;
-  background: transparent;
-  color: var(--tmu, #5f7264);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: background-color .15s ease, color .15s ease;
-}
-.sm-m-close:hover { background: #f2f6f2; color: var(--td, #14281c); }
+/* .sm-m-close styling is unified in base.css / popup.css (Add Student 'x') */
 
 .sm-m-body {
   padding: 20px 24px 22px;
@@ -1188,11 +1174,7 @@ select.sm-m-ctrl {
   color: var(--tmu);
   margin-top: 4px;
 }
-.dm-close {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-}
+/* .dm-close styling is unified in base.css / popup.css (Add Student 'x') */
 .dm-section {
   margin-bottom: 18px;
 }

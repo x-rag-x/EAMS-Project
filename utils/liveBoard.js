@@ -3,6 +3,24 @@ const { deriveSessionState } = require('./sessionState');
 const { getSettings } = require('./settingsCache');
 const { getTodayIST } = require('../middleware/scope');
 const { getCurrentTimeHM, timeToMinutes } = require('./alertRules');
+const { groupSessionBlocks } = require('./sessionBlocks');
+
+/** Merge a multi-period block into one virtual session for state/KPI derivation (Rule ATT-3). */
+function toBlockSession(block) {
+  const { primary, rows, start, end } = block;
+  const savedRow = rows.find(r => r.attendance && r.attendance.savedAt) || null;
+  const startedRow = rows.find(r => r.startClass && r.startClass.at) || null;
+  const flags = [...new Set(rows.flatMap(r => (Array.isArray(r.flags) ? r.flags : [])))];
+  return {
+    ...primary,
+    start,
+    end,
+    span: block.span,
+    attendance: savedRow ? savedRow.attendance : primary.attendance,
+    startClass: startedRow ? startedRow.startClass : primary.startClass,
+    flags
+  };
+}
 
 /**
  * Generate a complete Live Board snapshot for a given scope, date, and time.
@@ -38,10 +56,14 @@ async function getLiveBoardSnapshot({ asRole, deptCodes, dateStr = null, atTime 
   let totalPresentCount = 0;
   let totalEnrolledCount = 0;
 
-  const tiles = sessionDocs.map(session => {
-    const derived = deriveSessionState(session, targetTime, ctrlSettings);
-    const startM = timeToMinutes(session.start);
-    const endM = timeToMinutes(session.end);
+  const blocks = groupSessionBlocks(sessionDocs);
+  const tiles = [];
+
+  for (const block of blocks) {
+    const virtual = toBlockSession(block);
+    const derived = deriveSessionState(virtual, targetTime, ctrlSettings);
+    const startM = timeToMinutes(block.start);
+    const endM = timeToMinutes(block.end);
     const isCurrent = currentMinutes >= startM && currentMinutes <= endM;
 
     if (isCurrent) runningCount++;
@@ -50,36 +72,53 @@ async function getLiveBoardSnapshot({ asRole, deptCodes, dateStr = null, atTime 
     if (derived.state === 'overdue') overdueCount++;
     if (derived.state === 'needs_substitute') needsSubCount++;
 
-    if (session.attendance?.savedAt && session.attendance.total > 0) {
-      totalPresentCount += (session.attendance.present || 0);
-      totalEnrolledCount += session.attendance.total;
+    if (virtual.attendance?.savedAt && virtual.attendance.total > 0) {
+      totalPresentCount += (virtual.attendance.present || 0);
+      totalEnrolledCount += virtual.attendance.total;
     }
 
-    return {
-      _id: session._id,
-      classId: session.classId,
-      className: session.className,
-      deptCode: session.deptCode,
-      year: session.year,
-      section: session.section,
-      periodNumber: session.periodNumber,
-      span: session.span,
-      start: session.start,
-      end: session.end,
-      slotType: session.slotType,
-      subjectName: session.subjectName,
-      room: session.room,
-      scheduledTeacher: session.scheduledTeacher,
-      actualTeacher: session.actualTeacher,
-      source: session.source,
-      status: session.status,
-      startClass: session.startClass,
-      attendance: session.attendance,
-      leavePendingPrincipal: session.leavePendingPrincipal,
-      derived,
-      isCurrentPeriod: isCurrent
+    const blockMeta = {
+      key: block.key,
+      fromPeriod: block.fromPeriod,
+      toPeriod: block.toPeriod,
+      periodNumbers: block.periodNumbers,
+      span: block.span,
+      start: block.start,
+      end: block.end,
+      isLab: block.isLab,
+      sessionIds: block.rows.map(r => String(r._id))
     };
-  });
+
+    for (const session of block.rows) {
+      tiles.push({
+        _id: session._id,
+        classId: session.classId,
+        className: session.className,
+        deptCode: session.deptCode,
+        year: session.year,
+        section: session.section,
+        periodNumber: session.periodNumber,
+        span: Math.max(Number(session.span || 1), block.span),
+        start: session.start,
+        end: session.end,
+        slotType: session.slotType,
+        subjectName: session.subjectName,
+        room: session.room,
+        scheduledTeacher: session.scheduledTeacher,
+        actualTeacher: session.actualTeacher,
+        source: session.source,
+        status: session.status,
+        startClass: virtual.startClass,
+        attendance: virtual.attendance,
+        leavePendingPrincipal: session.leavePendingPrincipal,
+        derived,
+        isCurrentPeriod: isCurrent,
+        block: blockMeta
+      });
+    }
+  }
+
+  tiles.sort((a, b) => Number(a.periodNumber || 0) - Number(b.periodNumber || 0) || String(a.className || '').localeCompare(String(b.className || '')));
 
   const presentPct = totalEnrolledCount > 0
     ? Math.round((totalPresentCount / totalEnrolledCount) * 100)
@@ -96,7 +135,8 @@ async function getLiveBoardSnapshot({ asRole, deptCodes, dateStr = null, atTime 
       overdue: overdueCount,
       needsSub: needsSubCount,
       presentPct,
-      totalSessions: sessionDocs.length
+      totalSessions: blocks.length,
+      totalPeriods: sessionDocs.length
     },
     tiles
   };
@@ -122,35 +162,43 @@ async function getDayMatrixSnapshot({ deptCodes, dateStr = null }) {
   // Group by section / classId
   const matrixMap = new Map();
 
-  for (const s of sessions) {
-    if (!matrixMap.has(s.classId)) {
-      matrixMap.set(s.classId, {
-        classId: s.classId,
-        className: s.className,
-        deptCode: s.deptCode,
-        year: s.year,
-        section: s.section,
-        periods: {}
-      });
+  const blocks = groupSessionBlocks(sessions);
+  for (const block of blocks) {
+    const virtual = toBlockSession(block);
+    const derived = deriveSessionState(virtual, now, settings.controller);
+    for (const s of block.rows) {
+      if (!matrixMap.has(s.classId)) {
+        matrixMap.set(s.classId, {
+          classId: s.classId,
+          className: s.className,
+          deptCode: s.deptCode,
+          year: s.year,
+          section: s.section,
+          periods: {}
+        });
+      }
+      const row = matrixMap.get(s.classId);
+      row.periods[s.periodNumber] = {
+        sessionId: s._id,
+        subjectName: s.subjectName,
+        room: s.room || '',
+        start: s.start || '',
+        end: s.end || '',
+        span: block.span,
+        fromPeriod: block.fromPeriod,
+        toPeriod: block.toPeriod,
+        isLab: block.isLab,
+        slotType: s.slotType || 'theory',
+        teacher: s.actualTeacher?.name || s.scheduledTeacher?.name || 'TBA',
+        state: derived.state,
+        label: derived.label,
+        icon: derived.icon,
+        badgeClass: derived.badgeClass,
+        onTime: virtual.attendance?.onTime,
+        present: virtual.attendance?.present,
+        total: virtual.attendance?.total
+      };
     }
-
-    const derived = deriveSessionState(s, now, settings.controller);
-    const row = matrixMap.get(s.classId);
-    row.periods[s.periodNumber] = {
-      sessionId: s._id,
-      subjectName: s.subjectName,
-      room: s.room || '',
-      start: s.start || '',
-      end: s.end || '',
-      teacher: s.actualTeacher?.name || s.scheduledTeacher?.name || 'TBA',
-      state: derived.state,
-      label: derived.label,
-      icon: derived.icon,
-      badgeClass: derived.badgeClass,
-      onTime: s.attendance?.onTime,
-      present: s.attendance?.present,
-      total: s.attendance?.total
-    };
   }
 
   return {

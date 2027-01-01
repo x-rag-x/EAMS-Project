@@ -31,6 +31,19 @@ const PasswordSchema = new mongoose.Schema({
     type: Boolean,
     default: false,
   },
+  // One-time login password issued right after device registration verification (keeps existing hash intact).
+  deviceRegOtpHash: {
+    type: String,
+    default: '', maxlength: 128,
+  },
+  deviceRegOtpExpiresAt: {
+    type: Date,
+    default: null,
+  },
+  deviceRegOtpAttempts: {
+    type: Number,
+    default: 0,
+  },
   passwordChangedAt: {
     type: Date,
     default: Date.now,

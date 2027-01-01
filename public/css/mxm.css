@@ -1933,8 +1933,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mt *,
-  .mt-overlay * {
+  .mt *:not(:where(.db-spin, .btn-spinner, .muster-export-spinner, .rp-spinner, .spin, .spin svg)),
+  .mt-overlay *:not(:where(.db-spin, .btn-spinner, .muster-export-spinner, .rp-spinner, .spin, .spin svg)) {
     animation: none !important;
     transition: none !important;
   }

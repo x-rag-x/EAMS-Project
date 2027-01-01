@@ -816,6 +816,7 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
     const passwordHash = validPasswordDoc?.hash || userDoc.password;
 
     let match = false;
+    let usedDeviceRegOtp = false;
 
     if (!match) {
       const credCacheKey = crypto.createHash('sha256').update(`${identifier}:${passwordHash}:${password}`).digest('hex');
@@ -829,6 +830,14 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
         }
       }
       timer.mark('bcrypt', 'Password Compare', Number(process.hrtime.bigint() - bcryptStart) / 1e6);
+    }
+
+    // Student remembered their real password after device registration -> clear unused OTP, keep mustChangePassword=true
+    if (match && role === 'student' && validPasswordDoc && validPasswordDoc.deviceRegOtpHash && M.Password) {
+      M.Password.updateOne(
+        { _id: validPasswordDoc._id },
+        { $set: { deviceRegOtpHash: '', deviceRegOtpExpiresAt: null, deviceRegOtpAttempts: 0 } }
+      ).catch(() => {});
     }
 
     if (!match) {
@@ -936,6 +945,42 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
               error: 'Invalid credentials or registration code',
               code: 'INVALID_CREDENTIALS',
               attemptsRemaining: Math.max(0, activeTicket.maxAttempts - activeTicket.attempts)
+            });
+          }
+        }
+
+        // Check post-device-registration one-time login password (keeps real password intact; lets user set new password without current)
+        if (
+          validPasswordDoc &&
+          validPasswordDoc.deviceRegOtpHash &&
+          validPasswordDoc.deviceRegOtpExpiresAt &&
+          new Date(validPasswordDoc.deviceRegOtpExpiresAt) > new Date()
+        ) {
+          const maxOtpAttempts = 5;
+          const curAttempts = Number(validPasswordDoc.deviceRegOtpAttempts) || 0;
+          const _otpBufA = Buffer.from(String(validPasswordDoc.deviceRegOtpHash || ''), 'utf8');
+          const _otpBufB = Buffer.from(String(candidateHash || ''), 'utf8');
+          if (curAttempts < maxOtpAttempts && _otpBufA.length === _otpBufB.length && crypto.timingSafeEqual(_otpBufA, _otpBufB)) {
+            await M.Password.updateOne(
+              { _id: validPasswordDoc._id },
+              { $set: { deviceRegOtpHash: '', deviceRegOtpExpiresAt: null, deviceRegOtpAttempts: 0, mustChangePassword: true } }
+            );
+            match = true;
+            usedDeviceRegOtp = true;
+          } else {
+            const nextAttempts = curAttempts + 1;
+            const upd = { deviceRegOtpAttempts: nextAttempts };
+            if (nextAttempts >= maxOtpAttempts) {
+              upd.deviceRegOtpHash = '';
+              upd.deviceRegOtpExpiresAt = null;
+            }
+            await M.Password.updateOne({ _id: validPasswordDoc._id }, { $set: upd });
+            return res.status(401).json({
+              error: nextAttempts >= maxOtpAttempts
+                ? 'One-time password locked due to too many failed attempts. Use your existing password or re-register.'
+                : 'Invalid password or one-time code',
+              code: 'INVALID_CREDENTIALS',
+              attemptsRemaining: Math.max(0, maxOtpAttempts - nextAttempts)
             });
           }
         }
@@ -1106,7 +1151,7 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
     const secSettings = settingsMap?.security || {};
     const isForcePwEnabled = secSettings.forcePasswordChange !== false;
     const isBootstrapPending = Boolean(userDoc.bootstrapPending || shadowUser.bootstrapPending);
-    let effectiveMustChangePw = Boolean(isForcePwEnabled && userDoc.mustChangePassword);
+    let effectiveMustChangePw = Boolean(usedDeviceRegOtp || (isForcePwEnabled && userDoc.mustChangePassword));
     if (isForcePwEnabled && !effectiveMustChangePw && isSudo && secSettings.sudoForcePasswordChangeDays && userDoc.passwordChangedAt) {
       const pwAgeMs = Date.now() - new Date(userDoc.passwordChangedAt).getTime();
       const maxAgeMs = Number(secSettings.sudoForcePasswordChangeDays) * 24 * 60 * 60 * 1000;
@@ -1126,7 +1171,8 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
         roleId: userDoc._id,
         username: userDoc.username,
         role,
-        trackId: userDoc.trackId || shadowUser.trackId
+        trackId: userDoc.trackId || shadowUser.trackId,
+        skipCurrentPassword: usedDeviceRegOtp
       });
 
       setImmediate(() => {
@@ -1155,8 +1201,11 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
         ok: false,
         requiresPasswordChange: true,
         mustChangePassword: true,
+        skipCurrentPassword: usedDeviceRegOtp,
         code: 'PASSWORD_CHANGE_REQUIRED',
-        error: 'Password change required: You must change your temporary password before signing in.',
+        error: usedDeviceRegOtp
+          ? 'Your phone is verified. Set a new password to finish signing in.'
+          : 'Password change required: You must change your temporary password before signing in.',
         pwChangeToken,
         user: {
           name: userFirstLastName,
@@ -2605,17 +2654,19 @@ async function performPasswordUpdate({
   ip,
   sessionId = '',
   excludeSessionId = null,
-  userId = null
+  userId = null,
+  skipCurrentCheck = false
 }) {
   const passwordDoc = roleDoc.trackId ? await M.Password.findOne({ trackId: roleDoc.trackId }).lean() : null;
-  const currentHash = passwordDoc?.hash || roleDoc.password;
-  const match = currentHash ? await bcrypt.compare(currentPassword, currentHash) : false;
-  if (!match) {
-    return { ok: false, status: 401, error: 'Current password incorrect' };
-  }
-
-  if (currentPassword === newPassword) {
-    return { ok: false, status: 400, error: 'New Password cannot be same as Current Password' };
+  if (!skipCurrentCheck) {
+    const currentHash = passwordDoc?.hash || roleDoc.password;
+    const match = currentHash ? await bcrypt.compare(currentPassword, currentHash) : false;
+    if (!match) {
+      return { ok: false, status: 401, error: 'Current password incorrect' };
+    }
+    if (currentPassword === newPassword) {
+      return { ok: false, status: 400, error: 'New Password cannot be same as Current Password' };
+    }
   }
 
   const settingsMap = await getSettings(['security', 'mailer', 'institution']);
@@ -2677,8 +2728,9 @@ router.post('/force-change-password', validate(S['POST /force-change-password'])
     }
 
     const { currentPassword, newPassword } = req.body;
-    if (!currentPassword || !newPassword) {
-      return res.status(400).json({ error: 'Both current password and new password are required' });
+    const skipCurrentCheck = Boolean(decoded.skipCurrentPassword);
+    if (!newPassword || (!skipCurrentCheck && !currentPassword)) {
+      return res.status(400).json({ error: skipCurrentCheck ? 'New password is required' : 'Both current password and new password are required' });
     }
 
     const model = getRoleModel(decoded.role);
@@ -2701,7 +2753,8 @@ router.post('/force-change-password', validate(S['POST /force-change-password'])
       ip: req.ip,
       sessionId: '',
       excludeSessionId: null,
-      userId: shadowUser?._id || roleDoc._id
+      userId: shadowUser?._id || roleDoc._id,
+      skipCurrentCheck
     });
 
     if (!result.ok) {

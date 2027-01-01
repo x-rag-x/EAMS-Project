@@ -111,7 +111,7 @@ module.exports = {
   },
   'POST /force-change-password': {
     body: z.object({
-      currentPassword: loginPassword,
+      currentPassword: loginPassword.optional(),
       newPassword: f.password
     }).strict()
   },

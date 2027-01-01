@@ -14,7 +14,7 @@
   <script src="/js/core/icons.js"></script>
   <script src="/js/core/btnState.js"></script>
   <script src="/js/core/searchableDropdown.js?v=20261208"></script>
-  <link rel="stylesheet" href="/css/base.css?v=3.14.0">
+  <link rel="stylesheet" href="/css/base.css?v=3.17.2">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
   <link rel="stylesheet" href="/css/bell.css?v=20261223n">
   <link rel="stylesheet" href="/css/manage.css?v=3.16.0">
@@ -617,7 +617,7 @@
         <div class="modal-title dm-title" id="dm-title">Edit Day</div>
         <div class="modal-sub dm-sub" id="dm-sub">2026-12-01</div>
       </div>
-      <button type="button" class="modal-close dm-close" id="dm-close-btn" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
+      <button type="button" class="modal-close" id="dm-close-btn" aria-label="Close modal"></button>
     </div>
     <input type="hidden" id="dm-date">
 
@@ -814,7 +814,7 @@
         <div class="modal-title" id="exam-modal-title">Add Exam</div>
         <div class="modal-sub">Schedule a new exam and auto-mark calendar dates.</div>
       </div>
-      <button class="modal-close" onclick="closeModal('exam-modal-bg')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+      <button class="modal-close" onclick="closeModal('exam-modal-bg')" type="button" aria-label="Close"></button>
     </div>
     <input type="hidden" id="em-id">
     <div class="fgrid fg2" style="margin-bottom:12px;">
@@ -876,7 +876,7 @@
       <div><div class="modal-title" id="vam-title">Hall Attendance</div><div class="modal-sub" id="vam-sub"></div></div>
       <div>
         <button class="btn-out btn-sm" onclick="window.print()"><re-icon icon="printer" size="14"></re-icon> Print</button>
-        <button class="modal-close" onclick="closeModal('view-att-bg')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+        <button class="modal-close" onclick="closeModal('view-att-bg')" type="button" aria-label="Close"></button>
       </div>
     </div>
     <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:12px;font-size:11.5px;color:var(--tmu);" id="vam-meta"></div>
@@ -901,7 +901,7 @@
         <h2 class="yr-modal-title modal-title" id="sf-title">Move to next semester</h2>
         <p class="yr-modal-sub modal-sub">Books the switch. Nothing changes before the window opens.</p>
       </div>
-      <button type="button" class="yr-modal-close modal-close" data-close aria-label="Close dialog"><re-icon icon="x" size="18"></re-icon></button>
+      <button type="button" class="modal-close" data-close aria-label="Close dialog"></button>
     </div>
     <div class="yr-modal-body modal-body">
       <ol class="sf-nav" id="sf-nav"><li>Batches</li><li>Dates</li><li>Window</li><li>Review</li></ol>
@@ -939,7 +939,7 @@
         <h2 class="yr-modal-title modal-title" id="dc-title">Semester dates</h2>
         <p class="yr-modal-sub modal-sub" id="dc-sub"></p>
       </div>
-      <button type="button" class="yr-modal-close modal-close" data-close aria-label="Close dialog"><re-icon icon="x" size="18"></re-icon></button>
+      <button type="button" class="modal-close" data-close aria-label="Close dialog"></button>
     </div>
     <div class="yr-modal-body modal-body">
       <div class="mp-two">
@@ -970,7 +970,7 @@
           <div class="yr-modal-sub modal-sub" id="ym-sub">Create a new academic year with its batches</div>
         </div>
       </div>
-      <button type="button" class="yr-modal-close modal-close" onclick="closeModal('year-modal-bg')" aria-label="Close dialog"><re-icon icon="x" size="18"></re-icon></button>
+      <button type="button" class="modal-close" onclick="closeModal('year-modal-bg')" aria-label="Close dialog"></button>
     </div>
     <input type="hidden" id="ym-id">
 
@@ -1028,7 +1028,7 @@
         <div class="modal-title"><re-icon icon="trash2" size="14"></re-icon> Delete Month from Database</div>
         <div class="modal-sub">This action cannot be undone</div>
       </div>
-      <button class="modal-close" onclick="closeModal('delete-month-modal-bg')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+      <button class="modal-close" onclick="closeModal('delete-month-modal-bg')" type="button" aria-label="Close"></button>
     </div>
     <div style="margin-bottom:16px;">
       <div style="font-size:13px;color:var(--tmu);line-height:1.7;margin-bottom:14px;">
@@ -1056,7 +1056,7 @@
           <div class="yr-modal-sub modal-sub" id="reg-m-sub">Define the regulation year for subjects and batches</div>
         </div>
       </div>
-      <button type="button" class="yr-modal-close modal-close" onclick="closeModal('reg-modal-bg')" aria-label="Close dialog"><re-icon icon="x" size="18"></re-icon></button>
+      <button type="button" class="modal-close" onclick="closeModal('reg-modal-bg')" aria-label="Close dialog"></button>
     </div>
     <div class="yr-modal-body">
       <div class="fg" style="margin-bottom:14px;">
@@ -1117,7 +1117,7 @@
           <h2 class="sm-m-title modal-title" id="sm-new-title">New semester subject set</h2>
           <p class="sm-m-sub modal-sub">Create an empty draft for a batch and semester</p>
         </div>
-        <button type="button" class="sm-m-close modal-close" onclick="closeModal('modal-sm-new-set')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
+        <button type="button" class="modal-close" onclick="closeModal('modal-sm-new-set')" aria-label="Close modal"></button>
       </div>
       <div class="sm-m-body">
         <div class="sm-m-fg">
@@ -1177,7 +1177,7 @@
           <h2 class="sm-m-title modal-title" id="sm-add-subj-title">Add subject to semester set</h2>
           <p class="sm-m-sub modal-sub" id="sm-add-subj-sub">Configure weekly slots, category, block length, and blend split</p>
         </div>
-        <button type="button" class="sm-m-close modal-close" onclick="closeModal('modal-sm-add-subj')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
+        <button type="button" class="modal-close" onclick="closeModal('modal-sm-add-subj')" aria-label="Close modal"></button>
       </div>
       <div class="sm-m-body">
         <div class="sm-add-tabs" id="sm-add-tabs" role="tablist" aria-label="Add subject mode">
@@ -1281,7 +1281,7 @@
           <h2 class="sm-m-title modal-title" id="sm-amend-title">Amend locked set</h2>
           <p class="sm-m-sub modal-sub" id="sm-amend-sub">This set is locked for timetable generation</p>
         </div>
-        <button type="button" class="sm-m-close modal-close" onclick="closeModal('modal-sm-amend')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
+        <button type="button" class="modal-close" onclick="closeModal('modal-sm-amend')" aria-label="Close modal"></button>
       </div>
       <div class="sm-m-body">
         <p class="sm-m-lead">Unlocking returns the set to <b>Draft</b> state so you can add, adjust, or remove subjects before re-approval.</p>
@@ -1310,7 +1310,7 @@
           <h2 class="sm-m-title modal-title" id="sm-clone-title">Clone semester subject set</h2>
           <p class="sm-m-sub modal-sub">Copy a set into another batch or semester</p>
         </div>
-        <button type="button" class="sm-m-close modal-close" onclick="closeModal('modal-sm-clone')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
+        <button type="button" class="modal-close" onclick="closeModal('modal-sm-clone')" aria-label="Close modal"></button>
       </div>
       <div class="sm-m-body">
         <div class="sm-m-fg" id="sm-clone-source-wrap">
@@ -1366,7 +1366,7 @@
           <h2 class="sm-m-title modal-title" id="sm-edit-set-title">Edit semester subject set</h2>
           <p class="sm-m-sub modal-sub" id="sm-edit-set-sub">Update set details before HOD approval</p>
         </div>
-        <button type="button" class="sm-m-close modal-close" onclick="closeModal('modal-sm-edit-set')" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
+        <button type="button" class="modal-close" onclick="closeModal('modal-sm-edit-set')" aria-label="Close modal"></button>
       </div>
       <div class="sm-m-body">
         <div class="sm-m-fg">

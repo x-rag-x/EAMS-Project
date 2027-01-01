@@ -105,8 +105,16 @@
     var rows = L.buildRows(roster, { defaultStatus: 'absent', existing: ex, entitlements: S.facts.entitlements, leaves: {} });
     var topic = TA.topic || (S.session && S.session.topic) || ''; if (!TA.topic) TA.topic = topic;
     var st = L.saveState(rows, TA.topic, { topicRequired: !!(TA.policy && TA.policy.remarkRequired) }); if (!st.canSave) { S.err = st.reason + ' Add the topic on the start screen.'; render(); return; }
-    TA.busy(btn, function () { S.saving = true; render(); return TA.saveAttendance(rows, { repShareSessionId: S.id }).then(function () { S.step = 4; S.saved = true; S.savedAt = new Date().toISOString(); S.err = ''; }); },
-      function (e) { S.err = e.message; }).then(function () { S.saving = false; render(); });
+    TA.busy(btn, function () {
+      S.saving = true; render();
+      return TA.saveAttendance(rows, { repShareSessionId: S.id }).then(function () {
+        S.step = 4; S.saved = true; S.savedAt = new Date().toISOString(); S.err = '';
+      });
+    }, function (e) {
+      S.saving = false;
+      S.err = (e && e.message) || 'Could not save attendance. Please try again.';
+      render();
+    }, { maxBusyMs: 25000 }).then(function () { S.saving = false; render(); });
   }
 
   // ── rendering ──
@@ -148,18 +156,41 @@
       '<li class="' + (done ? 'cur' : '') + '"><i></i><span><b>One of them submits it to you</b><small>Anything that clashes with leave or self-absent is flagged</small></span></li><li><i></i><span><b>You approve and save</b><small>Only then does it count</small></span></li></ul></div></section>';
   }
 
+  function jumpToOpenFlag() {
+    var root = document.getElementById('pg-att');
+    if (!root) return;
+    var target = root.querySelector('.flg.is-open') || root.querySelector('#s3-h') || root.querySelector('.st.is-flagged');
+    if (!target) return;
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    root.querySelectorAll('.is-spotlight').forEach(function (el) { el.classList.remove('is-spotlight'); });
+    void target.offsetWidth;
+    target.classList.add('is-spotlight');
+    setTimeout(function () { target.classList.remove('is-spotlight'); }, 1800);
+  }
+
   function step3() {
     var c = counts(), fl = flags(), openN = openFlags(), changed = tiles().filter(function (t) { return t.ch; }).length, pr = S.draft.progress || { perRep: [] };
+    var openFlagIds = {};
+    fl.forEach(function (f) { if (!f.done && f.studentTrackId) openFlagIds[String(f.studentTrackId)] = true; });
     var by = (S.session && S.session.reps || []).map(function (r) { return firstName(r.name); }).join(' and ');
-    return '<section aria-labelledby="s3-h"><div class="dsum"><div class="cn g"><b>' + c.p + '</b><span>Present</span></div><div class="cn r"><b>' + c.a + '</b><span>Absent</span></div><div class="cn" style="border-color:#fcd38d"><b style="color:#92400e">' + openN + '</b><span>Flags to resolve</span></div><div class="cn"><b>' + changed + '</b><span>Changed by you</span></div></div>' +
+    return '<section aria-labelledby="s3-h"><div class="dsum"><div class="cn g"><b>' + c.p + '</b><span>Present</span></div><div class="cn r"><b>' + c.a + '</b><span>Absent</span></div><div class="cn' + (openN ? ' flg-kpi-open' : '') + '" style="border-color:#fcd38d"><b style="color:#92400e">' + openN + '</b><span>Flags to resolve</span></div><div class="cn"><b>' + changed + '</b><span>Changed by you</span></div></div>' +
       (fl.length ? '<h3 id="s3-h" class="lb2">Check these before approving</h3><div class="flags">' + fl.map(function (f) {
-        return '<div class="flg ' + (f.type === 'od' ? 'info' : f.done ? 'ok' : '') + '"><span class="no">' + esc(String(f.regNo || '').slice(-3)) + '</span><b>' + esc(f.name) + '</b><p>' + esc(f.detail) + '</p>' +
+        return '<div class="flg ' + (f.type === 'od' ? 'info' : f.done ? 'ok' : 'is-open') + '" data-flag-id="' + esc(f.studentTrackId) + '"><span class="no">' + esc(String(f.regNo || '').slice(-3)) + '</span><b>' + esc(f.name) + (!f.done ? ' <span class="flg-badge">Action needed</span>' : '') + '</b><p>' + esc(f.detail) + '</p>' +
           (!f.done ? '<span class="sp"><button class="bt sm" type="button" data-ta="keep" data-id="' + esc(f.studentTrackId) + '">Keep present</button><button class="bt sm" type="button" style="color:#b42318;border-color:#f1c0c0" data-ta="mkabs" data-id="' + esc(f.studentTrackId) + '">Mark absent</button></span>' :
             '<span class="chip ' + (f.type === 'od' ? 'v' : f.choice === 'a' ? 'r' : 'g') + '"><span class="mt">' + (f.type === 'od' ? 'Auto present' : f.choice === 'a' ? 'Marked absent' : 'Kept present') + '</span></span>') + '</div>'; }).join('') + '</div>' : '') +
       '<h3 class="lb2">Draft by ' + esc(by) + ' · tap to change</h3><div class="grid" role="list">' + tiles().map(function (t) {
-        return '<button class="st ' + t.m + (t.ch ? ' ch' : '') + '" type="button" role="listitem" aria-label="' + esc(t.name + ', ' + (t.m === 'p' ? 'present' : t.m === 'a' ? 'absent' : 'on-duty, locked') + (t.tag ? ', ' + t.tag : '')) + '" data-ta="tile" data-id="' + esc(t.id) + '"><span class="no">' + esc(t.no) + '</span><span class="nm">' + esc(t.name) + '</span>' + (t.tag ? '<span class="tg ' + t.tagCls + '">' + esc(t.tag) + '</span>' : '') + '<span class="mk">' + (t.m === 'p' || t.m === 'o' ? TA.icon('check', 14) : '') + '</span></button>'; }).join('') + '</div></section>' +
-      '<div class="sbar"><span class="dot ' + (openN ? '' : 'ok') + '" aria-hidden="true"></span><div><b>' + (openN ? openN + ' flag' + (openN === 1 ? '' : 's') + ' to resolve' : 'Ready to approve · ' + c.p + ' present, ' + c.a + ' absent') + '</b><small>' + (openN ? 'Decide on each flagged student first.' : 'Approving saves it as your attendance for this period.') + '</small></div><span class="sp">' +
-      '<button class="bt" type="button" data-ta="sendback">' + TA.icon('rotate-ccw', 15) + ' Send back to reps</button><button class="bt pri" type="button" data-ta="approve"' + (openN || S.saving ? ' disabled' : '') + '>' + (S.saving ? '<span class="ta-spin" aria-hidden="true"></span> Saving…' : TA.icon('check', 15) + ' Approve &amp; save') + '</button></span></div>';
+        var isFlg = Boolean(openFlagIds[String(t.id)]);
+        return '<button class="st ' + t.m + (t.ch ? ' ch' : '') + (isFlg ? ' is-flagged' : '') + '" type="button" role="listitem" aria-label="' + esc(t.name + ', ' + (t.m === 'p' ? 'present' : t.m === 'a' ? 'absent' : 'on-duty, locked') + (isFlg ? ', flag to resolve' : '') + (t.tag ? ', ' + t.tag : '')) + '" data-ta="tile" data-id="' + esc(t.id) + '"><span class="no">' + esc(t.no) + '</span><span class="nm">' + esc(t.name) + '</span>' + (isFlg ? '<span class="tg flg-tg">Flag</span>' : (t.tag ? '<span class="tg ' + t.tagCls + '">' + esc(t.tag) + '</span>' : '')) + '<span class="mk">' + (t.m === 'p' || t.m === 'o' ? TA.icon('check', 14) : (t.m === 'a' ? TA.icon('x', 14) : '')) + '</span></button>'; }).join('') + '</div></section>' +
+      '<div class="sbar' + (openN ? ' has-flags' : '') + '"><span class="dot ' + (openN ? '' : 'ok') + '" aria-hidden="true"></span>' +
+      (openN
+        ? '<button type="button" class="sbar-flag-jump" data-ta="jumpflag"><b>' + openN + ' flag' + (openN === 1 ? '' : 's') + ' to resolve</b><small>Click to highlight &amp; decide on each flagged student first ↑</small></button>'
+        : '<div><b>Ready to approve · ' + c.p + ' present, ' + c.a + ' absent</b><small>Approving saves it as your attendance for this period.</small></div>') +
+      '<span class="sp">' +
+      '<button class="bt" type="button" data-ta="sendback">' + TA.icon('rotate-ccw', 15) + ' Send back to reps</button>' +
+      (openN
+        ? '<button class="bt pri is-blocked" type="button" data-ta="jumpflag" aria-disabled="true" data-disabled-title="Resolve flagged students first" data-disabled-reason="Review and decide on every flagged student in the list before saving attendance.">' + TA.icon('alert-triangle', 15) + ' Resolve ' + openN + ' flag' + (openN === 1 ? '' : 's') + '</button>'
+        : '<button class="bt pri" type="button" data-ta="approve"' + (S.saving ? ' disabled' : '') + '>' + (S.saving ? '<span class="ta-spin" aria-hidden="true"></span> Saving…' : TA.icon('check', 15) + ' Approve &amp; save') + '</button>') +
+      '</span></div>';
   }
 
   function step4() {
@@ -326,7 +357,13 @@
           if (allDone) CS.step = 4;
         }
       });
-    }).then(function () { if (CS) CS.saving = false; renderCombined(); });
+    }, function (e) {
+      if (CS) {
+        CS.saving = false;
+        CS.err = (e && e.message) || 'Could not save attendance. Please try again.';
+        renderCombined();
+      }
+    }, { maxBusyMs: 25000 }).then(function () { if (CS) CS.saving = false; renderCombined(); });
   }
   function renderCombined() {
     if (!root || TA.current !== 'rs' || !CS) return;
@@ -419,25 +456,36 @@
     });
     var readyUnsaved = targetItems.filter(function (it) { return !it.saved; });
     var saveLabel = activeItem ? ('Approve & save ' + esc(activeItem.cls.className)) : ('Approve & save ready classes (' + readyUnsaved.length + ')');
+    var openFlagIds = {};
+    allFlags.forEach(function (f) { if (!f.done && f.studentTrackId) openFlagIds[String(f.studentTrackId)] = true; });
     var gridHtml = targetItems.length
       ? '<div class="grid" role="list">' + allTiles.map(function (t) {
-          return '<button class="st ' + t.m + (t.ch ? ' ch' : '') + '" type="button" role="listitem" aria-label="' + esc(t.name + (showCls ? ', ' + t.className : '') + ', ' + (t.m === 'p' ? 'present' : t.m === 'a' ? 'absent' : 'on-duty, locked')) + '" data-ta="ctile" data-cid="' + esc(t.classId) + '" data-id="' + esc(t.id) + '"><span class="no">' + esc(t.no) + '</span><span class="nm">' + esc(t.name) + '</span>' + (showCls ? TA.classTag(t.className) : '') + (t.tag ? '<span class="tg ' + t.tagCls + '">' + esc(t.tag) + '</span>' : '') + '<span class="mk">' + (t.m === 'p' || t.m === 'o' ? TA.icon('check', 14) : '') + '</span></button>';
+          var isFlg = Boolean(openFlagIds[String(t.id)]);
+          return '<button class="st ' + t.m + (t.ch ? ' ch' : '') + (isFlg ? ' is-flagged' : '') + '" type="button" role="listitem" aria-label="' + esc(t.name + (showCls ? ', ' + t.className : '') + ', ' + (t.m === 'p' ? 'present' : t.m === 'a' ? 'absent' : 'on-duty, locked') + (isFlg ? ', flag to resolve' : '')) + '" data-ta="ctile" data-cid="' + esc(t.classId) + '" data-id="' + esc(t.id) + '"><span class="no">' + esc(t.no) + '</span><span class="nm">' + esc(t.name) + '</span>' + (showCls ? TA.classTag(t.className) : '') + (isFlg ? '<span class="tg flg-tg">Flag</span>' : (t.tag ? '<span class="tg ' + t.tagCls + '">' + esc(t.tag) + '</span>' : '')) + '<span class="mk">' + (t.m === 'p' || t.m === 'o' ? TA.icon('check', 14) : (t.m === 'a' ? TA.icon('x', 14) : '')) + '</span></button>';
         }).join('') + '</div>'
       : TA.empty('Draft not submitted yet', 'Go back to progress to remind this class’s reps or take over with roll call.');
     var flagsHtml = allFlags.length
       ? '<h3 id="s3-h" class="lb2">Check these before approving</h3><div class="flags">' + allFlags.map(function (f) {
-          return '<div class="flg ' + (f.type === 'od' ? 'info' : f.done ? 'ok' : '') + '"><span class="no">' + esc(String(f.regNo || '').slice(-3)) + '</span><b>' + esc(f.name) + (showCls ? TA.classTag(f.className) : '') + '</b><p>' + esc(f.detail) + '</p>' +
+          return '<div class="flg ' + (f.type === 'od' ? 'info' : f.done ? 'ok' : 'is-open') + '" data-flag-id="' + esc(f.studentTrackId) + '"><span class="no">' + esc(String(f.regNo || '').slice(-3)) + '</span><b>' + esc(f.name) + (showCls ? TA.classTag(f.className) : '') + (!f.done ? ' <span class="flg-badge">Action needed</span>' : '') + '</b><p>' + esc(f.detail) + '</p>' +
             (!f.done ? '<span class="sp"><button class="bt sm" type="button" data-ta="ckeep" data-cid="' + esc(f.classId) + '" data-id="' + esc(f.studentTrackId) + '">Keep present</button><button class="bt sm" type="button" style="color:#b42318;border-color:#f1c0c0" data-ta="cmkabs" data-cid="' + esc(f.classId) + '" data-id="' + esc(f.studentTrackId) + '">Mark absent</button></span>' :
               '<span class="chip ' + (f.type === 'od' ? 'v' : f.choice === 'a' ? 'r' : 'g') + '"><span class="mt">' + (f.type === 'od' ? 'Auto present' : f.choice === 'a' ? 'Marked absent' : 'Kept present') + '</span></span>') + '</div>';
         }).join('') + '</div>'
       : '';
-    return TA.classTabsHtml(TA.sel, CS.tab, meta) +
-      '<section aria-labelledby="s3-h"><div class="dsum"><div class="cn g"><b>' + c.p + '</b><span>Present</span></div><div class="cn r"><b>' + c.a + '</b><span>Absent</span></div><div class="cn" style="border-color:#fcd38d"><b style="color:#92400e">' + openN + '</b><span>Flags to resolve</span></div><div class="cn"><b>' + changed + '</b><span>Changed by you</span></div></div>' +
+    return TA.classTabsHtml(TA.sel, CS.tab, meta, Boolean(CS.saving)) +
+      '<section aria-labelledby="s3-h"><div class="dsum"><div class="cn g"><b>' + c.p + '</b><span>Present</span></div><div class="cn r"><b>' + c.a + '</b><span>Absent</span></div><div class="cn' + (openN ? ' flg-kpi-open' : '') + '" style="border-color:#fcd38d"><b style="color:#92400e">' + openN + '</b><span>Flags to resolve</span></div><div class="cn"><b>' + changed + '</b><span>Changed by you</span></div></div>' +
       flagsHtml + '<h3 class="lb2">Tap to change before approving</h3>' + gridHtml + '</section>' +
-      '<div class="sbar"><span class="dot ' + (openN || !readyUnsaved.length ? '' : 'ok') + '" aria-hidden="true"></span><div><b>' + (!readyUnsaved.length ? 'Selected class already saved' : openN ? openN + ' flag' + (openN === 1 ? '' : 's') + ' to resolve' : 'Ready to approve · ' + c.p + ' present, ' + c.a + ' absent') + '</b><small>Each class is saved normally to its own register.</small></div><span class="sp">' +
+      '<div class="sbar' + (openN && readyUnsaved.length ? ' has-flags' : '') + '"><span class="dot ' + (openN || !readyUnsaved.length ? '' : 'ok') + '" aria-hidden="true"></span>' +
+      (openN && readyUnsaved.length
+        ? '<button type="button" class="sbar-flag-jump" data-ta="jumpflag"><b>' + openN + ' flag' + (openN === 1 ? '' : 's') + ' to resolve</b><small>Click to highlight &amp; decide on each flagged student first ↑</small></button>'
+        : '<div><b>' + (!readyUnsaved.length ? 'Selected class already saved' : 'Ready to approve · ' + c.p + ' present, ' + c.a + ' absent') + '</b><small>Each class is saved normally to its own register.</small></div>') +
+      '<span class="sp">' +
       '<button class="bt" type="button" data-ta="cprog">' + TA.icon('arrow-left', 15) + ' Class progress</button>' +
       (activeItem && !activeItem.saved && activeItem.draft ? '<button class="bt" type="button" data-ta="csendback" data-cid="' + esc(activeItem.cls.classId) + '">' + TA.icon('rotate-ccw', 15) + ' Send back</button>' : '') +
-      (readyUnsaved.length ? '<button class="bt pri" type="button" data-ta="capprove"' + (openN || CS.saving ? ' disabled' : '') + '>' + (CS.saving ? '<span class="ta-spin" aria-hidden="true"></span> Saving…' : TA.icon('check', 15) + ' ' + saveLabel) + '</button>' : '<button class="bt pri" type="button" data-ta="back">Done</button>') +
+      (readyUnsaved.length
+        ? (openN
+          ? '<button class="bt pri is-blocked" type="button" data-ta="jumpflag" aria-disabled="true" data-disabled-title="Resolve flagged students first" data-disabled-reason="Review and decide on every flagged student in the list before saving attendance.">' + TA.icon('alert-triangle', 15) + ' Resolve ' + openN + ' flag' + (openN === 1 ? '' : 's') + '</button>'
+          : '<button class="bt pri" type="button" data-ta="capprove"' + (CS.saving ? ' disabled' : '') + '>' + (CS.saving ? '<span class="ta-spin" aria-hidden="true"></span> Saving…' : TA.icon('check', 15) + ' ' + saveLabel) + '</button>')
+        : '<button class="bt pri" type="button" data-ta="back">Done</button>') +
       '</span></div>';
   }
   function combinedStep4() {
@@ -461,6 +509,7 @@
     review: function (el) { review(el); },
     sendback: function (el) { sendBack(el); },
     approve: function (el) { approve(el); },
+    jumpflag: function () { jumpToOpenFlag(); },
     keep: function (el) { var id = el.getAttribute('data-id'); S.res[id] = 'p'; S.mine[id] = 'p'; render(); },
     mkabs: function (el) { var id = el.getAttribute('data-id'); S.res[id] = 'a'; S.mine[id] = 'a'; render(); },
     tile: function (el) {

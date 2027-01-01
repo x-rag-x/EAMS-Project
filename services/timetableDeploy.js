@@ -28,6 +28,7 @@ const { logAction } = require('../utils/logAction');
 const { todayInInstitutionTz } = require('../utils/institutionTime');
 const { detectConflictsV2 } = require('./timetableConflicts');
 const { productionIdFor } = require('./devDrafts');
+const { timingSetCodeForYear } = require('../utils/timingSet');
 const ttRulebook = require('./ttRulebook');
 const { syncClassSubjectSet } = require('./subjectSetService');
 
@@ -1271,10 +1272,20 @@ async function runStage6b_SessionsSync(commit, resolvedClassGrids, deployRun, in
     const todayDayName = dayNames[dObj.getUTCDay()];
 
     if (todayDayName !== 'Sunday') {
+      const timingSets = (isModelQueryable(M.TimingSet, 'find') ? await M.TimingSet.find({}).lean().catch(() => []) : []).map(set => ({
+        ...set,
+        times: new Map((set.periods || []).map(p => [Number(p.periodNumber || p.number), { start: p.start || '09:00', end: p.end || '09:50' }]).filter(([n]) => n))
+      }));
+      const defaultSet = timingSets.find(s => s.isDefault) || timingSets[0] || null;
+      const timingSetOf = cls => timingSets.find(s => s.code && s.code === cls?.timingSetCode)
+        || timingSets.find(s => s.code && s.code === timingSetCodeForYear(cls?.year)) || defaultSet;
+
       for (const classId of (commit.classIds || [])) {
         const sClassId = String(classId);
         const grid = resolvedClassGrids?.get ? (resolvedClassGrids.get(sClassId) || []) : [];
         const classDoc = await M.Class.findById(classId).lean();
+        const classTimingSet = timingSetOf(classDoc);
+        const periodTimes = classTimingSet ? classTimingSet.times : new Map();
         const className = classDoc?.name || `Class ${sClassId}`;
         const deptCode = (classDoc?.departmentCode || classDoc?.deptCode || 'GEN').toUpperCase();
 
@@ -1352,6 +1363,10 @@ async function runStage6b_SessionsSync(commit, resolvedClassGrids, deployRun, in
             sess.subjectName = matchingSlot.subject || sess.subjectName;
             sess.room = matchingSlot.room || sess.room;
             if (matchingSlot.roomId) sess.roomId = matchingSlot.roomId;
+            sess.span = Math.max(1, Number(matchingSlot.span || matchingSlot.duration || 1));
+            sess.slotType = matchingSlot.isLab ? 'lab' : (matchingSlot.type === 'Lab' ? 'lab' : (matchingSlot.slotType || 'theory'));
+            const pTiming = periodTimes.get(pNum);
+            if (pTiming) { sess.start = pTiming.start; sess.end = pTiming.end; }
             sess.scheduledTeacher = {
               trackId: matchingSlot.teacherTrackId || '',
               name: matchingSlot.teacher || ''
@@ -1386,6 +1401,7 @@ async function runStage6b_SessionsSync(commit, resolvedClassGrids, deployRun, in
           for (let offset = 0; offset < span; offset++) {
             const pNum = startP + offset;
             if (!sessionByPeriod.has(pNum)) {
+              const pTiming = periodTimes.get(pNum);
               await M.ClassSession.create({
                 date: todayDateStr,
                 classId: sClassId,
@@ -1395,8 +1411,9 @@ async function runStage6b_SessionsSync(commit, resolvedClassGrids, deployRun, in
                 section: classDoc?.section || 'A',
                 periodNumber: pNum,
                 span,
-                start: slot.start || '09:00',
-                end: slot.end || '09:50',
+                start: (pTiming && pTiming.start) || slot.start || '09:00',
+                end: (pTiming && pTiming.end) || slot.end || '09:50',
+                timingSetId: classTimingSet ? String(classTimingSet._id) : null,
                 slotType: slot.isLab ? 'lab' : (slot.type === 'Lab' ? 'lab' : 'theory'),
                 subjectId: slot.subjectId ? String(slot.subjectId) : null,
                 subjectName: slot.subject || '',

@@ -2007,24 +2007,17 @@ body.is-mirror .bh-side .topbar-divider { display: none; }
   border-radius: 5px;
 }
 
+/* Dark kiosk glass colors only; shape, size, and SVG cross come from base.css (.modal-close) */
 .kiosk-modal .modal-close {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
   background: rgba(255, 255, 255, 0.1) !important;
   border: 1px solid rgba(255, 255, 255, 0.18) !important;
   color: #ffffff !important;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  flex-shrink: 0;
 }
 
 .kiosk-modal .modal-close:hover {
-  background: rgba(239, 68, 68, 0.32) !important;
-  border-color: #f87171 !important;
+  background: rgba(255, 255, 255, 0.2) !important;
+  border-color: rgba(255, 255, 255, 0.36) !important;
+  color: #ffffff !important;
 }
 
 /* Diagnostics Grid & Console */
@@ -2253,7 +2246,7 @@ body.is-mirror .bh-side .topbar-divider { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *:not(:where(.db-spin, .btn-spinner, .muster-export-spinner, .spinner, .spin, .spin svg)), *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

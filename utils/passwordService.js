@@ -31,6 +31,7 @@ function createPwChangeToken(user = {}) {
       role: user.role || 'teacher',
       trackId: user.trackId || '',
       purpose: 'force_password_change',
+      skipCurrentPassword: Boolean(user.skipCurrentPassword),
       jti
     },
     cfg.JWT_SECRET,
@@ -174,7 +175,10 @@ async function setPassword(roleDoc, plainPassword, opts = {}) {
       hash: hashed,
       passwordChangedAt: now,
       mustChangePassword: Boolean(mustChangePassword),
-      status: mustChangePassword ? 'reset-required' : 'active'
+      status: mustChangePassword ? 'reset-required' : 'active',
+      deviceRegOtpHash: '',
+      deviceRegOtpExpiresAt: null,
+      deviceRegOtpAttempts: 0
     };
     if (cleanUsername) setFields.username = cleanUsername;
     if (Array.isArray(roleDoc.passwordHistory)) {

@@ -76,22 +76,18 @@
   }
 
   // ── Home ─────────────────────────────────────────────────────────────────────────────────────────
-  /** All periods of the day; the free ones are faint numbers */
+  /** Scheduled slots of the day only (no empty/free periods) */
   function stripHtml(list) {
-    var set = (DB.get('timing-sets') || [])[0], last = 0, by = {}, prev = null, parts = [], idx = 0;
-    ((set && set.periods) || []).forEach(function (p) { if (!p.isBreak) last = Math.max(last, Number(p.periodNumber || p.number || p.num) || 0); });
-    list.forEach(function (b) { last = Math.max(last, b.last); by[b.first] = b; });
-    for (var n = 1; n <= Math.min(last, 12); n++) {
-      var b = by[n];
-      if (!b) { parts.push({ t: String(n), k: 'free', on: heroBarIdx === idx, say: 'Period ' + n + ', free' }); idx++; continue; }
+    var prev = null, parts = [];
+    list.forEach(function (b, idx) {
       parts.push({
         t: numbers(b), n: b.last - b.first + 1, k: b.ph.k, p: b.ph.p, on: heroBarIdx >= 0 ? heroBarIdx === idx : b.ph.running,
-        brk: Boolean(prev && prev.last === n - 1 && b.ph.from > prev.ph.to),
+        brk: Boolean(prev && prev.last === b.first - 1 && b.ph.from > prev.ph.to),
         note: b.ph.running ? inMinutes(b.ph.left) + ' left' : '', say: [periodsOf(b), b.className, b.ph.pill.toLowerCase()].join(' ').trim()
       });
-      prev = b; n = b.last; idx++;
-    }
-    return { html: M.strip(parts, 'Your periods today', 'hero-bar'), byIdx: by, total: parts.length };
+      prev = b;
+    });
+    return { html: M.strip(parts, 'Your periods today', 'hero-bar'), blocks: list, total: parts.length };
   }
   function topHtml(day, list, date) {
     if (!day) return '<section class="mob-top hero"><div class="hero-t"><p class="mob-top-w hero-k">Today</p><h2 class="mob-wait">Loading your day</h2></div><div class="bars">' + '<span class="bar"></span>'.repeat(6) + '</div></section>';
@@ -100,18 +96,7 @@
     var place = function (b) { return [b.subject, b.room].filter(Boolean).join(', '); };
     var strip = (day.isHoliday || !list.length) ? null : stripHtml(list);
     // Find picked block if user tapped a period bar
-    var pickedBlock = null, pickedPeriod = null;
-    if (heroBarIdx >= 0 && strip) {
-      var set = (DB.get('timing-sets') || [])[0], last = 0, cIdx = 0;
-      ((set && set.periods) || []).forEach(function (p) { if (!p.isBreak) last = Math.max(last, Number(p.periodNumber || p.number || p.num) || 0); });
-      list.forEach(function (b) { last = Math.max(last, b.last); });
-      for (var n = 1; n <= Math.min(last, 12); n++) {
-        var bx = strip.byIdx[n];
-        if (cIdx === heroBarIdx) { if (bx) pickedBlock = bx; else pickedPeriod = n; break; }
-        if (bx) n = bx.last;
-        cIdx++;
-      }
-    }
+    var pickedBlock = (heroBarIdx >= 0 && strip) ? (strip.blocks[heroBarIdx] || null) : null;
     if (pickedBlock) {
       when = (pickedBlock.ph.running ? 'Now, ' : '') + M.capital(periodsOf(pickedBlock)) + (pickedBlock.ph.pill && !pickedBlock.ph.running ? ', ' + pickedBlock.ph.pill : '');
       title = pickedBlock.className;
@@ -121,8 +106,6 @@
       } else {
         button = '<div class="mob-home-btn-slot"><button type="button" class="btn lite" data-mob="plan" data-key="' + keyOf(date, pickedBlock) + '"><span class="lbl">Open the class plan</span><span class="cap">' + M.svg.next + '</span></button></div>';
       }
-    } else if (pickedPeriod !== null) {
-      when = 'Period ' + pickedPeriod; title = 'Free'; sub = 'Nothing is on your timetable.';
     } else if (day.isHoliday) { title = 'No classes today'; sub = day.holidayReason || 'It is a holiday.'; }
     else if (day.onLeave && !live && !next) { title = 'You are on leave today'; sub = 'Your classes are with your substitutes.'; }
     else if (!counted.length) { title = 'No classes today'; sub = 'Nothing is on your timetable.'; }

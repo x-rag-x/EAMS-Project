@@ -657,16 +657,27 @@ function filterBoardTiles() {
       .some(function (v) { return String(v || '').toLowerCase().indexOf(searchVal) !== -1; });
   };
   var filtered = pool.filter(matches);
+  var filteredGroups = groupBoardSessions(filtered);
+  var allGroups = groupBoardSessions(_cachedBoardSessions);
 
   var note = document.getElementById('lv-scope-note');
   if (note) {
-    note.textContent = !_cachedBoardSessions.length ? ''
-      : filtering ? filtered.length + ' of ' + _cachedBoardSessions.length + ' classes today'
+    note.textContent = !allGroups.length ? ''
+      : filtering ? filteredGroups.length + ' of ' + allGroups.length + ' classes today'
       : running.length ? 'Classes running now, and earlier ones that still need someone.'
-      : 'No class is running. Showing all ' + _cachedBoardSessions.length + ' classes of the day.';
+      : 'No class is running. Showing all ' + allGroups.length + ' classes of the day.';
   }
-  renderBoardTiles(filtered);
-  _liveMatchIds = filtering ? new Set(filtered.map(function (s) { return String(s._id); })) : null;
+  renderBoardTiles(filtered, filteredGroups);
+  if (filtering) {
+    var ids = new Set();
+    filteredGroups.forEach(function (g) {
+      ids.add(String(g.primary._id));
+      (g.sessionIds || []).forEach(function (sid) { ids.add(String(sid)); });
+    });
+    _liveMatchIds = ids;
+  } else {
+    _liveMatchIds = null;
+  }
   if (_cachedMatrixRows) renderDayMatrix(_cachedMatrixRows);
 }
 
@@ -688,7 +699,7 @@ function isLabSubject(name, slotType) {
   return String(slotType || '').toLowerCase() === 'lab' || /\blab\b|-l$/i.test(String(name || '').trim());
 }
 
-// Group consecutive lab/double sessions of the same class into one card (without crossing long breaks).
+// Group consecutive lab/double sessions of the same class into one card (prefers backend block metadata).
 function groupBoardSessions(sessions) {
   var sorted = sessions.slice().sort(function (a, b) {
     var ca = String(a.classId || a.className || ''), cb = String(b.classId || b.className || '');
@@ -696,14 +707,41 @@ function groupBoardSessions(sessions) {
     return Number(a.periodNumber || 0) - Number(b.periodNumber || 0);
   });
   var groups = [];
+  var byBlockKey = {};
   sorted.forEach(function (s) {
+    var pNum = Number(s.periodNumber || 0);
+    var blk = s.block && s.block.key ? s.block : null;
+    if (blk && Number(blk.span) > 1) {
+      var existing = byBlockKey[blk.key];
+      if (existing) {
+        if (pNum < existing.fromPeriod) { existing.primary = s; existing.fromPeriod = pNum; }
+        existing.toPeriod = Math.max(existing.toPeriod, Number(blk.toPeriod || pNum));
+        if (existing.sessionIds.indexOf(String(s._id)) === -1) existing.sessionIds.push(String(s._id));
+        return;
+      }
+      var entry = {
+        sig: blk.key,
+        primary: s,
+        fromPeriod: Number(blk.fromPeriod || pNum),
+        toPeriod: Number(blk.toPeriod || pNum),
+        start: blk.start || s.start || '',
+        end: blk.end || s.end || '',
+        count: Number(blk.span || 1),
+        isLab: Boolean(blk.isLab) || isLabSubject(s.subjectName || s.subjectCode, s.slotType),
+        sessionIds: Array.isArray(blk.sessionIds) && blk.sessionIds.length ? blk.sessionIds.map(String) : [String(s._id)]
+      };
+      byBlockKey[blk.key] = entry;
+      groups.push(entry);
+      return;
+    }
+
     var d = s.derived || {};
     var tone = LIVE_TONES[d.state] || 'idle';
     var teacher = (s.actualTeacher && s.actualTeacher.name) || (s.scheduledTeacher && s.scheduledTeacher.name) || 'No teacher';
     var covering = Boolean(s.actualTeacher && s.scheduledTeacher && s.actualTeacher.trackId !== s.scheduledTeacher.trackId);
     var saved = Boolean(s.attendance && s.attendance.savedAt);
-    var pNum = Number(s.periodNumber || 0);
     var sStart = hmToMins(s.start);
+    var isLab = isLabSubject(s.subjectName || s.subjectCode, s.slotType);
     var sig = JSON.stringify([
       String(s.classId || s.className || ''),
       String(s.subjectName || s.subjectCode || '').trim().toLowerCase(),
@@ -715,19 +753,25 @@ function groupBoardSessions(sessions) {
     var prev = groups[groups.length - 1];
     var prevEnd = prev ? hmToMins(prev.end) : null;
     var gapOk = (prevEnd === null || sStart === null) ? true : (sStart - prevEnd <= 25);
-    if (prev && prev.sig === sig && prev.toPeriod + 1 === pNum && gapOk) {
+    if (prev && !(prev.primary.block && Number(prev.primary.block.span) > 1) && prev.sig === sig && prev.toPeriod + 1 === pNum && gapOk) {
       prev.toPeriod = pNum;
       prev.end = s.end || prev.end;
       prev.count++;
-      if (s.isCurrentPeriod && !prev.primary.isCurrentPeriod) prev.primary = s;
+      prev.isLab = prev.isLab || isLab;
+      prev.sessionIds.push(String(s._id));
+      // Keep the earliest period as primary so late time & reminders reflect when the block actually started
     } else {
-      groups.push({ sig: sig, primary: s, fromPeriod: pNum, toPeriod: pNum, start: s.start || '', end: s.end || '', count: 1 });
+      groups.push({
+        sig: sig, primary: s, fromPeriod: pNum, toPeriod: pNum,
+        start: s.start || '', end: s.end || '', count: 1,
+        isLab: isLab, sessionIds: [String(s._id)]
+      });
     }
   });
   return groups;
 }
 
-function renderBoardTiles(sessions) {
+function renderBoardTiles(sessions, pregrouped) {
   var container = document.getElementById('board-tiles-container');
   if (!container) return;
   container.setAttribute('aria-busy', 'false');
@@ -742,7 +786,7 @@ function renderBoardTiles(sessions) {
   var before = {};
   container.querySelectorAll('.lv-tile').forEach(function (t) { before[t.getAttribute('data-id')] = t.getAttribute('data-state'); });
 
-  var groups = groupBoardSessions(sessions);
+  var groups = Array.isArray(pregrouped) ? pregrouped : groupBoardSessions(sessions);
   container.innerHTML = groups.map(function (g) {
     var s = g.primary;
     var id = escapeJsAttr(s._id);
@@ -753,9 +797,13 @@ function renderBoardTiles(sessions) {
     var saved = Boolean(s.attendance && s.attendance.savedAt);
     var closed = saved || tone === 'off';
     var isMulti = g.count > 1;
-    var pLabel = isMulti
-      ? ('P' + g.fromPeriod + '–P' + g.toPeriod + (g.start && g.end ? ', ' + g.start + '–' + g.end : ''))
-      : ('P' + escapeHtml(s.periodNumber) + (s.start ? ', ' + escapeHtml(s.start) : ''));
+    var isLab = Boolean(g.isLab);
+    var pTag = isMulti ? ('P' + g.fromPeriod + '–P' + g.toPeriod) : ('P' + Number(s.periodNumber));
+    var timeText = g.start && g.end ? (g.start + '–' + g.end) : (g.start || '');
+    var spanNote = isMulti ? (g.count + ' periods') : '';
+    var typeTag = isLab
+      ? '<span class="lv-tag lv-tag-lab">Lab</span>'
+      : (isMulti ? '<span class="lv-tag lv-tag-dbl">' + (g.count === 2 ? 'Double' : g.count + '×') + '</span>' : '');
     var pInfo = isMulti ? ('Periods ' + g.fromPeriod + '–' + g.toPeriod) : ('Period ' + Number(s.periodNumber));
     var item = function (label, js) { return '<button type="button" class="cx-mi" onclick="' + js + '">' + label + '</button>'; };
 
@@ -767,11 +815,12 @@ function renderBoardTiles(sessions) {
     }
 
     var was = before[String(s._id)];
-    return '<article class="lv-tile is-' + tone + (isMulti ? ' is-span' : '') + (was && was !== String(d.state) ? ' is-changed' : '') + '" data-id="' + escapeHtml(String(s._id)) + '" data-state="' + escapeHtml(String(d.state)) + '">' +
+    return '<article class="lv-tile is-' + tone + (isMulti ? ' is-span' : '') + (isLab ? ' is-lab' : '') + (was && was !== String(d.state) ? ' is-changed' : '') + '" data-id="' + escapeHtml(String(s._id)) + '" data-state="' + escapeHtml(String(d.state)) + '">' +
       '<button type="button" class="lv-tile-main" onclick="openClassDrawer(\'' + escapeJsAttr(s.classId || s._id) + '\')" title="Open this class">' +
-        '<span class="lv-tile-top"><strong>' + escapeHtml(s.className || 'Class') + '</strong><span>' + escapeHtml(pLabel) + '</span></span>' +
-        '<span class="lv-tile-sub">' + escapeHtml(s.subjectName || s.subjectCode || 'No subject') + '</span>' +
-        '<span class="lv-tile-sub">' + escapeHtml(teacher) + (covering ? ' (covering)' : '') + ', ' + escapeHtml(s.room || 'no room') + '</span>' +
+        '<span class="lv-tile-top"><strong>' + escapeHtml(s.className || 'Class') + '</strong><span class="lv-tile-tags">' + typeTag + '<span class="lv-tag lv-tag-p">' + escapeHtml(pTag) + '</span></span></span>' +
+        '<span class="lv-tile-sub lv-tile-subj">' + escapeHtml(s.subjectName || s.subjectCode || 'No subject') + '</span>' +
+        '<span class="lv-tile-sub">' + escapeHtml(teacher) + (covering ? ' (covering)' : '') + ' · ' + escapeHtml(s.room || 'no room') + '</span>' +
+        (timeText ? '<span class="lv-tile-time">' + escapeHtml(timeText) + (spanNote ? ' · ' + escapeHtml(spanNote) : '') + '</span>' : '') +
         '<span class="lv-tile-state">' + escapeHtml(d.label || 'Scheduled') + (saved ? ' <b>' + Number(s.attendance.present) + '/' + Number(s.attendance.total) + '</b>' : '') + '</span>' +
       '</button>' +
       '<div class="lv-tile-acts">' + main +
@@ -1771,15 +1820,15 @@ function renderLeavesTable(leaves) {
     var dateRange = leave.fromDate === leave.toDate ? formatDDMMYYYY(leave.fromDate) : (formatDDMMYYYY(leave.fromDate) + ' <re-icon icon="arrow-right"></re-icon> ' + formatDDMMYYYY(leave.toDate));
 
     var approveBtn = isApproved
-      ? '<button class="btn btn-sm btn-sec" disabled title="Already approved" style="opacity:0.6;cursor:not-allowed;background:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;"><re-icon icon="check" size="13"></re-icon> Approved</button>'
+      ? '<button class="btn btn-sm btn-sec" disabled data-disabled-title="Already approved" data-disabled-reason="This leave request has already been approved. Click Reject only if you need to revoke it." style="opacity:0.6;cursor:not-allowed;background:#f1f5f9;color:#64748b;border:1px solid #cbd5e1;"><re-icon icon="check" size="13"></re-icon> Approved</button>'
       : '<button class="btn btn-sm btn-pri" onclick="openSingleLeaveAction(\'approve\', \'' + leave._id + '\')"><re-icon icon="check" size="13"></re-icon> Approve</button>';
 
     var rejectBtn = isRejected
-      ? '<button class="btn btn-sm btn-sec" disabled title="Already rejected" style="opacity:0.6;cursor:not-allowed;background:#f1f5f9;color:#94a3b8;border:1px solid #cbd5e1;"><re-icon icon="x" size="13"></re-icon> Rejected</button>'
+      ? '<button class="btn btn-sm btn-sec" disabled data-disabled-title="Already rejected" data-disabled-reason="This leave request has already been rejected. Click Approve if you want to approve it instead." style="opacity:0.6;cursor:not-allowed;background:#f1f5f9;color:#94a3b8;border:1px solid #cbd5e1;"><re-icon icon="x" size="13"></re-icon> Rejected</button>'
       : '<button class="btn btn-sm btn-danger" onclick="openSingleLeaveAction(\'reject\', \'' + leave._id + '\')"><re-icon icon="x" size="13"></re-icon> Reject</button>';
 
     var checkDisabled = (isApproved || isRejected)
-      ? 'disabled style="cursor:not-allowed;opacity:0.35;" title="Leave is already ' + (isApproved ? 'approved' : 'rejected') + '"'
+      ? 'disabled style="cursor:not-allowed;opacity:0.35;" data-disabled-title="Already decided" data-disabled-reason="Bulk actions only apply to pending requests. This leave is already ' + (isApproved ? 'approved' : 'rejected') + '."'
       : '';
 
     return '' +
@@ -5477,15 +5526,43 @@ function loadParticipationTracker() {
       var summary = data.kpis || {};
       _cachedParticipationRecords = data.records || [];
 
-      var setVal = function (id, v) { var el = document.getElementById(id); if (el) el.textContent = v != null ? v : 0; };
-      setVal('part-kpi-total', summary.total);
-      setVal('part-kpi-pending', summary.pending);
-      setVal('part-kpi-approved', summary.approved);
-      setVal('part-kpi-principal', summary.awaitingPrincipal);
-      setVal('part-kpi-completed', summary.completed);
-      setVal('part-kpi-verified', summary.verified);
-      setVal('part-kpi-certificates', summary.certificates);
-      setVal('part-kpi-winners', summary.winners);
+      var animateVal = function (id, raw) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        var target = Number(raw) || 0;
+        var card = el.closest('.pt-kpi');
+        if (card) card.classList.toggle('has-data', target > 0);
+        var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduced || target === 0) { el.textContent = target; return; }
+        var from = Number(String(el.textContent).replace(/\D/g, '')) || 0;
+        if (from === target) { el.textContent = target; return; }
+        var t0 = performance.now(), dur = 420;
+        function tick(now) {
+          var p = Math.min(1, (now - t0) / dur);
+          var ease = 1 - Math.pow(1 - p, 3);
+          el.textContent = Math.round(from + (target - from) * ease);
+          if (p < 1) requestAnimationFrame(tick);
+        }
+        requestAnimationFrame(tick);
+      };
+      animateVal('part-kpi-total', summary.total);
+      animateVal('part-kpi-pending', summary.pending);
+      animateVal('part-kpi-approved', summary.approved);
+      animateVal('part-kpi-principal', summary.awaitingPrincipal);
+      animateVal('part-kpi-completed', summary.completed);
+      animateVal('part-kpi-verified', summary.verified);
+      animateVal('part-kpi-certificates', summary.certificates);
+      animateVal('part-kpi-winners', summary.winners);
+
+      var queueCount = _cachedParticipationRecords.filter(function (r) {
+        return r.status === 'pending' || r.status === 'evidence_overdue' || r.status === 'awaiting_outcome';
+      }).length;
+      var qBadge = document.getElementById('part-queue-badge');
+      if (qBadge) {
+        qBadge.textContent = queueCount;
+        qBadge.hidden = queueCount <= 0;
+      }
+      updatePartClearBtn();
 
       var sbBadge = document.getElementById('sb-part-badge');
       if (sbBadge) {
@@ -5510,46 +5587,109 @@ var OD_STATUS_WORDS = {
   awaiting_outcome: 'Waiting for proof', evidence_overdue: 'Proof overdue'
 };
 
+var PT_AVATAR_TONES = [
+  ['#e8f5e9', '#1b5e20'], ['#e0f2fe', '#0369a1'], ['#ede9fe', '#5b21b6'],
+  ['#fef3c7', '#92400e'], ['#fce7f3', '#9d174d'], ['#ccfbf1', '#115e59']
+];
+
+function ptAvatarHtml(name) {
+  var clean = String(name || 'S').trim();
+  var parts = clean.split(/\s+/).filter(Boolean);
+  var initials = (parts[0] ? parts[0][0] : 'S') + (parts.length > 1 ? parts[parts.length - 1][0] : (parts[0] && parts[0][1] ? parts[0][1] : ''));
+  var hash = 0;
+  for (var i = 0; i < clean.length; i++) hash = (hash * 31 + clean.charCodeAt(i)) | 0;
+  var tone = PT_AVATAR_TONES[Math.abs(hash) % PT_AVATAR_TONES.length];
+  return '<span class="pt-avatar" aria-hidden="true" style="background:' + tone[0] + ';color:' + tone[1] + ';">' + escapeHtml(initials.toUpperCase()) + '</span>';
+}
+
+function ptStatusPill(status) {
+  var st = String(status || 'pending').toLowerCase();
+  var cls = st === 'approved' ? 'is-approved' : st === 'completed' ? 'is-completed' : st === 'awaiting_outcome' ? 'is-wait' : st === 'pending' ? 'is-pending' : 'is-bad';
+  var label = OD_STATUS_WORDS[st] || st.replace(/_/g, ' ');
+  return '<span class="pt-status-pill ' + cls + '"><i aria-hidden="true"></i>' + escapeHtml(label) + '</span>';
+}
+
+function ptDateChips(r) {
+  var evt = r.eventDetails || {};
+  var list = (Array.isArray(r.dates) && r.dates.length) ? r.dates.map(formatDDMMYYYY) : [];
+  if (!list.length && evt.startDate) {
+    list.push(formatDDMMYYYY(evt.startDate));
+    if (evt.endDate && evt.endDate !== evt.startDate) list.push('→ ' + formatDDMMYYYY(evt.endDate));
+  }
+  return list.slice(0, 3).map(function (d) { return '<span class="pt-date-chip">' + escapeHtml(d) + '</span>'; }).join('') +
+    (list.length > 3 ? '<span class="pt-date-chip">+' + (list.length - 3) + ' more</span>' : '');
+}
+
+function updatePartClearBtn() {
+  var btn = document.getElementById('part-clear-filters');
+  if (!btn) return;
+  var any = Boolean(
+    (document.getElementById('part-filter-search')?.value || '').trim() ||
+    document.getElementById('part-filter-type')?.value ||
+    document.getElementById('part-filter-level')?.value ||
+    document.getElementById('part-filter-status')?.value
+  );
+  btn.hidden = !any;
+}
+
+function filterPartByKpi(status, btn) {
+  var sel = document.getElementById('part-filter-status');
+  if (sel) sel.value = status || '';
+  document.querySelectorAll('#pg-participation .pt-kpi').forEach(function (el) { el.classList.remove('is-active'); });
+  if (btn && status) btn.classList.add('is-active');
+  switchParticipationTab('roster');
+  updatePartClearBtn();
+  loadParticipationTracker();
+}
+
+function clearParticipationFilters() {
+  ['part-filter-search', 'part-filter-type', 'part-filter-level', 'part-filter-status'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  document.querySelectorAll('#pg-participation .pt-kpi').forEach(function (el) { el.classList.remove('is-active'); });
+  updatePartClearBtn();
+  loadParticipationTracker();
+}
+
 function renderParticipationRosterTable(records) {
   var tbody = document.getElementById('part-roster-tbody');
   if (!tbody) return;
 
   if (!records.length) {
-    tbody.innerHTML = '<tr><td colspan="10" class="text-center">No academic participation or OD records found.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="10" class="text-center" style="padding:36px 16px;color:var(--tdi);">No academic participation or OD records found.</td></tr>';
     return;
   }
 
   tbody.innerHTML = records.map(function (r) {
     var id = r._id || r.requestId;
     var evt = r.eventDetails || {};
-    var dates = (Array.isArray(r.dates) && r.dates.length) ? formatDatesDDMMYYYY(r.dates) : (evt.startDate === evt.endDate ? formatDDMMYYYY(evt.startDate) : (formatDDMMYYYY(evt.startDate) + ' → ' + formatDDMMYYYY(evt.endDate)));
+    var outcome = r.outcome?.primaryOutcome || 'Pending Verification';
+    var isWin = /winner|runner|finalist|first|second|third|prize/i.test(outcome);
 
-    var statusCol = r.status === 'approved' ? '#059669' : (r.status === 'pending' || r.status === 'awaiting_outcome') ? '#d97706' : r.status === 'completed' ? '#2563eb' : '#dc2626';
-    var statusBg = r.status === 'approved' ? '#ecfdf5' : (r.status === 'pending' || r.status === 'awaiting_outcome') ? '#fffbeb' : r.status === 'completed' ? '#eff6ff' : '#fef2f2';
-
-    var actionsHtml = '<button class="btn btn-sm btn-sec" onclick="openODDetailModal(\'' + id + '\')"><re-icon icon="search" size="12"></re-icon> View</button>';
+    var actionsHtml = '<button type="button" class="btn btn-sm btn-sec" onclick="openODDetailModal(\'' + escapeJsAttr(id) + '\')"><re-icon icon="search" size="12"></re-icon> View</button>';
     if (r.status === 'pending') {
-      actionsHtml += ' <button class="btn btn-sm btn-pri" onclick="approveOD(\'' + id + '\')"><re-icon icon="check" size="12"></re-icon></button>';
-      actionsHtml += ' <button class="btn btn-sm btn-danger" onclick="rejectOD(\'' + id + '\')"><re-icon icon="x" size="12"></re-icon></button>';
+      actionsHtml += '<button type="button" class="btn btn-sm btn-pri btn-icon-only" title="Approve OD" aria-label="Approve OD" onclick="approveOD(\'' + escapeJsAttr(id) + '\')"><re-icon icon="check" size="13"></re-icon></button>';
+      actionsHtml += '<button type="button" class="btn btn-sm btn-danger btn-icon-only" title="Reject OD" aria-label="Reject OD" onclick="rejectOD(\'' + escapeJsAttr(id) + '\')"><re-icon icon="x" size="13"></re-icon></button>';
     } else if (r.status === 'approved') {
-      actionsHtml += ' <button class="btn btn-sm btn-danger" onclick="openRejectODModal(\'' + id + '\')" title="Revoke Approved OD"><re-icon icon="alert-triangle" size="12"></re-icon> Revoke</button>';
+      actionsHtml += '<button type="button" class="btn btn-sm btn-danger" onclick="openRejectODModal(\'' + escapeJsAttr(id) + '\')" title="Revoke Approved OD"><re-icon icon="alert-triangle" size="12"></re-icon> Revoke</button>';
     }
 
     var scorePill = r.odVerificationScore != null
-      ? '<span class="badge" style="background:#e0e7ff;color:#4338ca;font-weight:700;">' + r.odVerificationScore + ' pts</span>'
+      ? '<span class="pt-score-pill">' + Number(r.odVerificationScore) + ' pts</span>'
       : '<span style="color:#94a3b8;">—</span>';
 
     return '<tr data-student="' + escapeHtml(r.studentTrackId || r.studentRegNo || '') + '" tabindex="0">' +
-      '<td><span class="badge" style="background:#f1f5f9;color:#334155;font-weight:700;">' + escapeHtml(r.requestId || id) + '</span></td>' +
-      '<td><strong>' + escapeHtml(r.studentName || 'Student') + '</strong><br><small style="color:var(--tmu);">' + escapeHtml(r.studentRegNo || '') + '</small></td>' +
-      '<td>' + escapeHtml(r.className || '') + ' · ' + escapeHtml(r.deptCode || '') + '</td>' +
-      '<td><strong>' + escapeHtml(evt.name || 'Event') + '</strong><br><small style="color:var(--tmu);">' + escapeHtml(evt.organizer || '') + '</small></td>' +
-      '<td>' + escapeHtml(evt.type || 'Technical') + ' (' + escapeHtml(evt.level || 'College') + ')</td>' +
-      '<td>' + escapeHtml(dates) + '</td>' +
-      '<td><span class="badge" style="background:' + statusBg + ';color:' + statusCol + ';font-weight:700;">' + escapeHtml(OD_STATUS_WORDS[r.status] || String(r.status || 'pending').replace(/_/g, ' ')) + '</span></td>' +
-      '<td>' + escapeHtml(r.outcome?.primaryOutcome || 'Pending Verification') + '</td>' +
-      '<td>' + scorePill + '</td>' +
-      '<td><div style="display:flex;gap:4px;">' + actionsHtml + '</div></td>' +
+      '<td><span class="pt-req-id">' + escapeHtml(r.requestId || id) + '</span></td>' +
+      '<td><div class="pt-person">' + ptAvatarHtml(r.studentName) + '<div class="pt-person-txt"><strong>' + escapeHtml(r.studentName || 'Student') + '</strong><small>' + escapeHtml(r.studentRegNo || '—') + '</small></div></div></td>' +
+      '<td><div class="pt-cls-cell"><span>' + escapeHtml(r.className || '—') + '</span>' + (r.deptCode ? '<span class="pt-dept-chip">' + escapeHtml(r.deptCode) + '</span>' : '') + '</div></td>' +
+      '<td><div class="pt-event-cell"><strong>' + escapeHtml(evt.name || 'Event') + '</strong><small>' + escapeHtml(evt.organizer || '—') + '</small></div></td>' +
+      '<td><div class="pt-type-cell"><span class="pt-type-pill">' + escapeHtml(evt.type || 'Technical') + '</span><span class="pt-level-pill">' + escapeHtml(evt.level || 'College') + '</span></div></td>' +
+      '<td><div class="pt-dates-cell">' + ptDateChips(r) + '</div></td>' +
+      '<td>' + ptStatusPill(r.status) + '</td>' +
+      '<td><span class="pt-outcome-pill' + (isWin ? ' is-win' : '') + '">' + escapeHtml(outcome) + '</span></td>' +
+      '<td class="pt-col-num">' + scorePill + '</td>' +
+      '<td class="pt-sticky-act"><div class="pt-acts">' + actionsHtml + '</div></td>' +
     '</tr>';
   }).join('');
 }
@@ -5568,7 +5708,7 @@ function renderParticipationEventsTable(records) {
         organizer: e.organizer || '—',
         type: e.type || 'Technical',
         level: e.level || 'College',
-        dates: (e.startDate ? formatDDMMYYYY(e.startDate) : '') + (e.endDate ? (' → ' + formatDDMMYYYY(e.endDate)) : ''),
+        dates: (e.startDate ? formatDDMMYYYY(e.startDate) : '') + (e.endDate && e.endDate !== e.startDate ? (' → ' + formatDDMMYYYY(e.endDate)) : ''),
         participants: 0,
         approved: 0,
         verified: 0,
@@ -5583,7 +5723,7 @@ function renderParticipationEventsTable(records) {
 
   var list = Object.values(eventsMap);
   if (!list.length) {
-    tbody.innerHTML = '<tr><td colspan="9" class="text-center">No academic events tracked.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" class="text-center" style="padding:36px 16px;color:var(--tdi);">No academic events tracked.</td></tr>';
     return;
   }
 
@@ -5591,13 +5731,13 @@ function renderParticipationEventsTable(records) {
     return '<tr>' +
       '<td><strong>' + escapeHtml(ev.name) + '</strong></td>' +
       '<td>' + escapeHtml(ev.organizer) + '</td>' +
-      '<td>' + escapeHtml(ev.type) + ' (' + escapeHtml(ev.level) + ')</td>' +
-      '<td>' + escapeHtml(ev.dates) + '</td>' +
-      '<td><strong>' + ev.participants + '</strong></td>' +
-      '<td><span style="color:#059669;font-weight:700;">' + ev.approved + '</span></td>' +
-      '<td><span style="color:#0891b2;font-weight:700;">' + ev.verified + '</span></td>' +
-      '<td>' + ev.certificates + '</td>' +
-      '<td><button class="btn btn-sm btn-sec" onclick="filterByEventName(\'' + escapeHtml(ev.name) + '\')"><re-icon icon="search" size="12"></re-icon> View Students</button></td>' +
+      '<td><div class="pt-type-cell"><span class="pt-type-pill">' + escapeHtml(ev.type) + '</span><span class="pt-level-pill">' + escapeHtml(ev.level) + '</span></div></td>' +
+      '<td><span class="pt-date-chip">' + escapeHtml(ev.dates || '—') + '</span></td>' +
+      '<td class="pt-col-num"><strong>' + ev.participants + '</strong></td>' +
+      '<td class="pt-col-num"><span style="color:#047857;font-weight:700;">' + ev.approved + '</span></td>' +
+      '<td class="pt-col-num"><span style="color:#0d9488;font-weight:700;">' + ev.verified + '</span></td>' +
+      '<td class="pt-col-num">' + ev.certificates + '</td>' +
+      '<td class="pt-sticky-act"><div class="pt-acts"><button type="button" class="btn btn-sm btn-sec" onclick="filterByEventName(\'' + escapeJsAttr(ev.name) + '\')"><re-icon icon="search" size="12"></re-icon> View Students</button></div></td>' +
     '</tr>';
   }).join('');
 }
@@ -5606,6 +5746,7 @@ function filterByEventName(name) {
   var searchInput = document.getElementById('part-filter-search');
   if (searchInput) searchInput.value = name;
   switchParticipationTab('roster');
+  updatePartClearBtn();
   loadParticipationTracker();
 }
 
@@ -5621,7 +5762,8 @@ function renderParticipationStudentsTable(records) {
         name: r.studentName,
         trackId: r.studentTrackId || r.studentRegNo || '',
         regNo: r.studentRegNo || '—',
-        classDept: (r.className || '') + ' · ' + (r.deptCode || ''),
+        className: r.className || '—',
+        deptCode: r.deptCode || '',
         total: 0,
         verified: 0,
         certificates: 0,
@@ -5638,21 +5780,21 @@ function renderParticipationStudentsTable(records) {
 
   var list = Object.values(stuMap);
   if (!list.length) {
-    tbody.innerHTML = '<tr><td colspan="9" class="text-center">No student participation profiles found.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" class="text-center" style="padding:36px 16px;color:var(--tdi);">No student participation profiles found.</td></tr>';
     return;
   }
 
   tbody.innerHTML = list.map(function (s) {
     return '<tr data-student="' + escapeHtml(s.trackId) + '" tabindex="0">' +
-      '<td><strong>' + escapeHtml(s.name) + '</strong></td>' +
-      '<td>' + escapeHtml(s.regNo) + '</td>' +
-      '<td>' + escapeHtml(s.classDept) + '</td>' +
-      '<td><strong>' + s.total + '</strong></td>' +
-      '<td><span style="color:#0891b2;font-weight:700;">' + s.verified + '</span></td>' +
-      '<td>' + s.certificates + '</td>' +
-      '<td><span style="color:#ca8a04;font-weight:700;">' + s.wins + '</span></td>' +
-      '<td><span class="badge" style="background:#e0e7ff;color:#4338ca;font-weight:700;">' + s.score + ' pts</span></td>' +
-      '<td><button class="btn btn-sm btn-sec" onclick="filterByEventName(\'' + escapeHtml(s.name) + '\')"><re-icon icon="search" size="12"></re-icon> Activities</button></td>' +
+      '<td><div class="pt-person">' + ptAvatarHtml(s.name) + '<div class="pt-person-txt"><strong>' + escapeHtml(s.name) + '</strong></div></div></td>' +
+      '<td><span class="pt-req-id">' + escapeHtml(s.regNo) + '</span></td>' +
+      '<td><div class="pt-cls-cell"><span>' + escapeHtml(s.className) + '</span>' + (s.deptCode ? '<span class="pt-dept-chip">' + escapeHtml(s.deptCode) + '</span>' : '') + '</div></td>' +
+      '<td class="pt-col-num"><strong>' + s.total + '</strong></td>' +
+      '<td class="pt-col-num"><span style="color:#0d9488;font-weight:700;">' + s.verified + '</span></td>' +
+      '<td class="pt-col-num">' + s.certificates + '</td>' +
+      '<td class="pt-col-num"><span style="color:#ca8a04;font-weight:700;">' + s.wins + '</span></td>' +
+      '<td class="pt-col-num"><span class="pt-score-pill">' + s.score + ' pts</span></td>' +
+      '<td class="pt-sticky-act"><div class="pt-acts"><button type="button" class="btn btn-sm btn-sec" onclick="filterByEventName(\'' + escapeJsAttr(s.name) + '\')"><re-icon icon="search" size="12"></re-icon> Activities</button></div></td>' +
     '</tr>';
   }).join('');
 }
@@ -5666,37 +5808,34 @@ function renderParticipationQueueTable(records) {
   });
 
   if (!queue.length) {
-    tbody.innerHTML = '<tr><td colspan="7" class="text-center">No pending authorizations or overdue evidence in queue. <re-icon icon="check-circle"></re-icon></td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" class="text-center" style="padding:36px 16px;color:var(--tdi);">No pending authorizations or overdue evidence in queue. <re-icon icon="check-circle"></re-icon></td></tr>';
     return;
   }
 
   tbody.innerHTML = queue.map(function (r) {
     var id = r._id || r.requestId;
     var evt = r.eventDetails || {};
-    var dates = (Array.isArray(r.dates) && r.dates.length) ? formatDatesDDMMYYYY(r.dates) : (evt.startDate === evt.endDate ? formatDDMMYYYY(evt.startDate) : (formatDDMMYYYY(evt.startDate) + ' → ' + formatDDMMYYYY(evt.endDate)));
 
     var stageBadge = r.currentStage === 'principal'
-      ? '<span class="chip chip-purple">Awaiting Principal</span>'
+      ? '<span class="pt-status-pill is-wait"><i aria-hidden="true"></i>Awaiting Principal</span>'
       : r.status === 'evidence_overdue'
-        ? '<span class="status-tag rejected">Evidence Overdue</span>'
+        ? '<span class="pt-status-pill is-bad"><i aria-hidden="true"></i>Evidence Overdue</span>'
         : r.status === 'awaiting_outcome'
-          ? '<span class="chip chip-yellow">Waiting for proof</span>'
-          : '<span class="chip chip-yellow">HOD review</span>';
+          ? '<span class="pt-status-pill is-wait"><i aria-hidden="true"></i>Waiting for proof</span>'
+          : '<span class="pt-status-pill is-pending"><i aria-hidden="true"></i>HOD review</span>';
 
     return '<tr data-student="' + escapeHtml(r.studentTrackId || r.studentRegNo || '') + '" tabindex="0">' +
-      '<td><span class="badge" style="background:#f1f5f9;color:#334155;font-weight:700;">' + escapeHtml(r.requestId || id) + '</span></td>' +
-      '<td><strong>' + escapeHtml(r.studentName) + '</strong> (' + escapeHtml(r.studentRegNo || '') + ')</td>' +
-      '<td>' + escapeHtml(evt.name || 'Event') + '</td>' +
-      '<td>' + escapeHtml(dates) + '</td>' +
+      '<td><span class="pt-req-id">' + escapeHtml(r.requestId || id) + '</span></td>' +
+      '<td><div class="pt-person">' + ptAvatarHtml(r.studentName) + '<div class="pt-person-txt"><strong>' + escapeHtml(r.studentName) + '</strong><small>' + escapeHtml(r.studentRegNo || '—') + '</small></div></div></td>' +
+      '<td><div class="pt-event-cell"><strong>' + escapeHtml(evt.name || 'Event') + '</strong><small>' + escapeHtml(evt.organizer || '—') + '</small></div></td>' +
+      '<td><div class="pt-dates-cell">' + ptDateChips(r) + '</div></td>' +
       '<td>' + stageBadge + '</td>' +
-      '<td><span class="badge" style="background:#e0e7ff;color:#4338ca;font-weight:700;">' + (r.odVerificationScore == null ? '—' : r.odVerificationScore + ' pts') + '</span></td>' +
-      '<td>' +
-        '<div style="display:flex;gap:4px;">' +
-          '<button class="btn btn-sm btn-sec" onclick="openODDetailModal(\'' + id + '\')">Details</button> ' +
-          (r.status === 'pending' ? '<button class="btn btn-sm btn-pri" onclick="approveOD(\'' + id + '\')">Approve</button>' : '') +
-          (r.status === 'evidence_overdue' ? '<button class="btn btn-sm btn-danger" onclick="openRejectODModal(\'' + id + '\')">Revoke</button>' : '') +
-        '</div>' +
-      '</td>' +
+      '<td class="pt-col-num">' + (r.odVerificationScore == null ? '<span style="color:#94a3b8;">—</span>' : '<span class="pt-score-pill">' + Number(r.odVerificationScore) + ' pts</span>') + '</td>' +
+      '<td class="pt-sticky-act"><div class="pt-acts">' +
+        '<button type="button" class="btn btn-sm btn-sec" onclick="openODDetailModal(\'' + escapeJsAttr(id) + '\')">Details</button>' +
+        (r.status === 'pending' ? '<button type="button" class="btn btn-sm btn-pri" onclick="approveOD(\'' + escapeJsAttr(id) + '\')"><re-icon icon="check" size="12"></re-icon> Approve</button>' : '') +
+        (r.status === 'evidence_overdue' ? '<button type="button" class="btn btn-sm btn-danger" onclick="openRejectODModal(\'' + escapeJsAttr(id) + '\')"><re-icon icon="alert-triangle" size="12"></re-icon> Revoke</button>' : '') +
+      '</div></td>' +
     '</tr>';
   }).join('');
 }
@@ -5707,32 +5846,29 @@ function renderParticipationCharts(charts) {
     if (!el) return;
     var entries = Object.entries(dataMap || {});
     if (!entries.length) {
-      el.innerHTML = '<div style="padding:40px;text-align:center;color:#94a3b8;font-size:12px;">No distribution data available yet.</div>';
+      el.innerHTML = '<div style="padding:40px;text-align:center;color:var(--tdi);font-size:12.5px;">No distribution data available yet.</div>';
       return;
     }
     var maxVal = Math.max.apply(null, entries.map(function (e) { return e[1]; })) || 1;
-    var barsHtml = entries.map(function (e) {
+    var total = entries.reduce(function (sum, e) { return sum + (Number(e[1]) || 0); }, 0) || 1;
+    var barsHtml = entries.map(function (e, i) {
       var label = e[0];
-      var count = e[1];
-      var pct = Math.max(8, Math.round((count / maxVal) * 100));
-      return '<div style="margin-bottom:8px;">' +
-        '<div style="display:flex;justify-content:space-between;font-size:11.5px;color:#334155;margin-bottom:2px;">' +
-          '<span>' + escapeHtml(label) + '</span>' +
-          '<strong>' + count + '</strong>' +
-        '</div>' +
-        '<div style="background:#e2e8f0;height:8px;border-radius:4px;overflow:hidden;">' +
-          '<div style="background:' + barColor + ';width:' + pct + '%;height:100%;border-radius:4px;transition:width 0.3s ease;"></div>' +
-        '</div>' +
+      var count = Number(e[1]) || 0;
+      var pct = Math.max(6, Math.round((count / maxVal) * 100));
+      var share = Math.round((count / total) * 100);
+      return '<div class="pt-bar-row">' +
+        '<div class="pt-bar-meta"><span>' + escapeHtml(label) + '</span><strong>' + count + ' <span style="font-weight:500;color:var(--tdi);">(' + share + '%)</span></strong></div>' +
+        '<div class="pt-bar-track"><div class="pt-bar-fill" style="background:' + barColor + ';width:' + pct + '%;animation-delay:' + (i * 55) + 'ms;"></div></div>' +
       '</div>';
     }).join('');
 
-    el.innerHTML = '<div style="padding:12px 4px;">' + barsHtml + '</div>';
+    el.innerHTML = '<div style="padding:8px 0 2px;">' + barsHtml + '</div>';
   }
 
-  renderSvgBarChart('chart-part-by-type', charts.byType, '#6366f1');
-  renderSvgBarChart('chart-part-by-level', charts.byLevel, '#0ea5e9');
-  renderSvgBarChart('chart-part-by-outcome', charts.byOutcome, '#10b981');
-  renderSvgBarChart('chart-part-by-month', charts.byMonth, '#f59e0b');
+  renderSvgBarChart('chart-part-by-type', charts.byType, 'linear-gradient(90deg, #1b5e20, #43a047)');
+  renderSvgBarChart('chart-part-by-level', charts.byLevel, 'linear-gradient(90deg, #0369a1, #38bdf8)');
+  renderSvgBarChart('chart-part-by-outcome', charts.byOutcome, 'linear-gradient(90deg, #047857, #34d399)');
+  renderSvgBarChart('chart-part-by-month', charts.byMonth, 'linear-gradient(90deg, #b45309, #fbbf24)');
 }
 
 function switchParticipationTab(tab) {
@@ -5745,12 +5881,15 @@ function switchParticipationTab(tab) {
       else btn.classList.remove('act');
     }
     if (view) {
-      view.style.display = (t === tab ? 'block' : 'none');
+      var active = t === tab;
+      view.style.display = active ? 'block' : 'none';
+      view.classList.toggle('is-active', active);
     }
   });
 }
 
 function onParticipationFilterChange() {
+  updatePartClearBtn();
   clearTimeout(window._partFilterTimer);
   window._partFilterTimer = setTimeout(function () {
     loadParticipationTracker();

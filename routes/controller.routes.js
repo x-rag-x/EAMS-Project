@@ -466,15 +466,19 @@ router.get('/class/:classId/live', validate(S['GET /class/:classId/live']), scop
 
     if (todayAtt && Array.isArray(todayAtt.periods)) {
       for (const p of todayAtt.periods) {
-        const pNum = p.periodNumbers?.[0] || p.periodNumber || 1;
+        const pNums = Array.isArray(p.periodNumbers) && p.periodNumbers.length
+          ? p.periodNumbers.map(Number).filter(n => Number.isFinite(n) && n > 0)
+          : [Number(p.periodNumber) || 1];
         for (const rec of p.records || []) {
           const m = studentPeriodStatus.get(rec.studentTrackId);
           if (m) {
-            m[pNum] = {
-              status: rec.status, // 'P' or 'AB'
-              reason: rec.reason,
-              locked: rec.locked
-            };
+            for (const pNum of pNums) {
+              m[pNum] = {
+                status: rec.status, // 'P' or 'AB'
+                reason: rec.reason,
+                locked: rec.locked
+              };
+            }
           }
         }
       }
@@ -674,11 +678,20 @@ router.post('/sessions/:id/nudge', controllerNoticeLimiter, validate(S['POST /se
       return res.status(400).json({ error: 'No faculty assigned to this session' });
     }
 
-    const nudgeMessage = `[Attendance Nudge] Please record attendance for ${session.className} Period ${session.periodNumber} (${session.subjectName || ''}).`;
+    const { blockRows, blockPeriodLabel } = require('../utils/sessionBlocks');
+    const dayRows = Number(session.span || 1) > 1
+      ? await M.ClassSession.find({ classId: String(session.classId), date: String(session.date) }).sort({ periodNumber: 1 }).lean()
+      : [session];
+    const selfRow = dayRows.find(r => String(r._id) === String(session._id)) || session;
+    const blockMembers = blockRows(dayRows, selfRow);
+    const pNums = blockMembers.map(r => Number(r.periodNumber)).sort((a, b) => a - b);
+    const pText = pNums.length > 1 ? `Periods ${blockPeriodLabel(blockMembers)}` : `Period ${session.periodNumber}`;
+    const nudgeMessage = `[Attendance Nudge] Please record attendance for ${session.className} ${pText} (${session.subjectName || ''}).`;
 
     // Emit live SSE nudge
     broadcastSSE('session.nudge', {
       sessionId: session._id,
+      periodNumbers: pNums,
       teacherTrackId,
       message: nudgeMessage,
       nudgedBy: req.user.trackId,
@@ -692,7 +705,8 @@ router.post('/sessions/:id/nudge', controllerNoticeLimiter, validate(S['POST /se
       details: {
         sessionId: session._id,
         teacherTrackId,
-        periodNumber: session.periodNumber
+        periodNumber: session.periodNumber,
+        periodNumbers: pNums
       }
     });
 

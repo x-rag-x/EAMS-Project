@@ -1,8 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" translate="no">
 
 <head>
   <meta charset="UTF-8">
+  <meta name="google" content="notranslate">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Muster – Controller Hub</title>
   <link rel="icon" type="image/svg+xml" href="/img/brand/muster-mark.svg">
@@ -14,10 +15,10 @@
   <script src="/js/shared/route.shared.js?v=3.16.0"></script>
   <script src="/js/shared/router.shared.js?v=5.1.2-ctrl"></script>
   <script src="/js/core/escape.js?v=5.0.0-ctrl"></script>
-  <script src="/js/shared/disabledTip.shared.js?v=3.11.4" defer></script>
+  <script src="/js/shared/disabledTip.shared.js?v=20261231a" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js?v=5.0.0-ctrl"></script>
-  <link rel="stylesheet" href="/css/base.css?v=3.14.0">
+  <link rel="stylesheet" href="/css/base.css?v=3.17.2">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
   <link rel="stylesheet" href="/css/admin.students.css?v=3.11.5">
   <link rel="stylesheet" href="/css/controller.css?v=3.11.4">
@@ -28,8 +29,8 @@
   <link rel="stylesheet" href="/css/profile.shared.css?v=5.0.0-ctrl">
   <link rel="stylesheet" href="/css/notifications.css?v=20261226a">
   <link rel="stylesheet" href="/css/accountSecurity.css?v=3.11.0">
-  <link rel="stylesheet" href="/css/controller.screens.css?v=3.16.0">
-  <link rel="stylesheet" href="/css/controller.manage.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/controller.screens.css?v=20261231b">
+  <link rel="stylesheet" href="/css/controller.manage.css?v=20261231a">
   <link rel="stylesheet" href="/css/controller.motion.css?v=3.11.4">
   <link rel="stylesheet" href="/css/controller.attendance.css?v=1.0.1">
   <link rel="stylesheet" href="/css/timetable.dashboard.css?v=3.5.4">
@@ -762,44 +763,105 @@
         </header>
 <div class="ctrl-tab-panel act" id="tab-stu-directory" data-tab="directory" role="tabpanel"></div><div class="ctrl-tab-panel" id="pg-participation" data-tab="activities" role="tabpanel">
 
-        <div class="cx-nums"><div class="cx-num"><span class="cx-num-v" id="part-kpi-total">—</span><span class="cx-num-l">Activities</span></div><div class="cx-num"><span class="cx-num-v" id="part-kpi-pending">—</span><span class="cx-num-l">Waiting for review</span></div><div class="cx-num"><span class="cx-num-v" id="part-kpi-principal">—</span><span class="cx-num-l">With the Principal</span></div><div class="cx-num"><span class="cx-num-v" id="part-kpi-approved">—</span><span class="cx-num-l">Approved, upcoming</span></div><div class="cx-num"><span class="cx-num-v" id="part-kpi-completed">—</span><span class="cx-num-l">Completed</span></div><div class="cx-num"><span class="cx-num-v" id="part-kpi-verified">—</span><span class="cx-num-l">Proof verified</span></div><div class="cx-num"><span class="cx-num-v" id="part-kpi-certificates">—</span><span class="cx-num-l">Certificates</span></div><div class="cx-num"><span class="cx-num-v" id="part-kpi-winners">—</span><span class="cx-num-l">Winners</span></div></div>
-        <div class="cx-seg" role="group" aria-label="Activity view">
-          <button type="button" class="ctrl-tab act" id="tab-btn-part-roster" onclick="switchParticipationTab('roster')">All</button>
-          <button type="button" class="ctrl-tab" id="tab-btn-part-events" onclick="switchParticipationTab('events')">By event</button>
-          <button type="button" class="ctrl-tab" id="tab-btn-part-students" onclick="switchParticipationTab('students')">By student</button>
-          <button type="button" class="ctrl-tab" id="tab-btn-part-charts" onclick="switchParticipationTab('charts')">Charts</button>
-          <button type="button" class="ctrl-tab" id="tab-btn-part-queue" onclick="switchParticipationTab('queue')">Approve or revoke</button>
+        <div class="pt-kpis" role="region" aria-label="Activity summary">
+          <button type="button" class="pt-kpi is-green" data-pt-status="" onclick="filterPartByKpi('', this)">
+            <span class="pt-kpi-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span>
+            <span class="pt-kpi-v" id="part-kpi-total">—</span>
+            <span class="pt-kpi-l">Activities</span>
+          </button>
+          <button type="button" class="pt-kpi is-amber" data-pt-status="pending" onclick="filterPartByKpi('pending', this)">
+            <span class="pt-kpi-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+            <span class="pt-kpi-v" id="part-kpi-pending">—</span>
+            <span class="pt-kpi-l">Waiting for review</span>
+          </button>
+          <button type="button" class="pt-kpi is-violet" data-pt-queue="1" onclick="switchParticipationTab('queue')">
+            <span class="pt-kpi-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4M12 16h.01"/></svg></span>
+            <span class="pt-kpi-v" id="part-kpi-principal">—</span>
+            <span class="pt-kpi-l">With the Principal</span>
+          </button>
+          <button type="button" class="pt-kpi is-emerald" data-pt-status="approved" onclick="filterPartByKpi('approved', this)">
+            <span class="pt-kpi-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg></span>
+            <span class="pt-kpi-v" id="part-kpi-approved">—</span>
+            <span class="pt-kpi-l">Approved, upcoming</span>
+          </button>
+          <button type="button" class="pt-kpi is-blue" data-pt-status="completed" onclick="filterPartByKpi('completed', this)">
+            <span class="pt-kpi-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>
+            <span class="pt-kpi-v" id="part-kpi-completed">—</span>
+            <span class="pt-kpi-l">Completed</span>
+          </button>
+          <div class="pt-kpi is-teal">
+            <span class="pt-kpi-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg></span>
+            <span class="pt-kpi-v" id="part-kpi-verified">—</span>
+            <span class="pt-kpi-l">Proof verified</span>
+          </div>
+          <div class="pt-kpi is-indigo">
+            <span class="pt-kpi-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 15l2 2 4-4"/></svg></span>
+            <span class="pt-kpi-v" id="part-kpi-certificates">—</span>
+            <span class="pt-kpi-l">Certificates</span>
+          </div>
+          <div class="pt-kpi is-gold">
+            <span class="pt-kpi-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6M18 9h1.5a2.5 2.5 0 0 0 0-5H18M4 22h16M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg></span>
+            <span class="pt-kpi-v" id="part-kpi-winners">—</span>
+            <span class="pt-kpi-l">Winners</span>
+          </div>
         </div>
-        <div class="cx-bar"><div class="cx-filters"><input type="text" id="part-filter-search" class="form-ctrl" placeholder="Search student, reg no, event, or organizer…" oninput="onParticipationFilterChange()"><select id="part-filter-type" class="form-ctrl" onchange="onParticipationFilterChange()">
-                <option value="">All Types</option>
-                <option value="Technical">Technical</option>
-                <option value="Academic">Academic</option>
-                <option value="Placement">Placement</option>
-                <option value="Research">Research</option>
-                <option value="Professional Development">Professional Dev</option>
-                <option value="Co-Curricular">Co-Curricular</option>
-                <option value="Extra-Curricular">Extra-Curricular</option>
-              </select><select id="part-filter-level" class="form-ctrl" onchange="onParticipationFilterChange()">
-                <option value="">All Levels</option>
-                <option value="Department">Department</option>
-                <option value="College">College</option>
-                <option value="Inter-Collegiate">Inter-Collegiate</option>
-                <option value="University">University</option>
-                <option value="State">State</option>
-                <option value="National">National</option>
-                <option value="International">International</option>
-              </select><select id="part-filter-status" class="form-ctrl" onchange="onParticipationFilterChange()">
-                <option value="">All Statuses</option>
-                <option value="pending">Pending</option>
-                <option value="approved">Approved</option>
-                <option value="completed">Completed</option>
-                <option value="awaiting_outcome">Awaiting Outcome</option>
-                <option value="evidence_overdue">Evidence Overdue</option>
-                <option value="rejected">Rejected</option>
-              </select></div><div class="cx-acts"><button type="button" class="btn btn-pri" data-can="export" onclick="exportParticipationCsv()">Export CSV</button><details class="cx-more"><summary class="btn btn-sec">More</summary><div class="cx-menu"><button type="button" class="cx-mi" onclick="openRetroClaimDrawer()">New OD or medical credit</button><button type="button" class="cx-mi" onclick="loadParticipationTracker()">Refresh</button></div></details></div></div>
-        <div id="part-view-roster">
-            <div class="table-responsive">
-              <table class="data-table" id="part-roster-table">
+
+        <div class="pt-toolbar">
+          <div class="cx-seg" role="group" aria-label="Activity view">
+            <button type="button" class="ctrl-tab act" id="tab-btn-part-roster" onclick="switchParticipationTab('roster')">All</button>
+            <button type="button" class="ctrl-tab" id="tab-btn-part-events" onclick="switchParticipationTab('events')">By event</button>
+            <button type="button" class="ctrl-tab" id="tab-btn-part-students" onclick="switchParticipationTab('students')">By student</button>
+            <button type="button" class="ctrl-tab" id="tab-btn-part-charts" onclick="switchParticipationTab('charts')">Charts</button>
+            <button type="button" class="ctrl-tab" id="tab-btn-part-queue" onclick="switchParticipationTab('queue')">Approve or revoke <span class="pt-q-badge" id="part-queue-badge" hidden>0</span></button>
+          </div>
+          <div class="pt-toolbar-acts">
+            <button type="button" class="btn btn-pri pt-export-btn" data-can="export" onclick="exportParticipationCsv()"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/></svg> Export CSV</button>
+            <details class="cx-more"><summary class="btn btn-sec">More</summary><div class="cx-menu"><button type="button" class="cx-mi" onclick="openRetroClaimDrawer()">New OD or medical credit</button><button type="button" class="cx-mi" onclick="loadParticipationTracker()">Refresh</button></div></details>
+          </div>
+        </div>
+
+        <div class="pt-filterbar">
+          <div class="pt-search-wrap">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input type="text" id="part-filter-search" class="form-ctrl pt-search" placeholder="Search student, reg no, event, or organizer…" oninput="onParticipationFilterChange()">
+          </div>
+          <div class="pt-selects">
+            <select id="part-filter-type" class="form-ctrl pt-select" onchange="onParticipationFilterChange()">
+              <option value="">All Types</option>
+              <option value="Technical">Technical</option>
+              <option value="Academic">Academic</option>
+              <option value="Placement">Placement</option>
+              <option value="Research">Research</option>
+              <option value="Professional Development">Professional Dev</option>
+              <option value="Co-Curricular">Co-Curricular</option>
+              <option value="Extra-Curricular">Extra-Curricular</option>
+            </select>
+            <select id="part-filter-level" class="form-ctrl pt-select" onchange="onParticipationFilterChange()">
+              <option value="">All Levels</option>
+              <option value="Department">Department</option>
+              <option value="College">College</option>
+              <option value="Inter-Collegiate">Inter-Collegiate</option>
+              <option value="University">University</option>
+              <option value="State">State</option>
+              <option value="National">National</option>
+              <option value="International">International</option>
+            </select>
+            <select id="part-filter-status" class="form-ctrl pt-select" onchange="onParticipationFilterChange()">
+              <option value="">All Statuses</option>
+              <option value="pending">Pending</option>
+              <option value="approved">Approved</option>
+              <option value="completed">Completed</option>
+              <option value="awaiting_outcome">Awaiting Outcome</option>
+              <option value="evidence_overdue">Evidence Overdue</option>
+              <option value="rejected">Rejected</option>
+            </select>
+            <button type="button" class="pt-clear-btn" id="part-clear-filters" onclick="clearParticipationFilters()" hidden>Clear filters</button>
+          </div>
+        </div>
+
+        <div id="part-view-roster" class="pt-view is-active">
+            <div class="table-responsive pt-table-wrap">
+              <table class="data-table pt-table" id="part-roster-table">
                 <thead>
                   <tr>
                     <th>Req ID</th>
@@ -810,8 +872,8 @@
                     <th>Dates / Coverage</th>
                     <th>Status</th>
                     <th>Outcome &amp; Verification</th>
-                    <th>Record Score</th>
-                    <th>Actions</th>
+                    <th class="pt-col-num">Record Score</th>
+                    <th class="pt-sticky-act">Actions</th>
                   </tr>
                 </thead>
                 <tbody id="part-roster-tbody">
@@ -819,20 +881,20 @@
                 </tbody>
               </table>
             </div>
-          </div><div id="part-view-events" style="display:none;">
-            <div class="table-responsive">
-              <table class="data-table" id="part-events-table">
+          </div><div id="part-view-events" class="pt-view" style="display:none;">
+            <div class="table-responsive pt-table-wrap">
+              <table class="data-table pt-table" id="part-events-table">
                 <thead>
                   <tr>
                     <th>Event Name</th>
                     <th>Organiser &amp; Host</th>
                     <th>Type / Level</th>
                     <th>Dates</th>
-                    <th>Participants</th>
-                    <th>Approved</th>
-                    <th>Verified</th>
-                    <th>Certificates</th>
-                    <th>Actions</th>
+                    <th class="pt-col-num">Participants</th>
+                    <th class="pt-col-num">Approved</th>
+                    <th class="pt-col-num">Verified</th>
+                    <th class="pt-col-num">Certificates</th>
+                    <th class="pt-sticky-act">Actions</th>
                   </tr>
                 </thead>
                 <tbody id="part-events-tbody">
@@ -840,20 +902,20 @@
                 </tbody>
               </table>
             </div>
-          </div><div id="part-view-students" style="display:none;">
-            <div class="table-responsive">
-              <table class="data-table" id="part-students-table">
+          </div><div id="part-view-students" class="pt-view" style="display:none;">
+            <div class="table-responsive pt-table-wrap">
+              <table class="data-table pt-table" id="part-students-table">
                 <thead>
                   <tr>
                     <th>Student Name</th>
                     <th>Register No</th>
                     <th>Class &amp; Dept</th>
-                    <th>Total Activities</th>
-                    <th>Verified</th>
-                    <th>Certificates</th>
-                    <th>Awards / Wins</th>
-                    <th>Participation Record</th>
-                    <th>Actions</th>
+                    <th class="pt-col-num">Total Activities</th>
+                    <th class="pt-col-num">Verified</th>
+                    <th class="pt-col-num">Certificates</th>
+                    <th class="pt-col-num">Awards / Wins</th>
+                    <th class="pt-col-num">Participation Record</th>
+                    <th class="pt-sticky-act">Actions</th>
                   </tr>
                 </thead>
                 <tbody id="part-students-tbody">
@@ -861,42 +923,42 @@
                 </tbody>
               </table>
             </div>
-          </div><div id="part-view-charts" style="display:none;">
-            <div class="part-charts-grid">
-              <div class="part-chart-card">
+          </div><div id="part-view-charts" class="pt-view" style="display:none;">
+            <div class="part-charts-grid pt-charts-grid">
+              <div class="part-chart-card pt-chart-card">
                 <div class="part-chart-title">
                   <span><re-icon icon="grid"></re-icon> Activities by Domain Type</span>
                 </div>
                 <div id="chart-part-by-type"></div>
               </div>
-              <div class="part-chart-card">
+              <div class="part-chart-card pt-chart-card">
                 <div class="part-chart-title">
                   <span><re-icon icon="globe"></re-icon> Activities by Competition Level</span>
                 </div>
                 <div id="chart-part-by-level"></div>
               </div>
-              <div class="part-chart-card">
+              <div class="part-chart-card pt-chart-card">
                 <div class="part-chart-title">
                   <span><re-icon icon="trophy"></re-icon> Outcome Distribution Mix</span>
                 </div>
                 <div id="chart-part-by-outcome"></div>
               </div>
-              <div class="part-chart-card">
+              <div class="part-chart-card pt-chart-card">
                 <div class="part-chart-title">
                   <span><re-icon icon="trend-up"></re-icon> Monthly Participation Volume</span>
                 </div>
                 <div id="chart-part-by-month"></div>
               </div>
             </div>
-          </div><div id="part-view-queue" style="display:none;">
-            <div>
+          </div><div id="part-view-queue" class="pt-view" style="display:none;">
+            <div class="pt-queue-hd">
               <div>
                 <strong class="cx-sub-hd"><re-icon icon="scale"></re-icon> Approvals &amp; Policy Revocations</strong>
                 <p class="cx-note">Review pending OD authorizations or revoke approved OD dates with full attendance rollback.</p>
               </div>
             </div>
-            <div class="table-responsive">
-              <table class="data-table" id="part-queue-table">
+            <div class="table-responsive pt-table-wrap">
+              <table class="data-table pt-table" id="part-queue-table">
                 <thead>
                   <tr>
                     <th>Req ID</th>
@@ -904,8 +966,8 @@
                     <th>Event</th>
                     <th>Dates</th>
                     <th>Stage</th>
-                    <th>Verification Score</th>
-                    <th>Actions</th>
+                    <th class="pt-col-num">Verification Score</th>
+                    <th class="pt-sticky-act">Actions</th>
                   </tr>
                 </thead>
                 <tbody id="part-queue-tbody">
@@ -1202,7 +1264,7 @@
     <div class="modal-box">
       <div class="modal-hd">
         <h3 id="meet-modal-title" class="modal-title"><re-icon icon="bell"></re-icon> Call students to a meeting</h3>
-        <button type="button" class="modal-close-btn" onclick="closeMeetDefaultersModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" class="modal-close" onclick="closeMeetDefaultersModal()" aria-label="Close modal"></button>
       </div>
       <div class="modal-body">
         <p class="mp-text">An urgent notice goes to <strong id="modal-selected-count">0</strong> students with low attendance, and a copy to their class advisors.</p>
@@ -1222,7 +1284,7 @@
     <div class="modal-box">
       <div class="modal-hd">
         <h3 id="def-adjust-title" class="modal-title">Adjust Attendance %</h3>
-        <button type="button" class="modal-close-btn" onclick="closeDefAdjustModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" class="modal-close" onclick="closeDefAdjustModal()" aria-label="Close modal"></button>
       </div>
       <div class="modal-body">
         <p class="mp-text">For <strong id="def-adjust-count">0</strong> selected students. The marked periods stay as they are, and every change is written down.</p>
@@ -1252,7 +1314,7 @@
     <div class="modal-box">
       <div class="modal-hd">
         <h3 class="modal-title" id="leave-modal-action-title">Leave Review</h3>
-        <button type="button" class="modal-close-btn" onclick="closeLeaveActionModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" class="modal-close" onclick="closeLeaveActionModal()" aria-label="Close modal"></button>
       </div>
       <div class="modal-body">
         <div class="form-group">
@@ -1272,7 +1334,7 @@
     <div class="modal-box">
       <div class="modal-hd">
         <h3 id="m-mg-choose-title" class="modal-title">Advisor</h3>
-        <button type="button" class="modal-close-btn" data-mg-close aria-label="Close"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" class="modal-close" data-mg-close aria-label="Close"></button>
       </div>
       <div class="modal-body">
         <p id="mg-choose-hint"></p>
@@ -1294,7 +1356,7 @@
           <h3 id="substitute-picker-modal-title" class="modal-title"><re-icon icon="refresh"></re-icon> Assign a substitute</h3>
           <p class="modal-sub" id="sub-modal-session-desc">Period — · Class —</p>
         </div>
-        <button type="button" class="modal-close-btn" onclick="closeSubstituteModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" class="modal-close" onclick="closeSubstituteModal()" aria-label="Close modal"></button>
       </div>
       <div class="modal-body">
           <div class="mp-two sub-fields">
@@ -1320,7 +1382,7 @@
     <div class="modal-box">
       <div class="modal-hd">
         <h3 id="cancel-session-modal-title" class="modal-title"><re-icon icon="forbidden-circle"></re-icon> Cancel this period</h3>
-        <button type="button" class="modal-close-btn" onclick="closeCancelSessionModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" class="modal-close" onclick="closeCancelSessionModal()" aria-label="Close modal"></button>
       </div>
       <div class="modal-body">
         <div class="mp-note danger">Period <b id="cancel-modal-period">—</b> of <b id="cancel-modal-class">—</b> will be marked as cancelled.</div>
@@ -1341,7 +1403,7 @@
     <div class="modal-box">
       <div class="modal-hd">
         <h3 id="move-room-modal-title" class="modal-title"><re-icon icon="pin"></re-icon> Move Session Room</h3>
-        <button type="button" class="modal-close-btn" onclick="closeMoveRoomModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" class="modal-close" onclick="closeMoveRoomModal()" aria-label="Close modal"></button>
       </div>
       <div class="modal-body">
         <div class="form-group">
@@ -1374,7 +1436,7 @@
           <h3 id="m-edit-teacher-mgmt-title" class="modal-title">Workload and leave</h3>
           <div id="tm-edit-sub" style="font-size:12px;color:var(--tmu);margin-top:2px;">—</div>
         </div>
-        <button type="button" class="modal-close-btn" onclick="closeModal('m-edit-teacher-mgmt')" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" class="modal-close" onclick="closeModal('m-edit-teacher-mgmt')" aria-label="Close modal"></button>
       </div>
       <div class="modal-body">
         <input type="hidden" id="tm-edit-trackId">
@@ -1432,7 +1494,7 @@
     <div class="modal-box">
       <div class="modal-hd">
         <h3 id="session-note-modal-title" class="modal-title"><re-icon icon="file-text"></re-icon> Note on this session</h3>
-        <button type="button" class="modal-close-btn" onclick="closeSessionNoteModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" class="modal-close" onclick="closeSessionNoteModal()" aria-label="Close modal"></button>
       </div>
       <div class="modal-body">
         <p class="mp-text">The note is kept with this class session.</p>
@@ -1458,7 +1520,7 @@
     <div class="modal-box modal-box-xl">
       <div class="modal-hd">
         <h3 id="warning-letter-modal-title" class="modal-title"><re-icon icon="file-text"></re-icon> Official Attendance Warning Letterhead</h3>
-        <button type="button" class="modal-close-btn" onclick="closeWarningLetterModal()" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" class="modal-close" onclick="closeWarningLetterModal()" aria-label="Close modal"></button>
       </div>
       <div class="modal-body wl-body">
         <div id="wl-no-inst-banner" class="mp-note danger" style="display:none;">
@@ -1520,7 +1582,7 @@
           <div class="ctrl-skel-line drawer-skel-title"></div>
           <div class="ctrl-skel-line drawer-skel-sub"></div>
         </div>
-        <button type="button" class="modal-close-btn" onclick="closeClassDrawer()" aria-label="Close drawer"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" class="modal-close" onclick="closeClassDrawer()" aria-label="Close drawer"></button>
       </div>
 
       <div class="drawer-body modal-body">
@@ -1674,7 +1736,7 @@
   <div id="staff-panel" class="modal-bg" data-pop="side" data-own-close>
     <div class="drawer-panel modal" role="dialog" aria-modal="true" aria-labelledby="staff-panel-title">
       <div class="drawer-hd modal-hd"><div class="drawer-title-wrap"><h2 id="staff-panel-title" class="modal-title">Staff member</h2><div class="drawer-title-sub modal-sub" id="staff-panel-sub"></div></div>
-        <button type="button" class="modal-close-btn" id="staff-panel-close" aria-label="Close"><re-icon icon="x" size="16"></re-icon></button></div>
+        <button type="button" class="modal-close" id="staff-panel-close" aria-label="Close"></button></div>
       <div class="drawer-body modal-body" id="staff-panel-body"></div>
       <div id="staff-panel-acts" class="modal-ft"></div>
     </div>
@@ -1688,7 +1750,7 @@
           <h2 id="part-detail-title" class="modal-title">Activity Details</h2>
           <div id="part-detail-sub" class="modal-sub">—</div>
         </div>
-        <button type="button" onclick="closeModal('m-part-detail')" aria-label="Close modal" class="modal-close"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-part-detail')" aria-label="Close modal" class="modal-close"></button>
       </div>
       <div id="part-detail-body" class="modal-body">
       </div>
@@ -1706,7 +1768,7 @@
           <h2 id="m-part-reject-od-title" class="modal-title">Revoke approved OD</h2>
           <div id="part-reject-sub" class="modal-sub">The chosen days change from On Duty to Absent</div>
         </div>
-        <button type="button" onclick="closeModal('m-part-reject-od')" aria-label="Close modal" class="modal-close"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-part-reject-od')" aria-label="Close modal" class="modal-close"></button>
       </div>
 
       <div class="modal-body">
@@ -1743,7 +1805,7 @@
           <h2 id="fl-rev-title" class="modal-title">Faculty Leave Review</h2>
           <div id="fl-rev-sub" class="modal-sub">—</div>
         </div>
-        <button type="button" onclick="closeModal('m-fl-review')" aria-label="Close modal" class="modal-close"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-fl-review')" aria-label="Close modal" class="modal-close"></button>
       </div>
       <div id="fl-rev-body" class="modal-body">
       </div>
@@ -1760,7 +1822,7 @@
           <h2 id="auto-sub-title" class="modal-title">Substitutes for this leave</h2>
           <div id="auto-sub-subtitle" class="modal-sub">Choose a substitute for each period</div>
         </div>
-        <button type="button" onclick="closeAutoSubDrawer()" aria-label="Close" class="modal-close"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeAutoSubDrawer()" aria-label="Close" class="modal-close"></button>
       </div>
 
       <div id="auto-sub-summary"  class="sub-plan-sum"></div>
@@ -1785,7 +1847,7 @@
           <h2 id="m-fl-assign-sub-title" class="modal-title"><re-icon icon="refresh"></re-icon> Assign a substitute</h2>
           <div id="fl-assign-sub-info" class="modal-sub">—</div>
         </div>
-        <button type="button" onclick="closeModal('m-fl-assign-sub')" aria-label="Close modal" class="modal-close"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-fl-assign-sub')" aria-label="Close modal" class="modal-close"></button>
       </div>
 
       <div class="modal-body">
@@ -1810,7 +1872,7 @@
           <h2 id="m-fl-policy-edit-title" class="modal-title"><re-icon icon="settings"></re-icon> Leave rules of the department</h2>
           <div id="fl-policy-sub" class="modal-sub">—</div>
         </div>
-        <button type="button" onclick="closeModal('m-fl-policy-edit')" aria-label="Close modal" class="modal-close"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-fl-policy-edit')" aria-label="Close modal" class="modal-close"></button>
       </div>
 
       <div class="modal-body">
@@ -1858,7 +1920,7 @@
           <h2 id="m-declare-holiday-title" class="modal-title"><re-icon icon="calendar"></re-icon> Declare a holiday</h2>
           <div class="modal-sub">The calendar and today's classes follow at once</div>
         </div>
-        <button type="button" onclick="closeModal('m-declare-holiday')" aria-label="Close modal" class="modal-close"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-declare-holiday')" aria-label="Close modal" class="modal-close"></button>
       </div>
       <div class="modal-body">
         <div class="form-group">
@@ -1901,7 +1963,7 @@
           <h2 id="m-extend-lock-title" class="modal-title"><re-icon icon="timer"></re-icon> Give more time to mark attendance</h2>
           <div class="modal-sub">For a network or power failure</div>
         </div>
-        <button type="button" onclick="closeModal('m-extend-lock')" aria-label="Close modal" class="modal-close"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModal('m-extend-lock')" aria-label="Close modal" class="modal-close"></button>
       </div>
       <div class="modal-body">
         <div class="form-group">
@@ -2051,7 +2113,7 @@
   <script src="/js/od-detail-renderer.js?v=3.16.0"></script>
   <script src="/js/shared/studentDayView.shared.js?v=3.11.5"></script>
   <script src="/js/pages/admin.students.js?v=3.16.0"></script>
-  <script src="/js/pages/controller.page.js?v=3.16.0"></script>
+  <script src="/js/pages/controller.page.js?v=20261231b"></script>
   <script src="/js/pages/controller.enhancements.js?v=5.0.4-ctrl"></script>
   <script src="/js/pages/controller.motion.js?v=3.11.4"></script>
   <script src="/js/pages/controller.attendance.js?v=1.0.0"></script>
@@ -2060,7 +2122,7 @@
   <script src="/js/pages/controller.day.js?v=5.0.8-ctrl"></script>
   <script src="/js/shared/classPlan.shared.js?v=3.16.0"></script>
   <script src="/js/pages/controller.screens.js?v=3.16.0"></script>
-  <script src="/js/pages/controller.manage.js?v=3.11.0"></script>
+  <script src="/js/pages/controller.manage.js?v=20261231a"></script>
   <script src="/js/pages/controller.ui.js?v=3.14.0"></script>
   <script src="/js/pages/controller.routes.js?v=3.11.0"></script>
 

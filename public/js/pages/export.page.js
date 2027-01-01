@@ -512,17 +512,24 @@ async function runExportAuthorizeFlow() {
             dlBtn.style.pointerEvents = 'none';
             dlBtn.textContent = 'Downloading…';
             lastDlErr = '';
-            var retryBlob = await fetchExportBlob();
-            dlBtn.style.pointerEvents = '';
-            if (retryBlob) {
-              await triggerBlobDownload(retryBlob);
-              dlBtn.textContent = 'Download Again';
-              if (subEl) subEl.textContent = 'Your document has been stamped with ' + resolvedTrackId + ' and downloaded.';
-              if (typeof window.dbToast === 'function') window.dbToast('Downloaded ' + finalFileName, 'success');
-              startAuthzReturnCountdown();
-            } else {
+            var retryBlob = null;
+            try {
+              retryBlob = await fetchExportBlob();
+              if (retryBlob) {
+                await triggerBlobDownload(retryBlob);
+                dlBtn.textContent = 'Download Again';
+                if (subEl) subEl.textContent = 'Your document has been stamped with ' + resolvedTrackId + ' and downloaded.';
+                if (typeof window.dbToast === 'function') window.dbToast('Downloaded ' + finalFileName, 'success');
+                startAuthzReturnCountdown();
+              } else {
+                dlBtn.textContent = 'Retry Download';
+                if (typeof window.dbToast === 'function') window.dbToast('Download failed: ' + (lastDlErr || 'server unavailable'), 'error');
+              }
+            } catch (retryErr) {
               dlBtn.textContent = 'Retry Download';
-              if (typeof window.dbToast === 'function') window.dbToast('Download failed: ' + (lastDlErr || 'server unavailable'), 'error');
+              if (typeof window.dbToast === 'function') window.dbToast('Download failed: ' + ((retryErr && retryErr.message) || 'server unavailable'), 'error');
+            } finally {
+              dlBtn.style.pointerEvents = '';
             }
           };
         }

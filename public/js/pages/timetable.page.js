@@ -7019,18 +7019,18 @@ function editorView() {
   const toolbarHtml = `
     <section class="card tt-wm-toolbar">
       ${!isViewOnlyShare ? `
-        <button type="button" class="ib btn-undo" id="undo-btn" aria-label="Undo" title="Undo last change (Ctrl+Z)" ${!(state.devHistory && state.devHistory.canUndo) || isPending ? 'disabled' : ''}>
+        <button type="button" class="ib btn-undo" id="undo-btn" aria-label="Undo" title="Undo last change (Ctrl+Z)" ${!(state.devHistory && state.devHistory.canUndo) || isPending ? `disabled data-disabled-title="${isPending ? 'Approval pending' : 'Nothing to undo'}" data-disabled-reason="${isPending ? 'Cannot undo changes while this timetable commit is awaiting approval.' : 'There are no changes to undo yet.'}"` : ''}>
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
         </button>
-        <button type="button" class="ib btn-redo" id="redo-btn" aria-label="Redo" title="Redo last change (Ctrl+Y)" ${!(state.devHistory && state.devHistory.canRedo) || isPending ? 'disabled' : ''}>
+        <button type="button" class="ib btn-redo" id="redo-btn" aria-label="Redo" title="Redo last change (Ctrl+Y)" ${!(state.devHistory && state.devHistory.canRedo) || isPending ? `disabled data-disabled-title="${isPending ? 'Approval pending' : 'Nothing to redo'}" data-disabled-reason="${isPending ? 'Cannot redo changes while this timetable commit is awaiting approval.' : 'There are no undone changes to reapply.'}"` : ''}>
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
         </button>
         <span class="tt-wm-toolbar-div" aria-hidden="true"></span>
-        <button type="button" class="cbtn btn-add-entry" id="add-entry-btn" ${isPending ? 'disabled' : ''}>
+        <button type="button" class="cbtn btn-add-entry" id="add-entry-btn" ${isPending ? 'disabled data-disabled-title="Approval pending" data-disabled-reason="Wait until the pending timetable approval is decided before adding entries."' : ''}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M12 8v8M8 12h8"/></svg>Add entry
         </button>
         ${canAutogenWs ? `
-          <button type="button" class="cbtn btn-autogen" id="autogen-btn" ${isPending ? 'disabled' : ''} title="Open AutoGen Studio">
+          <button type="button" class="cbtn btn-autogen" id="autogen-btn" ${isPending ? 'disabled data-disabled-title="Approval pending" data-disabled-reason="Wait until the pending timetable approval is decided before running AutoGen."' : ''} title="Open AutoGen Studio">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z"/><path d="M5 19l1-2.2L8.2 16 6 15.2 5 13l-1 2.2L1.8 16 4 16.8z"/><path d="M19 19l.7-1.5 1.5-.7-1.5-.7L19 14.6l-.7 1.5-1.5.7 1.5.7z"/></svg>Auto-generate
           </button>` : ''}
         <span class="tt-wm-toolbar-div" aria-hidden="true"></span>
@@ -18240,10 +18240,16 @@ function openTimetableExportModal({ kind = 'class', target = '' } = {}) {
     const chosenTarget = backdrop.querySelector('#tt-exp-modal-target')?.value || '';
     const chosenCopy = backdrop.querySelector('#tt-exp-modal-copy')?.value || 'sharable';
     const chosenFmt = backdrop.querySelector('#tt-exp-modal-format')?.value || 'pdf';
+    const prevLabel = goBtn ? goBtn.textContent : 'Download';
     if (goBtn) { goBtn.disabled = true; goBtn.textContent = 'Generating…'; }
-    const out = await runMusterTimetableExport({ kind: resolvedKind, target: chosenTarget, copy: chosenCopy, format: chosenFmt });
+    let out = null;
+    try {
+      out = await runMusterTimetableExport({ kind: resolvedKind, target: chosenTarget, copy: chosenCopy, format: chosenFmt });
+    } catch (err) {
+      notify((err && err.message) || 'Export failed.', 'err');
+    }
     if (out) close();
-    else if (goBtn) { goBtn.disabled = false; goBtn.textContent = 'Download Export'; }
+    else if (goBtn) { goBtn.disabled = false; goBtn.textContent = prevLabel || 'Download'; }
   });
 }
 

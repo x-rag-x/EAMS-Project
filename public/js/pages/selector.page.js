@@ -19,7 +19,8 @@ var hub = {
   decks: {},      // role -> workspace ids
   role: '',       // the role on screen
   acts: [],       // quick actions on screen
-  counts: null,   // inbox kind -> how many wait for an answer; null until it arrives
+  work: null,     // what /api/home/work said: counts, now, due, notes, links, off. The last visit's until the new one arrives
+  counts: null,   // kind -> how many there are; null until the new answer arrives, so an old number is never shown
   day: null,      // today's classes of this teacher
   board: null,    // live board figures (HOD and principal)
   asked: {},      // workspace id -> request that waits for approval
@@ -34,6 +35,7 @@ var WHOLE_COLLEGE = ['control', 'settings', 'logs', 'rooms', 'hostel'];
 var SPANS = [[1, '1 day'], [7, '1 week'], [30, '1 month'], [90, '90 days']];
 var DAY_MS = 86400000;
 var SOON_DAYS = 3;
+var WORK_KEY = 'muster_home_work';
 var CROSS = 'M6 6l12 12M18 6L6 18';
 var TICK = 'M5 13l4.5 5L19 6';
 
@@ -71,6 +73,7 @@ function readFlags(access, user) {
     principal: !sudo && Boolean(flags.isPrincipal || user.isPrincipal || user.adminFlag === 'principal'),
     hod: Boolean(flags.isHod || flags.isActingHod || user.isHod || user.isActingHod || (controller && controller.via === 'acting-hod')),
     ttc: Boolean(flags.isTimeTableCoordinator || user.isTimeTableCoordinator || hasSpecial(user, 'isTimeTableCoordinator')),
+    advisor: hasSpecial(user, 'isClassAdvisor') || hasSpecial(user, 'isSecondaryClassAdvisor') || Boolean(hub.work && hub.work.advisor),
     warden: Boolean(flags.isWarden || hasSpecial(user, 'isWarden') || /warden/i.test(String(user.designation || ''))),
     admin: Boolean(flags.isAdmin || user.isAdmin || user.isSuperAdmin || user.role === 'admin' || user.role === 'sudo')
   };
@@ -142,23 +145,27 @@ function mainRole(roles) { return ROLE_RANK.find(function (role) { return roles.
 /** The controller lives at /hod for an HOD and at /controller for everyone else who has it. */
 function addressOf(path) { return readFlags(currentAccess, currentUser).hod ? path : path.replace(/^\/hod(?=\/|\?|$)/, '/controller'); }
 
-/** Some rights cover only certain tabs of a page. */
+/** Some rights cover only certain tabs of a page. A Sudo Admin has them all, also the ones the page list does not name. */
 function tabAllowed(space, path) {
+  if (readFlags(currentAccess, currentUser).sudo) return true;
   var tabs = space.page && space.page.allowedTabs;
   if (!Array.isArray(tabs) || !tabs.length || tabs.indexOf('*') > -1 || !window.MusterRoute) return true;
   var parts = path.split('?'), at = window.MusterRoute.parse(parts[0], parts[1] ? '?' + parts[1] : '');
   return !at || !at.legacyTab || tabs.indexOf(at.legacyTab) > -1;
 }
 
-function mayUse(id, path, only, need) {
-  var space = hub.spaces[id], is = readFlags(currentAccess, currentUser);
+/** rule: { only, need, right } of an action, see selector.data.js. */
+function mayUse(id, path, rule) {
+  var space = hub.spaces[id], is = readFlags(currentAccess, currentUser), r = rule || {}, off = (hub.work && hub.work.off) || [];
   if (!space || space.state !== 'open' || !tabAllowed(space, path)) return false;
-  if (only === 'ttc' && !is.ttc) return false;
-  if (only === 'hod' && !is.hod && !is.ttc) return false;
-  return !need || is.sudo || !space.page || !Array.isArray(space.page.actions) || space.page.actions.indexOf(need) > -1;
+  if (r.only === 'ttc' && !is.ttc) return false;
+  if (r.only === 'hod' && !is.hod && !is.ttc) return false;
+  if (r.only === 'advisor' && !is.advisor) return false;
+  if (r.right && off.indexOf(r.right) > -1) return false; // switched off for this role under Management > Rights
+  return !r.need || is.sudo || !space.page || !Array.isArray(space.page.actions) || space.page.actions.indexOf(r.need) > -1;
 }
 
-function pagesOf(id) { return HOME.SPACES[id].pages.filter(function (p) { return mayUse(id, p[1], p[2]); }); }
+function pagesOf(id) { return HOME.SPACES[id].pages.filter(function (p) { return mayUse(id, p[1], { only: p[2] }); }); }
 
 function homeOf(id) {
   var page = hub.spaces[id].page;
@@ -196,12 +203,13 @@ function istNow() {
 }
 
 function classesLine() {
-  var list = (hub.day || []).filter(function (s) { return ['cancelled', 'holiday', 'exam', 'non_teaching'].indexOf((s.derived || {}).state) < 0; });
+  var list = (hub.day || []).filter(function (s) { return ['cancelled', 'holiday', 'exam', 'non_teaching'].indexOf(s.state) < 0; });
   if (!list.length) return { text: 'You have no classes today.' };
-  var now = istNow(), take = HOME.MORE_ACTS[0], see = HOME.MORE_ACTS[1];
+  var now = istNow(), take = HOME.MORE_ACTS[0].slice(), see = HOME.MORE_ACTS[1];
+  take[3] = linkOf(['myRegister']) || take[3]; // straight to the blank register
   function named(s) { return s.className || 'your class'; }
   function where(s) { return s.room ? ' in ' + s.room : ''; }
-  function marked(s) { return Boolean(s.attendance && s.attendance.savedAt); }
+  function marked(s) { return s.saved; }
   var here = list.find(function (s) { return s.start <= now && now < s.end; });
   var next = list.find(function (s) { return s.start > now; });
   var blank = list.filter(function (s) { return s.end <= now && !marked(s); });
@@ -220,6 +228,12 @@ function boardLine() {
   return null;
 }
 
+/** The server's own sentence about an action on screen: level 3 cannot wait, level 1 is only due. */
+function noteLine(level) {
+  var act = hub.acts.find(function (a) { return a.note && HOME.reason(a, hub.work) === level; });
+  return act ? { text: /[.!?]$/.test(act.note) ? act.note : act.note + '.', act: [act.name, act.icon, act.id, act.to] } : null;
+}
+
 /** The sentence on the green panel and what its button does. Null while the answers are still on their way. */
 function nowLine() {
   var deck = hub.decks[hub.role] || [], ending = deck.find(endsSoon);
@@ -227,35 +241,45 @@ function nowLine() {
     return { text: 'Your ' + window.MusterLoader.NAMES[ending] + ' access ends on ' + shortDate(hub.spaces[ending].until) + '.', extend: ending };
   }
   if (!hub.counts) return null;
-  var line = hub.role === 'faculty' ? classesLine() : hub.role === 'hod' || hub.role === 'principal' ? boardLine() : null;
+  var line = hub.role === 'faculty' ? classesLine() : hub.role === 'hod' || hub.role === 'principal' ? boardLine() : noteLine(3);
   var waiting = [];
   deck.forEach(function (id) { if (hub.spaces[id].state === 'open') waiting = waiting.concat(waitingIn(id)); });
   waiting = waiting.filter(function (w) { return !/blank register/.test(w.text); }).sort(function (a, b) { return b.n - a.n; });
   var total = waiting.reduce(function (sum, w) { return sum + w.n; }, 0), are = total === 1 ? ' is' : ' are';
   if (line) return { text: line.text + (total ? ' ' + total + (total === 1 ? ' request' : ' requests') + are + ' waiting for you.' : ''), act: line.act };
-  if (!total) return { text: 'Nothing is waiting for you right now.' };
+  if (!total) return noteLine(1) || { text: 'Nothing is waiting for you right now.' };
   return {
     text: waiting.slice(0, 2).map(function (w) { return w.text; }).join(' and ') + are + ' waiting for you.',
     act: ['Answer ' + (total === 1 ? 'it' : 'them') + ' now', '', waiting[0].id, waiting[0].to]
   };
 }
 
-/** Up to eight things to do: the role's own, then general ones, then pages of the workspaces on screen. */
-function actsFor(role) {
-  var list = [], seen = {};
-  function add(name, icon, id, path, extra) {
-    var x = extra || {}, to = addressOf(path);
-    if (list.length === 8 || seen[to] || !mayUse(id, path, x.only, x.need)) return;
-    seen[to] = true;
-    list.push({ name: name, icon: icon, id: id, to: to, kinds: x.kinds || [] });
+/** The address that leads straight to the work, when the server gave one for these kinds. Never an old one. */
+function linkOf(kinds) {
+  var links = (hub.counts && hub.work && hub.work.links) || {}, kind = (kinds || []).find(function (k) { return links[k]; });
+  return kind ? links[kind] : '';
+}
+function noteOf(kinds) {
+  var notes = (hub.counts && hub.work && hub.work.notes) || {};
+  return (kinds || []).map(function (k) { return notes[k]; }).filter(Boolean).join('. ');
+}
+
+/** Everything a role can do from here: its own actions, then general ones, then pages of the workspaces on screen. */
+function allActs(role, pages) {
+  var list = [];
+  function add(name, icon, id, path, rule) {
+    if (!mayUse(id, path, rule)) return;
+    var x = rule || {}, base = addressOf(path);
+    list.push({ name: name, icon: icon, id: id, base: base, to: linkOf(x.kinds) || base, kinds: x.kinds || [], wait: x.wait, note: noteOf(x.kinds) });
   }
-  HOME.ROLES[role].acts.forEach(function (a) { add(a[0], a[1], a[2], a[3], a[4]); });
-  HOME.MORE_ACTS.forEach(function (a) { add(a[0], a[1], a[2], a[3]); });
-  hub.decks[role].forEach(function (id) {
+  HOME.ROLES[role].acts.concat(HOME.MORE_ACTS).forEach(function (a) { add(a[0], a[1], a[2], a[3], a[4]); });
+  if (pages) hub.decks[role].forEach(function (id) {
     HOME.SPACES[id].pages.forEach(function (p) { add(p[0], HOME.pageIcon(p[0], id), id, p[1], { only: p[2] }); });
   });
   return list;
 }
+/** The eight that matter most now. */
+function actsFor(role) { return HOME.rank(allActs(role, true), hub.work); }
 
 // ── Drawing ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -330,18 +354,45 @@ function actFace(act, old) {
     '<path class="i1" pathLength="100" d="' + path + '"></path><path class="i2" pathLength="100" stroke-width="3" d="' + TICK + '"></path></svg></span>' +
     '<span class="hb-cnt"' + (n ? '' : ' hidden') + '>' + n + '</span></span><span class="hb-qn">' + escapeHtml(act.name) + '</span></span>';
 }
-function actLabel(act) { var n = countKinds(act.kinds); return act.name + (n ? ', ' + n + ' waiting' : ''); }
+function actLabel(act) { var n = countKinds(act.kinds); return act.name + (n ? ', ' + n + ' waiting' : '') + (act.note ? '. ' + act.note : ''); }
+
+/** old: the action this tile turns over from. */
+function actHtml(act, i, old) {
+  var wave = ((i % 4) + Math.floor(i / 4) * 1.6) * 64;
+  return '<a class="hb-qa' + (old ? ' is-spin' : '') + '" href="' + escapeHtml(act.to) + '" data-go="' + act.id + '" data-act="' + i + '" aria-label="' + escapeHtml(actLabel(act)) +
+    '"' + (act.note ? ' title="' + escapeHtml(act.note) + '"' : '') + ' aria-keyshortcuts="' + (i + 1) + '" style="--wave:' + Math.round(wave) + 'ms"><span class="hb-turn">' + actFace(act) + (old ? actFace(old, true) : '') + '</span></a>';
+}
+function endTurns() {
+  document.querySelectorAll('.hb-side--old').forEach(function (el) { el.remove(); });
+  document.querySelectorAll('.hb-qa.is-spin').forEach(function (el) { el.classList.remove('is-spin'); });
+}
 
 /** before: the actions of the role that leaves; each tile turns over from the old one to the new one. */
 function drawActs(before) {
   hub.acts = actsFor(hub.role);
-  byId('hb-acts').innerHTML = hub.acts.map(function (act, i) {
-    var old = before && (before[i] || before[0]), wave = ((i % 4) + Math.floor(i / 4) * 1.6) * 64;
-    return '<a class="hb-qa' + (before ? ' is-spin' : '') + '" href="' + escapeHtml(act.to) + '" data-go="' + act.id + '" data-act="' + i + '" aria-label="' + escapeHtml(actLabel(act)) +
-      '" aria-keyshortcuts="' + (i + 1) + '" style="--wave:' + Math.round(wave) + 'ms"><span class="hb-turn">' + actFace(act) + (old ? actFace(old, true) : '') + '</span></a>';
-  }).join('');
+  byId('hb-acts').innerHTML = hub.acts.map(function (act, i) { return actHtml(act, i, before && (before[i] || before[0])); }).join('');
   var n = hub.acts.length;
   byId('hb-keyed').textContent = n > 1 ? 'Press 1 to ' + n + ' to run one' : '';
+}
+
+/** New answers can change which eight are shown. Only the tiles that differ turn over, and none while somebody is pointing at them. */
+function updateActs() {
+  var box = byId('hb-acts'), next = actsFor(hub.role), shown = hub.acts;
+  var same = next.length === shown.length && next.every(function (act, i) { return act.base === shown[i].base && act.name === shown[i].name; });
+  if (!same && (running || box.matches(':hover, :focus-within'))) {
+    hub.actsWait = true; // drawn once the pointer or the focus has left
+    next = shown.map(function (old) { return next.find(function (act) { return act.name === old.name; }) || old; });
+  } else hub.actsWait = false;
+  if (next.length !== shown.length) { drawActs(shown); setTimeout(endTurns, 1300); return; }
+  hub.acts = next;
+  var turned = false;
+  box.querySelectorAll('.hb-qa').forEach(function (el, i) {
+    var act = next[i], old = shown[i];
+    if (act.name !== old.name) { box.classList.remove('is-first'); turned = true; el.outerHTML = actHtml(act, i, old); return; }
+    el.setAttribute('href', act.to);
+    if (act.note) el.title = act.note; else el.removeAttribute('title');
+  });
+  if (turned) setTimeout(endTurns, 1300);
 }
 
 /** Cards that take two columns, so the last row is never left with a gap. */
@@ -443,8 +494,9 @@ function drawEmpty(title, text, retry) {
   byId('hb-deck').innerHTML = '<div class="hb-empty"><h3>' + title + '</h3><p>' + text + '</p>' + (retry ? '<button class="hb-btn hb-btn--ask" type="button" data-do="retry"><span class="hb-lb">Try again</span>' + tickSvg + '</button>' : '') + '</div>';
 }
 
-/** New numbers: only the badges change, so nothing jumps under the pointer. */
+/** New numbers: the badges change, and an action that became more pressing may take the place of another. */
 function drawCounts() {
+  updateActs();
   document.querySelectorAll('.hb-qa').forEach(function (el) {
     var act = hub.acts[el.dataset.act], n = act ? countKinds(act.kinds) : 0, badge = el.querySelector('.hb-cnt');
     if (Number(badge.textContent) === n && badge.hidden === !n) return;
@@ -526,8 +578,7 @@ function setRole(role) {
   }, 200);
   setTimeout(function () {
     if (run !== roleRun) return;
-    document.querySelectorAll('.hb-side--old').forEach(function (el) { el.remove(); });
-    document.querySelectorAll('.hb-qa.is-spin').forEach(function (el) { el.classList.remove('is-spin'); });
+    endTurns();
   }, 1300);
 }
 
@@ -614,7 +665,13 @@ var find = { hits: [], at: 0 };
 
 function findHits(words) {
   var all = [], names = window.MusterLoader.NAMES, deck = hub.decks[hub.role] || [];
-  hub.acts.forEach(function (a) { all.push({ name: a.name, sub: 'Quick action', id: a.id, icon: a.icon, to: a.to }); });
+  // The eight on screen first, then every other action of this person's roles
+  var known = {};
+  hub.acts.concat.apply(hub.acts, [hub.role].concat(hub.roles).map(function (role) { return allActs(role); })).forEach(function (a) {
+    if (known[a.name] || (a.wait && !HOME.reason(a, hub.work))) return;
+    known[a.name] = true;
+    all.push({ name: a.name, sub: 'Quick action', id: a.id, icon: a.icon, to: a.to });
+  });
   Object.keys(HOME.SPACES).forEach(function (id) {
     var space = hub.spaces[id];
     if (!space || (space.state === 'locked' && deck.indexOf(id) < 0)) return;
@@ -819,42 +876,50 @@ function leaveIfClosed() {
   return false;
 }
 
-/** What waits for this person. Each part is optional: one that fails is simply left out. */
+function myTrackId() { return (currentAccess && currentAccess.user && currentAccess.user.trackId) || currentUser.trackId || ''; }
+
+/** What waits for this person, in one small answer (services/homeWork.js). Without it the page still works, with the usual actions. */
 var workAt = 0;
 function fetchWork() {
   if (Date.now() - workAt < 30000) return;
   workAt = Date.now();
-  var spaces = hub.spaces, kinds = {};
+  var spaces = hub.spaces;
   function quiet(path) { return callApi('GET', path).catch(function () { return null; }); }
-  var none = Promise.resolve(null), open = function (id) { return spaces[id] && spaces[id].state === 'open'; };
+  var none = Promise.resolve(null);
   var asks = Object.keys(spaces).some(function (id) { return spaces[id].state === 'locked' || endsSoon(id); });
   Promise.all([
-    quiet('/inbox?tab=action&limit=200'),
-    open('teacher') ? quiet('/sessions/today') : none,
-    open('controller') ? quiet('/controller/board') : none,
+    quiet('/home/work'),
     asks ? quiet('/access-requests?status=pending_hod') : none,
     asks ? quiet('/access-requests?status=pending_sudo') : none
   ]).then(function (got) {
-    ((got[0] && got[0].data) || []).forEach(function (row) {
-      var kind = row.subject && row.subject.kind;
-      if (kind) kinds[kind] = (kinds[kind] || 0) + 1;
-    });
-    hub.day = (got[1] && got[1].sessions) || [];
-    hub.board = (got[2] && got[2].kpis) || null;
-    if (hub.board) kinds.blankRegister = Number(hub.board.overdue) || 0;
-    hub.counts = kinds;
-    var me = (currentAccess && currentAccess.user && currentAccess.user.trackId) || currentUser.trackId, asked = {};
-    [].concat((got[3] && got[3].requests) || [], (got[4] && got[4].requests) || []).forEach(function (r) {
+    var work = got[0] && got[0].data, me = myTrackId(), asked = {};
+    if (work) {
+      hub.work = work;
+      hub.counts = work.counts || {};
+      hub.day = work.day || [];
+      hub.board = work.board;
+      // Kept so that the next visit starts with the right eight. Names of classes and people are not kept.
+      try { sessionStorage.setItem(WORK_KEY, JSON.stringify({ me: me, work: { counts: work.counts, now: work.now, due: work.due, off: work.off, advisor: work.advisor } })); } catch (e) { /* storage full or blocked */ }
+    } else workAt = 0; // try again the next time the page gets the focus
+    [].concat((got[1] && got[1].requests) || [], (got[2] && got[2].requests) || []).forEach(function (r) {
       if (!me || (r.requestedBy || {}).trackId !== me || (r.forTeacherTrackId && r.forTeacherTrackId !== me)) return;
       (r.pages || []).forEach(function (id) { asked[id] = { requestId: r.requestId, status: r.status }; });
     });
-    if (got[3] && got[4]) {
+    if (got[1] && got[2]) {
       hub.asked = asked;
       Object.keys(asked).forEach(redrawBack);
     }
-    drawCounts();
+    if (hub.roles.length) drawCounts();
   });
 }
+/** The answer of the last visit in this tab, for the order of the actions only. */
+function recallWork() {
+  var kept = readSaved(WORK_KEY);
+  if (kept && kept.work && kept.me && kept.me === myTrackId()) hub.work = kept.work;
+}
+['pointerleave', 'focusout'].forEach(function (type) {
+  byId('hb-acts').addEventListener(type, function () { if (hub.actsWait) setTimeout(function () { if (hub.actsWait) drawCounts(); }, 200); });
+});
 
 (function startHome() {
   if (currentUser.role === 'student') {
@@ -868,6 +933,7 @@ function fetchWork() {
   hydrateUserHeader(currentUser);
   byId('app-shell').classList.add('vis');
   if (typeof flushToastQueue === 'function') flushToastQueue();
+  recallWork();
   if (currentAccess) onAccessReceived(currentAccess);
 
   function sync() {

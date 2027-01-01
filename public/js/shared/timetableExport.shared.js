@@ -788,6 +788,9 @@
       deptUpper: deptRaw.toUpperCase(),
       signatures,
       kindLabel: data.kindLabel || KIND_LABEL[kind],
+      weeklySchedule: (data.weeklySchedule && Array.isArray(data.weeklySchedule.rows) && data.weeklySchedule.rows.length)
+        ? { label: String(data.weeklySchedule.label || ''), rows: data.weeklySchedule.rows }
+        : null,
       branding: syncBranding(opt.branding),
       trackId: opt.trackId || '',
       stamp: fmtStamp(data.generatedAt),
@@ -2446,14 +2449,43 @@
           if (thirdBase) parts3.push(thirdBase);
           if (s.timeRange && (span > 1 || touchesDual)) parts3.push(s.timeRange);
           const line3 = parts3.join(' · ');
-          const runs = [{ text: subjLabel, bold: true, font: FONT_CAMBRIA, fontSize: 13.5, color: '#000000' }];
-          if (secLabel) runs.push({ text: `\n${secLabel}`, font: FONT_CAMBRIA, fontSize: 12, color: txtHex(exec, '#1F2937') });
-          if (line3) runs.push({ text: `\n${line3}`, font: FONT_CAMBRIA, fontSize: 12, color: txtHex(exec, '#334155') });
+          const runs = [{
+            text: subjLabel,
+            bold: true,
+            font: FONT_CAMBRIA,
+            fontSize: isPortrait ? (span > 1 ? 8.2 : (subjLabel.length > 8 ? 6.2 : 7.2)) : 10.5,
+            color: '#000000',
+          }];
+          if (secLabel) {
+            runs.push({
+              text: `\n${secLabel}`,
+              font: FONT_CAMBRIA,
+              fontSize: isPortrait ? (span > 1 ? 6.4 : (secLabel.length > 22 ? 4.9 : 5.6)) : 8.2,
+              color: txtHex(exec, '#1F2937'),
+            });
+          }
+          if (s.combined) {
+            runs.push({
+              text: '\n[COMBINED]',
+              bold: true,
+              font: FONT_CAMBRIA,
+              fontSize: isPortrait ? 4.6 : 6.0,
+              color: txtHex(exec, '#5B21B6'),
+            });
+          }
+          if (line3) {
+            runs.push({
+              text: `\n${line3}`,
+              font: FONT_CAMBRIA,
+              fontSize: isPortrait ? (span > 1 ? 5.8 : 5.0) : 7.2,
+              color: txtHex(exec, '#334155'),
+            });
+          }
           const cell = {
             text: runs,
             alignment: 'center',
             fillColor: exec ? undefined : (s.combined ? '#EDE9FE' : (s.lab ? '#E8E8FB' : '#E6F4EA')),
-            margin: [0.5, compactRows ? 1.5 : 2.5, 0.5, compactRows ? 1.5 : 2.5],
+            margin: [isPortrait ? 1 : 2, compactRows ? 2 : 3, isPortrait ? 1 : 2, compactRows ? 2 : 3],
           };
           if (p2 > p1) cell.colSpan = p2 - p1 + 1;
           row[p1] = cell;
@@ -2464,12 +2496,12 @@
       content.push({
         table: { widths, body: gridBody, dontBreakRows: true },
         layout: thinLayout,
-        margin: [0, 0, 0, 18],
+        margin: [0, 0, 0, 12],
       });
 
       // Allocation / Utilization Table + Summary Bar
       content.push({
-        text: isRm ? 'SUBJECT & SECTION UTILIZATION DETAILS' : 'SUBJECT & SECTION ALLOCATION DETAILS',
+        text: isRm ? 'SUBJECT & SECTION UTILIZATION DETAILS' : 'SUBJECT & CLASS ALLOCATION DETAILS',
         bold: true,
         fontSize: 8.5,
         color: txtHex(exec, '#1E1B4B'),
@@ -2477,7 +2509,7 @@
       });
       const thLabels = isRm
         ? ['S.No', 'Course Code', 'Course Title', 'Type', 'Section', 'Faculty', 'Hrs/Wk']
-        : ['S.No', 'Course Code', 'Course Title', 'Type', 'Section Handled', 'Room / Lab', 'Hrs/Wk'];
+        : ['S.No', 'Course Code', 'Course Title', 'Type', 'Class / Section', 'Room / Lab', 'Hrs/Wk'];
       const dh = thLabels.map((lbl) => ({
         text: lbl, bold: true, fontSize: 7.5, alignment: 'center', color: txtHex(exec, '#1E1B4B'), fillColor: exec ? undefined : '#E0E7FF',
       }));
@@ -2487,7 +2519,7 @@
             { text: al.code || '—', bold: true, fontSize: 7.5, alignment: 'center' },
             { text: al.title || al.name || '—', fontSize: 7.5, alignment: 'left' },
             { text: al.type, fontSize: 7.5, alignment: 'center' },
-            { text: al.section, bold: true, fontSize: 7.5, alignment: 'center' },
+            { text: al.section, bold: true, fontSize: 7.2, alignment: 'center' },
             { text: isRm ? al.faculty : al.room, fontSize: 7.5, alignment: isRm ? 'left' : 'center' },
             { text: String(al.hours), bold: true, fontSize: 7.5, alignment: 'center' },
           ])
@@ -2513,12 +2545,63 @@
       ];
       content.push({
         table: {
-          widths: isPortrait ? [20, 48, '*', 34, 62, isRm ? 92 : 52, 34] : [22, 56, '*', 38, 72, isRm ? 115 : 64, 38],
+          widths: isPortrait ? [20, 50, '*', 34, isRm ? 62 : 94, isRm ? 92 : 48, 34] : [22, 56, '*', 38, 110, isRm ? 115 : 64, 38],
           body: [dh, ...dRows, sumRow],
           dontBreakRows: true,
         },
         layout: thinLayout,
       });
+
+      if (M.weeklySchedule && Array.isArray(M.weeklySchedule.rows) && M.weeklySchedule.rows.length) {
+        const wsLabel = M.weeklySchedule.label ? `  ·  ${M.weeklySchedule.label}` : '';
+        content.push({
+          text: `WEEKLY SCHEDULE DETAILS${wsLabel}`,
+          bold: true,
+          fontSize: 8.5,
+          color: txtHex(exec, '#1E1B4B'),
+          margin: [0, 12, 0, 3],
+        });
+        const wsHead = ['Day', 'Date', 'Period', 'Time', 'Subject', 'Class / Section', 'Room', 'Status'].map((lbl) => ({
+          text: lbl,
+          bold: true,
+          fontSize: 7.2,
+          alignment: 'center',
+          color: txtHex(exec, '#1E1B4B'),
+          fillColor: exec ? undefined : '#E0E7FF',
+        }));
+        const wsBody = M.weeklySchedule.rows.map((r) => {
+          const vals = Array.isArray(r) ? r : [];
+          const st = String(vals[7] || '').trim();
+          const stLow = st.toLowerCase();
+          let stFill = exec ? undefined : undefined;
+          let stColor = '#1F2937';
+          if (!exec) {
+            if (stLow.includes('holiday')) { stFill = '#FEF3C7'; stColor = '#92400E'; }
+            else if (stLow.includes('leave') || stLow.includes('cancel')) { stFill = '#FEE2E2'; stColor = '#991B1B'; }
+            else if (stLow.includes('sub')) { stFill = '#DBEAFE'; stColor = '#1E40AF'; }
+            else if (stLow === 'free') { stFill = '#F8FAFC'; stColor = '#64748B'; }
+            else if (stLow === 'scheduled') { stFill = '#DCFCE7'; stColor = '#166534'; }
+          }
+          return [
+            { text: String(vals[0] || '—'), bold: true, fontSize: 7.0, alignment: 'center' },
+            { text: String(vals[1] || '—'), fontSize: 6.8, alignment: 'center' },
+            { text: String(vals[2] || '—'), bold: true, fontSize: 7.0, alignment: 'center' },
+            { text: String(vals[3] || '—'), fontSize: 6.6, alignment: 'center' },
+            { text: String(vals[4] || '—'), fontSize: 7.0, alignment: 'left' },
+            { text: String(vals[5] || '—'), fontSize: 6.8, alignment: 'left' },
+            { text: String(vals[6] || '—'), fontSize: 6.8, alignment: 'center' },
+            { text: st || '—', bold: true, fontSize: 6.8, alignment: 'center', color: stColor, fillColor: stFill },
+          ];
+        });
+        content.push({
+          table: {
+            widths: isPortrait ? [28, 48, 36, 52, '*', 116, 40, 50] : [36, 58, 44, 66, '*', 150, 52, 60],
+            body: [wsHead, ...wsBody],
+            dontBreakRows: true,
+          },
+          layout: thinLayout,
+        });
+      }
 
       if (exec) {
         const sigs = isRm

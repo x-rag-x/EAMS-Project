@@ -1229,21 +1229,7 @@
   margin-top: 2px;
 }
 
-#m-ticket-ready .modal-close {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  border: 0;
-  background: var(--tr-gLt);
-  color: var(--tr-gD);
-  cursor: pointer;
-}
-
-#m-ticket-ready .modal-close::after {
-  content: '×';
-  font-size: 20px;
-  line-height: 1;
-}
+/* Close button styling is unified in base.css / popup.css (Add Student 'x') */
 
 #m-ticket-ready .modal-ft {
   display: flex;

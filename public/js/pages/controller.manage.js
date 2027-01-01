@@ -153,6 +153,46 @@
     loadBoard();
   }
 
+  // ── Icons (18×18 stroke-based, matching Muster's sidebar icons) ──
+  const TOOL_SVG = {
+    // Sections
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
+    calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+    checkSquare: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="m9 12 2 2 4-4"/>',
+    users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
+    building: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M16 6h.01M12 6h.01M12 10h.01M16 10h.01M8 10h.01M8 14h.01M12 14h.01M16 14h.01"/>',
+    archive: '<rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9M10 13h4"/>',
+    // Tools
+    live: '<path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5M19.1 4.9c3.9 3.9 3.9 10.3 0 14.2M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><circle cx="12" cy="12" r="2"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    holiday: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M9 16h6"/>',
+    notice: '<path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>',
+    approve: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="m9 11 2 2 4-4M8 16h8"/>',
+    grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    workload: '<path d="M3 3v18h18"/><path d="M7 16v-4M12 16V8M17 16v-6"/>',
+    calDates: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/>',
+    shortage: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 11h-6"/>',
+    download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/>',
+    eligible: '<circle cx="12" cy="8" r="5"/><path d="m9 12.5-1.5 8 4.5-2.5 4.5 2.5-1.5-8"/>',
+    folderDown: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M12 10v6m0 0-2.5-2.5M12 16l2.5-2.5"/>',
+    key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M17 6l3 3M14 9l2 2"/>',
+    shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
+    chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8M8 13h5"/>',
+    userPlus: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>',
+    board: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+    door: '<path d="M13 4h3a2 2 0 0 1 2 2v14M2 20h3M13 20h9M10 12v.01"/><path d="M13 4.562v16.157a1 1 0 0 1-1.242.97L5 20V5.562a2 2 0 0 1 1.515-1.94l4-1A2 2 0 0 1 13 4.561Z"/>',
+    bed: '<path d="M2 4v16M2 8h18a2 2 0 0 1 2 2v10M2 17h20M6 8v9"/>',
+    history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/>',
+    sliders: '<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/>',
+    // Button micro-icons
+    chevron: '<path d="m9 18 6-6-6-6"/>',
+    pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+    eye: '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>'
+  };
+  const GROUP_ICON = { Today: 'sun', Timetable: 'calendar', Attendance: 'checkSquare', People: 'users', Campus: 'building', Records: 'archive' };
+  const BTN_ICON = { Download: 'download', Write: 'pen', Review: 'eye', Extend: 'clock', Declare: 'calendar', Open: 'chevron' };
+  const svgIcon = (name, size) => '<svg viewBox="0 0 24 24" width="' + size + '" height="' + size + '" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (TOOL_SVG[name] || '') + '</svg>';
+
   // ── Tools: [title, what it is now, button, address on this page | link | action, page it needs, right it needs] ──
   function toolGroups(n, rows, has) {
     const sum = k => rows.reduce((a, r) => a + r[k], 0);
@@ -160,37 +200,37 @@
     const waiting = (v, one, more, none) => (v === null || v === undefined ? '' : v ? many(v, one, more) : none);
     const list = [
       ['Today', [
-        { t: 'Classes running now', now: sum('registers') ? (left ? many(left, 'class', 'classes') + ' not marked yet' : 'Every class of today is marked') : 'No classes today', hot: left > 0, b: 'Open', go: ['live'] },
-        { t: 'More time to mark', now: 'Give teachers extra hours after the lock', b: 'Extend', act: 'extend', need: 'extendLock' },
-        { t: 'Holiday or half day', now: 'Teachers and students see it at once', b: 'Declare', act: 'holiday', need: 'declareHoliday' },
-        { t: 'Notice to staff or students', now: 'Write now or plan it for later', b: 'Write', go: ['notices', 'write'], need: 'broadcast' }
+        { t: 'Classes running now', ic: 'live', now: sum('registers') ? (left ? many(left, 'class', 'classes') + ' not marked yet' : 'Every class of today is marked') : 'No classes today', hot: left > 0, b: 'Open', go: ['live'] },
+        { t: 'More time to mark', ic: 'clock', now: 'Give teachers extra hours after the lock', b: 'Extend', act: 'extend', need: 'extendLock' },
+        { t: 'Holiday or half day', ic: 'holiday', now: 'Teachers and students see it at once', b: 'Declare', act: 'holiday', need: 'declareHoliday' },
+        { t: 'Notice to staff or students', ic: 'notice', now: 'Write now or plan it for later', b: 'Write', go: ['notices', 'write'], need: 'broadcast' }
       ]],
       ['Timetable', [
-        { t: 'Timetable approvals', now: waiting(n.commits, 'change is waiting', 'changes are waiting', 'Nothing is waiting'), hot: n.commits > 0, b: global.CtrlAccess.role === 'hod' ? 'Review' : 'Open', to: '/timetable/approvals', page: 'timetable' },
-        { t: 'Class timetables', now: sum('noTimetable') ? many(sum('noTimetable'), 'class has', 'classes have') + ' none' : 'Every class has one', hot: sum('noTimetable') > 0, b: 'Open', to: '/timetable/dashboard', page: 'timetable' },
-        { t: 'Teacher workload', now: 'Who has too much and who has room', b: 'Open', go: ['staff', 'workload'] },
-        { t: 'Holidays and exam dates', now: 'The academic calendar', b: 'Open', to: '/manage/calendar', page: 'manage' }
+        { t: 'Timetable approvals', ic: 'approve', now: waiting(n.commits, 'change is waiting', 'changes are waiting', 'Nothing is waiting'), hot: n.commits > 0, b: global.CtrlAccess.role === 'hod' ? 'Review' : 'Open', to: '/timetable/approvals', page: 'timetable' },
+        { t: 'Class timetables', ic: 'grid', now: sum('noTimetable') ? many(sum('noTimetable'), 'class has', 'classes have') + ' none' : 'Every class has one', hot: sum('noTimetable') > 0, b: 'Open', to: '/timetable/dashboard', page: 'timetable' },
+        { t: 'Teacher workload', ic: 'workload', now: 'Who has too much and who has room', b: 'Open', go: ['staff', 'workload'] },
+        { t: 'Holidays and exam dates', ic: 'calDates', now: 'The academic calendar', b: 'Open', to: '/manage/calendar', page: 'manage' }
       ]],
       ['Attendance', [
-        { t: 'Students short of attendance', now: short ? many(short, 'student', 'students') + ' under ' + board.minimum + '%' : 'Nobody is under ' + board.minimum + '%', hot: short > 0, b: 'Open', go: ['attendance', 'shortage'] },
-        { t: 'Shortage list as a file', now: 'CSV for Excel', b: 'Download', act: 'csv', need: 'export' },
-        { t: 'Exam eligibility', now: 'Who may sit the exam', b: 'Open', act: 'eligible' },
-        { t: 'All other downloads', now: 'Class, subject, teacher and department files', b: 'Open', to: '/export', page: 'export', need: 'export' }
+        { t: 'Students short of attendance', ic: 'shortage', now: short ? many(short, 'student', 'students') + ' under ' + board.minimum + '%' : 'Nobody is under ' + board.minimum + '%', hot: short > 0, b: 'Open', go: ['attendance', 'shortage'] },
+        { t: 'Shortage list as a file', ic: 'download', now: 'CSV for Excel', b: 'Download', act: 'csv', need: 'export' },
+        { t: 'Exam eligibility', ic: 'eligible', now: 'Who may sit the exam', b: 'Open', act: 'eligible' },
+        { t: 'All other downloads', ic: 'folderDown', now: 'Class, subject, teacher and department files', b: 'Open', to: '/export', page: 'export', need: 'export' }
       ]],
       ['People', [
-        { t: 'Sign-in help', now: 'One-time password, sign out, pause', b: 'Open', go: ['management', 'people'], any: ['helpSignIn', 'pauseAccounts'] },
-        { t: 'Access requests', now: waiting(n.access, 'request is waiting', 'requests are waiting', 'Nothing is waiting'), hot: n.access > 0, b: 'Review', to: '/admin/access/requests', page: 'admin' },
-        { t: 'Grievances', now: waiting(n.grievances, 'is open', 'are open', 'None are open'), hot: n.grievances > 0, b: 'Open', to: '/admin/grievance', page: 'admin' },
-        { t: 'Add many people at once', now: 'Bulk upload', b: 'Open', to: '/bulk', page: 'bulk' }
+        { t: 'Sign-in help', ic: 'key', now: 'One-time password, sign out, pause', b: 'Open', go: ['management', 'people'], any: ['helpSignIn', 'pauseAccounts'] },
+        { t: 'Access requests', ic: 'shield', now: waiting(n.access, 'request is waiting', 'requests are waiting', 'Nothing is waiting'), hot: n.access > 0, b: 'Review', to: '/admin/access/requests', page: 'admin' },
+        { t: 'Grievances', ic: 'chat', now: waiting(n.grievances, 'is open', 'are open', 'None are open'), hot: n.grievances > 0, b: 'Open', to: '/admin/grievance', page: 'admin' },
+        { t: 'Add many people at once', ic: 'userPlus', now: 'Bulk upload', b: 'Open', to: '/bulk', page: 'bulk' }
       ]],
       ['Campus', [
-        { t: 'Smart boards', now: n.boards === null ? '' : n.boards ? (n.boardsOff ? n.boardsOff + ' of ' + n.boards + ' are offline' : 'All ' + n.boards + ' are online') : 'None are set up', hot: n.boardsOff > 0, b: 'Open', to: '/rooms/boards', page: 'rooms' },
-        { t: 'Rooms and halls', now: waiting(n.roomsClosed, 'room is closed', 'rooms are closed', 'All rooms can be used'), hot: n.roomsClosed > 0, b: 'Open', to: '/rooms/explorer', page: 'rooms' },
-        { t: 'Hostel', now: 'Tonight’s attendance and leaves', b: 'Open', to: '/hostel', page: 'hostel' }
+        { t: 'Smart boards', ic: 'board', now: n.boards === null ? '' : n.boards ? (n.boardsOff ? n.boardsOff + ' of ' + n.boards + ' are offline' : 'All ' + n.boards + ' are online') : 'None are set up', hot: n.boardsOff > 0, b: 'Open', to: '/rooms/boards', page: 'rooms' },
+        { t: 'Rooms and halls', ic: 'door', now: waiting(n.roomsClosed, 'room is closed', 'rooms are closed', 'All rooms can be used'), hot: n.roomsClosed > 0, b: 'Open', to: '/rooms/explorer', page: 'rooms' },
+        { t: 'Hostel', ic: 'bed', now: 'Tonight’s attendance and leaves', b: 'Open', to: '/hostel', page: 'hostel' }
       ]],
       ['Records', [
-        { t: 'Activity log', now: waiting(n.changes, 'entry today', 'entries today', 'No entries today'), b: 'Open', go: ['department', 'activity'] },
-        { t: 'Settings', now: 'Rules for the whole college', b: 'Open', to: '/settings', page: 'settings' }
+        { t: 'Activity log', ic: 'history', now: waiting(n.changes, 'entry today', 'entries today', 'No entries today'), b: 'Open', go: ['department', 'activity'] },
+        { t: 'Settings', ic: 'sliders', now: 'Rules for the whole college', b: 'Open', to: '/settings', page: 'settings' }
       ]]
     ];
     return list.map(g => [g[0], g[1].filter(t => (!t.page || has(t.page)) && (!t.need || can(t.need)) && (!t.any || t.any.some(can)))]).filter(g => g[1].length);
@@ -202,10 +242,30 @@
       board = b;
       byId('mg-tab-classes').textContent = byDept() ? 'Departments' : 'Classes';
       const has = p => d.allPages || d.pages.includes(p);
-      put('mg-tools', toolGroups(d.numbers, b.departments, has).map(([name, tools]) => '<section class="mg-group"><h2>' + name + '</h2>' + tools.map(t =>
-        '<div class="mg-tool"><div><b>' + esc(t.t) + '</b>' + (t.now ? '<span' + (t.hot ? ' class="is-hot"' : '') + '>' + esc(t.now) + '</span>' : '') + '</div>' +
-        (t.to ? '<a class="btn btn-sec btn-sm" href="' + t.to + '"' : '<button type="button" class="btn btn-sec btn-sm"' + (t.go ? ' data-go="' + t.go[0] + '"' + (t.go[1] ? ' data-go-tab="' + t.go[1] + '"' : '') : ' data-mg-act="' + t.act + '"')) +
-        ' aria-label="' + esc(t.b + ': ' + t.t) + '">' + t.b + (t.to ? '</a>' : '</button>') + '</div>').join('') + '</section>').join(''));
+      put('mg-tools', toolGroups(d.numbers, b.departments, has).map(([name, tools]) => {
+        const hotCount = tools.filter(t => t.hot).length;
+        const badge = hotCount
+          ? '<span class="mg-group-badge is-hot">' + hotCount + ' need' + (hotCount === 1 ? 's' : '') + ' attention</span>'
+          : '<span class="mg-group-badge">' + many(tools.length, 'tool', 'tools') + '</span>';
+        const rows = tools.map(t => {
+          const btnIc = BTN_ICON[t.b];
+          const isOpen = t.b === 'Open';
+          const btnLabel = btnIc ? (isOpen ? '<span>' + t.b + '</span>' + svgIcon(btnIc, 14) : svgIcon(btnIc, 14) + '<span>' + t.b + '</span>') : t.b;
+          const btnCls = 'btn btn-sm mg-btn' + (t.hot ? ' mg-btn--hot' : ' btn-sec');
+          const status = t.now
+            ? (t.hot ? '<span class="mg-status is-hot"><i aria-hidden="true"></i>' + esc(t.now) + '</span>' : '<span class="mg-status">' + esc(t.now) + '</span>')
+            : '';
+          return '<div class="mg-tool' + (t.hot ? ' is-hot' : '') + '">' +
+            '<span class="mg-tool-ic' + (t.hot ? ' is-hot' : '') + '">' + svgIcon(t.ic, 18) + '</span>' +
+            '<div class="mg-tool-body"><b>' + esc(t.t) + '</b>' + status + '</div>' +
+            (t.to ? '<a class="' + btnCls + '" href="' + t.to + '"' : '<button type="button" class="' + btnCls + '"' + (t.go ? ' data-go="' + t.go[0] + '"' + (t.go[1] ? ' data-go-tab="' + t.go[1] + '"' : '') : ' data-mg-act="' + t.act + '"')) +
+            ' aria-label="' + esc(t.b + ': ' + t.t) + '">' + btnLabel + (t.to ? '</a>' : '</button>') +
+            '</div>';
+        }).join('');
+        return '<section class="mg-group">' +
+          '<header class="mg-group-hd"><span class="mg-group-ic">' + svgIcon(GROUP_ICON[name] || 'archive', 16) + '</span><h2>' + esc(name) + '</h2>' + badge + '</header>' +
+          '<div class="mg-group-list">' + rows + '</div></section>';
+      }).join(''));
     }).catch(() => failed('mg-tools', 'the tools'));
   }
   const ACT = {

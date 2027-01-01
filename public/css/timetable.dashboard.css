@@ -2625,16 +2625,19 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .wf-dash *,
+  .wf-dash *:not(:where(.db-spin, .btn-spinner, .muster-export-spinner, .spinner, .spin, .rp-spinner, .spin svg)),
   .wf-dash *::before,
   .wf-dash *::after,
-  .wf-layer *,
-  .wf-toasts *,
+  .wf-layer *:not(:where(.db-spin, .btn-spinner, .muster-export-spinner, .spinner, .spin, .rp-spinner)),
+  .wf-toasts *:not(:where(.db-spin)),
   .slot-tip {
     animation-duration: .01ms !important;
     animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: .01ms !important;
     scroll-behavior: auto !important;
+  }
+  .wf-dash .spin svg {
+    animation: wfSpin 1.1s linear infinite !important;
   }
 }

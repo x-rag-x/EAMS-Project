@@ -1495,27 +1495,7 @@ body {
   margin-top: 3px;
 }
 
-.btn-close {
-  width: 34px;
-  height: 34px;
-  border: 1px solid var(--mu-line);
-  background: var(--mu-surface);
-  font-size: 14px;
-  color: var(--mu-ink-soft);
-  cursor: pointer;
-  border-radius: 10px;
-  transition: all 0.18s ease;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.btn-close:hover {
-  background: var(--mu-800);
-  border-color: var(--mu-800);
-  color: var(--mu-surface);
-}
+/* Close button styling is unified in base.css / popup.css (Add Student 'x') */
 
 .modal-body {
   padding: 22px 24px;

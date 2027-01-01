@@ -4787,6 +4787,16 @@ function renderRepPendingSession(session, students) {
 
   if (area) area.style.display = 'block';
 
+  // Reset search / status filters for fresh session
+  var searchInp = document.getElementById('rep-search-input');
+  var searchClr = document.getElementById('rep-search-clear');
+  if (searchInp) searchInp.value = '';
+  if (searchClr) searchClr.hidden = true;
+  window._repStatusFilter = 'All';
+  document.querySelectorAll('#rep-filter-pills .rep-fpill').forEach(function(b) {
+    b.classList.toggle('act', b.getAttribute('data-rep-filter') === 'All');
+  });
+
   // Fill details
 
   var elClass = document.getElementById('rep-session-class');
@@ -4803,15 +4813,82 @@ function renderRepPendingSession(session, students) {
 
   var elHour = document.getElementById('rep-session-hour');
 
-  if (elHour) elHour.textContent = 'Period ' + (session.periodNumber || 1) + ' (' + (session.date || '') + ')';
+  var pNums = Array.isArray(session.periodNumbers) && session.periodNumbers.length > 1
+    ? ('Periods ' + session.periodNumbers[0] + '–' + session.periodNumbers[session.periodNumbers.length - 1])
+    : ('Period ' + (session.periodNumber || 1));
 
+  if (elHour) elHour.textContent = pNums + (session.date ? ' (' + session.date + ')' : '');
+
+  var elTopicRow = document.getElementById('rep-topic-row');
   var elTopic = document.getElementById('rep-session-topic');
-
-  if (elTopic) elTopic.textContent = session.topic || '(No topic specified)';
+  var topicStr = String(session.topic || '').trim();
+  if (elTopicRow) elTopicRow.hidden = !topicStr;
+  if (elTopic) elTopic.textContent = topicStr;
 
   var elTime = document.getElementById('rep-session-time');
 
-  if (elTime) elTime.textContent = 'Delegated: ' + (session.notifiedAt ? new Date(session.notifiedAt).toLocaleTimeString() : 'Just now');
+  if (elTime) elTime.textContent = 'Delegated: ' + (session.notifiedAt ? new Date(session.notifiedAt).toLocaleTimeString() : (session.createdAt ? new Date(session.createdAt).toLocaleTimeString() : 'Just now'));
+
+  // Assigned reps & Substitute Rep attribution (when Main Rep is absent)
+  var repsList = Array.isArray(session.reps) && session.reps.length
+    ? session.reps
+    : (session.repStudentName ? [{ name: session.repStudentName, regNo: session.repRegNo || '', trackId: session.repStudentTrackId || '', isSubstitute: false }] : []);
+  var myTid = (USER && USER.trackId) ? String(USER.trackId) : '';
+  var myId = (USER && USER._id) ? String(USER._id) : '';
+  var subReps = repsList.filter(function(r) { return Boolean(r && r.isSubstitute); });
+  var mySub = subReps.find(function(r) {
+    return (myTid && String(r.trackId || '') === myTid) || (myId && String(r.studentId || '') === myId);
+  });
+
+  var subBadge = document.getElementById('rep-sub-badge');
+  if (subBadge) {
+    subBadge.hidden = subReps.length === 0;
+    subBadge.textContent = mySub ? 'Substitute Rep (You)' : 'Substitute Rep Active';
+  }
+
+  var subBanner = document.getElementById('rep-sub-banner');
+  var subBannerText = document.getElementById('rep-sub-banner-text');
+  if (subBanner && subBannerText) {
+    if (mySub) {
+      var origName = mySub.substituteForName || 'the main class rep';
+      var reasonPart = mySub.reason ? (' (' + escapeHtml(mySub.reason) + ')') : '';
+      subBannerText.innerHTML = '<b>You are acting as Substitute Rep</b> — covering for <b>' + escapeHtml(origName) + '</b>' + reasonPart + '. Please verify headcount carefully before submitting.';
+      subBanner.hidden = false;
+    } else if (subReps.length) {
+      var summaryParts = subReps.map(function(sr) {
+        var rTxt = sr.reason ? (' (' + escapeHtml(sr.reason) + ')') : '';
+        return '<b>' + escapeHtml(sr.name || 'Substitute') + '</b> covering for <b>' + escapeHtml(sr.substituteForName || 'Main Rep') + '</b>' + rTxt;
+      });
+      subBannerText.innerHTML = '<b>Substituted Rep:</b> ' + summaryParts.join(' · ');
+      subBanner.hidden = false;
+    } else {
+      subBanner.hidden = true;
+      subBannerText.innerHTML = '';
+    }
+  }
+
+  var repsBar = document.getElementById('rep-reps-bar');
+  var repsHost = document.getElementById('rep-reps-list');
+  if (repsBar && repsHost) {
+    if (repsList.length) {
+      repsHost.innerHTML = repsList.map(function(r) {
+        var isSub = Boolean(r && r.isSubstitute);
+        var isMe = (myTid && String(r.trackId || '') === myTid) || (myId && String(r.studentId || '') === myId);
+        var roleText = isSub
+          ? ('Substituted Rep' + (r.substituteForName ? ' · for ' + escapeHtml(r.substituteForName) : '') + (r.reason ? ' (' + escapeHtml(r.reason) + ')' : ''))
+          : 'Main Class Rep';
+        return '<span class="rep-person-chip' + (isSub ? ' is-sub' : '') + '">'
+          + '<span class="rep-person-dot" aria-hidden="true"></span>'
+          + '<b>' + escapeHtml(r.name || 'Rep') + (isMe ? ' (You)' : '') + '</b>'
+          + '<small>' + roleText + '</small>'
+          + '</span>';
+      }).join('');
+      repsBar.hidden = false;
+    } else {
+      repsBar.hidden = true;
+      repsHost.innerHTML = '';
+    }
+  }
 
   // Initialize markings default to Present
 
@@ -4841,23 +4918,23 @@ function renderRepPendingSession(session, students) {
 
     };
 
-    html += '<tr id="rep-row-' + tid + '">'
+    html += '<tr id="rep-row-' + escapeHtml(String(tid)) + '" data-rep-tid="' + escapeHtml(String(tid)) + '">'
 
-      + '<td style="text-align:center;font-weight:700;color:var(--tdi);">' + (idx + 1) + '</td>'
+      + '<td class="rep-td-idx">' + (idx + 1) + '</td>'
 
-      + '<td style="font-weight:700;font-family:monospace;color:var(--td);">' + escapeHtml(stu.registerNo || '—') + '</td>'
+      + '<td class="rep-td-reg">' + escapeHtml(stu.registerNo || '—') + '</td>'
 
-      + '<td style="font-weight:600;color:var(--td);">' + escapeHtml(stu.fullName || '—') + '</td>'
+      + '<td class="rep-td-name">' + escapeHtml(stu.fullName || '—') + '</td>'
 
-      + '<td style="text-align:center;">'
+      + '<td class="rep-td-att">'
 
-      + '  <div style="display:inline-flex;background:var(--gP);border-radius:8px;padding:3px;gap:3px;">'
+      + '  <div class="rep-seg" role="group" aria-label="Status for ' + escapeHtml(stu.fullName || 'student') + '">'
 
-      + '    <button type="button" id="rep-btn-p-' + tid + '"' + studentCall('setRepStatus', [tid, 'Present']) + ' class="btn-rep-status act-present" style="padding:4px 10px;font-size:11px;font-weight:800;border:none;border-radius:6px;cursor:pointer;background:#16a34a;color:#fff;">P</button>'
+      + '    <button type="button" id="rep-btn-p-' + escapeHtml(String(tid)) + '"' + studentCall('setRepStatus', [tid, 'Present']) + ' class="btn-rep-status act-present" aria-pressed="true">P</button>'
 
-      + '    <button type="button" id="rep-btn-a-' + tid + '"' + studentCall('setRepStatus', [tid, 'Absent']) + ' class="btn-rep-status" style="padding:4px 10px;font-size:11px;font-weight:800;border:none;border-radius:6px;cursor:pointer;background:transparent;color:var(--td);">A</button>'
+      + '    <button type="button" id="rep-btn-a-' + escapeHtml(String(tid)) + '"' + studentCall('setRepStatus', [tid, 'Absent']) + ' class="btn-rep-status" aria-pressed="false">A</button>'
 
-      + '    <button type="button" id="rep-btn-od-' + tid + '"' + studentCall('setRepStatus', [tid, 'OD']) + ' class="btn-rep-status" style="padding:4px 10px;font-size:11px;font-weight:800;border:none;border-radius:6px;cursor:pointer;background:transparent;color:var(--td);">OD</button>'
+      + '    <button type="button" id="rep-btn-od-' + escapeHtml(String(tid)) + '"' + studentCall('setRepStatus', [tid, 'OD']) + ' class="btn-rep-status" aria-pressed="false">OD</button>'
 
       + '  </div>'
 
@@ -4865,7 +4942,7 @@ function renderRepPendingSession(session, students) {
 
       + '<td>'
 
-      + '  <input type="text" class="fc2" placeholder="Optional remark" value=""' + studentCall('updateRepRemark', [tid], 'change') + ' style="padding:5px 8px;font-size:11.5px;">'
+      + '  <input type="text" class="rep-remark-input" id="rep-remark-' + escapeHtml(String(tid)) + '" data-rep-remark="' + escapeHtml(String(tid)) + '" placeholder="Optional remark" value=""' + studentCall('updateRepRemark', [tid], 'change') + '>'
 
       + '</td>'
 
@@ -4875,9 +4952,77 @@ function renderRepPendingSession(session, students) {
 
   tbody.innerHTML = html;
 
+  bindRepToolbarEvents();
   updateRepStats();
   repDraftStart();
 
+}
+
+function bindRepToolbarEvents() {
+  var inp = document.getElementById('rep-search-input');
+  var clr = document.getElementById('rep-search-clear');
+  if (inp && !inp.dataset.bound) {
+    inp.dataset.bound = '1';
+    inp.addEventListener('input', function() {
+      if (clr) clr.hidden = !inp.value.length;
+      filterRepRows();
+    });
+  }
+  if (clr && !clr.dataset.bound) {
+    clr.dataset.bound = '1';
+    clr.addEventListener('click', function() {
+      if (inp) { inp.value = ''; inp.focus(); }
+      clr.hidden = true;
+      filterRepRows();
+    });
+  }
+  var pills = document.getElementById('rep-filter-pills');
+  if (pills && !pills.dataset.bound) {
+    pills.dataset.bound = '1';
+    pills.addEventListener('click', function(e) {
+      var btn = e.target && e.target.closest ? e.target.closest('.rep-fpill') : null;
+      if (!btn) return;
+      window._repStatusFilter = btn.getAttribute('data-rep-filter') || 'All';
+      pills.querySelectorAll('.rep-fpill').forEach(function(b) {
+        b.classList.toggle('act', b === btn);
+      });
+      filterRepRows();
+    });
+  }
+}
+
+function filterRepRows() {
+  var tbody = document.getElementById('rep-student-tbody');
+  if (!tbody) return;
+  var inp = document.getElementById('rep-search-input');
+  var q = inp ? String(inp.value || '').trim().toLowerCase() : '';
+  var stFilter = window._repStatusFilter || 'All';
+  var visibleCount = 0;
+
+  tbody.querySelectorAll('tr[data-rep-tid]').forEach(function(tr) {
+    var tid = tr.getAttribute('data-rep-tid');
+    var m = _repMarkings[tid];
+    var matchStatus = stFilter === 'All' || (m && m.status === stFilter);
+    var matchSearch = !q || (m && (
+      String(m.studentName || '').toLowerCase().indexOf(q) !== -1 ||
+      String(m.regNo || '').toLowerCase().indexOf(q) !== -1
+    ));
+    var show = matchStatus && matchSearch;
+    tr.style.display = show ? '' : 'none';
+    if (show) visibleCount++;
+  });
+
+  var emptyRow = document.getElementById('rep-no-match-row');
+  if (visibleCount === 0) {
+    if (!emptyRow) {
+      emptyRow = document.createElement('tr');
+      emptyRow.id = 'rep-no-match-row';
+      emptyRow.innerHTML = '<td colspan="5" class="rep-no-match">No students match the current search or filter.</td>';
+      tbody.appendChild(emptyRow);
+    }
+  } else if (emptyRow) {
+    emptyRow.remove();
+  }
 }
 
 
@@ -4953,6 +5098,12 @@ window.setRepStatus = function(tid, status) {
 
   _repMarkings[tid].status = status;
 
+  var row = document.getElementById('rep-row-' + tid);
+  if (row) {
+    row.classList.toggle('is-absent', status === 'Absent');
+    row.classList.toggle('is-od', status === 'OD');
+  }
+
   var btnP = document.getElementById('rep-btn-p-' + tid);
 
   var btnA = document.getElementById('rep-btn-a-' + tid);
@@ -4960,29 +5111,21 @@ window.setRepStatus = function(tid, status) {
   var btnOD = document.getElementById('rep-btn-od-' + tid);
 
   if (btnP) {
-
-    btnP.style.background = status === 'Present' ? '#16a34a' : 'transparent';
-
-    btnP.style.color = status === 'Present' ? '#fff' : 'var(--td)';
-
+    btnP.classList.toggle('act-present', status === 'Present');
+    btnP.setAttribute('aria-pressed', String(status === 'Present'));
   }
 
   if (btnA) {
-
-    btnA.style.background = status === 'Absent' ? '#dc2626' : 'transparent';
-
-    btnA.style.color = status === 'Absent' ? '#fff' : 'var(--td)';
-
+    btnA.classList.toggle('act-absent', status === 'Absent');
+    btnA.setAttribute('aria-pressed', String(status === 'Absent'));
   }
 
   if (btnOD) {
-
-    btnOD.style.background = status === 'OD' ? '#d97706' : 'transparent';
-
-    btnOD.style.color = status === 'OD' ? '#fff' : 'var(--td)';
-
+    btnOD.classList.toggle('act-od', status === 'OD');
+    btnOD.setAttribute('aria-pressed', String(status === 'OD'));
   }
 
+  if (window._repStatusFilter && window._repStatusFilter !== 'All') filterRepRows();
   updateRepStats();
   repDraftPush(tid, status);
 
@@ -4992,7 +5135,8 @@ window.updateRepRemark = function(tid, val) {
 
   if (_repMarkings[tid]) {
 
-    _repMarkings[tid].remarks = val.trim();
+    _repMarkings[tid].remarks = String(val || '').trim();
+    repDraftPush(tid, _repMarkings[tid].status, _repMarkings[tid].remarks);
 
   }
 
@@ -5012,51 +5156,23 @@ function updateRepStats() {
 
   var total = _repStudents.length;
 
-  var present = 0;
-
-  var absent = 0;
-
-  Object.keys(_repMarkings).forEach(function(tid) {
-
-    var s = _repMarkings[tid].status;
-
-    if (s === 'Present') present++;
-
-    else if (s === 'Absent') absent++;
-
-  });
-
   var elTot = document.getElementById('rep-cnt-total');
 
   if (elTot) elTot.textContent = total;
 
-  var elPres = document.getElementById('rep-cnt-present');
-
-  if (elPres) elPres.textContent = present;
-
-  var elAbs = document.getElementById('rep-cnt-absent');
-
-  if (elAbs) elAbs.textContent = absent;
-
+  // Marked present/absent/OD counts are intentionally not displayed on the client.
+  // The server verifies the physical headcount on submit.
   var elSummary = document.getElementById('rep-summary-text');
 
-  if (elSummary) elSummary.textContent = present + ' of ' + total + ' Students Marked Present (' + (total - present) + ' Absent/OD)';
+  if (elSummary) elSummary.textContent = total + ' Student' + (total === 1 ? '' : 's') + ' in Roster';
+
+  var elSummarySub = document.getElementById('rep-summary-sub');
+
+  if (elSummarySub) elSummarySub.textContent = 'Count students physically in the room — verified server-side on submit.';
 
 }
 
 window.openRepConfirmModal = function() {
-
-  var present = 0;
-
-  Object.keys(_repMarkings).forEach(function(tid) {
-
-    if (_repMarkings[tid].status === 'Present') present++;
-
-  });
-
-  var disp = document.getElementById('rep-verify-marked-display');
-
-  if (disp) disp.textContent = present;
 
   var inp = document.getElementById('input-rep-headcount');
 
@@ -5082,14 +5198,6 @@ window.openRepConfirmModal = function() {
 
 window.validateRepHeadcount = function() {
 
-  var present = 0;
-
-  Object.keys(_repMarkings).forEach(function(tid) {
-
-    if (_repMarkings[tid].status === 'Present') present++;
-
-  });
-
   var inp = document.getElementById('input-rep-headcount');
 
   var err = document.getElementById('rep-headcount-err');
@@ -5103,6 +5211,7 @@ window.validateRepHeadcount = function() {
   if (val === '') {
 
     err.style.display = 'none';
+    err.textContent = '';
 
     btn.disabled = true;
 
@@ -5112,13 +5221,13 @@ window.validateRepHeadcount = function() {
 
   }
 
-  var count = parseInt(val, 10);
+  var count = Number(val);
 
-  if (isNaN(count) || count !== present) {
+  if (!Number.isInteger(count) || count < 0 || count > _repStudents.length) {
 
     err.style.display = 'block';
 
-    err.innerHTML = '<re-icon icon="alert-triangle"></re-icon> Headcount (' + count + ') does not match marked present count (' + present + ').';
+    err.textContent = 'Enter a whole number between 0 and ' + _repStudents.length + '.';
 
     inp.style.borderColor = '#dc2626';
 
@@ -5127,8 +5236,9 @@ window.validateRepHeadcount = function() {
   } else {
 
     err.style.display = 'none';
+    err.textContent = '';
 
-    inp.style.borderColor = '#16a34a';
+    inp.style.borderColor = 'var(--gM, #2e7d32)';
 
     btn.disabled = false;
 
@@ -5146,27 +5256,18 @@ window.submitRepConfirmedAttendance = function() {
 
   }
 
-  var present = 0;
-
-  var records = [];
-
-  Object.keys(_repMarkings).forEach(function(tid) {
-
-    var rec = _repMarkings[tid];
-
-    if (rec.status === 'Present') present++;
-
-    records.push(rec);
-
+  var records = Object.keys(_repMarkings).map(function(tid) {
+    return _repMarkings[tid];
   });
 
   var inp = document.getElementById('input-rep-headcount');
 
-  var count = parseInt(inp ? inp.value : '', 10);
+  var val = inp ? inp.value.trim() : '';
+  var count = Number(val);
 
-  if (isNaN(count) || count !== present) {
+  if (val === '' || !Number.isInteger(count) || count < 0 || count > _repStudents.length) {
 
-    toast('Anti-fraud check failed: Physical count must match marked present count', 'error');
+    toast('Enter a valid whole number for students in the classroom.', 'error');
 
     return;
 
@@ -5177,7 +5278,7 @@ window.submitRepConfirmedAttendance = function() {
   var t = TOKEN || sessionStorage.getItem('eams_token');
 
   withBtn(btn, {
-    busy: 'Submitting Attendance…',
+    busy: 'Verifying & Submitting…',
     done: 'Attendance Submitted',
     doneMs: 700,
     onDone: function() {
@@ -5226,6 +5327,12 @@ window.submitRepConfirmedAttendance = function() {
       return data;
     });
   }).catch(function(_dbErr) {
+    var errEl = document.getElementById('rep-headcount-err');
+    if (errEl) {
+      errEl.style.display = 'block';
+      errEl.textContent = (_dbErr && _dbErr.message) ? _dbErr.message : 'Physical headcount verification failed. Please recount and try again.';
+    }
+    if (inp) inp.style.borderColor = '#dc2626';
     if (typeof dbToast === 'function') dbToast('The attendance wasn’t submitted', 'error', _dbErr);
   });
 

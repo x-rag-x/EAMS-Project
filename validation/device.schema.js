@@ -9,7 +9,11 @@ const publicKeyJwkSchema = z.object({
   kty: z.literal('EC'),
   crv: z.literal('P-256'),
   x: noControl(128, 'publicKeyJwk.x'),
-  y: noControl(128, 'publicKeyJwk.y')
+  y: noControl(128, 'publicKeyJwk.y'),
+  ext: z.boolean().optional(),
+  key_ops: z.array(z.string().max(32)).max(8).optional(),
+  use: z.string().max(16).optional(),
+  alg: z.string().max(32).optional()
 }).strict();
 
 const deviceInfoSchema = z.object({

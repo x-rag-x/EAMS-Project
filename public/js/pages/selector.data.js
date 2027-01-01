@@ -92,98 +92,189 @@
       ['Tonight’s roll call', '/hostel/tonight'], ['Passes and outings', '/hostel/leaves'], ['Rooms', '/hostel/rooms'], ['Past roll calls', '/hostel/history']] }
   };
 
-  // Quick actions: [label, icon, workspace, address, { kinds: inbox items it counts, need: the right it takes, only: 'ttc' | 'hod' }]
-  var TAKE = ['Take attendance', 'tick', 'teacher', '/teacher/attendance'];
+  // Quick actions: [label, icon, workspace, address, rule]. A role has more than the page shows; rank() picks the eight.
+  // rule.kinds: what the server counts for it (services/homeWork.js); it can put the action first and give it a number
+  // rule.wait: only offered while something waits. rule.need: the page action it takes. rule.right: a Controller right it takes
+  // rule.only: 'ttc' | 'hod' | 'advisor', the people it is for
+  var TAKE = ['Take attendance', 'tick', 'teacher', '/teacher/attendance', { kinds: ['myRegister'] }];
   var DAY = ['See today’s classes', 'cal', 'teacher', '/teacher/schedule/day'];
   var LEAVE = ['Apply for leave', 'leave', 'teacher', '/teacher/leaves?pop=apply-leave'];
+  var COVER = ['Answer cover requests', 'swap', 'teacher', '/teacher/leaves/substitutes', { kinds: ['substitution'] }];
+  var DEVICES = ['Settle device disputes', 'phone', 'admin', '/admin/trust/queues', { kinds: ['deviceCase'] }];
+  var DESK = ['Answer grievances', 'chat', 'admin', '/admin/grievance', { kinds: ['deskGrievance'] }];
+  var ADVISORS = ['Assign class advisors', 'people', 'admin', '/admin/access/departments', { kinds: ['noAdvisor'] }];
+  var COLLEGE_DAYS = ['Update college days', 'cal', 'manage', '/manage/calendar', { need: 'edit' }];
+  var EXAMS = ['Set exam dates', 'calok', 'manage', '/manage/exam/dates', { need: 'edit' }];
+  var SUBJECTS = ['Prepare semester subjects', 'book', 'manage', '/manage/subjects'];
+  var SEMESTER = ['Check the semester switch', 'clock', 'manage', '/manage/years', { kinds: ['semesterSwitch'] }];
+  var SHIFTS = ['Settle exam hall shifts', 'swap', 'rooms', '/rooms/hall-shifts', { kinds: ['hallShift'], need: 'edit' }];
+  var BOARDS = ['Check the smart boards', 'board', 'rooms', '/rooms/boards'];
+  var IMPORT = ['Import a spreadsheet', 'up', 'bulk', '/bulk/new'];
+  var IMPORTS = ['Check waiting imports', 'up', 'bulk', '/bulk/chat', { kinds: ['importApproval', 'importOwn'], wait: true }];
+  var BACKUP = ['Back up now', 'disk', 'control', '/control/backup', { kinds: ['backup'], need: 'create' }];
 
-  // Roles, in the order the strip shows them. cards: the order they are dealt in.
+  // Roles, in the order the strip shows them. cards: the order they are dealt in. acts: the most useful first.
   var ROLES = {
     faculty: { name: 'Faculty', cards: ['teacher', 'share', 'timetable', 'bulk'], acts: [
       TAKE, DAY,
-      ['Approve student leave', 'inbox', 'teacher', '/teacher/approvals/leaves', { kinds: ['studentLeave', 'leaveReview'] }],
+      ['Approve student leave', 'inbox', 'teacher', '/teacher/approvals/leaves', { kinds: ['studentLeave'], only: 'advisor' }],
+      COVER,
       ['Check low attendance', 'chart', 'teacher', '/teacher/classes/defaulters'],
-      ['Answer cover requests', 'swap', 'teacher', '/teacher/leaves/substitutes', { kinds: ['substitution'] }],
+      ['Approve on-duty requests', 'calok', 'teacher', '/teacher/approvals/od', { kinds: ['od'] }],
       LEAVE,
-      ['Verify a student’s phone', 'phone', 'teacher', '/teacher/device-verify'],
-      ['Ask for group on-duty', 'people', 'teacher', '/teacher/od?pop=group-od']] },
-    hod: { name: 'HOD', cards: ['controller', 'teacher', 'timetable'], acts: [
+      ['Verify a student’s phone', 'phone', 'teacher', '/teacher/approvals/devices', { kinds: ['phone'], only: 'advisor' }],
+      ['Ask for group on-duty', 'people', 'teacher', '/teacher/od?pop=group-od'],
+      ['Share class material', 'book', 'teacher', '/teacher/schedule/library'],
+      ['Check the rep’s attendance list', 'tick', 'teacher', '/teacher/attendance', { kinds: ['repDraft'], wait: true }],
+      ['Answer a class swap', 'swap', 'teacher', '/teacher/schedule', { kinds: ['swap'], wait: true }],
+      ['Answer your grievance', 'chat', 'teacher', '/teacher/grievance', { kinds: ['grievance'], wait: true }],
+      ['File leave for a student', 'leave', 'teacher', '/teacher/approvals/leaves?pop=file-leave', { only: 'advisor' }],
+      ['Look up saved attendance', 'doc', 'teacher', '/teacher/roster', { only: 'advisor' }],
+      ['Raise a grievance', 'chat', 'teacher', '/teacher/grievance?pop=grievance'],
+      IMPORTS] },
+    hod: { name: 'HOD', cards: ['controller', 'timetable'], acts: [
       ['Check live classes', 'pulse', 'controller', '/hod/live', { kinds: ['blankRegister'] }],
-      ['Clear approvals', 'inbox', 'controller', '/hod/inbox', { kinds: ['facultyLeaveHod', 'facultyLeavePrincipal', 'teacherLeave', 'accessRequestHod'] }],
-      ['Assign a substitute', 'swap', 'controller', '/hod/staff/leaves'],
-      ['Review timetable conflicts', 'calok', 'timetable', '/timetable/approvals', { only: 'hod' }],
-      ['Message the department', 'horn', 'controller', '/hod/notices/write'],
-      ['Declare a holiday', 'cal', 'controller', '/hod/management/tools?pop=declare-holiday'],
-      ['Extend the attendance lock', 'lock', 'controller', '/hod/management/tools?pop=extend-lock'],
-      TAKE] },
+      ['Clear approvals', 'inbox', 'controller', '/hod/inbox', { kinds: ['staffLeave', 'studentRequest', 'staffRequest'] }],
+      ['Assign a substitute', 'swap', 'controller', '/hod/staff/leaves', { kinds: ['needsSub'], right: 'assignSubstitute' }],
+      ['Approve timetables', 'calok', 'timetable', '/timetable/approvals', { kinds: ['timetableCheck'], only: 'hod' }],
+      ['Follow up low attendance', 'chart', 'controller', '/hod/attendance/shortage'],
+      ['Message the department', 'horn', 'controller', '/hod/notices/write', { right: 'broadcast' }],
+      ['Extend the attendance lock', 'lock', 'controller', '/hod/management/tools?pop=extend-lock', { right: 'extendLock' }],
+      TAKE,
+      ['Declare a holiday', 'cal', 'controller', '/hod/management/tools?pop=declare-holiday', { right: 'declareHoliday' }],
+      ['Choose class advisors', 'plus', 'controller', '/hod/management/classes', { kinds: ['noAdvisor'], right: 'assignClassRoles' }],
+      ['Look up a student', 'people', 'controller', '/hod/students/directory'],
+      ['Check staff workload', 'chart', 'controller', '/hod/staff/workload'],
+      ['Get attendance reports', 'down', 'controller', '/hod/attendance/reports'],
+      ['Change the leave policy', 'slide', 'controller', '/hod/department/policy?pop=leave-policy', { right: 'setDeptLeavePolicy' }],
+      ['Read recent activity', 'eye', 'controller', '/hod/department/activity']] },
     principal: { name: 'Principal', cards: ['controller', 'timetable', 'export', 'teacher'], acts: [
       ['See the college overview', 'pulse', 'controller', '/hod/overview'],
-      ['Give final leave approval', 'inbox', 'controller', '/hod/staff/leaves', { kinds: ['facultyLeavePrincipal', 'facultyLeaveHod', 'teacherLeave'] }],
-      ['Check live classes', 'board', 'controller', '/hod/live', { kinds: ['blankRegister'] }],
-      ['Message the college', 'horn', 'controller', '/hod/notices/write'],
-      ['Declare a college holiday', 'cal', 'controller', '/hod/management/tools?pop=declare-holiday'],
+      ['Give final leave approval', 'inbox', 'controller', '/hod/staff/leaves', { kinds: ['staffLeave'] }],
+      ['Check live classes', 'board', 'controller', '/hod/live', { kinds: ['blankRegister', 'needsSub'] }],
+      ['Decide student requests', 'calok', 'controller', '/hod/inbox', { kinds: ['studentRequest'] }],
+      ['Message the college', 'horn', 'controller', '/hod/notices/write', { right: 'broadcast' }],
+      ['Compare departments', 'chart', 'controller', '/hod/department/scorecard'],
+      ['Follow up low attendance', 'people', 'controller', '/hod/attendance/shortage'],
       ['Get department reports', 'down', 'export', '/export/department'],
+      ['Declare a college holiday', 'cal', 'controller', '/hod/management/tools?pop=declare-holiday', { right: 'declareHoliday' }],
       ['Look up a staff member', 'people', 'controller', '/hod/staff/directory'],
+      ['Look up a student', 'people', 'controller', '/hod/students/directory'],
+      ['See HODs and who acts for them', 'shield', 'controller', '/hod/department/hods'],
       ['Read recent activity', 'eye', 'controller', '/hod/department/activity']] },
     ttc: { name: 'Timetable coordinator', cards: ['timetable', 'export', 'teacher'], acts: [
       ['Open the matrix', 'grid', 'timetable', '/timetable/grid'],
       ['Settle conflicts', 'swap', 'timetable', '/timetable/approvals', { only: 'hod' }],
+      ['Fix a returned timetable', 'undo', 'timetable', '/timetable/approvals', { kinds: ['timetableReturned'], only: 'hod', wait: true }],
+      ['Change one day’s classes', 'calok', 'timetable', '/timetable/manage-matrix'],
       ['Generate a draft', 'spark', 'timetable', '/timetable/autogen', { only: 'ttc' }],
       ['Check faculty workload', 'chart', 'timetable', '/timetable/workload'],
       ['Allocate rooms', 'door', 'timetable', '/timetable/rooms'],
-      ['Open the rule book', 'book', 'timetable', '/timetable/rulebook'],
+      ['Prepare semester subjects', 'book', 'timetable', '/timetable/subjects'],
       ['Export timetables', 'down', 'timetable', '/timetable/exports'],
-      TAKE] },
+      TAKE,
+      ['Make a missing timetable', 'cal', 'timetable', '/timetable/workspaces', { kinds: ['noTimetable'] }],
+      ['Go back to an older version', 'undo', 'timetable', '/timetable/history'],
+      ['Open the rule book', 'book', 'timetable', '/timetable/rulebook'],
+      COVER] },
     super: { name: 'Super Admin', cards: ['admin', 'manage', 'timetable', 'export', 'teacher', 'bulk'], acts: [
+      ['Look up a student', 'people', 'admin', '/admin/student'],
       ['Add a student', 'plus', 'admin', '/admin/student?pop=add-student'],
+      DEVICES, DESK,
+      ['Check low attendance', 'chart', 'admin', '/admin/attendance/students'],
       ['Add a teacher', 'plus', 'admin', '/admin/teacher?pop=add-teacher'],
+      EXAMS,
+      ['Get student reports', 'down', 'export', '/export/student'],
+      ADVISORS, SEMESTER, IMPORTS,
       ['Add a class', 'board', 'admin', '/admin/class?pop=add-class'],
-      ['Assign class advisors', 'people', 'admin', '/admin/access/departments'],
-      ['Settle device disputes', 'phone', 'admin', '/admin/trust/queues'],
-      ['Answer grievances', 'chat', 'admin', '/admin/grievance'],
-      ['Set exam dates', 'cal', 'manage', '/manage/exam/dates'],
-      ['Get student reports', 'down', 'export', '/export/student']] },
+      IMPORT, SUBJECTS, COLLEGE_DAYS,
+      ['Open phone registration', 'phone', 'admin', '/admin/trust/windows?pop=create-window'],
+      TAKE, COVER] },
     sub: { name: 'Sub-Admin', cards: ['rooms', 'manage', 'export', 'logs', 'bulk', 'control', 'settings', 'timetable', 'teacher'], acts: [
-      ['Update college days', 'cal', 'manage', '/manage/calendar', { need: 'edit' }],
-      ['Set exam dates', 'calok', 'manage', '/manage/exam/dates', { need: 'edit' }],
-      ['Settle exam hall shifts', 'swap', 'rooms', '/rooms/hall-shifts', { need: 'edit' }],
+      COLLEGE_DAYS, EXAMS, SHIFTS,
+      ['Mark exam attendance', 'tick', 'manage', '/manage/exam/attendance', { need: 'edit' }],
+      BOARDS,
+      ['See rooms under repair', 'tool', 'rooms', '/rooms/maintenance'],
+      ['Get class reports', 'down', 'export', '/export/class'],
+      DEVICES, DESK, BACKUP, TAKE,
       ['Register a smart board', 'tv', 'rooms', '/rooms/boards?pop=register-board', { need: 'create' }],
       ['Browse rooms', 'door', 'rooms', '/rooms/explorer'],
-      ['Get class reports', 'down', 'export', '/export/class'],
-      TAKE, LEAVE] },
+      SEMESTER, SUBJECTS, IMPORTS, IMPORT, COVER, LEAVE] },
     sudo: { name: 'Sudo Admin', cards: ['admin', 'controller', 'timetable', 'bulk', 'control', 'manage', 'settings', 'rooms', 'export', 'hostel', 'logs'], acts: [
       ['Review access requests', 'shield', 'admin', '/admin/access/requests', { kinds: ['accessRequest'] }],
       ['Check system health', 'pulse', 'control', '/control/overview'],
-      ['Back up now', 'disk', 'control', '/control/backup'],
+      BACKUP,
+      ['Look up a user', 'people', 'control', '/control/users'],
+      DEVICES, IMPORT,
       ['Plan maintenance', 'tool', 'control', '/control/maintenance'],
-      ['Import a spreadsheet', 'up', 'bulk', '/bulk/new'],
-      ['Show or hide a portal', 'eye', 'control', '/control/pages'],
       ['Restore a deleted record', 'undo', 'control', '/control/recycle-bin'],
-      ['Read system logs', 'doc', 'logs', '/logs/system']] },
+      SEMESTER, IMPORTS,
+      ['Look into page errors', 'eye', 'control', '/control/data-health', { kinds: ['pageError'] }],
+      ADVISORS, SHIFTS,
+      ['Show or hide a portal', 'eye', 'control', '/control/pages'],
+      ['Message everyone', 'horn', 'control', '/control/broadcasts'],
+      BOARDS,
+      ['Change attendance rules', 'slide', 'settings', '/settings/attendance'],
+      ['Check sign-in security', 'lock', 'logs', '/logs/security'],
+      ['Read system logs', 'doc', 'logs', '/logs/system'],
+      ['Name a warden', 'bed', 'admin', '/admin/access/wardens']] },
     warden: { name: 'Warden', cards: ['hostel', 'teacher'], acts: [
-      ['Start tonight’s roll call', 'moon', 'hostel', '/hostel/tonight'],
-      ['Approve outing passes', 'inbox', 'hostel', '/hostel/leaves'],
+      ['Take tonight’s roll call', 'moon', 'hostel', '/hostel/tonight', { kinds: ['rollCall'] }],
+      ['Approve outing passes', 'inbox', 'hostel', '/hostel/leaves', { kinds: ['outing', 'lateReturn'] }],
       ['Show the lobby check-in code', 'qr', 'hostel', '/hostel/tonight?pop=qr'],
-      ['Allocate a room', 'bed', 'hostel', '/hostel/rooms'],
+      ['Allocate a room', 'bed', 'hostel', '/hostel/rooms', { kinds: ['bed'] }],
       ['See past roll calls', 'clock', 'hostel', '/hostel/history'],
-      TAKE, LEAVE, DAY] }
+      TAKE, DAY, LEAVE, COVER] }
   };
 
-  // Inbox items that wait for an answer: the workspace that holds them, and what they are called
+  // Requests that wait for an answer: the workspace that holds them, what they are called and where they are answered.
+  // The other kinds (a register still blank, no backup) are not requests, so they only move their action up.
   var KINDS = {
     studentLeave: ['teacher', 'leave request', 'leave requests', '/teacher/approvals/leaves'],
-    leaveReview: ['teacher', 'leave request', 'leave requests', '/teacher/approvals/leaves'],
     od: ['teacher', 'on-duty request', 'on-duty requests', '/teacher/approvals/od'],
     substitution: ['teacher', 'cover request', 'cover requests', '/teacher/leaves/substitutes'],
     swap: ['teacher', 'swap request', 'swap requests', '/teacher/schedule'],
-    facultyLeaveHod: ['controller', 'staff leave request', 'staff leave requests', '/hod/inbox'],
-    facultyLeavePrincipal: ['controller', 'staff leave request', 'staff leave requests', '/hod/inbox'],
-    teacherLeave: ['controller', 'staff leave request', 'staff leave requests', '/hod/inbox'],
-    blankRegister: ['controller', 'blank register', 'blank registers', '/hod/live'], // from the live board, not the inbox
-    accessRequestHod: ['controller', 'access request', 'access requests', '/hod/inbox'], // an HOD answers first, then a Sudo Admin
+    repDraft: ['teacher', 'class rep’s list', 'class reps’ lists', '/teacher/attendance'],
+    phone: ['teacher', 'phone request', 'phone requests', '/teacher/approvals/devices'],
+    grievance: ['teacher', 'grievance answer', 'grievance answers', '/teacher/grievance'], // the person who raised it replies or confirms
+    staffLeave: ['controller', 'staff leave request', 'staff leave requests', '/hod/inbox'],
+    studentRequest: ['controller', 'student request', 'student requests', '/hod/inbox'],
+    staffRequest: ['controller', 'staff request', 'staff requests', '/hod/inbox'], // access, unavailable slots and subject sets
+    blankRegister: ['controller', 'blank register', 'blank registers', '/hod/live'], // from the live board
+    timetableCheck: ['timetable', 'timetable approval', 'timetable approvals', '/timetable/approvals'],
+    timetableReturned: ['timetable', 'returned timetable', 'returned timetables', '/timetable/approvals'],
     accessRequest: ['admin', 'access request', 'access requests', '/admin/access/requests'],
-    grievance: ['teacher', 'grievance answer', 'grievance answers', '/teacher/grievance'] // the person who raised it confirms the answer
+    deviceCase: ['admin', 'device case', 'device cases', '/admin/trust/queues'],
+    deskGrievance: ['admin', 'grievance', 'grievances', '/admin/grievance'],
+    importApproval: ['bulk', 'import approval', 'import approvals', '/bulk/chat'],
+    importOwn: ['bulk', 'unfinished import', 'unfinished imports', '/bulk/chat'],
+    hallShift: ['rooms', 'hall shift', 'hall shifts', '/rooms/hall-shifts'],
+    outing: ['hostel', 'outing pass', 'outing passes', '/hostel/leaves'],
+    bed: ['hostel', 'room request', 'room requests', '/hostel/rooms']
   };
+
+  /** How strongly an action is asked for: 3 cannot wait, 2 somebody waits for an answer, 1 worth doing now, 0 as usual. */
+  function reason(act, work) {
+    var w = work || {}, counts = w.counts || {}, now = w.now || [], due = w.due || [];
+    return (act.kinds || []).reduce(function (top, kind) {
+      return Math.max(top, now.indexOf(kind) > -1 ? 3 : due.indexOf(kind) > -1 ? 1 : counts[kind] ? 2 : 0);
+    }, 0);
+  }
+
+  /**
+   * The eight actions to show, from the longer list of a role (in its own order, already limited to what the person may do).
+   * What cannot wait comes first, then requests. An action that is only due gets a place among the eight but does not jump ahead.
+   */
+  function rank(acts, work) {
+    var seen = {};
+    return acts.map(function (act, i) { return { act: act, at: i, why: reason(act, work) }; })
+      .filter(function (x) { return x.why || !x.act.wait; })
+      .sort(function (a, b) { return b.why - a.why || a.at - b.at; })
+      .filter(function (x) { return !seen[x.act.to] && (seen[x.act.to] = true); }) // two actions can open one page: the one asked for stays
+      .slice(0, 8)
+      .sort(function (a, b) { return (b.why > 1 ? b.why : 0) - (a.why > 1 ? a.why : 0) || a.at - b.at; })
+      .map(function (x) { return x.act; });
+  }
 
   // The icon of an inner page, from its name; the workspace's own icon when no word fits
   var PAGE_ICONS = [[/schedule|days|dates|years|timetable/i, 'cal'], [/approval|inbox|request/i, 'inbox'], [/leave|pass/i, 'leave'], [/defaulter|report|analytic|workload|overview/i, 'chart'],
@@ -196,7 +287,7 @@
 
   global.MusterHome = {
     pageIcon: pageIcon,
-    ART: ART, ICONS: ICONS, SPACES: SPACES, ROLES: ROLES, KINDS: KINDS,
+    ART: ART, ICONS: ICONS, SPACES: SPACES, ROLES: ROLES, KINDS: KINDS, rank: rank, reason: reason,
     MORE_ACTS: [TAKE, DAY, LEAVE] // fill free places in the quick actions, before the workspaces' own pages
   };
 })(window);

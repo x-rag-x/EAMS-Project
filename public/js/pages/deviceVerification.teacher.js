@@ -18,6 +18,7 @@
   var currentTicketTimer = null;
   var activeTicketData = null;
   var hasAccessToDeviceVerify = false;
+  var windowIsOpen = false;
 
   function getToken() {
     return sessionStorage.getItem('token') || sessionStorage.getItem('eams_token');
@@ -43,6 +44,7 @@
 
   function removeTabIfActive() {
     hasAccessToDeviceVerify = false;
+    windowIsOpen = false;
     currentClasses = [];
     selectedClassId = null;
     var btn = document.getElementById('sn-device-verify');
@@ -80,9 +82,17 @@
       }
 
       hasAccessToDeviceVerify = true;
+      windowIsOpen = true;
       currentClasses = openClasses;
+      var advGrp = document.getElementById('sb-group-advisor');
+      if (advGrp) advGrp.style.display = 'block';
       var devBtn = document.getElementById('sn-device-verify');
       if (devBtn) devBtn.style.display = 'flex';
+      ['dv-btn-subtab-devices', 'dv-window-badge'].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) el.style.display = id === 'dv-window-badge' ? 'inline-flex' : '';
+      });
+      switchSubtab('devices');
 
       populateClassSelect();
       if (currentClasses.length > 0) {
@@ -394,6 +404,33 @@
   // ─
   //  VERIFY 6-DIGIT CODE
   // ─
+  function showOneTimePasswordResult(data) {
+    var otp = String(data.oneTimePassword || '');
+    var rawOtp = String(data.oneTimePasswordRaw || otp.replace(/-/g, ''));
+    var uname = String(data.studentUsername || '');
+    var sname = String(data.studentName || 'Student');
+    var mins = Math.max(1, Math.round((Number(data.oneTimePasswordExpiresInSec) || 900) / 60));
+
+    showPop('dv-modal', 'Phone verified', sname + (uname ? ' · ' + uname : ''),
+      '<div class="dv-code" style="background:#f0fdf4;border:1px solid #bbf7d0;"><span>One-time login password</span><b style="letter-spacing:.12em;color:#15803d;">' + escapeHtml(otp) + '</b>'
+      + '<button type="button" class="btn-out" id="dv-copy-otp"><re-icon icon="copy" size="14"></re-icon> Copy password</button>'
+      + '<small>Valid for <b>' + mins + ' minutes</b> · Shown once</small></div>'
+      + '<ol class="dv-steps"><li>The student signs in with username <b>' + escapeHtml(uname || 'their username') + '</b> and this one-time password.</li>'
+      + '<li>They will be asked to choose a new password right away — <b>no current password needed</b>.</li>'
+      + '<li>If they already know their existing password, they can sign in with it instead (they will still be asked to set a new password).</li></ol>',
+      '<button type="button" class="btn-pri" id="dv-btn-otp-done"><re-icon icon="check" size="14"></re-icon> Done</button>');
+
+    var copyBtn = document.getElementById('dv-copy-otp');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', function () {
+        withBtn(copyBtn, { busy: 'Copying…', done: 'Copied' }, function () { return navigator.clipboard.writeText(rawOtp); })
+          .catch(function (err) { if (typeof dbToast === 'function') dbToast('Unable to copy the password right now', 'error', err); });
+      });
+    }
+    var doneBtn = document.getElementById('dv-btn-otp-done');
+    if (doneBtn) doneBtn.addEventListener('click', closeModal);
+  }
+
   async function submitVerify(ticketId) {
     var codeInput = document.getElementById('dv-verify-code-input');
     var code = codeInput ? codeInput.value.trim() : '';
@@ -403,12 +440,19 @@
     }
 
     var submitBtn = document.getElementById('dv-btn-verify-submit');
+    var verifiedData = null;
     try {
       await withBtn(submitBtn, {
         busy: 'Verifying…',
         done: 'Verified',
-        doneMs: 700,
-        onDone: function () { closeModal(); }
+        doneMs: 350,
+        onDone: function () {
+          if (verifiedData && verifiedData.oneTimePassword) {
+            showOneTimePasswordResult(verifiedData);
+          } else {
+            closeModal();
+          }
+        }
       }, async function () {
         var res = await api('/api/devices/tickets/' + ticketId + '/verify', {
           method: 'POST',
@@ -430,6 +474,7 @@
         }
 
         if (currentTicketTimer) clearInterval(currentTicketTimer);
+        verifiedData = data;
         await loadStudents(selectedClassId);
         return data;
       });
@@ -521,16 +566,18 @@
 
   function showDisputesOnly() {
     hasAccessToDeviceVerify = true;
+    windowIsOpen = false;
+    // Sidebar "Device Reg" is ONLY shown while a registration window is open
     var navBtn = document.getElementById('sn-device-verify');
-    if (navBtn) navBtn.style.display = 'flex';
+    if (navBtn) {
+      navBtn.style.display = 'none';
+      navBtn.classList.remove('act');
+    }
     ['dv-btn-subtab-devices', 'dv-window-badge'].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.style.display = 'none';
     });
     switchSubtab('disputes');
-    if (window.MusterRoute.legacyParams().get('tab') === 'device-verify' && typeof window.nav === 'function') {
-      window.nav('device-verify');
-    }
   }
 
   async function openRaiseModal() {
@@ -761,7 +808,7 @@
     openRaiseModal: openRaiseModal,
     submitRaise: submitRaise,
     hasAccess: function () { return hasAccessToDeviceVerify; },
-    isWindowOpen: function () { return hasAccessToDeviceVerify; },
+    isWindowOpen: function () { return windowIsOpen; },
     removeTabIfActive: removeTabIfActive,
     selectClass: selectClass,
     loadStudents: loadStudents,

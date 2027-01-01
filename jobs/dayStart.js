@@ -316,6 +316,9 @@ async function generateDailyClassSessions(targetDate = null, options = {}) {
             existing.source = sessionData.source;
           }
           existing.room = sessionData.room;
+          existing.span = sessionData.span;
+          existing.start = sessionData.start;
+          existing.end = sessionData.end;
           existing.subjectName = sessionData.subjectName;
           existing.subjectId = sessionData.subjectId;
           existing.slotType = sessionData.slotType;

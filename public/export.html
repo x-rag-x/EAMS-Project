@@ -14,7 +14,7 @@
   <script src="/js/shared/disabledTip.shared.js?v=3.11.4" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js"></script>
-  <link rel="stylesheet" href="/css/base.css?v=3.14.0">
+  <link rel="stylesheet" href="/css/base.css?v=3.17.2">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
   <link rel="stylesheet" href="/css/bell.css?v=20261223n">
   <link rel="stylesheet" href="/css/export.css?v=3.11.4">
@@ -665,7 +665,7 @@
           <h3 id="config-report-title">Configure Report</h3>
           <div class="modal-subtitle" id="config-report-subtitle">Select parameters, filters, and output format.</div>
         </div>
-        <button class="btn-close" onclick="closeModal('modal-report-config')" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" class="modal-close" onclick="closeModal('modal-report-config')" aria-label="Close modal"></button>
       </div>
       <form id="form-report-config" class="cfg-form" data-step="1" onsubmit="handleConfigFormSubmit(event)">
         <input type="hidden" id="config-report-type" value="">
@@ -713,7 +713,7 @@
           <h3>Check before you export</h3>
           <div class="modal-subtitle">An estimate of what the file will hold.</div>
         </div>
-        <button class="btn-close" onclick="closeModal('modal-preview-counts')" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" class="modal-close" onclick="closeModal('modal-preview-counts')" aria-label="Close modal"></button>
       </div>
       <div class="modal-body">
         <div class="preview-info" id="preview-counts-container">
@@ -757,7 +757,7 @@
             <div class="modal-subtitle modal-sub">This action cannot be undone.</div>
           </div>
         </div>
-        <button class="btn-close modal-close" onclick="closeModal('modal-delete-template')" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" class="modal-close" onclick="closeModal('modal-delete-template')" aria-label="Close modal"></button>
       </div>
       <div class="modal-body">
         <p>
@@ -792,7 +792,7 @@
   <script src="/js/shared/sidebar.shared.js?v=3.11.4"></script>
   <script src="/js/pages/pages.routes.js"></script>
   <script src="/js/shared/exportLibs.shared.js?v=1.0.0"></script>
-  <script src="/js/shared/timetableExport.shared.js?v=20261227"></script>
+  <script src="/js/shared/timetableExport.shared.js?v=20261231"></script>
   <script src="/js/shared/exportTrigger.shared.js?v=3.8.4"></script>
   <script src="/js/shared/envToggle.shared.js?v=1.0.1"></script>
   <script src="/js/pages/export.page.js?v=3.11.5"></script>

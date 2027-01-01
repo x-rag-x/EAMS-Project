@@ -1945,15 +1945,18 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #pg-dash *,
+  #pg-dash *:not(:where(.db-spin, .btn-spinner, .muster-export-spinner, .spinner, .spin, .spin svg)),
   #pg-dash *::before,
   #pg-dash *::after,
-  .mu-layer *,
-  .mu-toasts * {
+  .mu-layer *:not(:where(.db-spin, .btn-spinner, .muster-export-spinner, .spinner, .spin)),
+  .mu-toasts *:not(:where(.db-spin)) {
     animation-duration: .01ms !important;
     animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: .01ms !important;
     scroll-behavior: auto !important;
+  }
+  #pg-dash .spin svg {
+    animation: muSpin 1.1s linear infinite !important;
   }
 }

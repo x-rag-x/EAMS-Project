@@ -10,6 +10,7 @@ const { standingsOf } = require('./students/standing');
 const { isSudoAdmin, isSuperAdmin, isAdminUser, isSubAdmin, isPrincipalUser, isHodUser } = require('../utils/access');
 const { escapeRegex } = require('../utils/search');
 const BoardSignal = require('../public/js/shared/boardSignal.shared');
+const { groupSessionBlocks } = require('../utils/sessionBlocks');
 
 const id = v => String(v || '');
 const count = (map, key, by = 1) => map.set(key, (map.get(key) || 0) + by);
@@ -28,7 +29,7 @@ async function gather({ codes, today }) {
   }
   const [students, sessions, live, leaves, ods, acting] = await Promise.all([
     M.Student.find({ classId: { $in: classIds } }).select('trackId classId').lean(),
-    M.ClassSession.find({ date: today, classId: { $in: classIds }, status: { $nin: ['cancelled', 'holiday'] } }).select('classId attendance.savedAt').lean(),
+    M.ClassSession.find({ date: today, classId: { $in: classIds }, status: { $nin: ['cancelled', 'holiday'] } }).select('date classId periodNumber span subjectId subjectName scheduledTeacher.trackId attendance.savedAt').lean(),
     M.SectionTimetable.find({ classId: { $in: classIds } }).select('classId headVersion deployedAt').lean(),
     M.LeaveRequest.find({ classId: { $in: classIds }, status: 'Pending' }).select('classId').lean(),
     M.ODRequest.find({ classId: { $in: classIds }, status: 'pending' }).select('classId').lean(),
@@ -42,7 +43,11 @@ async function board({ codes, today, minimum }) {
   const g = await gather({ codes, today });
   const size = new Map(), registers = new Map(), taken = new Map(), waiting = new Map(), held = new Map(), attended = new Map(), short = new Map();
   g.students.forEach(s => count(size, id(s.classId)));
-  g.sessions.forEach(s => { count(registers, id(s.classId)); if (s.attendance && s.attendance.savedAt) count(taken, id(s.classId)); });
+  groupSessionBlocks(g.sessions).forEach(b => {
+    const cid = id(b.primary.classId);
+    count(registers, cid);
+    if (b.rows.some(r => r.attendance && r.attendance.savedAt)) count(taken, cid);
+  });
   g.leaves.concat(g.ods).forEach(r => count(waiting, id(r.classId)));
   g.students.forEach(s => {
     const c = id(s.classId), st = g.standings.get(id(s._id));

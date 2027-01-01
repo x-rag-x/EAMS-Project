@@ -16,8 +16,8 @@
   <script src="/js/shared/disabledTip.shared.js?v=3.11.4" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/icons/student.js" defer></script>
-  <link rel="stylesheet" href="/css/base.css?v=3.14.0">
-  <link rel="stylesheet" href="/css/student.css?v=3.11.4">
+  <link rel="stylesheet" href="/css/base.css?v=3.17.2">
+  <link rel="stylesheet" href="/css/student.css?v=3.17.1">
   <link rel="stylesheet" href="/css/mxm.css?v=3.11.4">
   <link rel="stylesheet" href="/css/requestTracker.css">
   <link rel="stylesheet" href="/css/student-redesign.css?v=3.16.0">
@@ -624,107 +624,140 @@
 
   
   <div class="pg" id="view-rep-att">
-    <div class="rep-page" id="rep-content" style="max-width:1100px;margin:0 auto;padding:24px 20px;">
-      
-      
-      <div style="background:linear-gradient(135deg, rgba(46,125,50,0.08), rgba(27,94,32,0.03));border:1.5px solid rgba(46,125,50,0.22);border-radius:16px;padding:20px 24px;margin-bottom:22px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
-        <div style="display:flex;align-items:center;gap:14px;">
-          <div style="width:48px;height:48px;border-radius:12px;background:var(--gD);color:#fff;display:flex;align-items:center;justify-content:center;font-size:24px;box-shadow:0 4px 12px rgba(46,125,50,0.25);">
-            <re-icon icon="clipboard-list"></re-icon>
+    <div class="rep-page" id="rep-content">
+
+      <div class="rep-hero">
+        <div class="rep-hero-main">
+          <div class="rep-hero-ic" aria-hidden="true">
+            <re-icon icon="clipboard-list" size="22"></re-icon>
           </div>
-          <div>
-            <h2 style="font-size:18px;font-weight:800;color:var(--td);margin:0;">Class Rep Attendance Delegation</h2>
-            <div style="font-size:12.5px;color:var(--tmu);margin-top:3px;">Mark physical presence for delegated sessions and verify classroom headcount.</div>
+          <div class="rep-hero-text">
+            <h2 class="rep-hero-title">Class Rep Attendance Delegation</h2>
+            <div class="rep-hero-sub">Mark physical presence for delegated sessions and verify classroom headcount.</div>
           </div>
         </div>
-        <button class="btn-out" data-action="load-rep-pending" style="font-size:12px;display:flex;align-items:center;gap:6px;padding:8px 14px;">
+        <button type="button" class="btn-out rep-refresh-btn" data-action="load-rep-pending">
           <re-icon icon="refresh" size="14"></re-icon> Refresh Session
         </button>
       </div>
 
-      
-      <div id="rep-empty-state" style="text-align:center;padding:60px 20px;background:#fff;border:1.5px dashed var(--br);border-radius:16px;">
-        <div style="font-size:48px;margin-bottom:12px;"><re-icon icon="tree"></re-icon></div>
-        <h3 style="font-size:16px;font-weight:700;color:var(--td);margin-bottom:6px;">No Pending Delegations</h3>
-        <p style="font-size:13px;color:var(--tmu);max-width:440px;margin:0 auto 18px;">
+      <div id="rep-empty-state" class="rep-empty">
+        <div class="rep-empty-ic" aria-hidden="true"><re-icon icon="clipboard-list" size="28"></re-icon></div>
+        <h3 class="rep-empty-title">No Pending Delegations</h3>
+        <p class="rep-empty-sub">
           When your teacher delegates attendance marking to you, the live session sheet will appear here instantly.
         </p>
-        <button class="btn-pri" data-action="load-rep-pending" style="font-size:12.5px;padding:8px 18px;">Check for Delegations</button>
+        <button type="button" class="btn-pri rep-empty-btn" data-action="load-rep-pending">Check for Delegations</button>
       </div>
 
-      
       <div id="rep-session-area" style="display:none;">
-        
-        <div style="background:#fff;border:1.5px solid var(--br);border-radius:14px;padding:18px 22px;margin-bottom:18px;box-shadow:0 2px 8px rgba(0,0,0,0.03);">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
-            <span style="font-size:11.5px;font-weight:800;background:var(--gLt);color:var(--gD);padding:4px 10px;border-radius:20px;text-transform:uppercase;" id="rep-session-badge">Active Delegation</span>
-            <span style="font-size:12px;color:var(--tmu);" id="rep-session-time">—</span>
+
+        <section class="rep-session-card" aria-label="Active delegation details">
+          <div class="rep-session-top">
+            <div class="rep-session-badges">
+              <span class="rep-badge rep-badge-active" id="rep-session-badge">Active Delegation</span>
+              <span class="rep-badge rep-badge-sub" id="rep-sub-badge" hidden>Substitute Rep</span>
+            </div>
+            <span class="rep-session-time" id="rep-session-time">—</span>
           </div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:14px;">
-            <div>
-              <div style="font-size:11px;font-weight:700;color:var(--tdi);text-transform:uppercase;">Class &amp; Section</div>
-              <div style="font-size:13.5px;font-weight:700;color:var(--td);" id="rep-session-class">—</div>
+
+          <div class="rep-sub-banner" id="rep-sub-banner" hidden role="status">
+            <span class="rep-sub-banner-ic" aria-hidden="true"><re-icon icon="users" size="16"></re-icon></span>
+            <div class="rep-sub-banner-text" id="rep-sub-banner-text"></div>
+          </div>
+
+          <div class="rep-meta-grid">
+            <div class="rep-meta-item">
+              <div class="rep-meta-lbl">Class &amp; Section</div>
+              <div class="rep-meta-val" id="rep-session-class">—</div>
             </div>
-            <div>
-              <div style="font-size:11px;font-weight:700;color:var(--tdi);text-transform:uppercase;">Subject</div>
-              <div style="font-size:13.5px;font-weight:700;color:var(--td);" id="rep-session-subject">—</div>
+            <div class="rep-meta-item">
+              <div class="rep-meta-lbl">Subject</div>
+              <div class="rep-meta-val" id="rep-session-subject">—</div>
             </div>
-            <div>
-              <div style="font-size:11px;font-weight:700;color:var(--tdi);text-transform:uppercase;">Teacher</div>
-              <div style="font-size:13.5px;font-weight:700;color:var(--td);" id="rep-session-teacher">—</div>
+            <div class="rep-meta-item">
+              <div class="rep-meta-lbl">Teacher</div>
+              <div class="rep-meta-val" id="rep-session-teacher">—</div>
             </div>
-            <div>
-              <div style="font-size:11px;font-weight:700;color:var(--tdi);text-transform:uppercase;">Period / Hour</div>
-              <div style="font-size:13.5px;font-weight:700;color:var(--td);" id="rep-session-hour">—</div>
+            <div class="rep-meta-item">
+              <div class="rep-meta-lbl">Period / Hour</div>
+              <div class="rep-meta-val" id="rep-session-hour">—</div>
             </div>
           </div>
-          <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--brl);font-size:12px;color:var(--td);">
-            <strong>Topic:</strong> <span id="rep-session-topic" style="color:var(--tmu);">—</span>
+
+          <div class="rep-reps-bar" id="rep-reps-bar" hidden>
+            <div class="rep-reps-lbl">Assigned Rep(s)</div>
+            <div class="rep-reps-list" id="rep-reps-list"></div>
+          </div>
+
+          <div class="rep-topic-row" id="rep-topic-row">
+            <span class="rep-topic-lbl">Topic</span>
+            <span class="rep-topic-val" id="rep-session-topic">—</span>
+          </div>
+        </section>
+
+        <div class="rep-stats-strip" role="status" aria-live="polite">
+          <div class="rep-stat-chip rep-stat-total"><span>Total Students</span><b id="rep-cnt-total">0</b></div>
+          <div class="rep-stat-chip rep-stat-verify-note">
+            <re-icon icon="shield" size="14"></re-icon>
+            <span>Marked counts are hidden and verified server-side when you submit.</span>
           </div>
         </div>
 
-        
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap;">
-          <div style="display:flex;gap:8px;">
-            <button class="btn-pri" data-action="mark-all-rep" data-status="Present" style="font-size:12px;padding:6px 14px;background:#16a34a;"><re-icon icon="check" size="14"></re-icon> All Present</button>
-            <button class="btn-out" data-action="mark-all-rep" data-status="Absent" style="font-size:12px;padding:6px 14px;color:#dc2626;border-color:#fca5a5;"><re-icon icon="x" size="14"></re-icon> All Absent</button>
+        <div class="rep-toolbar">
+          <div class="rep-search-wrap">
+            <span class="rep-search-ico" aria-hidden="true"><re-icon icon="search" size="15"></re-icon></span>
+            <input type="text" class="rep-search-input" id="rep-search-input" placeholder="Search student name or register no…" autocomplete="off">
+            <button type="button" class="rep-search-clear" id="rep-search-clear" aria-label="Clear search" title="Clear search" hidden>
+              <re-icon icon="x" size="13"></re-icon>
+            </button>
           </div>
-          <div style="display:flex;gap:16px;align-items:center;font-size:13px;font-weight:700;">
-            <span style="color:var(--tmu);">Total: <span id="rep-cnt-total" style="color:var(--td);">0</span></span>
-            <span style="color:#16a34a;">Present: <span id="rep-cnt-present">0</span></span>
-            <span style="color:#dc2626;">Absent: <span id="rep-cnt-absent">0</span></span>
+
+          <div class="rep-filter-pills" id="rep-filter-pills" role="group" aria-label="Filter by status">
+            <button type="button" class="rep-fpill act" data-rep-filter="All">All</button>
+            <button type="button" class="rep-fpill" data-rep-filter="Present">Present</button>
+            <button type="button" class="rep-fpill" data-rep-filter="Absent">Absent</button>
+            <button type="button" class="rep-fpill" data-rep-filter="OD">OD</button>
+          </div>
+
+          <div class="rep-bulk-acts">
+            <button type="button" class="rep-bulk-btn rep-bulk-present" data-action="mark-all-rep" data-status="Present">
+              <re-icon icon="check" size="14"></re-icon> All Present
+            </button>
+            <button type="button" class="rep-bulk-btn rep-bulk-absent" data-action="mark-all-rep" data-status="Absent">
+              <re-icon icon="x" size="14"></re-icon> All Absent
+            </button>
           </div>
         </div>
 
-        
-        <div style="background:#fff;border:1.5px solid var(--br);border-radius:14px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,0.03);margin-bottom:24px;">
-          <div style="overflow-x:auto;">
-            <table class="tbl" style="margin:0;">
+        <div class="rep-table-card">
+          <div class="rep-table-scroll">
+            <table class="tbl rep-tbl">
               <thead>
                 <tr>
-                  <th style="width:40px;text-align:center;">#</th>
-                  <th>Roll / Reg No</th>
+                  <th class="rep-col-idx">#</th>
+                  <th class="rep-col-reg">Roll / Reg No</th>
                   <th>Student Name</th>
-                  <th style="width:180px;text-align:center;">Attendance</th>
-                  <th>Remarks (Optional)</th>
+                  <th class="rep-col-att">Attendance</th>
+                  <th class="rep-col-rem">Remarks (Optional)</th>
                 </tr>
               </thead>
-              <tbody id="rep-student-tbody">
-                
-              </tbody>
+              <tbody id="rep-student-tbody"></tbody>
             </table>
           </div>
         </div>
 
-        
-        <div style="position:sticky;bottom:16px;background:#fff;border:1.5px solid var(--br);border-radius:14px;padding:16px 20px;box-shadow:0 6px 24px rgba(0,0,0,0.1);display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;z-index:90;">
-          <div>
-            <div style="font-size:11px;font-weight:700;color:var(--tdi);text-transform:uppercase;">Attendance Summary</div>
-            <div style="font-size:15px;font-weight:800;color:var(--td);margin-top:2px;">
-              <span id="rep-summary-text">0 of 0 Students Marked Present</span>
-            </div>
+        <div class="rep-submit-bar">
+          <div class="rep-submit-meta">
+            <div class="rep-submit-eyebrow">Headcount Verification</div>
+            <div class="rep-submit-main" id="rep-summary-text">0 Students in Roster</div>
+            <div class="rep-submit-sub" id="rep-summary-sub">Count students physically in the room — verified on submit.</div>
           </div>
-          <button class="btn-pri" id="btn-rep-proceed" data-action="open-rep-confirm-modal" style="font-size:13.5px;padding:10px 24px;font-weight:700;"><re-icon icon="shield" size="14"></re-icon> ️ Verify Physical Headcount &amp; Submit <re-icon icon="arrow-right"></re-icon></button>
+          <button type="button" class="btn-pri rep-submit-btn" id="btn-rep-proceed" data-action="open-rep-confirm-modal">
+            <re-icon icon="shield" size="15"></re-icon>
+            <span>Verify Physical Headcount &amp; Submit</span>
+            <re-icon icon="arrow-right" size="15"></re-icon>
+          </button>
         </div>
       </div>
 
@@ -750,7 +783,7 @@
   <div class="modal">
     <div class="modal-hd">
       <div class="modal-title"><re-icon icon="shield-lock" size="18"></re-icon> Change Password</div>
-      <button type="button" class="modal-close" data-action="close-modal" data-modal="m-chpw" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+      <button type="button" class="modal-close" data-action="close-modal" data-modal="m-chpw" aria-label="Close"></button>
     </div>
     <div id="chpw-err" class="err-msg"></div>
     <div class="fg">
@@ -788,7 +821,7 @@
   <div class="modal modal-lg">
     <div class="modal-hd">
       <div class="modal-title"><re-icon icon="lock" size="18"></re-icon> Recent sign-ins</div>
-      <button class="modal-close" data-action="close-modal" data-modal="m-activity" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+      <button class="modal-close" data-action="close-modal" data-modal="m-activity" type="button" aria-label="Close"></button>
     </div>
     <p style="font-size:13px;color:var(--tmu);margin-bottom:12px;">Your last 5 sign-ins. If one was not you, open its menu and choose Unknown login.</p>
     <div id="recent-logins"></div>
@@ -810,12 +843,9 @@
       <button type="button" class="modal-close" data-action="close-modal" data-modal="modal-rep-confirm" aria-label="Close"></button>
     </div>
     <div class="mp-note warn">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <span style="font-size:12.5px;font-weight:700;color:#92400e;">Marked Present Count:</span>
-        <span id="rep-verify-marked-display" style="font-size:22px;font-weight:900;color:#16a34a;">0</span>
-      </div>
-      <div style="font-size:11.5px;color:#b45309;line-height:1.4;">
-        <re-icon icon="alert-triangle"></re-icon> The physical count of students in class must exactly match your marked present count.
+      <div style="font-size:12.5px;color:#92400e;line-height:1.5;display:flex;align-items:flex-start;gap:8px;">
+        <re-icon icon="shield" size="15"></re-icon>
+        <span>Enter the exact number of students seated in the classroom right now. Your count will be verified securely on the server when you submit.</span>
       </div>
     </div>
 
@@ -844,7 +874,7 @@
       <div class="modal-title">
         <re-icon icon="users"></re-icon> Group On-Duty Team Details
       </div>
-      <button type="button" class="modal-close" data-action="close-modal" data-modal="modal-student-group-od" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+      <button type="button" class="modal-close" data-action="close-modal" data-modal="modal-student-group-od" aria-label="Close"></button>
     </div>
     <input type="hidden" id="st-god-invite-id" value="">
     <div class="fg">
@@ -911,7 +941,7 @@
       <div class="modal-title">
         <re-icon icon="trophy"></re-icon> Submit OD Event Outcome
       </div>
-      <button class="modal-close" data-action="close-modal" data-modal="modal-od-outcome" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+      <button class="modal-close" data-action="close-modal" data-modal="modal-od-outcome" type="button" aria-label="Close"></button>
     </div>
     
     <div style="font-size:12.5px;color:var(--tmu);margin-bottom:16px;">
@@ -952,7 +982,7 @@
       <div class="modal-title">
         <re-icon icon="refresh"></re-icon> Request Device Replacement
       </div>
-      <button class="modal-close" data-action="close-modal" data-modal="modal-replacement-request" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+      <button class="modal-close" data-action="close-modal" data-modal="modal-replacement-request" type="button" aria-label="Close"></button>
     </div>
 
     <div class="mp-note info">
@@ -996,7 +1026,7 @@
           <div class="modal-sub">Declare periods you cannot attend; subject teacher will auto-mark you absent.</div>
         </div>
       </div>
-      <button class="modal-close" data-action="close-modal" data-modal="m-self-absent" aria-label="Close modal"><re-icon icon="x" size="18"></re-icon></button>
+      <button type="button" class="modal-close" data-action="close-modal" data-modal="m-self-absent" aria-label="Close modal"></button>
     </div>
     <div class="modal-body">
       
@@ -1064,7 +1094,7 @@
 <script src="/js/core/notifications.page.js?v=20261226a"></script>
 <script src="/js/core/forgotPw.js?v=3.11.0"></script>
 <script src="/js/shared/recentLogins.shared.js?v=3.11.1"></script>
-<script src="/js/pages/student.page.js?v=3.16.0"></script>
+<script src="/js/pages/student.page.js?v=3.17.1"></script>
 <script src="/js/pages/student/sx.core.js"></script>
 <script src="/js/pages/student/sx.dashboard.js?v=20261223b"></script>
 <script src="/js/pages/student/sx.attendance.js?v=3.16.0"></script>

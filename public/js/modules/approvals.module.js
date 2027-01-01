@@ -733,10 +733,16 @@
               onDone: () => close()
             }, runSave);
           } else {
+            const origSaveText = saveBtn.textContent;
             saveBtn.disabled = true;
             saveBtn.textContent = 'Validating & Saving…';
-            await runSave();
-            close();
+            try {
+              await runSave();
+              close();
+            } finally {
+              saveBtn.disabled = false;
+              saveBtn.textContent = origSaveText;
+            }
           }
         } catch (err) {
           if (typeof dbToast === 'function') dbToast('Couldn’t update the effective date', 'error', err);

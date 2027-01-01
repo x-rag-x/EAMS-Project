@@ -39,6 +39,10 @@ async function withBtn(btn, options, task) {
     clearTimeout(btn._btnRevertTimer);
     btn._btnRevertTimer = null;
   }
+  if (btn._btnBusyTimer) {
+    clearTimeout(btn._btnBusyTimer);
+    btn._btnBusyTimer = null;
+  }
   if (btn.parentNode) {
     var prevErr = btn.parentNode.querySelector('.btn-error-msg');
     if (prevErr) prevErr.remove();
@@ -92,6 +96,7 @@ async function withBtn(btn, options, task) {
   var busyTimer = maxBusyMs > 0 ? setTimeout(function() {
     if (settled) return;
     settled = true;
+    btn._btnBusyTimer = null;
     if (btn.isConnected === false) return;
     btn.classList.remove('is-busy');
     btn.classList.add('is-error');
@@ -111,10 +116,14 @@ async function withBtn(btn, options, task) {
       }, failMs);
     }
   }, maxBusyMs) : null;
+  btn._btnBusyTimer = busyTimer;
 
   try {
     var result = await task();
     if (busyTimer) { clearTimeout(busyTimer); busyTimer = null; }
+    if (btn._btnBusyTimer === null && settled) return result;
+    btn._btnBusyTimer = null;
+    if (settled) return result;
     settled = true;
 
     if (btn.isConnected === false) {
@@ -147,6 +156,8 @@ async function withBtn(btn, options, task) {
     return result;
   } catch (err) {
     if (busyTimer) { clearTimeout(busyTimer); busyTimer = null; }
+    if (settled) throw err;
+    btn._btnBusyTimer = null;
     settled = true;
     if (btn.isConnected === false) throw err;
 

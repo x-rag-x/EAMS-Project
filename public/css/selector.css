@@ -353,7 +353,7 @@ body.hb {
   .hb-chip { max-width: 88%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .hb-shell *, .hb-shell *::before, .hb-find-box *, .hb-find-box *::before, .hb-find-box::backdrop { animation: none !important; transition: none !important; }
+  .hb-shell *:not(:where(.db-spin, .btn-spinner, .spin, .spin svg)), .hb-shell *::before, .hb-find-box *:not(:where(.db-spin, .btn-spinner, .spin, .spin svg)), .hb-find-box *::before, .hb-find-box::backdrop { animation: none !important; transition: none !important; }
 }
 
 /* Mobile-only Hub elements stay hidden on desktop (>= 769px) */

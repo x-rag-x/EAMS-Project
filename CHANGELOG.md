@@ -1,3 +1,23 @@
+## 🔹 `v3.18` — 01 January 2027 *(Bug Fixes & Improvements)*
+
+Bug fixes and polish across portals, double slots, device registration, exports, and buttons following `v3.17`.
+
+- App Hub Quick Actions & HOD Tab Cleanup
+- Double-Slot & Lab Block Sync, Counts, Alerts & Live Cards
+- Advisor *Device Reg*, Mobile Key 400 Fix & One-Time Password Flow
+- OD & Activities and Management Tools UI Redesign
+- Super Admin Timetable 403 & Controller Auto-Translate Fix
+- Teacher PDF Export, My Classes Filter & Profile *Home* Fix
+- Leave Review Redesign, Advisor 403 Fix & Approvals Skeleton
+- Overdue Prompt, Rep Share Highlights, Save Progress & *View* Tabs
+- Student Rep Attendance Redesign & Server-Only Headcount Check
+- Frozen Spinners, Stuck-Button Watchdogs & Disabled Tooltips
+- Mobile Launcher, Period Strip & Low-Data Loading States
+
+### `Total 99 Files changed and updated in v3.18`
+
+---
+
 ## 🔹 `v3.17` — 30 December 2026 *(Mobile Layout & Frontend Fixes)*
 
 This release rolls out redesigned Student, Teacher, Sign-in, and App Hub phone layouts (leaving desktop unchanged) with a floating dark-green pill dock, interactive period bars, and a semi-circular attendance arc gauge. It also fixes smart board QR timing, wraps *Subjects Manager* actions on narrow screens, fixes verified styling and live-board message bugs.

@@ -22,7 +22,8 @@ function deriveSessionState(session, nowInput = new Date(), settings = {}) {
       minute: '2-digit',
       hour12: false
     }).formatToParts(d);
-    const hour = parts.find(p => p.type === 'hour')?.value || '00';
+    const rawHour = parts.find(p => p.type === 'hour')?.value || '00';
+    const hour = rawHour === '24' ? '00' : rawHour;
     const min = parts.find(p => p.type === 'minute')?.value || '00';
     nowHM = `${hour.padStart(2, '0')}:${min.padStart(2, '0')}`;
   }
@@ -118,7 +119,8 @@ function deriveSessionState(session, nowInput = new Date(), settings = {}) {
         minute: '2-digit',
         hour12: false
       }).formatToParts(savedDate);
-      const sH = savedParts.find(p => p.type === 'hour')?.value || '00';
+      const rawSH = savedParts.find(p => p.type === 'hour')?.value || '00';
+      const sH = rawSH === '24' ? '00' : rawSH;
       const sM = savedParts.find(p => p.type === 'minute')?.value || '00';
       const savedMin = toMinutes(`${sH}:${sM}`);
       minutesAfter = Math.max(0, savedMin - startMinutes);

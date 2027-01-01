@@ -243,8 +243,7 @@
   color: var(--td);
 }
 .modal-sub{font-size:11px;color:var(--tmu);margin-top:2px;}
-.modal-close{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px;cursor:pointer;color:var(--gD,#1b5e20);flex-shrink:0;margin-left:8px;border:1px solid rgba(27,94,32,0.22);background:var(--gLt,#e8f5e9);transition:all .2s;}
-.modal-close:hover{background:var(--gP);}
+/* .modal-close styling is unified in base.css / popup.css (Add Student 'x') */
 .mbody{padding:20px 22px;overflow-y:auto;flex:1;}
 .modal-actions,.modal-ft{padding:14px 22px;border-top:1px solid var(--brl);display:flex;justify-content:flex-end;gap:8px;}
 .btn-form-pri{background:var(--gD);color:#fff;border:none;border-radius:10px;padding:9px 20px;font-size:13px;font-weight:600;cursor:pointer;font-family:'Poppins',sans-serif;}
@@ -1840,7 +1839,7 @@
 .dv-req { color: #dc2626; }
 
 #m-faculty-group-od .mp-bd > div + div, #m-faculty-group-od [id^="panel-god"] > * + * { margin-top: 14px; }
-#m-hard-overdue { --mp-veil: rgba(69, 10, 10, .62); }
+#m-hard-overdue { --mp-veil: rgba(16, 42, 20, .48); }
 #hard-problem-form { margin-top: 14px; }
 #hard-problem-form .fg + .fg { margin-top: 14px; }
 .odv-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 14px 0; padding: 14px 16px; border: 1px solid var(--br); border-radius: 14px; font-size: 13px; }
@@ -2554,14 +2553,479 @@ button.att-method-card {
 }
 .classes-shared-filter {
   background: #ffffff;
-  border: 1px solid var(--br, #e2e8f0);
-  border-radius: 12px;
+  border: 1px solid var(--br, #d5e2d5);
+  border-radius: 14px;
   padding: 14px 18px;
   margin-bottom: 16px;
   display: flex;
-  align-items: center;
-  gap: 12px;
+  align-items: flex-end;
+  gap: 14px;
   flex-wrap: wrap;
+  box-shadow: 0 1px 3px rgba(16, 42, 20, 0.04);
+}
+.classes-shared-filter .fg {
+  margin-bottom: 0;
+  gap: 6px;
+  min-width: 0;
+}
+.classes-shared-filter .fl {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.65px;
+  color: var(--tmu, #4f6452);
+  line-height: 1.2;
+}
+.classes-shared-filter .fc {
+  height: 40px;
+  min-height: 40px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1.5px solid var(--br, #d5e2d5);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--td, #1a2e1a);
+  box-sizing: border-box;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+.classes-shared-filter .fc:hover:not(:disabled) {
+  border-color: var(--gM, #2e7d32);
+  background-color: #fbfdfb;
+}
+.classes-shared-filter .fc:focus {
+  border-color: var(--gD, #1b5e20);
+  box-shadow: 0 0 0 3px rgba(46, 125, 50, 0.12);
+  outline: none;
+}
+.classes-shared-filter .mc-fg-class {
+  flex: 1 1 200px;
+  min-width: 190px;
+}
+.classes-shared-filter .mc-fg-subject {
+  flex: 1 1 200px;
+  min-width: 185px;
+}
+.classes-shared-filter .mc-fg-date {
+  flex: 0 0 158px;
+  min-width: 148px;
+}
+.classes-shared-filter .mc-fg-threshold {
+  flex: 0 0 152px;
+  min-width: 140px;
+}
+.classes-shared-filter .mc-fg-search {
+  flex: 1.3 1 240px;
+  min-width: 220px;
+}
+/* Balanced two-control layout on Student Directory */
+.classes-shared-filter[data-tab="stu"] .mc-fg-class {
+  flex: 0 1 290px;
+  min-width: 220px;
+}
+.classes-shared-filter[data-tab="stu"] .mc-fg-search {
+  flex: 1 1 320px;
+  min-width: 240px;
+}
+.mc-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+.mc-search-ico {
+  position: absolute;
+  left: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--tmu, #64748b);
+  pointer-events: none;
+  transition: color 0.16s ease;
+}
+.mc-search-wrap:focus-within .mc-search-ico {
+  color: var(--gD, #1b5e20);
+}
+.classes-shared-filter #mc-filter-search {
+  padding: 0 34px 0 36px;
+}
+.classes-shared-filter #mc-filter-search::placeholder {
+  color: #8b9a8d;
+  font-weight: 400;
+}
+.mc-search-clear {
+  position: absolute;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--tmu, #64748b);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+.mc-search-clear[hidden] {
+  display: none;
+}
+.mc-search-clear:hover {
+  background: #edf2ed;
+  color: var(--td, #1a2e1a);
+}
+@media (max-width: 680px) {
+  .classes-shared-filter[data-tab="stu"] .mc-fg-class,
+  .classes-shared-filter[data-tab="stu"] .mc-fg-search,
+  .classes-shared-filter .mc-fg-class,
+  .classes-shared-filter .mc-fg-subject,
+  .classes-shared-filter .mc-fg-search {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .classes-shared-filter .mc-fg-date,
+  .classes-shared-filter .mc-fg-threshold {
+    flex: 1 1 calc(50% - 7px);
+    min-width: 0;
+  }
+}
+
+/* ══ STUDENT LEAVE QUERY MODAL (SPLIT REVIEW SHEET) ══ */
+#m-leave-review .lr-modal {
+  width: min(780px, calc(100vw - 28px));
+  max-width: 780px;
+  border-radius: 20px;
+  overflow: hidden;
+  border: 1px solid #d9e4db;
+  background: #ffffff;
+  box-shadow: 0 28px 70px rgba(15, 38, 19, 0.22), 0 8px 20px rgba(15, 38, 19, 0.08);
+}
+#m-leave-review .lr-modal-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 18px 24px 16px;
+  border-bottom: 1px solid #e7efe8;
+  background: #fafcfa;
+}
+#m-leave-review .lr-head-main {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+}
+#m-leave-review .lr-head-ic {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: #e9f5ea;
+  border: 1px solid #c9e4cb;
+  color: var(--gD, #1b5e20);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+#m-leave-review .lr-head-text {
+  min-width: 0;
+}
+#m-leave-review .modal-title {
+  font-size: 17.5px;
+  font-weight: 800;
+  line-height: 1.2;
+  color: #102a14;
+  letter-spacing: -0.015em;
+  display: block;
+}
+#m-leave-review .modal-sub {
+  margin-top: 3px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #546858;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* .lr-close-btn styling is unified in base.css / popup.css (Add Student 'x') */
+#m-leave-review .lr-mbody {
+  padding: 20px 24px 18px;
+  max-height: calc(100vh - 190px);
+  overflow-y: auto;
+}
+#m-leave-review .lr-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.22fr) minmax(0, 0.98fr);
+  gap: 18px;
+  align-items: start;
+}
+#m-leave-review .lr-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+#m-leave-review .lr-detail-card {
+  background: #ffffff;
+  border: 1px solid #e1ebe2;
+  border-radius: 14px;
+  padding: 16px 18px;
+}
+#m-leave-review .lr-detail-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+#m-leave-review .lr-category-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #e9f6eb;
+  color: #166534;
+  border: 1px solid #c3e6c8;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+#m-leave-review .lr-days-badge {
+  display: inline-flex;
+  align-items: center;
+  background: #f4f7f4;
+  color: #243828;
+  border: 1px solid #dce6dd;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+#m-leave-review .lr-dates-display {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #102a14;
+  margin-bottom: 12px;
+}
+#m-leave-review .lr-reason-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: #6b7d6e;
+  margin-bottom: 6px;
+}
+#m-leave-review .lr-reason-display {
+  font-size: 13px;
+  color: #2c3e2f;
+  line-height: 1.55;
+  background: #f6faf6;
+  border: none;
+  border-left: 3px solid #2e7d32;
+  border-radius: 0 9px 9px 0;
+  padding: 11px 14px;
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  word-break: break-word;
+}
+/* Unified 2×2 Metrics Panel (no rainbow stripes) */
+#m-leave-review .lr-stats-panel {
+  background: #f7faf7;
+  border: 1px solid #e1ebe2;
+  border-radius: 14px;
+  overflow: hidden;
+}
+#m-leave-review .lr-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
+  margin: 0;
+}
+#m-leave-review .lr-stat-card {
+  padding: 13px 12px 12px;
+  text-align: center;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  position: relative;
+}
+#m-leave-review .lr-stat-card:nth-child(1),
+#m-leave-review .lr-stat-card:nth-child(2) {
+  border-bottom: 1px solid #e4ede5;
+}
+#m-leave-review .lr-stat-card:nth-child(odd) {
+  border-right: 1px solid #e4ede5;
+}
+#m-leave-review .lr-stat-val {
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 3px;
+}
+#m-leave-review .lr-stat-pct .lr-stat-val { color: var(--gD, #1b5e20); }
+#m-leave-review .lr-stat-classes .lr-stat-val { color: #1e293b; }
+#m-leave-review .lr-stat-leaves .lr-stat-val { color: #b45309; }
+#m-leave-review .lr-stat-od .lr-stat-val { color: #6d28d9; }
+#m-leave-review .lr-stat-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  color: #647568;
+  text-transform: uppercase;
+  letter-spacing: 0.55px;
+  line-height: 1.2;
+}
+/* Compact Approval Timeline */
+#m-leave-review .lr-tracker-panel {
+  margin: 0;
+}
+#m-leave-review .lr-tracker-panel:empty {
+  display: none;
+}
+#m-leave-review .lr-tracker-panel > * {
+  background: #ffffff !important;
+  border: 1px solid #e1ebe2 !important;
+  border-radius: 14px !important;
+  padding: 12px 14px !important;
+  margin: 0 !important;
+}
+#m-leave-review .lr-remarks-section {
+  margin: 0;
+}
+#m-leave-review .lr-remarks-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.55px;
+  text-transform: uppercase;
+  color: #4f6452;
+  margin-bottom: 6px;
+}
+#m-leave-review .lr-opt {
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  color: #7c8d7f;
+}
+#m-leave-review .lr-remarks-input {
+  width: 100%;
+  height: 42px;
+  padding: 0 13px;
+  border-radius: 10px;
+  border: 1.5px solid #d1ddd2;
+  background: #ffffff;
+  font-size: 13px;
+  color: #102a14;
+  outline: none !important;
+  box-shadow: none;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+#m-leave-review .lr-remarks-input::placeholder {
+  color: #8b9a8d;
+}
+#m-leave-review .lr-remarks-input:hover {
+  border-color: var(--gM, #2e7d32);
+}
+#m-leave-review .lr-remarks-input:focus {
+  border-color: var(--gD, #1b5e20);
+  box-shadow: 0 0 0 3px rgba(46, 125, 50, 0.12);
+  outline: none !important;
+}
+#m-leave-review .lr-history-section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #e7efe8;
+}
+#m-leave-review .lr-history-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #4f6452;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#m-leave-review .lr-history-list {
+  max-height: 138px;
+  overflow-y: auto;
+  border: 1px solid #e1ebe2;
+  border-radius: 11px;
+  background: #ffffff;
+}
+#m-leave-review .lr-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 24px 16px;
+  border-top: 1px solid #e7efe8;
+  background: #fafcfa;
+  margin-top: 0;
+}
+#m-leave-review .lr-action-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#m-leave-review .lr-modal-actions button {
+  min-height: 40px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+#m-leave-review .lr-modal-actions .btn-form-ghost {
+  background: #ffffff;
+  border: 1px solid #d5dfd6;
+  color: #243627;
+}
+#m-leave-review .lr-modal-actions .btn-form-ghost:hover {
+  background: #f2f6f2;
+  border-color: #b8c9ba;
+}
+#m-leave-review .lr-modal-actions .btn-form-del {
+  background: #fff5f5;
+  border: 1px solid #fecaca;
+  color: #dc2626;
+}
+#m-leave-review .lr-modal-actions .btn-form-del:hover {
+  background: #fee2e2;
+  border-color: #fca5a5;
+}
+#m-leave-review .lr-modal-actions .btn-form-pri {
+  background: linear-gradient(135deg, #2e7d32, #1b5e20);
+  border: 1px solid #1b5e20;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(27, 94, 32, 0.22);
+}
+#m-leave-review .lr-modal-actions .btn-form-pri:hover {
+  filter: brightness(1.04);
+  box-shadow: 0 6px 16px rgba(27, 94, 32, 0.28);
+}
+@media (max-width: 720px) {
+  #m-leave-review .lr-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  #m-leave-review .lr-modal-actions {
+    flex-wrap: wrap;
+  }
+  #m-leave-review .lr-action-right {
+    margin-left: auto;
+  }
 }
 
 /* Micro-animations */
@@ -3438,6 +3902,141 @@ button.att-method-card {
   }
 }
 
+/* ══ APPROVALS INBOX SKELETON LOADING ══ */
+@keyframes apprSkelShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+.appr-skel-box {
+  display: block;
+  border-radius: 8px;
+  background: linear-gradient(90deg, #edf2ee 25%, #f6faf7 50%, #edf2ee 75%);
+  background-size: 200% 100%;
+  animation: apprSkelShimmer 1.35s ease-in-out infinite;
+}
+.appr-skel-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+  background: #ffffff;
+  border: 1px solid #e1ebe2;
+  border-radius: 16px;
+}
+.appr-skel-cb {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+.appr-skel-av {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  flex-shrink: 0;
+}
+.appr-skel-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.appr-skel-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.appr-skel-title {
+  width: 140px;
+  height: 14px;
+}
+.appr-skel-reg {
+  width: 96px;
+  height: 12px;
+  border-radius: 6px;
+}
+.appr-skel-pill {
+  width: 68px;
+  height: 18px;
+  border-radius: 999px;
+}
+.appr-skel-line {
+  width: 65%;
+  height: 12px;
+}
+.appr-skel-meta {
+  width: 108px;
+  height: 11px;
+}
+.appr-skel-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.appr-skel-act {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+}
+.appr-skel-insp {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.appr-skel-insp-hd {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.appr-skel-av-lg {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  flex-shrink: 0;
+}
+.appr-skel-insp-id {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+}
+.appr-skel-insp-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.appr-skel-kv {
+  height: 58px;
+  border-radius: 12px;
+}
+.appr-skel-note {
+  height: 76px;
+  border-radius: 12px;
+}
+.appr-skel-insp-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid #edf2ee;
+}
+.appr-skel-btn {
+  flex: 1;
+  height: 40px;
+  border-radius: 999px;
+}
+.appr-skel-btn-sm {
+  width: 104px;
+  height: 40px;
+  border-radius: 999px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .appr-skel-box { animation: none; }
+}
+
 /* ══ SKELETONS, EMPTY & ERROR STATES ══ */
 @keyframes uiSkeletonShimmer {
   0% { transform: translateX(-100%); }
@@ -3718,7 +4317,7 @@ button.att-method-card {
 
 /* Reduced Motion Compliance */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *:not(:where(.db-spin, .btn-spinner, .muster-export-spinner, .spinner, .spin, .dev-spinner, .rp-spinner, .ts-spinner, .ta-spin, .sx-spin, .ug-inline-spin, .arc-dot, .spin svg)), *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

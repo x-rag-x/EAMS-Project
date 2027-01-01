@@ -286,6 +286,56 @@
     return hint ? cleanText(hint.textContent) : '';
   }
 
+  function explainByContext(text, el) {
+    var s = String(text || '').toLowerCase();
+    if (/\bapproved\b/.test(s)) {
+      return { title: 'Already approved', body: 'This item has already been approved and cannot be approved again.' };
+    }
+    if (/\brejected\b/.test(s)) {
+      return { title: 'Already rejected', body: 'This item has already been rejected and cannot be rejected again.' };
+    }
+    if (/\bcancelled\b|\bcanceled\b/.test(s)) {
+      return { title: 'Cancelled', body: 'This item has been cancelled and can no longer be changed.' };
+    }
+    if (/\bfinal semester\b/.test(s)) {
+      return { title: 'Final semester reached', body: 'This batch is already in its final semester and cannot be advanced further.' };
+    }
+    if (/\bboard is disabled\b|\bdevice is disabled\b/.test(s)) {
+      return { title: 'Board is disabled', body: 'Enable this smart board in Board Settings before opening its display.' };
+    }
+    if (/\bresolve\b.*\bflag|\bflagged student/.test(s)) {
+      return { title: 'Resolve flagged students first', body: 'Review and decide on every flagged student in the list before saving attendance.' };
+    }
+    if (/\bundo\b/.test(s)) {
+      return { title: 'Nothing to undo', body: 'There are no earlier unsaved changes to undo yet.' };
+    }
+    if (/\bredo\b/.test(s)) {
+      return { title: 'Nothing to redo', body: 'There are no undone changes to reapply right now.' };
+    }
+    if (/\bpermission\b|\bnot allowed\b|\bunauthorized\b|\bno access\b|\bread[- ]only\b|\bview[- ]only\b/.test(s)) {
+      return { title: 'Restricted by permissions', body: 'Your account role does not have permission to change this item.' };
+    }
+    if (/\bsaving\b|\bloading\b|\bprocessing\b|\bsubmitting\b|\bworking\b|\bplease wait\b/.test(s)) {
+      return { title: 'Action in progress', body: 'Wait for the current operation to finish before trying again.' };
+    }
+    if (/\brequired\b|\bfill\b|\benter\b|\bchoose\b|\bselect\b/.test(s)) {
+      return { title: 'Complete required fields', body: 'Fill in the required details first to enable this action.' };
+    }
+    if (/\bno changes\b|\bunchanged\b/.test(s)) {
+      return { title: 'No changes yet', body: 'Make at least one change before saving or submitting.' };
+    }
+    if (/\bclosed\b|\bexpired\b|\bended\b|\barchived\b/.test(s)) {
+      return { title: 'Closed', body: 'This record or window is closed and no longer accepts changes.' };
+    }
+    if (/\bpending\b|\bawaiting\b|\bin review\b|\bunder review\b/.test(s)) {
+      return { title: 'Awaiting review', body: 'This item is waiting for a decision and cannot be modified right now.' };
+    }
+    if (/\blocked\b/.test(s) || el.classList.contains('is-locked') || el.classList.contains('muster-feature-locked-tab')) {
+      return { title: 'Locked', body: 'This control is locked by an active rule, status, or permission setting.' };
+    }
+    return null;
+  }
+
   function describeDisabled(el) {
     var explicitReason = cleanText(el.getAttribute('data-disabled-reason'));
     var explicitTitle = cleanText(el.getAttribute('data-disabled-title'));
@@ -300,15 +350,6 @@
       };
     }
 
-    if (stashedTitle) {
-      var shortTitle = stashedTitle.length <= 42 && stashedTitle.indexOf('.') === -1 && stashedTitle.indexOf(':') === -1;
-      return {
-        title: explicitTitle || (shortTitle ? stashedTitle : 'Why this is disabled'),
-        body: shortTitle ? 'This option is currently disabled and cannot be used right now.' : stashedTitle,
-        foot: explicitFoot
-      };
-    }
-
     var desc = describeByText(el);
     if (desc) {
       return { title: explicitTitle || 'Why this is disabled', body: desc, foot: explicitFoot };
@@ -319,30 +360,39 @@
       return { title: explicitTitle || 'Why this is disabled', body: hint, foot: explicitFoot };
     }
 
-    var label = cleanText(el.getAttribute('aria-label') || (el.tagName === 'BUTTON' ? el.textContent : '')).toLowerCase();
-    if (/\bapproved\b/.test(label)) {
-      return { title: 'Already approved', body: 'This item has already been approved, so no further action is needed.', foot: '' };
+    var label = cleanText(el.getAttribute('aria-label') || (el.tagName === 'BUTTON' ? el.textContent : ''));
+    if (stashedTitle) {
+      var matched = explainByContext(stashedTitle, el);
+      if (matched) {
+        return {
+          title: explicitTitle || matched.title,
+          body: matched.body,
+          foot: explicitFoot
+        };
+      }
+      // Show the actual reason text instead of replacing a short title with a generic default message
+      return {
+        title: explicitTitle || 'Why this is disabled',
+        body: stashedTitle,
+        foot: explicitFoot
+      };
     }
-    if (/\brejected\b/.test(label)) {
-      return { title: 'Already rejected', body: 'This item has already been rejected, so no further action is needed.', foot: '' };
+
+    var fromLabel = explainByContext(label, el);
+    if (fromLabel) {
+      return {
+        title: explicitTitle || fromLabel.title,
+        body: fromLabel.body,
+        foot: explicitFoot
+      };
     }
-    if (/\bfinal semester\b/.test(label)) {
-      return { title: 'Final semester reached', body: 'This batch is already in its final semester and cannot be advanced further.', foot: '' };
+
+    if (explicitTitle) {
+      var fromTitle = explainByContext(explicitTitle, el);
+      return fromTitle ? { title: explicitTitle, body: fromTitle.body, foot: explicitFoot } : null;
     }
-    if (/\blocked\b/.test(label) || el.classList.contains('is-locked') || el.classList.contains('muster-feature-locked-tab')) {
-      return { title: 'Locked', body: 'This option is currently locked and cannot be changed right now.', foot: '' };
-    }
-    if (el.tagName === 'SELECT') {
-      return { title: 'Selection locked', body: 'This dropdown is currently disabled and cannot be changed right now.', foot: '' };
-    }
-    if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
-      return { title: 'Field locked', body: 'This field is currently disabled and cannot be edited right now.', foot: '' };
-    }
-    return {
-      title: explicitTitle || 'Currently unavailable',
-      body: 'This option is currently disabled and cannot be used right now.',
-      foot: ''
-    };
+    // No specific reason exists: do not pop up a generic default message
+    return null;
   }
 
   function positionTip(el) {
@@ -368,6 +418,7 @@
     if (!force && (!hasMouse || !isPointerDirectlyOver(el, lastX, lastY))) return hide();
     suppressNativeTitle(el);
     var info = describeDisabled(el);
+    if (!info) return hide();
     buildTip();
     anchor = el;
     pendingEl = el;

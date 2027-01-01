@@ -29,7 +29,7 @@
 .ss-more[hidden] { display: none; }
 .ss-dialog { width: min(860px, calc(100vw - 40px)); max-height: min(88vh, 900px); margin: auto; padding: 26px 30px; border: 0; border-radius: 20px; background: #fff; color: var(--td); font-family: var(--font); font-size: 13px; box-shadow: 0 24px 60px rgba(10, 40, 12, .28); }
 .ss-dialog::backdrop { background: rgba(10, 30, 12, .45); }
-.ss-x { float: right; width: 34px; height: 34px; border: 0; border-radius: 10px; background: var(--gP); font-size: 18px; cursor: pointer; }
+.ss-x { float: right; } /* visual styling unified in base.css (Add Student 'x') */
 .ss-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .ss-head h2 { font-size: 20px; }
 .ss-verdict { margin-bottom: 10px; padding: 11px 14px; border-radius: 12px; line-height: 1.5; }

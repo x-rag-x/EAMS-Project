@@ -3,6 +3,7 @@ const M = require('../models');
 const { broadcastSSE } = require('./eventBus');
 const { getSettings } = require('./settingsCache');
 const { getTodayIST } = require('../middleware/scope');
+const { groupSessionBlocks, blockPeriodLabel } = require('./sessionBlocks');
 
 /**
  * Convert HH:MM to minutes from midnight
@@ -23,7 +24,8 @@ function getCurrentTimeHM(d = new Date()) {
     minute: '2-digit',
     hour12: false
   }).formatToParts(d);
-  const h = parts.find(p => p.type === 'hour')?.value || '00';
+  const rawH = parts.find(p => p.type === 'hour')?.value || '00';
+  const h = rawH === '24' ? '00' : rawH;
   const m = parts.find(p => p.type === 'minute')?.value || '00';
   return `${h.padStart(2, '0')}:${m.padStart(2, '0')}`;
 }
@@ -125,11 +127,17 @@ async function evaluateLiveAlerts(dateStr = null, nowInput = new Date(), customS
       : turnoutSamples[mid];
   }
 
-  // Evaluate session-level rules
-  for (const session of sessions) {
-    const startMinutes = timeToMinutes(session.start);
+  // Evaluate session-level rules once per logical class block (doubles/labs count once from block start)
+  const sessionBlocks = groupSessionBlocks(sessions);
+  for (const block of sessionBlocks) {
+    const session = block.primary;
+    const pLabel = blockPeriodLabel(block.rows) || `P${session.periodNumber}`;
+    const savedRow = block.rows.find(r => r.attendance?.savedAt) || null;
+    const startedRow = block.rows.find(r => r.startClass?.at) || null;
+    const startMinutes = timeToMinutes(block.start);
     const isPastDeadline = currentMinutes > (startMinutes + deadlineMin);
-    const hasSavedAttendance = !!session.attendance?.savedAt;
+    const hasSavedAttendance = !!savedRow;
+    const blockAttendance = savedRow ? savedRow.attendance : session.attendance;
 
     // A1: Overdue Attendance
     if (session.slotType !== 'exam' && isPastDeadline && !hasSavedAttendance) {
@@ -142,8 +150,8 @@ async function evaluateLiveAlerts(dateStr = null, nowInput = new Date(), customS
           alertKey,
           ruleId: 'A1',
           rule: 'A1_OVERDUE_10MIN',
-          title: `Attendance Overdue: ${session.className} P${session.periodNumber}`,
-          message: `Attendance for ${session.className} (Period ${session.periodNumber} · ${session.subjectName || ''}) was not saved within 10 minutes of start (${session.start}). Currently ${minutesLate}m overdue.`,
+          title: `Attendance Overdue: ${session.className} ${pLabel}`,
+          message: `Attendance for ${session.className} (${pLabel} · ${session.subjectName || ''}) was not saved within ${deadlineMin} minutes of start (${block.start}). Currently ${minutesLate}m overdue.`,
           severity: 'critical',
           priority: 'high',
           deptCode: session.deptCode,
@@ -154,7 +162,8 @@ async function evaluateLiveAlerts(dateStr = null, nowInput = new Date(), customS
           context: {
             scheduledTeacher: session.scheduledTeacher,
             actualTeacher: session.actualTeacher,
-            start: session.start,
+            start: block.start,
+            periodNumbers: block.periodNumbers,
             minutesLate
           }
         };
@@ -168,33 +177,35 @@ async function evaluateLiveAlerts(dateStr = null, nowInput = new Date(), customS
         try { await alertDoc.save(); } catch (_) {}
       }
 
-      // Track teacher overdue periods for A10
+      // Track teacher overdue blocks for A10
       const teacherTrackId = session.actualTeacher?.trackId || session.scheduledTeacher?.trackId;
       if (teacherTrackId) {
         teacherOverdueCounts.set(teacherTrackId, (teacherOverdueCounts.get(teacherTrackId) || 0) + 1);
       }
     } else if (hasSavedAttendance) {
-      // Auto-resolve A1 if open
-      const alertKey = `A1:${targetDate}:${session.classId}:${session.periodNumber}`;
+      // Auto-resolve A1 if open on any period in the block
       if (isDbConnected && M.Alert && M.Alert.findOneAndUpdate) {
-        try {
-          const alertDoc = await M.Alert.findOneAndUpdate(
-            { alertKey, status: 'active' },
-            {
-              status: 'resolved',
-              resolvedAt: new Date(),
-              autoResolved: true
-            },
-            { returnDocument: 'after' }
-          );
-          if (alertDoc) {
-            broadcastSSE('alert.resolved', { alertId: alertDoc._id, alertKey }, session.deptCode);
-          }
-        } catch (_) {}
+        for (const pNum of block.periodNumbers) {
+          const alertKey = `A1:${targetDate}:${session.classId}:${pNum}`;
+          try {
+            const alertDoc = await M.Alert.findOneAndUpdate(
+              { alertKey, status: 'active' },
+              {
+                status: 'resolved',
+                resolvedAt: new Date(),
+                autoResolved: true
+              },
+              { returnDocument: 'after' }
+            );
+            if (alertDoc) {
+              broadcastSSE('alert.resolved', { alertId: alertDoc._id, alertKey }, session.deptCode);
+            }
+          } catch (_) {}
+        }
       }
 
       // A2: Saved without Start-class tap or outside campus
-      const startClass = session.startClass;
+      const startClass = startedRow ? startedRow.startClass : session.startClass;
       if (!startClass || startClass.geo === 'outside' || startClass.geo === 'denied') {
         const alertKeyA2 = `A2:${targetDate}:${session.classId}:${session.periodNumber}`;
         let existingA2 = null;
@@ -210,8 +221,8 @@ async function evaluateLiveAlerts(dateStr = null, nowInput = new Date(), customS
             alertKey: alertKeyA2,
             ruleId: 'A2',
             rule: 'A2_OUTSIDE_GEOFENCE',
-            title: `Punctuality Flag: ${session.className} P${session.periodNumber}`,
-            message: `Attendance marked for ${session.className} P${session.periodNumber}, but ${reason}.`,
+            title: `Punctuality Flag: ${session.className} ${pLabel}`,
+            message: `Attendance marked for ${session.className} ${pLabel}, but ${reason}.`,
             severity: 'info',
             priority: 'low',
             deptCode: session.deptCode,
@@ -221,7 +232,8 @@ async function evaluateLiveAlerts(dateStr = null, nowInput = new Date(), customS
             status: 'active',
             context: {
               teacher: session.actualTeacher || session.scheduledTeacher,
-              geo: startClass?.geo || 'none'
+              geo: startClass?.geo || 'none',
+              periodNumbers: block.periodNumbers
             }
           };
 
@@ -239,8 +251,8 @@ async function evaluateLiveAlerts(dateStr = null, nowInput = new Date(), customS
       }
 
       // A5: Low Presence (< lowPresenceThreshold% or >= baselineDropPts below median)
-      const total = session.attendance?.total || 0;
-      const present = session.attendance?.present || 0;
+      const total = blockAttendance?.total || 0;
+      const present = blockAttendance?.present || 0;
       if (total > 0) {
         const turnoutPct = (present / total) * 100;
         const dropBelowMedian = classMedianPct !== null ? (classMedianPct - turnoutPct) : 0;
@@ -288,38 +300,39 @@ async function evaluateLiveAlerts(dateStr = null, nowInput = new Date(), customS
       }
     }
 
-    // A7: Room Clash Detection
-    if (session.room) {
-      const roomKey = `${session.room}:P${session.periodNumber}`;
+    // A7: Room Clash Detection (check every period row in the block, not only the first period)
+    for (const row of block.rows) {
+      if (!row.room) continue;
+      const roomKey = `${row.room}:P${row.periodNumber}`;
       if (roomSlotMap.has(roomKey)) {
         const clashingSession = roomSlotMap.get(roomKey);
-        const alertKeyA7 = `A7:${targetDate}:${session.room}:P${session.periodNumber}`;
+        const alertKeyA7 = `A7:${targetDate}:${row.room}:P${row.periodNumber}`;
         const existingA7 = await safeFindAlert({ alertKey: alertKeyA7 });
         if (!existingA7) {
           const a7 = await safeCreateAlert({
             alertKey: alertKeyA7,
             ruleId: 'A7',
             rule: 'A7_ROOM_CONFLICT',
-            title: `Room Conflict: ${session.room} P${session.periodNumber}`,
-            message: `Room ${session.room} is simultaneously assigned to ${session.className} and ${clashingSession.className} in Period ${session.periodNumber}.`,
+            title: `Room Conflict: ${row.room} P${row.periodNumber}`,
+            message: `Room ${row.room} is simultaneously assigned to ${row.className} and ${clashingSession.className} in Period ${row.periodNumber}.`,
             severity: 'critical',
             priority: 'high',
-            deptCode: session.deptCode,
-            classId: String(session.classId),
-            sessionId: session._id,
+            deptCode: row.deptCode,
+            classId: String(row.classId),
+            sessionId: row._id,
             audience: ['hod', 'ttc'],
             status: 'active',
             context: {
-              room: session.room,
-              periodNumber: session.periodNumber,
-              classes: [session.className, clashingSession.className]
+              room: row.room,
+              periodNumber: row.periodNumber,
+              classes: [row.className, clashingSession.className]
             }
           });
           generatedAlerts.push(a7);
-          try { broadcastSSE('alert.new', a7, session.deptCode); } catch (_) {}
+          try { broadcastSSE('alert.new', a7, row.deptCode); } catch (_) {}
         }
       } else {
-        roomSlotMap.set(roomKey, session);
+        roomSlotMap.set(roomKey, row);
       }
     }
   }

@@ -628,15 +628,7 @@
   cursor: pointer;
 }
 
-.ts-icon-close {
-  border: none;
-  background: transparent;
-  font-size: 20px;
-  line-height: 1;
-  cursor: pointer;
-  color: #5c7061;
-  padding: 2px 6px;
-}
+/* .ts-icon-close styling is unified in base.css (Add Student 'x') */
 
 .ts-comments-filter-bar {
   padding: 9px 16px;

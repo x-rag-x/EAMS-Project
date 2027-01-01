@@ -868,7 +868,8 @@
       if (u && u.role === 'student') {
         home.remove();
       } else if (home.getAttribute('aria-current') !== 'page') {
-        home.setAttribute('href', homeTarget(u));
+        var customHome = typeof config.homeUrl === 'function' ? config.homeUrl(u) : config.homeUrl;
+        home.setAttribute('href', customHome || homeTarget(u));
       }
     }
     syncShortcut(prof);

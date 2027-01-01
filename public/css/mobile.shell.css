@@ -714,11 +714,11 @@ html.mob .modal-bg > .modal .modal-title {
 }
 html.mob .modal-bg > .modal .modal-sub { font-size: 13px; color: var(--soft); }
 html.mob .modal-bg > .modal .modal-close {
-  flex: none; display: inline-grid; place-items: center; width: 46px !important; height: 46px !important;
-  margin: 0; padding: 0; border: 0; border-radius: 23px; background: none; color: var(--td);
-  font-size: 20px; line-height: 1; cursor: pointer; transform: none; transition: background .18s;
+  flex: none; display: inline-grid; place-items: center; width: 46px !important; min-width: 46px; height: 46px !important; min-height: 46px;
+  margin: 0; padding: 0; border: 1px solid rgba(27, 94, 32, .22); border-radius: 8px; background: var(--mp-tint, var(--gLt, #e8f5e9)); color: var(--mp-main, var(--gD, #1b5e20));
+  font-size: 0; line-height: 0; cursor: pointer; transform: none; transition: background-color .15s, border-color .15s, color .15s;
 }
-html.mob .modal-bg > .modal .modal-close:active { background: rgba(76, 175, 80, .24); }
+html.mob .modal-bg > .modal .modal-close:active { background: rgba(27, 94, 32, .14); border-color: rgba(27, 94, 32, .38); transform: scale(.94); }
 html.mob .modal-bg > .modal :is(.modal-ft, .modal-actions) { display: flex; flex-wrap: wrap; gap: 10px; }
 html.mob .modal-bg > .modal :is(.modal-ft, .modal-actions) > button { flex: 1 1 auto; margin: 0; }
 html.mob .modal-bg > .modal .fg { gap: 8px; margin: 0 0 20px !important; }
@@ -745,7 +745,7 @@ html.mob [data-pop] { --mp-pad: 24px; }
 html.mob [data-pop]:not(#_#_) > .mp-card { padding: 0 0 env(safe-area-inset-bottom, 0px) !important; border-radius: 32px 32px 0 0; overflow: hidden; }
 html.mob [data-pop]:not(#_#_) .mp-hd { min-height: 68px; margin: 0 !important; padding: 20px 10px 8px 24px; border-bottom: 0; }
 html.mob [data-pop]:not(#_#_) .mp-ttl { font-size: 21px; font-weight: 700; letter-spacing: -.02em; }
-html.mob [data-pop]:not(#_#_) .mp-x { width: 46px !important; min-width: 46px; height: 46px !important; min-height: 46px; border-radius: 23px; }
+html.mob [data-pop]:not(#_#_) .mp-x { width: 46px !important; min-width: 46px; height: 46px !important; min-height: 46px; border-radius: 8px; }
 html.mob [data-pop]:not(#_#_) .mp-bd { padding: 4px 24px 16px; }
 html.mob [data-pop] .mp-bd > .mp-note:not(:last-child) { margin-bottom: 14px; }
 html.mob [data-pop] .btn-xs { flex: none; white-space: nowrap; }

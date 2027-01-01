@@ -29,6 +29,25 @@ body.modal-open {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+  /* Keep functional loading spinners visibly rotating (calm pace) instead of appearing frozen/stuck */
+  .db-spin,
+  .btn-spinner,
+  .muster-export-spinner,
+  .spinner,
+  .spin,
+  .spin svg,
+  .dev-spinner,
+  .rp-spinner,
+  .ts-spinner,
+  .ta-spin,
+  .sx-spin,
+  .ug-inline-spin,
+  .rfx.is-busy svg,
+  .is-running > .arc-dot {
+    animation-duration: 1.1s !important;
+    animation-iteration-count: infinite !important;
+    animation-play-state: running !important;
+  }
 }
 
 /* A <span> laid out like a <div>, for use inside a <button>. No weight, so any class can change it */
@@ -739,14 +758,52 @@ textarea.fc2 { resize: vertical; min-height: 80px; }
   font-size: 19px; font-weight: 700; color: var(--td);
 }
 .modal-sub { font-size: 11.5px; color: var(--tmu); margin-top: 3px }
-.modal-close {
-  width: 30px; height: 30px; border-radius: 8px;
-  background: var(--gLt, #e8f5e9); border: 1px solid rgba(27, 94, 32, 0.22);
-  display: flex; align-items: center; justify-content: center;
-  cursor: pointer; font-size: 15px; color: var(--gD, #1b5e20);
-  transition: all .2s; flex-shrink: 0;
+/* Shared popup close button ('x'): exact Add Student popup styling (copied from popup.css) */
+:is(.modal-close, .modal-close-btn, .yr-modal-close, .sm-m-close, .dm-close, .lr-close-btn, .rsp-close-btn, .dpriv-close-btn, .rp-close-btn, .mls-close, .btn-close, .ss-x, .ts-icon-close, .mp-x, .stu-modal-close, .cls-modal-close, .dept-modal-close, .tt-cvc-m-close, .tt-pub-x, .tt-cov-close, .modal-hd .x, .mh .x, .dh .x) {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 1px solid rgba(27, 94, 32, .22);
+  border-radius: 8px;
+  background: var(--mp-tint, var(--gLt, #e8f5e9));
+  color: var(--mp-main, var(--gD, #1b5e20));
+  font-size: 0;
+  line-height: 0;
+  box-shadow: none;
+  cursor: pointer;
+  transform: none;
+  transition: background-color .15s, border-color .15s, color .15s;
 }
-.modal-close:hover { background: rgba(27, 94, 32, 0.14); color: var(--gD, #1b5e20); border-color: rgba(27, 94, 32, 0.35); }
+:is(.modal-close, .modal-close-btn, .yr-modal-close, .sm-m-close, .dm-close, .lr-close-btn, .rsp-close-btn, .dpriv-close-btn, .rp-close-btn, .mls-close, .btn-close, .ss-x, .ts-icon-close, .mp-x, .stu-modal-close, .cls-modal-close, .dept-modal-close, .tt-cvc-m-close, .tt-pub-x, .tt-cov-close, .modal-hd .x, .mh .x, .dh .x) > * { display: none; }
+:is(.modal-close, .modal-close-btn, .yr-modal-close, .sm-m-close, .dm-close, .lr-close-btn, .rsp-close-btn, .dpriv-close-btn, .rp-close-btn, .mls-close, .btn-close, .ss-x, .ts-icon-close, .mp-x, .stu-modal-close, .cls-modal-close, .dept-modal-close, .tt-cvc-m-close, .tt-pub-x, .tt-cov-close, .modal-hd .x, .mh .x, .dh .x)::before { content: none; }
+:is(.modal-close, .modal-close-btn, .yr-modal-close, .sm-m-close, .dm-close, .lr-close-btn, .rsp-close-btn, .dpriv-close-btn, .rp-close-btn, .mls-close, .btn-close, .ss-x, .ts-icon-close, .mp-x, .stu-modal-close, .cls-modal-close, .dept-modal-close, .tt-cvc-m-close, .tt-pub-x, .tt-cov-close, .modal-hd .x, .mh .x, .dh .x)::after {
+  content: '';
+  position: static;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: currentColor;
+  opacity: 1;
+  transform: none;
+  -webkit-mask: var(--mp-cross) center / 16px no-repeat;
+  mask: var(--mp-cross) center / 16px no-repeat;
+  --mp-cross: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E");
+}
+:is(.modal-close, .modal-close-btn, .yr-modal-close, .sm-m-close, .dm-close, .lr-close-btn, .rsp-close-btn, .dpriv-close-btn, .rp-close-btn, .mls-close, .btn-close, .ss-x, .ts-icon-close, .mp-x, .stu-modal-close, .cls-modal-close, .dept-modal-close, .tt-cvc-m-close, .tt-pub-x, .tt-cov-close, .modal-hd .x, .mh .x, .dh .x):hover {
+  background: rgba(27, 94, 32, .14);
+  border-color: rgba(27, 94, 32, .38);
+  color: var(--mp-main, var(--gD, #1b5e20));
+}
+:is(.modal-close, .modal-close-btn, .yr-modal-close, .sm-m-close, .dm-close, .lr-close-btn, .rsp-close-btn, .dpriv-close-btn, .rp-close-btn, .mls-close, .btn-close, .ss-x, .ts-icon-close, .mp-x, .stu-modal-close, .cls-modal-close, .dept-modal-close, .tt-cvc-m-close, .tt-pub-x, .tt-cov-close, .modal-hd .x, .mh .x, .dh .x):active { transform: scale(.94); }
+:is(.modal-close, .modal-close-btn, .yr-modal-close, .sm-m-close, .dm-close, .lr-close-btn, .rsp-close-btn, .dpriv-close-btn, .rp-close-btn, .mls-close, .btn-close, .ss-x, .ts-icon-close, .mp-x, .stu-modal-close, .cls-modal-close, .dept-modal-close, .tt-cvc-m-close, .tt-pub-x, .tt-cov-close, .modal-hd .x, .mh .x, .dh .x):focus-visible { outline: 2px solid var(--mp-main, var(--gD, #1b5e20)); outline-offset: 2px; }
 .modal-actions { display: flex; gap: 8px; align-items: center }
 
 /* ── POPUP WINDOW & MODAL EXTENSIONS ────────────────── */
@@ -895,11 +952,18 @@ textarea.fc2 { resize: vertical; min-height: 80px; }
 @media (prefers-reduced-motion: reduce) {
   .db-toast-item { transition: none; transform: none; }
 }
-button.is-busy, .btn.is-busy {
+button.is-busy,
+button.is-busy:disabled,
+.btn.is-busy,
+.btn.is-busy:disabled,
+.tm-bt.is-busy,
+.tm-bt.is-busy:disabled {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
+  opacity: 0.88;
+  cursor: wait;
 }
 button.is-busy .db-spin, .btn.is-busy .db-spin {
   display: inline-block;
@@ -3473,6 +3537,20 @@ html.signout-shut { overflow: hidden !important; }
 
 @media print {
   .cs-tip { display: none !important; }
+}
+
+/* Screen Reader Only Utility (shared across all portals) */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 

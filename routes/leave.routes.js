@@ -680,14 +680,62 @@ router.put('/review/:id', authMiddleware, studentLeaveGuard, validate(S['PUT /re
     let isAuthorizedApprover = isGlobalAdmin;
 
     if (!isAuthorizedApprover) {
-      const student = await M.Student.findById(leaveReq.studentId).lean();
-      if (student) {
-        const isAdvisor = (student.advisorId && String(student.advisorId) === String(req.user._id)) ||
-                          (student.advisorTrackId && student.advisorTrackId === req.user.trackId);
-        const isHod = (Boolean(req.access?.flags?.isHod) || req.user.isHod) && student.deptId && String(student.deptId) === String(req.user.deptId);
-        const isDeptAdmin = req.user.role === 'admin' && req.user.deptId && student.deptId && String(student.deptId) === String(req.user.deptId);
-        isAuthorizedApprover = isAdvisor || isHod || isDeptAdmin;
+      const student = leaveReq.studentId
+        ? await M.Student.findById(leaveReq.studentId).select('advisorId advisorTrackId classId deptId deptCode department').lean()
+        : (leaveReq.studentTrackId
+          ? await M.Student.findOne({ trackId: leaveReq.studentTrackId }).select('advisorId advisorTrackId classId deptId deptCode department').lean()
+          : null);
+
+      const isLeaveAdvisor = (leaveReq.advisorId && String(leaveReq.advisorId) === String(req.user._id)) ||
+                             (leaveReq.advisorTrackId && req.user.trackId && leaveReq.advisorTrackId === req.user.trackId);
+
+      const isStudentAdvisor = Boolean(student && (
+        (student.advisorId && String(student.advisorId) === String(req.user._id)) ||
+        (student.advisorTrackId && req.user.trackId && student.advisorTrackId === req.user.trackId)
+      ));
+
+      let isClassAdvisor = false;
+      let isClassHod = false;
+      let isActingAdvisor = false;
+      const classId = leaveReq.classId || student?.classId;
+      if (classId) {
+        const cls = await M.Class.findById(classId).select('advisorTeacherId advisorTeacherTrackId secondaryAdvisorTeacherId secondaryAdvisorTeacherTrackId deptId').lean();
+        if (cls) {
+          isClassAdvisor = Boolean(
+            (cls.advisorTeacherId && String(cls.advisorTeacherId) === String(req.user._id)) ||
+            (cls.advisorTeacherTrackId && req.user.trackId && cls.advisorTeacherTrackId === req.user.trackId) ||
+            (cls.secondaryAdvisorTeacherId && String(cls.secondaryAdvisorTeacherId) === String(req.user._id)) ||
+            (cls.secondaryAdvisorTeacherTrackId && req.user.trackId && cls.secondaryAdvisorTeacherTrackId === req.user.trackId)
+          );
+          isClassHod = Boolean(
+            (Boolean(req.access?.flags?.isHod) || req.user.isHod) &&
+            cls.deptId && req.user.deptId && String(cls.deptId) === String(req.user.deptId)
+          );
+        }
+        if (!isClassAdvisor && !isStudentAdvisor && !isLeaveAdvisor && req.user.trackId && M.ActingRole) {
+          const today = await todayInInstitutionTz();
+          const actingDoc = await M.ActingRole.findOne({
+            holderTrackId: req.user.trackId,
+            role: 'classAdvisor',
+            key: String(classId),
+            status: 'active',
+            from: { $lte: today },
+            to: { $gte: today }
+          }).lean();
+          isActingAdvisor = Boolean(actingDoc);
+        }
       }
+
+      const isHod = isClassHod || Boolean(
+        (Boolean(req.access?.flags?.isHod) || req.user.isHod) &&
+        ((student && matchesUserDept(req.user, student)) || matchesUserDept(req.user, leaveReq))
+      );
+      const isDeptAdmin = Boolean(
+        req.user.role === 'admin' && req.user.deptId &&
+        ((student && student.deptId && String(student.deptId) === String(req.user.deptId)) ||
+         (leaveReq.deptId && String(leaveReq.deptId) === String(req.user.deptId)))
+      );
+      isAuthorizedApprover = isLeaveAdvisor || isStudentAdvisor || isClassAdvisor || isActingAdvisor || isHod || isDeptAdmin;
     }
 
     if (!isAuthorizedApprover) {

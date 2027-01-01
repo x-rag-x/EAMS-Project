@@ -223,7 +223,7 @@ function hasExplicitTimetableGrant(user) {
 
 async function hasFullTimetableAccess(user, caller = null) {
   if (!user || user.role === 'student' || user.kind === 'student') return false;
-  if (isRealSudoUser(user) || isPrincipalUser(user) || isHodUserRole(user, caller)) return true;
+  if (isRealSudoUser(user) || isSuperAdmin(user) || isPrincipalUser(user) || isHodUserRole(user, caller)) return true;
   if (hasExplicitTimetableGrant(user)) return true;
   const resolved = caller || await resolveCallerContext({ user });
   if (await isCoordinatorForAnyDept(user, resolved)) return true;

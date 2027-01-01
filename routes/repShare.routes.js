@@ -393,11 +393,12 @@ router.post('/submit/:sessionId', validate(S['POST /submit/:sessionId']), attend
     }
 
     // ANTI-FRAUD VERIFICATION CHECK: the physical headcount must equal the marked-present count
+    // Intentionally do not reveal the expected count in the error message.
     const markedPresentCount = final.filter(r => r.status === 'Present').length;
     const enteredCount = Number(repConfirmedCount);
-    if (isNaN(enteredCount) || enteredCount !== markedPresentCount) {
+    if (!Number.isInteger(enteredCount) || enteredCount !== markedPresentCount) {
       return res.status(400).json({
-        error: `Anti-fraud verification failed: Entered physical count (${enteredCount}) does not match marked present count (${markedPresentCount}). Please verify the classroom headcount and try again.`
+        error: 'Physical headcount verification failed: the count you entered does not match the marked attendance. Please recount the classroom or press Cancel to update the list.'
       });
     }
 

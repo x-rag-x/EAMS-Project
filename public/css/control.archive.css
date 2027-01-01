@@ -174,7 +174,7 @@
 .is-failed > .arc-dot { background: var(--danger-lt); border-color: #fecaca; color: var(--arc-bad); }
 .is-running > .arc-dot { border-color: var(--arc-line); border-top-color: var(--gK); animation: arc-spin 1s linear infinite; }
 @keyframes arc-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .is-running > .arc-dot { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .is-running > .arc-dot { animation-duration: 1.2s !important; animation-iteration-count: infinite !important; } }
 .arc-run .arc-safe { margin: 18px 0 0; }
 
 .arc-done { max-width: 760px; margin: 0 auto; text-align: center; }

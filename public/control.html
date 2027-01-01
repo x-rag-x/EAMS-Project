@@ -15,7 +15,7 @@
   <script src="/js/shared/disabledTip.shared.js?v=3.11.4" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/core/icons.js"></script>
-  <link rel="stylesheet" href="/css/base.css?v=3.14.0">
+  <link rel="stylesheet" href="/css/base.css?v=3.17.2">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
   <link rel="stylesheet" href="/css/bell.css?v=20261223n">
   <link rel="stylesheet" href="/css/control.css?v=20261227f">
@@ -475,7 +475,7 @@
                   <div id="ug-reason-modal-sub" class="modal-sub">Recorded in Restriction History</div>
                 </div>
               </div>
-              <button type="button" onclick="ugCloseReasonModal(false)" class="modal-close-btn modal-close" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+              <button type="button" onclick="ugCloseReasonModal(false)" class="modal-close" aria-label="Close modal"></button>
             </div>
             <div class="modal-body">
               <p id="ug-reason-modal-msg" style="margin:0 0 12px;font-size:13px;color:var(--td);line-height:1.45;"></p>
@@ -504,7 +504,7 @@
                   <div id="ug-edit-modal-sub" class="modal-sub">Name, status and sign-in details of this person</div>
                 </div>
               </div>
-              <button onclick="ugCloseEditModal()" class="modal-close-btn modal-close" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+              <button type="button" onclick="ugCloseEditModal()" class="modal-close" aria-label="Close modal"></button>
             </div>
 
             
@@ -799,7 +799,7 @@
                   <div class="modal-sub">A new password for this person</div>
                 </div>
               </div>
-              <button onclick="ugClosePwModal()" class="modal-close-btn modal-close" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+              <button type="button" onclick="ugClosePwModal()" class="modal-close" aria-label="Close modal"></button>
             </div>
             <div class="modal-body">
               <p style="font-size:12px;color:var(--tmu);margin-bottom:16px;line-height:1.5;" id="ug-pw-user-desc">
@@ -840,7 +840,7 @@
                   <div class="modal-sub">Modify student period attendance and remarks</div>
                 </div>
               </div>
-              <button onclick="ugCloseAttModal()" class="modal-close-btn modal-close" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+              <button type="button" onclick="ugCloseAttModal()" class="modal-close" aria-label="Close modal"></button>
             </div>
             <div class="modal-body">
               <input type="hidden" id="ug-att-rec-id">
@@ -2873,7 +2873,7 @@
             <div class="modal-sub" id="rb-inspect-sub">Inspect full captured data before restoring or purging</div>
           </div>
         </div>
-        <button onclick="closeRecycleInspectModal()" class="modal-close-btn modal-close" aria-label="Close modal"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" onclick="closeRecycleInspectModal()" class="modal-close" aria-label="Close modal"></button>
       </div>
       <div id="rb-inspect-meta" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(130px, 1fr));gap:8px;background:#f8fafc;padding:10px 14px;border-radius:8px;border:1px solid #e2e8f0;margin-bottom:12px;font-size:11.5px;"></div>
       <div style="flex:1;overflow:auto;background:#0f172a;border-radius:8px;padding:12px 14px;border:1px solid #1e293b;position:relative;max-height:360px;">
@@ -3030,7 +3030,7 @@
     <div class="modal-box">
       <div class="modal-hd">
         <div class="modal-title"><re-icon icon="trash2"></re-icon> Clear Browser Cache</div>
-        <button onclick="closeModalBg('m-clear-storage')" aria-label="Close modal" class="modal-close"><re-icon icon="x" size="16"></re-icon></button>
+        <button type="button" onclick="closeModalBg('m-clear-storage')" aria-label="Close modal" class="modal-close"></button>
       </div>
       <div style="font-size:14px;margin-bottom:4px;">Choose what this browser should forget.</div>
       <div style="font-size:12px;color:var(--tmu);margin-bottom:14px;">Attendance, timetables and other records are never kept here, so nothing else needs clearing.</div>
@@ -3134,7 +3134,7 @@
           <h2 id="drv-oauth-modal-title" class="modal-title">OAuth app &amp; mail sender</h2>
           <div class="modal-sub">Override .env OAuth credentials (encrypted in MongoDB) or adjust the sender email.</div>
         </div>
-        <button type="button" class="modal-close" id="drv-oauth-modal-close" aria-label="Close"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" class="modal-close" id="drv-oauth-modal-close" aria-label="Close"></button>
       </div>
       <div class="drv-dialog-body">
         <div class="drv-redirect-row">
@@ -3191,7 +3191,7 @@
           <h2 id="drv-change-title" class="modal-title">Change folder</h2>
           <div class="modal-sub" id="drv-change-sub">Assign where Muster saves these files</div>
         </div>
-        <button type="button" class="modal-close" id="drv-change-close" aria-label="Close"><re-icon icon="x" size="14"></re-icon></button>
+        <button type="button" class="modal-close" id="drv-change-close" aria-label="Close"></button>
       </div>
       <div class="drv-dialog-body">
         <div class="drv-change-meta">

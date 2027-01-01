@@ -952,7 +952,7 @@ html.muster-maint-on .msb .msb-logo--maint { display: block; }
 @keyframes msb-rip-b { from { opacity: 1; background-size: 0% 0%; } to { opacity: 0; background-size: 260% 260%; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .msb, .msb *, .msb *::before, .msb *::after, .msb-toggle, .msb-toggle *, .mc, html .msb.sb .msb-menu {
+  .msb, .msb *:not(:where(.db-spin, .btn-spinner, .spin, .spin svg)), .msb *::before, .msb *::after, .msb-toggle, .msb-toggle *, .mc, html .msb.sb .msb-menu {
     animation: none !important;
     transition-duration: 1ms !important;
     transition-delay: 0s !important;

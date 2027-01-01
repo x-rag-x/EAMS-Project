@@ -75,12 +75,29 @@
   TA.empty = function (title, text) { return '<div class="ta-state"><b>' + esc(title) + '</b><span>' + esc(text || '') + '</span></div>'; };
   TA.errBox = function (msg) { return msg ? '<div class="ta-err" role="alert">' + esc(msg) + '</div>' : ''; };
 
-  /** Disable a button while its request runs, always re-enable, and show the server's error text. */
-  TA.busy = function (btn, work, onError) {
+  /** Disable a button while its request runs, always re-enable (with a safety watchdog), and show the server's error text. */
+  TA.busy = function (btn, work, onError, opts) {
     if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
+    var maxMs = (opts && typeof opts.maxBusyMs === 'number') ? opts.maxBusyMs : 25000;
+    var settled = false;
+    var timer = maxMs > 0 ? setTimeout(function () {
+      if (settled) return;
+      settled = true;
+      var timeoutErr = new Error('The request took too long to respond. Please try again.');
+      timeoutErr.code = 'timeout';
+      if (onError) onError(timeoutErr); else TA.toast(timeoutErr.message, 'error');
+      if (btn && btn.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+    }, maxMs) : null;
     return Promise.resolve().then(work).catch(function (e) {
+      if (settled) return;
+      settled = true;
+      if (timer) { clearTimeout(timer); timer = null; }
       if (onError) onError(e); else TA.toast('Something went wrong. Please try again.', 'error');
-    }).then(function () { if (btn && btn.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); } });
+    }).then(function () {
+      settled = true;
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (btn && btn.isConnected) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+    });
   };
 
   /** One delegated listener per container; handlers are looked up by data-ta="name". Re-render never loses them. */
@@ -218,19 +235,20 @@
   TA.isCombined = function (sel) { return TA.classesOf(sel).length > 1; };
   TA.classTag = function (name) { return name ? '<span class="cls-tag">' + esc(name) + '</span>' : ''; };
   /** Segmented view switcher for combined classes: [ All combined ] [ Class A ] [ Class B ] ... */
-  TA.classTabsHtml = function (sel, activeTab, metaByClass) {
+  TA.classTabsHtml = function (sel, activeTab, metaByClass, disabled) {
     var classes = TA.classesOf(sel);
     if (classes.length <= 1) return '';
     var meta = metaByClass || {};
+    var disAttr = disabled ? ' disabled' : '';
     var totalCount = classes.reduce(function (sum, c) { return sum + ((meta[c.classId] && meta[c.classId].count) || 0); }, 0);
     var allLabel = 'All combined' + (totalCount ? ' (' + totalCount + ')' : '');
-    var tabs = '<button type="button" aria-pressed="' + (activeTab === 'all') + '" data-ta="clstab" data-cid="all">' + TA.icon('users', 13) + ' ' + esc(allLabel) + '</button>' +
+    var tabs = '<button type="button" aria-pressed="' + (activeTab === 'all') + '" data-ta="clstab" data-cid="all"' + disAttr + '>' + TA.icon('users', 13) + ' ' + esc(allLabel) + '</button>' +
       classes.map(function (c) {
         var m = meta[c.classId] || {};
         var suffix = m.suffix ? ' · ' + m.suffix : '';
         var cnt = m.count != null ? ' (' + m.count + ')' : '';
         var dot = m.saved ? '<span class="cls-dot ok" aria-hidden="true"></span>' : (m.pending ? '<span class="cls-dot pd" aria-hidden="true"></span>' : '');
-        return '<button type="button" aria-pressed="' + (String(activeTab) === c.classId) + '" data-ta="clstab" data-cid="' + esc(c.classId) + '">' + dot + esc(c.className + cnt + suffix) + '</button>';
+        return '<button type="button" aria-pressed="' + (String(activeTab) === c.classId) + '" data-ta="clstab" data-cid="' + esc(c.classId) + '"' + disAttr + '>' + dot + esc(c.className + cnt + suffix) + '</button>';
       }).join('');
     return '<div class="comb-bar" role="region" aria-label="Class view"><span class="comb-lbl">View:</span><div class="seg comb-seg" role="group" aria-label="Switch combined or separate class view">' + tabs + '</div></div>';
   };

@@ -156,4 +156,4 @@ html.mob .ntf .nt-tabs .nt-leave{display:none}
   .ntf .nt-tools select{width:100%}
   .ntf .nt-same li{grid-template-columns:minmax(0,1fr);gap:2px}
 }
-@media (prefers-reduced-motion:reduce){.ntf *,.ntf *::before,.ntf *::after{animation:none!important;transition:none!important}}
+@media (prefers-reduced-motion:reduce){.ntf *:not(:where(.db-spin,.btn-spinner,.spin,.spin svg)),.ntf *::before,.ntf *::after{animation:none!important;transition:none!important}}

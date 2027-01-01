@@ -2177,7 +2177,7 @@ function renderBoardsTable() {
             <button type="button" class="btn-out btn-xs" data-bid="${esc(b._id)}" onclick="openRegisterBoardModal(this.dataset.bid)">Edit / Assign</button>
             ${room ? `<button type="button" class="btn-out btn-xs" data-bid="${esc(b._id)}" onclick="disconnectBoardToPairing(this.dataset.bid, this)" title="Soft disconnect into pairing mode (keeps lastRoomId for Wake Up)">Disconnect</button>` : ''}
             <button type="button" class="${toggleBtnClass} btn-xs" data-bid="${esc(b._id)}" data-next="${esc(nextStatus)}" onclick="toggleBoardStatus(this.dataset.bid, this.dataset.next)">${toggleBtnText}</button>
-            <button type="button" class="btn-pri btn-xs" data-device-id="${esc(b.deviceId)}" onclick="location.href='/board?device=' + encodeURIComponent(this.dataset.deviceId)" ${!isActive ? 'disabled title="Board is disabled"' : ''}>Open Kiosk</button>
+            <button type="button" class="btn-pri btn-xs" data-device-id="${esc(b.deviceId)}" onclick="location.href='/board?device=' + encodeURIComponent(this.dataset.deviceId)" ${!isActive ? 'disabled data-disabled-title="Board is disabled" data-disabled-reason="Enable this smart board in Board Settings before opening its live display."' : ''}>Open Kiosk</button>
             <button type="button" class="btn-out btn-xs text-danger" data-bid="${esc(b._id)}" data-rid="${esc(room?._id || '')}" onclick="openRemoveBoardModal(this.dataset.bid, this.dataset.rid)"><re-icon icon="trash2" size="12"></re-icon> Remove</button>
           </div>
         </td>

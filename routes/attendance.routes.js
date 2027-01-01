@@ -1661,6 +1661,7 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['PO
         classId: targetClassId,
         date: dateInput,
         periodNumber: periodNumInput,
+        periodNumbers: targetPeriodNumbers,
         savedBy: markedBy,
         counts: {
           present: pCount,

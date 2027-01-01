@@ -88,11 +88,22 @@
     }
   }
 
+  function shouldSkipCurrentPw(opts) {
+    try {
+      if (opts && opts.skipCurrentPassword === true) return true;
+      if (_activeOpts && _activeOpts.skipCurrentPassword === true) return true;
+      return Boolean(getPreLoginToken() && sessionStorage.getItem('eams_pw_skip_current') === '1');
+    } catch (_) {
+      return false;
+    }
+  }
+
   function clearMustChangeFlag() {
     try {
       sessionStorage.removeItem('eams_mustChangePw');
       sessionStorage.removeItem('eams_pw_change_token');
       sessionStorage.removeItem('eams_pw_change_user');
+      sessionStorage.removeItem('eams_pw_skip_current');
     } catch (_) {}
     ['eams_user', 'eams_access'].forEach(function (key) {
       try {
@@ -469,12 +480,13 @@
     var nw = newEl ? newEl.value : '';
     var conf = confEl ? confEl.value : '';
 
+    var skipCurrent = shouldSkipCurrentPw(_activeOpts);
     showError('');
-    if (!cur || !nw || !conf) {
+    if ((!skipCurrent && !cur) || !nw || !conf) {
       showError('Please fill in all password fields.');
       return;
     }
-    if (nw === cur) {
+    if (!skipCurrent && nw === cur) {
       showError('New password must be different from your current password.');
       return;
     }
@@ -495,6 +507,7 @@
     }
 
     var endpoint = preLoginToken ? '/api/auth/force-change-password' : '/api/auth/change-password';
+    var payload = (skipCurrent && preLoginToken) ? { newPassword: nw } : { currentPassword: cur, newPassword: nw };
 
     setSubmitting(true);
     fetch(endpoint, {
@@ -503,7 +516,7 @@
         'Content-Type': 'application/json',
         'Authorization': 'Bearer ' + token
       },
-      body: JSON.stringify({ currentPassword: cur, newPassword: nw })
+      body: JSON.stringify(payload)
     })
       .then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (data) {
@@ -573,6 +586,20 @@
     if (formWrap) formWrap.style.display = 'block';
     if (successWrap) successWrap.style.display = 'none';
 
+    var skipCurrent = shouldSkipCurrentPw(opts);
+    var curEl = document.getElementById('fpw-cur-pw');
+    var curGroup = curEl && curEl.parentElement ? curEl.parentElement.parentElement : null;
+    if (curGroup) curGroup.style.display = skipCurrent ? 'none' : '';
+    var titleEl = overlay.querySelector('.modal-title');
+    var subEl = overlay.querySelector('.modal-sub');
+    if (skipCurrent) {
+      if (titleEl) titleEl.textContent = 'Set a new password';
+      if (subEl) subEl.textContent = 'Your phone is verified. Choose a new password to finish signing in — no current password is needed.';
+    } else {
+      if (titleEl) titleEl.textContent = 'Change Password Required';
+      if (subEl) subEl.textContent = 'For your security, please update your temporary password before continuing.';
+    }
+
     var logoutBtn = document.getElementById('fpw-btn-logout');
     if (logoutBtn) {
       logoutBtn.textContent = isLoginContext() ? 'Back to Sign In' : 'Sign out';
@@ -611,7 +638,7 @@
       overlay.classList.add('open');
       if (document.body) document.body.style.overflow = 'hidden';
       setTimeout(function () {
-        var first = document.getElementById('fpw-cur-pw');
+        var first = document.getElementById(skipCurrent ? 'fpw-new-pw' : 'fpw-cur-pw');
         if (first) first.focus();
       }, 60);
     }

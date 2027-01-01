@@ -3480,7 +3480,7 @@
     #sv-cs .cs-ad2 i.mu { background: var(--cs-bd); color: var(--cs-mu); }
 
     @media (prefers-reduced-motion: reduce) {
-      #sv-cs *,
+      #sv-cs *:not(:where(.db-spin, .btn-spinner, .muster-export-spinner, .spinner, .spin, .spin svg)),
       #sv-cs *::before {
         animation: none !important;
         transition: none !important;
@@ -5723,31 +5723,7 @@
       line-height: 1.35;
     }
 
-    #modal-role-staff-picker .rsp-close-btn {
-      width: 36px;
-      height: 36px;
-      border-radius: 50%;
-      border: 1px solid rgba(27, 94, 32, 0.08);
-      background: var(--gP, #f4f7f4);
-      color: #4b6b4f;
-      display: grid;
-      place-items: center;
-      cursor: pointer;
-      flex: none;
-      padding: 0;
-      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-    }
-
-    #modal-role-staff-picker .rsp-close-btn:hover {
-      background: var(--danger-lt, #fef2f2);
-      border-color: var(--danger-br, #fecaca);
-      color: var(--danger, #dc2626);
-    }
-
-    #modal-role-staff-picker .rsp-close-btn:focus-visible {
-      outline: 2px solid var(--gD, #1b5e20);
-      outline-offset: 2px;
-    }
+    /* Close button styling is unified in base.css / popup.css (Add Student 'x') */
 
     #modal-role-staff-picker .rsp-search-wrap {
       padding: 0 24px 12px;

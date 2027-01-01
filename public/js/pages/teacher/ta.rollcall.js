@@ -244,7 +244,7 @@
     var chips = S.readOnly ? TA.chip('n', 'Locked', 'lock') : activeQueued ? TA.chip('a', 'Waiting for network', 'clock') : activeSaved ? TA.chip('g', 'Saved' + (activeSavedAt ? ' ' + TA.fmtTime(activeSavedAt) : ''), 'check') : TA.chip('a', 'Not saved', 'clock');
     document.getElementById('rc-head').innerHTML = TA.sessionHeader({ tag: 'rc', tagIcon: 'clipboard-check', tagText: S.method || 'Roll call', students: S.rows.length, chips: chips });
     var tabHost = document.getElementById('rc-clstabs');
-    if (tabHost) tabHost.innerHTML = TA.classTabsHtml(TA.sel, S.classTab, classTabMeta());
+    if (tabHost) tabHost.innerHTML = TA.classTabsHtml(TA.sel, S.classTab, classTabMeta(), busy);
     var backBtn = root && root.querySelector('.sh .back');
     if (backBtn) backBtn.disabled = busy;
     document.getElementById('rc-ban').innerHTML = S.readOnly ? '<div class="ban r" role="note">' + TA.icon('lock', 16) + '<span><b>This attendance is locked.</b> ' + esc(S.lockReason) + '</span></div>' : '';
@@ -649,8 +649,17 @@
       if (!st.canSave || S.saving) return;
       stopSaveTimers();
       var total = vRows.length || 1;
+      var onlyClassId = S.classTab === 'all' ? null : S.classTab;
+      var skipMap = onlyClassId ? null : S.readOnlyByClass;
+      var classCount = TA.isCombined(TA.sel)
+        ? Math.max(1, TA.classesOf(TA.sel).filter(function (c) {
+            if (onlyClassId && onlyClassId !== 'all' && c.classId !== String(onlyClassId)) return false;
+            if (skipMap && skipMap[c.classId]) return false;
+            return true;
+          }).length)
+        : 1;
       var startedAt = Date.now();
-      var estMs = Math.max(900, total * 22);
+      var estMs = Math.max(2500, total * 45) * classCount;
       S.saving = true;
       S.saveJustSaved = false;
       S.saveErr = '';
@@ -660,24 +669,25 @@
       S.saveTimer = setInterval(function () {
         if (!S.saving) { stopSaveTimers(); return; }
         var elapsed = Date.now() - startedAt;
-        // Smooth asymptotic curve up to 99% so the indicator never stalls visibly at 92%
+        // Ease smoothly up to 90% while waiting on the server so it never sits stuck at 98–99%
         var frac = 1 - Math.exp(-elapsed / estMs);
-        var nextPct = Math.min(99, Math.max(S.savePct, Math.round(10 + frac * 89)));
+        var nextPct = Math.min(90, Math.max(S.savePct, Math.round(10 + frac * 80)));
         if (nextPct !== S.savePct) S.savePct = nextPct;
-        if (S.savePct < 28) {
+        if (S.savePct < 26) {
           S.saveStage = 'Preparing ' + total + ' student record' + (total === 1 ? '' : 's') + '…';
-        } else if (S.savePct < 48) {
-          S.saveStage = 'Saving attendance sheet…';
+        } else if (S.savePct < 55) {
+          S.saveStage = classCount > 1 ? 'Saving ' + classCount + ' attendance sheets…' : 'Saving attendance sheet…';
+        } else if (elapsed > 8000) {
+          S.saveStage = 'Still waiting for server — almost done…';
+        } else if (S.savePct < 88) {
+          S.saveStage = 'Updating student counts…';
         } else {
-          var estDone = Math.min(total, Math.max(1, Math.round(((S.savePct - 45) / 54) * total)));
-          S.saveStage = 'Updating student counts (' + estDone + ' / ' + total + ')…';
+          S.saveStage = 'Finalizing save…';
         }
         // Update text nodes in-place so the CSS spinner element is never recreated or frozen
         updateSaveProgressText();
       }, 140);
 
-      var onlyClassId = S.classTab === 'all' ? null : S.classTab;
-      var skipMap = onlyClassId ? null : S.readOnlyByClass;
       var savePromise = TA.isCombined(TA.sel)
         ? TA.saveAttendanceCombined(S.rows, S.extra, onlyClassId, skipMap)
         : TA.saveAttendance(S.rows, S.extra).then(function (d) {

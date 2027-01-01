@@ -107,7 +107,22 @@
       var line = box ? box.querySelector('.errline') : null;
       if (line) line.hidden = true;
     }
+    var settled = false;
+    var watchdog = setTimeout(function () {
+      if (settled) return;
+      settled = true;
+      if (el && el.isConnected) {
+        el.removeAttribute('aria-busy');
+        el.classList.remove('is-busy');
+        el.disabled = false;
+        if (old !== null) el.innerHTML = old;
+      }
+      if (typeof window.dbToast === 'function') {
+        window.dbToast('This request is taking too long. Please try again.', 'error');
+      }
+    }, 30000);
     return Promise.resolve().then(fn).catch(function (err) {
+      if (settled) return;
       failed = true;
       showError(el, err);
       var key = (el && el.getAttribute && el.getAttribute('data-act')) || (el && el.id) || '';
@@ -115,6 +130,9 @@
         window.dbToast(BULK_ERRORS[key] || 'Something went wrong. Please try again in a moment.', 'error');
       }
     }).then(function () {
+      clearTimeout(watchdog);
+      if (settled) return;
+      settled = true;
       if (el && el.isConnected) {
         el.removeAttribute('aria-busy');
         el.classList.remove('is-busy');

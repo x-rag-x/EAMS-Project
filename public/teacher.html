@@ -12,17 +12,17 @@
   <script src="/js/shared/route.shared.js"></script>
   <script src="/js/shared/router.shared.js"></script>
   <script src="/js/core/escape.js" defer></script>
-  <script src="/js/shared/disabledTip.shared.js?v=3.11.4" defer></script>
+  <script src="/js/shared/disabledTip.shared.js?v=20261231a" defer></script>
   <script src="/js/core/errorReport.js"></script>
   <script src="/js/icons/teacher.js" defer></script>
   <script src="/js/core/btnState.js" defer></script>
-  <link rel="stylesheet" href="/css/base.css?v=3.14.2">
+  <link rel="stylesheet" href="/css/base.css?v=3.17.2">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
-  <link rel="stylesheet" href="/css/teacher.css?v=3.16.0">
+  <link rel="stylesheet" href="/css/teacher.css?v=3.17.5">
   <link rel="stylesheet" href="/css/od-detail-view.css?v=20261217b">
   <link rel="stylesheet" href="/css/mxm.css?v=3.11.4">
   <link rel="stylesheet" href="/css/control.attendance.css?v=3.12.1">
-  <link rel="stylesheet" href="/css/teacher.attendance.css?v=3.11.5">
+  <link rel="stylesheet" href="/css/teacher.attendance.css?v=3.17.2">
 
   <link rel="stylesheet" href="/css/requestTracker.css">
   <link rel="stylesheet" href="/css/profile.shared.css?v=3.0.0-sb1">
@@ -105,6 +105,11 @@
               <span class="msb-lbl-clip"><span class="msb-lbl">Class Timetable</span></span>
               <span class="sb-badge msb-badge">ADV</span>
             </button>
+            <button class="sb-item msb-item" id="sn-device-verify" data-feature="pageTrust" style="display:none;" onclick="nav('device-verify')" type="button">
+              <span class="msb-ico"><re-icon icon="smartphone"></re-icon></span>
+              <span class="msb-lbl-clip"><span class="msb-lbl">Device Reg</span></span>
+              <span class="sb-badge msb-badge" id="sn-dv-badge" style="background:#dcfce7;color:#15803d;">OPEN</span>
+            </button>
           </div>
         </div>
         <div class="msb-sec"><span class="msb-sec-text">Me</span><span class="msb-sec-line" aria-hidden="true"></span></div>
@@ -166,9 +171,9 @@
     </nav>
 
 <div class="mc" id="maincontent" role="main">
-<div id="overdue-banner" style="display:none;background:#b91c1c;color:#fff;padding:10px 16px;text-align:center;font-size:13px;font-weight:600;position:sticky;top:0;z-index:900;box-shadow:0 2px 8px rgba(0,0,0,0.2);">
+<div id="overdue-banner" style="display:none;background:#1b5e20;color:#fff;padding:10px 16px;text-align:center;font-size:13px;font-weight:600;position:sticky;top:0;z-index:900;box-shadow:0 2px 8px rgba(16,42,20,0.18);">
   <re-icon icon="alert-triangle"></re-icon> <span id="overdue-banner-text">ATTENDANCE OVERDUE: You have an unmarked period exceeding the deadline window.</span>
-  <button type="button" onclick="HardOverduePrompt.takeAttendanceNow()" style="background:#fff;color:#b91c1c;border:none;border-radius:4px;padding:3px 12px;font-weight:700;margin-left:12px;cursor:pointer;">Take Attendance Now <re-icon icon="arrow-right"></re-icon></button>
+  <button type="button" onclick="HardOverduePrompt.takeAttendanceNow()" style="background:#fff;color:#1b5e20;border:none;border-radius:6px;padding:4px 12px;font-weight:700;margin-left:12px;cursor:pointer;">Take Attendance Now <re-icon icon="arrow-right"></re-icon></button>
 </div>
 
 <div class="topbar">
@@ -798,24 +803,24 @@
   </div>
 
   
-  <div class="classes-shared-filter" id="my-classes-shared-filter">
-    <div class="fg" style="margin-bottom:0;min-width:180px;flex:1;">
+  <div class="classes-shared-filter" id="my-classes-shared-filter" data-tab="stu">
+    <div class="fg mc-fg-class" id="mc-fg-class">
       <label for="mc-filter-class" class="fl">Class</label>
       <select class="fc" id="mc-filter-class" onchange="syncMyClassesFilter('class')"><option value="">All My Assigned Classes</option></select>
     </div>
-    <div class="fg" style="margin-bottom:0;min-width:180px;flex:1;" id="mc-fg-subject">
+    <div class="fg mc-fg-subject" id="mc-fg-subject">
       <label for="mc-filter-subject" class="fl">Subject</label>
       <select class="fc" id="mc-filter-subject" onchange="syncMyClassesFilter('subject')"><option value="">All Subjects</option></select>
     </div>
-    <div class="fg" style="margin-bottom:0;min-width:140px;" id="mc-fg-from">
+    <div class="fg mc-fg-date" id="mc-fg-from">
       <label for="mc-filter-from" class="fl">From</label>
       <input type="date" class="fc" id="mc-filter-from" onchange="syncMyClassesFilter('from')">
     </div>
-    <div class="fg" style="margin-bottom:0;min-width:140px;" id="mc-fg-to">
+    <div class="fg mc-fg-date" id="mc-fg-to">
       <label for="mc-filter-to" class="fl">To</label>
       <input type="date" class="fc" id="mc-filter-to" onchange="syncMyClassesFilter('to')">
     </div>
-    <div class="fg" style="margin-bottom:0;min-width:140px;display:none;" id="mc-fg-threshold">
+    <div class="fg mc-fg-threshold" id="mc-fg-threshold" style="display:none;">
       <label for="mc-filter-threshold" class="fl">Threshold</label>
       <select class="fc" id="mc-filter-threshold" onchange="syncMyClassesFilter('threshold')">
         <option value="75">Below 75%</option>
@@ -823,9 +828,15 @@
         <option value="85">Below 85%</option>
       </select>
     </div>
-    <div class="fg" style="margin-bottom:0;min-width:170px;" id="mc-fg-search">
+    <div class="fg mc-fg-search" id="mc-fg-search">
       <label for="mc-filter-search" class="fl">Search</label>
-      <input type="text" class="fc" id="mc-filter-search" placeholder="Name or Reg No…" oninput="syncMyClassesFilter('search')">
+      <div class="mc-search-wrap" id="mc-search-wrap">
+        <span class="mc-search-ico" aria-hidden="true"><re-icon icon="search" size="15"></re-icon></span>
+        <input type="text" class="fc" id="mc-filter-search" placeholder="Search by name or register number…" autocomplete="off" oninput="syncMyClassesFilter('search')">
+        <button type="button" class="mc-search-clear" id="mc-search-clear" aria-label="Clear search" title="Clear search" onclick="clearMyClassesSearch()" hidden>
+          <re-icon icon="x" size="13"></re-icon>
+        </button>
+      </div>
     </div>
   </div>
 
@@ -1828,7 +1839,7 @@
 
 <div class="modal-bg" id="msched" data-pop="md">
   <div class="modal msm">
-    <div class="modal-hd"><div><div class="modal-title" id="mschedtit"><re-icon icon="plus" size="14"></re-icon> Add Schedule Slot</div><div class="modal-sub">Add or edit a slot in your weekly timetable.</div></div><button class="modal-close" onclick="closeModal('msched')"><re-icon icon="x" size="14"></re-icon> </button></div>
+    <div class="modal-hd"><div><div class="modal-title" id="mschedtit"><re-icon icon="plus" size="14"></re-icon> Add Schedule Slot</div><div class="modal-sub">Add or edit a slot in your weekly timetable.</div></div><button type="button" class="modal-close" onclick="closeModal('msched')" aria-label="Close"></button></div>
     <div class="mbody">
       <input type="hidden" id="schedeid">
       <div class="fr fr2">
@@ -1858,7 +1869,7 @@
   <div class="modal gf-modal">
     <div class="modal-hd">
       <div class="modal-title">Raise a grievance</div>
-      <button type="button" class="modal-close" onclick="closeModal('mgriev')" aria-label="Close"><re-icon icon="x" size="14"></re-icon></button>
+      <button type="button" class="modal-close" onclick="closeModal('mgriev')" aria-label="Close"></button>
     </div>
     <form class="gf-form" id="gf-form" novalidate>
       <div class="mbody gf-body">
@@ -1948,7 +1959,7 @@
         <div class="modal-title">Get a substitute</div>
         <p class="gf-note" id="sb-what"></p>
       </div>
-      <button type="button" class="modal-close" onclick="closeModal('m-class-sub')" aria-label="Close"><re-icon icon="x" size="14"></re-icon></button>
+      <button type="button" class="modal-close" onclick="closeModal('m-class-sub')" aria-label="Close"></button>
     </div>
     <form class="gf-form" id="sb-form" novalidate>
       <div class="mbody gf-body">
@@ -1995,7 +2006,7 @@
         <div class="modal-title">Swap with a colleague</div>
         <p class="gf-note" id="sw-what"></p>
       </div>
-      <button type="button" class="modal-close" onclick="closeModal('m-class-swap')" aria-label="Close"><re-icon icon="x" size="14"></re-icon></button>
+      <button type="button" class="modal-close" onclick="closeModal('m-class-swap')" aria-label="Close"></button>
     </div>
     <form class="gf-form" id="sw-form" novalidate>
       <div class="mbody gf-body">
@@ -2043,7 +2054,7 @@
         <div class="modal-title" id="gv-title"></div>
         <div class="modal-sub" id="gv-sub"></div>
       </div>
-      <button class="modal-close" onclick="closeModal('mgriev-thread')" aria-label="Close"><re-icon icon="x" size="14"></re-icon></button>
+      <button type="button" class="modal-close" onclick="closeModal('mgriev-thread')" aria-label="Close"></button>
     </div>
     <div class="mbody">
       <div class="gv-state" id="gv-state"></div>
@@ -2055,61 +2066,77 @@
 
 
 <div class="modal-bg" id="m-leave-review" data-pop="md">
-  <div class="modal modal-md">
-    <div class="modal-hd">
-      <div>
-        <div class="modal-title">
-          <span><re-icon icon="file-text"></re-icon></span> Student Leave Query
+  <div class="modal modal-md lr-modal">
+    <div class="modal-hd lr-modal-hd">
+      <div class="lr-head-main">
+        <span class="lr-head-ic" aria-hidden="true"><re-icon icon="file-text" size="18"></re-icon></span>
+        <div class="lr-head-text">
+          <div class="modal-title">Student Leave Query</div>
+          <div class="modal-sub" id="lr-student-info">Loading student details…</div>
         </div>
-        <div class="modal-sub" id="lr-student-info">Loading student details…</div>
       </div>
-      <button class="modal-close" onclick="closeModalBg('m-leave-review')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+      <button class="modal-close" onclick="closeModalBg('m-leave-review')" type="button" aria-label="Close"></button>
     </div>
-    <div class="mbody">
-    <div class="lr-stats" style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px;">
-      <div style="background:var(--gP);border-radius:12px;padding:12px 10px;text-align:center;border:1px solid var(--brl);">
-        <div id="lr-stat-pct" style="font-size:22px;font-weight:800;color:var(--gD);">—%</div>
-        <div style="font-size:11px;font-weight:700;color:var(--tdi);text-transform:uppercase;margin-top:2px;">Attendance</div>
+
+    <div class="mbody lr-mbody">
+      <div class="lr-grid">
+        <div class="lr-col lr-col-main">
+          <section class="lr-section-card lr-detail-card" aria-label="Leave request details">
+            <div class="lr-detail-top">
+              <span class="lr-category-badge" id="lr-category-badge">Full Day Leave</span>
+              <span class="lr-days-badge" id="lr-days-badge">1 Day</span>
+            </div>
+            <div class="lr-dates-display" id="lr-dates-display"><re-icon icon="calendar" size="14"></re-icon> Date: —</div>
+            <div class="lr-reason-label">Reason</div>
+            <div class="lr-reason-display" id="lr-reason-display">"Reason"</div>
+          </section>
+
+          <div id="lr-remarks-section" class="lr-remarks-section">
+            <label for="lr-remarks" class="fl lr-remarks-label">Class Advisor Remarks <span class="lr-opt">(Optional)</span></label>
+            <input type="text" class="fc2 lr-remarks-input" id="lr-remarks" placeholder="Add remarks or instructions for the student…">
+          </div>
+        </div>
+
+        <div class="lr-col lr-col-side">
+          <section class="lr-stats-panel" aria-label="Student attendance summary">
+            <div class="lr-stats">
+              <div class="lr-stat-card lr-stat-pct">
+                <div class="lr-stat-val" id="lr-stat-pct">—%</div>
+                <div class="lr-stat-lbl">Attendance</div>
+              </div>
+              <div class="lr-stat-card lr-stat-classes">
+                <div class="lr-stat-val" id="lr-stat-classes">— / —</div>
+                <div class="lr-stat-lbl">Attended / Held</div>
+              </div>
+              <div class="lr-stat-card lr-stat-leaves">
+                <div class="lr-stat-val" id="lr-stat-past-leaves">—</div>
+                <div class="lr-stat-lbl">Leaves Taken</div>
+              </div>
+              <div class="lr-stat-card lr-stat-od">
+                <div class="lr-stat-val" id="lr-stat-od-taken">—</div>
+                <div class="lr-stat-lbl">OD Taken</div>
+              </div>
+            </div>
+          </section>
+
+          <div id="lr-tracker-panel" class="lr-tracker-panel"></div>
+        </div>
       </div>
-      <div style="background:var(--gP);border-radius:12px;padding:12px 10px;text-align:center;border:1px solid var(--brl);">
-        <div id="lr-stat-classes" style="font-size:20px;font-weight:800;color:var(--td);">— / —</div>
-        <div style="font-size:11px;font-weight:700;color:var(--tdi);text-transform:uppercase;margin-top:2px;">Attended / Held</div>
-      </div>
-      <div style="background:var(--gP);border-radius:12px;padding:12px 10px;text-align:center;border:1px solid var(--brl);">
-        <div id="lr-stat-past-leaves" style="font-size:20px;font-weight:800;color:#d97706;">—</div>
-        <div style="font-size:11px;font-weight:700;color:var(--tdi);text-transform:uppercase;margin-top:2px;">Leaves Taken</div>
-      </div>
-      <div style="background:var(--gP);border-radius:12px;padding:12px 10px;text-align:center;border:1px solid var(--brl);">
-        <div id="lr-stat-od-taken" style="font-size:20px;font-weight:800;color:#7c3aed;">—</div>
-        <div style="font-size:11px;font-weight:700;color:var(--tdi);text-transform:uppercase;margin-top:2px;">OD Taken</div>
-      </div>
+
+      <section id="lr-history-section" class="lr-history-section" style="display:none;" aria-label="Student request history">
+        <div class="lr-history-title">
+          <re-icon icon="history" size="14"></re-icon> Student Request History
+        </div>
+        <div id="lr-history-list" class="lr-history-list"></div>
+      </section>
     </div>
-    <div style="background:linear-gradient(135deg,rgba(46,125,50,0.06),rgba(46,125,50,0.01));border:1.5px solid rgba(46,125,50,0.18);border-radius:12px;padding:14px 16px;margin-bottom:14px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
-        <span id="lr-category-badge" style="background:#dcfce7;color:#166534;font-size:11px;font-weight:800;padding:3px 9px;border-radius:8px;">Full Day Leave</span>
-        <span id="lr-days-badge" style="font-size:12px;font-weight:700;color:var(--td);">1 Day</span>
+
+    <div class="modal-actions lr-modal-actions" id="lr-action-buttons">
+      <button type="button" class="btn-form-ghost lr-btn-close" onclick="closeModalBg('m-leave-review')">Close</button>
+      <div class="lr-action-right">
+        <button type="button" class="btn-form-del" id="lr-reject-btn" onclick="submitLeaveAction('Rejected')"><re-icon icon="x-circle" size="15"></re-icon><span>Reject Request</span></button>
+        <button type="button" class="btn-form-pri" id="lr-approve-btn" onclick="submitLeaveAction('Approved')"><re-icon icon="check-circle" size="15"></re-icon><span>Approve Leave</span></button>
       </div>
-      <div style="font-size:13px;font-weight:700;color:var(--td);margin-bottom:6px;" id="lr-dates-display"><re-icon icon="calendar"></re-icon> Date: —</div>
-      <div style="font-size:12px;color:var(--tmu);line-height:1.5;background:#fff;border-radius:8px;padding:10px 12px;border:1px solid var(--brl);" id="lr-reason-display">"Reason"</div>
-    </div>
-    
-    <div id="lr-tracker-panel" style="margin-bottom:14px;"></div>
-    <div id="lr-remarks-section" style="margin-bottom:16px;">
-      <label for="lr-remarks" class="fl" style="font-size:12px;font-weight:700;color:var(--td);margin-bottom:5px;display:block;">Class Advisor Remarks (Optional)</label>
-      <input type="text" class="fc2" id="lr-remarks" placeholder="Add remarks or instructions for the student…" style="font-size:12.5px;">
-    </div>
-    
-    <div id="lr-history-section" style="display:none;margin-bottom:12px;">
-      <div style="font-size:12px;font-weight:700;color:var(--td);margin-bottom:8px;display:flex;align-items:center;gap:6px;">
-        <re-icon icon="history"></re-icon> Student Request History
-      </div>
-      <div id="lr-history-list" style="max-height:180px;overflow-y:auto;border:1px solid var(--brl);border-radius:10px;"></div>
-    </div>
-    </div>
-    <div class="modal-actions" id="lr-action-buttons">
-      <button class="btn-form-ghost" onclick="closeModalBg('m-leave-review')">Close</button>
-      <button class="btn-form-del" id="lr-reject-btn" onclick="submitLeaveAction('Rejected')"><span><re-icon icon="x-circle"></re-icon> Reject Request</span></button>
-      <button class="btn-form-pri" id="lr-approve-btn" onclick="submitLeaveAction('Approved')"><span><re-icon icon="check-circle"></re-icon> Approve Leave</span></button>
     </div>
   </div>
 </div>
@@ -2124,7 +2151,7 @@
         </div>
         <div class="modal-sub">Submit your leave request, check balances, appoint acting roles, and arrange substitutions.</div>
       </div>
-      <button class="modal-close" onclick="closeModalBg('m-teacher-apply-leave', true)" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+      <button class="modal-close" onclick="closeModalBg('m-teacher-apply-leave', true)" type="button" aria-label="Close"></button>
     </div>
     <div class="mbody">
       
@@ -2291,7 +2318,7 @@
         <div class="modal-title">Choose a substitute</div>
         <div class="modal-sub" id="fsf-header-sub">Teachers who are free in the period, the best match first</div>
       </div>
-      <button class="modal-close" onclick="closeModalBg('m-free-slot-finder')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+      <button class="modal-close" onclick="closeModalBg('m-free-slot-finder')" type="button" aria-label="Close"></button>
     </div>
     <div class="mbody">
       <div class="fsf-filters">
@@ -2534,7 +2561,7 @@
         <div class="modal-title" id="mls-title">Class starting now</div>
         <div class="modal-sub" id="mls-sub">P3 · 10:15 AM – 11:00 AM · LH 204</div>
       </div>
-      <button type="button" class="modal-close mls-close" onclick="LiveSlotPrompt.close('dismiss')" aria-label="Close"></button>
+      <button type="button" class="modal-close" onclick="LiveSlotPrompt.close('dismiss')" aria-label="Close"></button>
     </div>
     <div class="modal-body">
       <span class="live-chip" id="mls-kicker"><i></i>Starting Now</span>
@@ -2567,14 +2594,14 @@
 <div class="modal-bg" id="m-hard-overdue" data-pop="sm" role="dialog" aria-modal="true" style="display:none;">
   <div class="modal">
     <div class="modal-hd">
-      <div class="mp-ic danger"><re-icon icon="siren"></re-icon></div>
+      <div class="mp-ic"><re-icon icon="siren"></re-icon></div>
       <div>
         <div class="modal-title">Attendance overdue</div>
         <div class="modal-sub" id="hard-overdue-sub">Slot start + 10 min deadline exceeded</div>
       </div>
     </div>
     <div class="modal-body">
-      <div class="mp-note danger" id="hard-overdue-msg">Attendance for this period was not saved within the required 10-minute institutional window. Institutional regulations require attendance to be recorded immediately.</div>
+      <div class="mp-note" id="hard-overdue-msg">Attendance for this period was not saved within the required 10-minute institutional window. Institutional regulations require attendance to be recorded immediately.</div>
       <div id="hard-problem-form" style="display:none;">
         <div class="fg">
           <label class="fl" for="hard-problem-reason">What went wrong?</label>
@@ -2594,7 +2621,7 @@
     </div>
     <div class="modal-ft">
       <button type="button" class="btn-out" id="btn-hard-report" onclick="HardOverduePrompt.toggleReport()"><re-icon icon="alert-triangle" size="14"></re-icon> Report a Problem</button>
-      <button type="button" class="btn-danger" onclick="HardOverduePrompt.takeAttendanceNow()"><re-icon icon="clipboard-list" size="14"></re-icon> Take Attendance Now</button>
+      <button type="button" class="btn-pri" onclick="HardOverduePrompt.takeAttendanceNow()"><re-icon icon="clipboard-list" size="14"></re-icon> Take Attendance Now</button>
     </div>
   </div>
 </div>
@@ -2608,7 +2635,7 @@
           <span><re-icon icon="file-text"></re-icon></span> File Leave on Behalf of Student
         </div>
       </div>
-      <button class="modal-close" onclick="closeModal('m-advisor-file-leave')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+      <button class="modal-close" onclick="closeModal('m-advisor-file-leave')" type="button" aria-label="Close"></button>
     </div>
 
     <form id="form-advisor-file-leave" onsubmit="submitAdvisorFileLeave(event)">
@@ -2676,7 +2703,7 @@
         </div>
         <div class="modal-sub" id="odr-student-sub">Multi-stage review queue: Mentor → Advisor → HOD</div>
       </div>
-      <button class="modal-close" onclick="closeModal('m-od-stage-review')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+      <button class="modal-close" onclick="closeModal('m-od-stage-review')" type="button" aria-label="Close"></button>
     </div>
 
     <div class="mbody">
@@ -2754,7 +2781,7 @@
       <div class="modal-title">
         <span><re-icon icon="trophy"></re-icon></span> Verify OD Completion Outcome
       </div>
-      <button class="modal-close" onclick="closeModal('m-od-outcome-verify')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+      <button class="modal-close" onclick="closeModal('m-od-outcome-verify')" type="button" aria-label="Close"></button>
     </div>
 
     
@@ -2794,7 +2821,7 @@
         </div>
         <div class="modal-sub">Select Team Head, invite student lead to add team details, or submit directly.</div>
       </div>
-      <button class="modal-close" onclick="closeModal('m-faculty-group-od')" type="button" aria-label="Close"><re-icon icon="x" size="18"></re-icon></button>
+      <button class="modal-close" onclick="closeModal('m-faculty-group-od')" type="button" aria-label="Close"></button>
     </div>
 
     <div class="modal-body">
@@ -2957,7 +2984,7 @@
 <script src="/js/core/popup.js?v=3.11.4" defer></script>
 <script src="/js/shared/featureLock.shared.js?v=3.0.0-sb1" defer></script>
 <script src="/js/core/guard.js?v=3.14.0" defer></script>
-<script src="/js/shared/sidebar.shared.js?v=3.11.4" defer></script>
+<script src="/js/shared/sidebar.shared.js?v=3.17.2" defer></script>
 <script defer src="/js/core/forgotPw.js?v=3.11.0"></script>
 <script defer src="/js/shared/recentLogins.shared.js?v=3.11.1"></script>
 <script defer src="/js/shared/profile.shared.js?v=3.11.1"></script>
@@ -2982,14 +3009,14 @@
 <script src="/js/core/notifications.page.js?v=20261226a" defer></script>
 <script src="/js/shared/subPicker.shared.js?v=3.11.4" defer></script>
 <script src="/js/shared/classPlan.shared.js?v=3.16.0" defer></script>
-<script src="/js/pages/teacher.page.js?v=3.16.0" defer></script>
+<script src="/js/pages/teacher.page.js?v=20261231a" defer></script>
 <script src="/js/pages/teacher/ta.start.js?v=20261225a" defer></script>
 <script src="/js/pages/teacher/ta.rollcall.js?v=3.14.0" defer></script>
 <script src="/js/pages/teacher/ta.quickpass.js" defer></script>
 <script src="/js/shared/qrTiny.shared.js" defer></script>
 <script src="/js/pages/teacher/ta.scanlive.js" defer></script>
-<script src="/js/pages/teacher/ta.repshare.js" defer></script>
-<script src="/js/pages/deviceVerification.teacher.js?v=3.11.4" defer></script>
+<script src="/js/pages/teacher/ta.repshare.js?v=3.17.3" defer></script>
+<script src="/js/pages/deviceVerification.teacher.js?v=20261231b" defer></script>
 <script src="/js/shared/studentDayView.shared.js?v=3.11.5" defer></script>
 <script src="/js/pages/control.roster.js?v=3.11.4" defer></script>
 <script src="/js/pages/control.registry.js" defer></script>

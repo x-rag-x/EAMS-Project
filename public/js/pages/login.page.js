@@ -346,7 +346,7 @@ document.addEventListener('DOMContentLoaded', function () {
       pendingPwUser = JSON.parse(sessionStorage.getItem('eams_pw_change_user') || 'null');
     } catch (_) {}
     if (pendingPwToken) {
-      openLoginPasswordChangeModal(pendingPwToken, pendingPwUser);
+      openLoginPasswordChangeModal(pendingPwToken, pendingPwUser, '', sessionStorage.getItem('eams_pw_skip_current') === '1');
     } else {
       history.replaceState({}, '', '/signin');
       msgToast('Please sign in with your current credentials to update your password.', 'info');
@@ -632,10 +632,11 @@ function hideMsgToast() {
 
 // Uses global escapeHtml from core/escape.js (loaded before this page script)
 
-function openLoginPasswordChangeModal(pwChangeToken, userObj, message) {
+function openLoginPasswordChangeModal(pwChangeToken, userObj, message, skipCurrentPassword) {
   try {
     if (pwChangeToken) sessionStorage.setItem('eams_pw_change_token', pwChangeToken);
     if (userObj) sessionStorage.setItem('eams_pw_change_user', JSON.stringify(userObj));
+    sessionStorage.setItem('eams_pw_skip_current', skipCurrentPassword ? '1' : '0');
     sessionStorage.removeItem('eams_token');
     sessionStorage.removeItem('eams_user');
     sessionStorage.removeItem('eams_access');
@@ -650,6 +651,7 @@ function openLoginPasswordChangeModal(pwChangeToken, userObj, message) {
     pwChangeToken: pwChangeToken,
     user: userObj,
     message: message || '',
+    skipCurrentPassword: Boolean(skipCurrentPassword),
     isLoginPage: true
   };
 
@@ -658,7 +660,7 @@ function openLoginPasswordChangeModal(pwChangeToken, userObj, message) {
     return;
   }
   var s = document.createElement('script');
-  s.src = '/js/core/forceChangePw.js';
+  s.src = '/js/core/forceChangePw.js?v=20261231a';
   s.onload = function () {
     if (typeof window.showForcePwModal === 'function') {
       window.showForcePwModal(opts);
@@ -828,7 +830,7 @@ async function doSignIn() {
     if (data && (data.requiresPasswordChange || data.code === 'PASSWORD_CHANGE_REQUIRED')) {
       resetSignInUI();
       if (pInp) pInp.value = '';
-      openLoginPasswordChangeModal(data.pwChangeToken, data.user, data.error);
+      openLoginPasswordChangeModal(data.pwChangeToken, data.user, data.error, Boolean(data.skipCurrentPassword));
       return;
     }
 
@@ -993,7 +995,12 @@ async function startDeviceRegistrationFlow(regData) {
         'Authorization': 'Bearer ' + regData.regToken
       },
       body: JSON.stringify({
-        publicKeyJwk: keyEntry.publicKeyJwk,
+        publicKeyJwk: {
+          kty: keyEntry.publicKeyJwk.kty,
+          crv: keyEntry.publicKeyJwk.crv,
+          x: keyEntry.publicKeyJwk.x,
+          y: keyEntry.publicKeyJwk.y
+        },
         installId: installId,
         fingerprintHash: fingerprintHash,
         info: deviceInfo,

@@ -1978,11 +1978,7 @@ select.form-input {
   margin-bottom: 20px;
 }
 
-.modal-close-btn:hover {
-  background: #fee2e2 !important;
-  color: #dc2626 !important;
-  transform: rotate(90deg);
-}
+/* Close button styling (incl. hover) is unified in base.css / popup.css (Add Student 'x') */
 
 .modal-confirm-input {
   width: 100%;
