@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="/css/base.css?v=3.17.2">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
   <link rel="stylesheet" href="/css/bell.css?v=20261223n">
-  <link rel="stylesheet" href="/css/settings.css?v=3.0.0-sb1">
+  <link rel="stylesheet" href="/css/settings.css?v=3.17.2">
   <link rel="stylesheet" href="/css/sidebar.css?v=3.11.4">
   <link rel="stylesheet" href="/css/popup.css?v=3.12.1">
   <link rel="stylesheet" href="/css/phone.bar.css?v=3.11.0" media="(max-width:720px)">
@@ -847,6 +847,16 @@
 
         <div class="toggle-row">
           <div>
+            <div class="toggle-label">Allow Sign-In <span class="key-label">allowSignIn</span></div>
+            <div class="toggle-hint">When turned off, all sign-ins are restricted except Sudo Admin.</div>
+          </div>
+          <div class="toggle-wrap">
+            <label class="toggle"><input type="checkbox" id="sec-allow-signin" checked><div class="toggle-track"></div><div class="toggle-thumb"></div></label>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
             <div class="toggle-label">Force Password Change on First Login <span class="key-label">forcePasswordChange</span></div>
             <div class="toggle-hint">New teachers and students must change their default password immediately upon first sign-in.</div>
           </div>
@@ -1325,7 +1335,7 @@
               </a>
             </label>
             <div style="display:flex;align-items:center;gap:8px;">
-              <input type="text" class="form-input" id="acad-year" placeholder="2026-2027" readonly style="background:#f8fafc;cursor:default;font-weight:600;color:var(--td);">
+              <input type="text" class="form-input" id="acad-year" placeholder="YYYY-YYYY" readonly style="background:#f8fafc;cursor:default;font-weight:600;color:var(--td);">
               <a href="/manage/years" class="btn btn-out" style="padding:8px 12px;font-size:12px;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;text-decoration:none;" title="Manage Academic Years & Batches">
                 <re-icon icon="edit" size="13"></re-icon> Edit
               </a>

@@ -23,6 +23,7 @@
   <link rel="stylesheet" href="/css/phone.bar.css?v=3.11.0" media="(max-width:720px)">
   <link rel="stylesheet" href="/css/phone.portal.css?v=3.11.4" media="(max-width:720px)">
   <script src="/js/shared/sidebar.boot.js?v=3.0.0-sb1"></script>
+<link rel="stylesheet" href="/css/events.css">
 </head>
 <body>
 
@@ -78,6 +79,10 @@
           <button class="sb-item msb-item" data-page="years" onclick="nav('years')" type="button">
             <span class="msb-ico"><re-icon icon="book-open"></re-icon></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Years</span></span>
+          </button>
+          <button class="sb-item msb-item" data-page="events" onclick="nav('events')" type="button">
+            <span class="msb-ico"><re-icon icon="calendar-days"></re-icon></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Event Lists</span></span>
           </button>
         </div>
         </div>
@@ -432,6 +437,7 @@
   </div>
 
   
+  <div class="pg" id="pg-events"><div id="manage-events-root"></div></div>
   <div class="pg" id="pg-years">
     <div class="yr-page-hd">
       <div>
@@ -615,7 +621,7 @@
     <div class="modal-hd dm-hd">
       <div>
         <div class="modal-title dm-title" id="dm-title">Edit Day</div>
-        <div class="modal-sub dm-sub" id="dm-sub">2026-12-01</div>
+        <div class="modal-sub dm-sub" id="dm-sub">—</div>
       </div>
       <button type="button" class="modal-close" id="dm-close-btn" aria-label="Close modal"></button>
     </div>
@@ -1032,7 +1038,7 @@
     </div>
     <div style="margin-bottom:16px;">
       <div style="font-size:13px;color:var(--tmu);line-height:1.7;margin-bottom:14px;">
-        Are you sure you want to delete all saved days for <strong id="dmm-month-label" style="color:var(--td);">October 2026</strong> from the database?
+        Are you sure you want to delete all saved days for <strong id="dmm-month-label" style="color:var(--td);">this month</strong> from the database?
       </div>
       <div class="banner-yellow" style="font-size:12px;">
         <re-icon icon="alert-triangle"></re-icon> <strong>Warning:</strong> This will reset the month to unsaved default state. All saved day configurations will be permanently removed.
@@ -1106,6 +1112,9 @@
 <script src="/js/shared/classPlan.shared.js?v=3.16.0"></script>
 <script src="/js/pages/manage.years.js?v=3.16.0"></script>
 <script src="/js/pages/manage.switch.js?v=3.16.0"></script>
+<script src="/js/pages/events/ev.core.js"></script>
+<script src="/js/pages/events/ev.builder.js"></script>
+<script src="/js/pages/events/ev.view.js"></script>
 <script src="/js/pages/manage.page.js?v=3.16.0"></script>
 
   

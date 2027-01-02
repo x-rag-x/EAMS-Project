@@ -94,23 +94,25 @@
       bg.addEventListener('click', function (e) {
         if (e.target === bg && _activePopup) {
           e.stopPropagation();
-          if (_activePopup.backdropClose === false) {
-            if (typeof global.highlightModalCloseButton === 'function') {
-              global.highlightModalCloseButton(bg);
-            } else {
-              var closeBtnEl = document.getElementById('eams-popup-close-btn');
-              if (closeBtnEl) {
-                if (closeBtnEl._closeHighlightTimer) clearTimeout(closeBtnEl._closeHighlightTimer);
-                closeBtnEl.classList.add('muster-close-highlight');
-                closeBtnEl._closeHighlightTimer = setTimeout(function () {
-                  closeBtnEl.classList.remove('muster-close-highlight');
-                  closeBtnEl._closeHighlightTimer = null;
-                }, 1000);
-              }
+          if (typeof global.highlightModalCloseButton === 'function') {
+            global.highlightModalCloseButton(bg);
+          } else {
+            var closeBtnEl = document.getElementById('eams-popup-close-btn');
+            if (closeBtnEl) {
+              if (closeBtnEl._closeHighlightTimer) clearTimeout(closeBtnEl._closeHighlightTimer);
+              closeBtnEl.classList.add('muster-close-highlight');
+              closeBtnEl.style.setProperty('color', '#dc2626', 'important');
+              closeBtnEl.style.setProperty('background-color', '#fef2f2', 'important');
+              closeBtnEl.style.setProperty('border-color', '#dc2626', 'important');
+              closeBtnEl._closeHighlightTimer = setTimeout(function () {
+                closeBtnEl.classList.remove('muster-close-highlight');
+                closeBtnEl.style.removeProperty('color');
+                closeBtnEl.style.removeProperty('background-color');
+                closeBtnEl.style.removeProperty('border-color');
+                closeBtnEl._closeHighlightTimer = null;
+              }, 1000);
             }
-            return;
           }
-          closePopup(false);
         }
       });
 

@@ -5311,7 +5311,7 @@ function openSubjectOnlySwapModal(currentSubject, currentTeacher, partFilter = n
           <h2>Swap subject</h2>
           <p>${esc(slotContextSubtitle)}</p>
         </div>
-        <button type="button" class="ib" id="close-subj-swap-modal" aria-label="Close">×</button>
+        <button type="button" class="modal-close" id="close-subj-swap-modal" aria-label="Close"></button>
       </div>
 
       <div class="mb">
@@ -5661,7 +5661,7 @@ function openTeacherOnlySwapModal(currentSubject, currentTeacher, partFilter = n
           <h2>Swap teacher</h2>
           <p>${esc(formatSubjectDisplay(currentSubject))}${esc(partText)} in ${esc(currentSection || 'Current Class')}</p>
         </div>
-        <button type="button" class="ib" id="close-teacher-swap-modal" aria-label="Close">×</button>
+        <button type="button" class="modal-close" id="close-teacher-swap-modal" aria-label="Close"></button>
       </div>
 
       <div class="mb">

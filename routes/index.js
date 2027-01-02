@@ -72,7 +72,7 @@ const boardMaterialsRoutes = require('./boardMaterials.routes');
 // Mount routes
 // Nothing is written to a class while its batch is being archived (A-S9).
 const { classArchiveGuard } = require('../middleware/classArchiveGuard');
-router.use(['/attendance', '/attendance-records', '/exam-attendance', '/leave', '/student-leave', '/od', '/live-session', '/quick-pass', '/qr-attendance', '/late-mark', '/rep-share', '/timetable', '/mxm'], classArchiveGuard);
+router.use(['/attendance', '/attendance-records', '/exam-attendance', '/leave', '/student-leave', '/od', '/live-session', '/quick-pass', '/qr-attendance', '/late-mark', '/rep-share', '/timetable', '/mxm', '/events'], classArchiveGuard);
 
 router.use('/admin',            adminRoutes);
 router.use('/assignments',      assignmentRoutes);
@@ -100,6 +100,7 @@ router.use('/files',            filesRoutes);
 router.use('/leave',            leaveRoutes);
 router.use('/student-leave',    studentLeaveRoutes);
 router.use('/od',               odRoutes);
+router.use('/events',           require('./events.routes'));
 router.use('/participation',     participationRoutes);
 router.use('/substitution',      substitutionRoutes);
 router.use('/swaps',             require('./classSwap.routes'));

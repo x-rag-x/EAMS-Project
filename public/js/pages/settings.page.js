@@ -246,6 +246,7 @@ function getCardValues(cardKey) {
     };
   } else if (cardKey === 'security') {
     return {
+      allowSignIn: document.getElementById('sec-allow-signin') ? document.getElementById('sec-allow-signin').checked : true,
       forcePasswordChange: document.getElementById('sec-forcepw') ? document.getElementById('sec-forcepw').checked : true,
       requireStrongPassword: document.getElementById('sec-strongpw') ? document.getElementById('sec-strongpw').checked : true,
       sessionTimeout: document.getElementById('sec-timeout') ? document.getElementById('sec-timeout').checked : true,
@@ -324,7 +325,7 @@ function getCardValues(cardKey) {
     });
 
     return {
-      academicYear: (document.getElementById('acad-year')?.value || '2026-2027').trim(),
+      academicYear: (document.getElementById('acad-year')?.value || '').trim(),
       currentSemesterType: document.getElementById('acad-semtype')?.value || 'Odd',
       minAttendance: parseIntSafe('acad-minatt', 75),
       lowAttendanceThreshold: parseIntSafe('acad-lowatt', 65),
@@ -621,6 +622,7 @@ function loadAllSettings() {
 
       // Security
       var sec = data.security || {};
+      setChk('sec-allow-signin', sec.allowSignIn !== false);
       setChk('sec-forcepw', sec.forcePasswordChange !== false);
       setChk('sec-strongpw', sec.requireStrongPassword !== false);
       setChk('sec-timeout', sec.sessionTimeout !== false);
@@ -687,7 +689,7 @@ function loadAllSettings() {
 
       // Academic
       var acad = data.academic || {};
-      setVal('acad-year', acad.academicYear || '2026-2027');
+      setVal('acad-year', acad.academicYear || '');
       setVal('acad-semtype', acad.currentSemesterType || 'Odd');
       var globalMin = acad.minAttendance !== undefined ? acad.minAttendance : 75;
       setVal('acad-minatt', globalMin);
@@ -978,6 +980,7 @@ function restoreCardValues(cardKey, snapshot) {
       setChk('mod-tt-autogen', d.timetable.autoGen !== false);
     }
   } else if (cardKey === 'security') {
+    setChk('sec-allow-signin', d.allowSignIn !== false);
     setChk('sec-forcepw', d.forcePasswordChange !== false);
     setChk('sec-strongpw', d.requireStrongPassword !== false);
     setChk('sec-timeout', d.sessionTimeout !== false);
@@ -1042,7 +1045,7 @@ function restoreCardValues(cardKey, snapshot) {
       setVal('trust-wt-spoof', d.deviceWeights.spoofPenalty !== undefined ? d.deviceWeights.spoofPenalty : 10);
     }
   } else if (cardKey === 'academic') {
-    setVal('acad-year', d.academicYear || '2026-2027');
+    setVal('acad-year', d.academicYear || '');
     setVal('acad-year-start', d.academicYearStart || '');
     setVal('acad-semtype', d.currentSemesterType || 'Odd');
     setVal('acad-minatt', d.minAttendance !== undefined ? d.minAttendance : 75);

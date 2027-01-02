@@ -49,7 +49,7 @@ const PAGE_REGISTRY = {
   manage: {
     file: 'manage.html',
     name: 'Manage Portal',
-    tabs: ['overview', 'calendar', 'exam', 'subjects', 'years'],
+    tabs: ['overview', 'calendar', 'exam', 'subjects', 'years', 'events'],
     actions: ['view', 'create', 'edit', 'export', 'change', 'publish']
   },
   control: {

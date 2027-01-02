@@ -2231,22 +2231,22 @@ select.form-input {
   color: var(--td);
 }
 #pg-pages .tristate-btn.enabled.active {
-  background: #fff;
-  color: var(--gD);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
-  border-color: var(--gLr);
+  background: var(--gD, #1b5e20);
+  color: #fff;
+  box-shadow: 0 1px 4px rgba(27, 94, 32, 0.24);
+  border-color: var(--gD, #1b5e20);
 }
 #pg-pages .tristate-btn.disabled.active {
-  background: #fff;
-  color: #b45309;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
-  border-color: var(--warn-br);
+  background: #b45309;
+  color: #fff;
+  box-shadow: 0 1px 4px rgba(180, 83, 9, 0.28);
+  border-color: #b45309;
 }
 #pg-pages .tristate-btn.hidden-mode.active {
-  background: #fff;
-  color: #475569;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
-  border-color: #cbd5e1;
+  background: #334155;
+  color: #fff;
+  box-shadow: 0 1px 4px rgba(51, 65, 85, 0.28);
+  border-color: #334155;
 }
 
 /* ── MAINTENANCE MODE REDESIGN (#pg-maintenance & #maint-expiry-modal) ─────── */

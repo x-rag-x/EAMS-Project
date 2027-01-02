@@ -619,7 +619,7 @@ var REPORT_SCHEMAS = {
     fields: ['department', 'class', 'student', 'semester'],
     required: ['student'],
     textInputs: [
-      { key: 'reportingPeriod', label: 'Reporting Period Label (optional)', placeholder: 'e.g. Semester V / December 2026' }
+      { key: 'reportingPeriod', label: 'Reporting Period Label (optional)', placeholder: 'e.g. Semester V / December' }
     ],
     toggles: [
       { key: 'includeGuardians', label: 'Include Guardian Name & Relation', default: true },
@@ -678,7 +678,7 @@ var REPORT_SCHEMAS = {
     required: ['student'],
     threshold: { default: 75, label: 'Minimum Required Attendance (%)' },
     textInputs: [
-      { key: 'reportingPeriod', label: 'Reporting Period Label', placeholder: 'e.g. Internal Assessment I / December 2026' }
+      { key: 'reportingPeriod', label: 'Reporting Period Label', placeholder: 'e.g. Internal Assessment I' }
     ],
     toggles: [
       { key: 'includeRemarks', label: 'Include Class Advisor Remarks Box', default: true },
@@ -750,7 +750,7 @@ var REPORT_SCHEMAS = {
       { key: 'severity', label: 'Severity Tier', options: [['all', 'All Below Threshold'], ['condonation', 'Condonation Band Only (65–74%)'], ['critical', 'Critical Detention Only (<65%)']] }
     ],
     textInputs: [
-      { key: 'reportingPeriod', label: 'Notice Month / Period Label (optional)', placeholder: 'e.g. December 2026 Monthly Notice' }
+      { key: 'reportingPeriod', label: 'Notice Month / Period Label (optional)', placeholder: 'e.g. Monthly Notice' }
     ],
     toggles: [
       { key: 'includeRecovery',      label: 'Calculate Exact Classes Needed to Recover', default: true },
@@ -889,7 +889,7 @@ var REPORT_SCHEMAS = {
     fields: ['department', 'semester'],
     threshold: { default: 75, label: 'Shortage Benchmark (%)' },
     textInputs: [
-      { key: 'reportingPeriod', label: 'Review Period Label (optional)', placeholder: 'e.g. Odd Semester 2026–27' }
+      { key: 'reportingPeriod', label: 'Review Period Label (optional)', placeholder: 'e.g. Odd Semester' }
     ]
   },
   'dept-class-comparison': {
@@ -938,7 +938,7 @@ var REPORT_SCHEMAS = {
       { key: 'studentScope', label: 'Target Students', options: [['all', 'All Students in Class'], ['defaulters', 'Defaulters Only (< Cutoff)']] }
     ],
     textInputs: [
-      { key: 'reportingPeriod', label: 'Reporting Period Label', placeholder: 'e.g. Monthly Review — Dec 2026' }
+      { key: 'reportingPeriod', label: 'Reporting Period Label', placeholder: 'e.g. Monthly Review' }
     ]
   },
   'bulk-class-pack': {

@@ -29,6 +29,7 @@ const {
   previewODRejection,
   closedDates
 } = require('../utils/reconcileAttendance');
+const { periodsOf, grantOd, revokeOd } = require('../services/odEntitlements');
 const { classOf, advisorContact } = require('../utils/studentAdvisor');
 const { getTodayIST } = require('../middleware/scope');
 const { uploadODEvidence, validateEvidenceSecurity } = require('../utils/googleDrive');
@@ -457,6 +458,21 @@ router.post('/:id/cancel', validate(S['POST /:id/cancel']), async (req, res) => 
 
     request.status = 'cancelled';
     await request.save();
+
+    if (['approved', 'completed'].includes(previousStatus.toLowerCase())) {
+      const odPeriods = await periodsOf(request);
+      await revokeOd(request);
+      await reconcileOnODRejected({
+        odRequestId: request.requestId,
+        studentTrackId: request.studentTrackId,
+        classId: String(request.classId),
+        dates: request.dates || [],
+        periodNumbers: odPeriods,
+        actorTrackId: req.user.trackId,
+        actorRole: req.user.role,
+        reason
+      });
+    }
 
     await recordApprovalHistory({
       requestId: request.requestId,
@@ -1389,16 +1405,21 @@ router.post('/:id/approve', validate(S['POST /:id/approve']), asyncHandler(async
       od.currentStage = 'completed';
       await od.save();
 
-      // Final approval: Reconcile attendance & create entitlements
-      const { frozenDates } = await reconcileOnODApproved({
-        odRequestId: od.requestId,
-        studentTrackId: od.studentTrackId,
-        classId: String(od.classId),
-        dates: od.dates,
-        periodNumbers: od.periods,
-        actorTrackId,
-        actorRole
-      });
+      // Final approval: Create entitlements & reconcile existing attendance
+      let frozenDates = [];
+      if (od.coverage !== 'none') {
+        const { periodNumbers: odPeriods } = await grantOd(od);
+        const recResult = await reconcileOnODApproved({
+          odRequestId: od.requestId,
+          studentTrackId: od.studentTrackId,
+          classId: String(od.classId),
+          dates: od.dates,
+          periodNumbers: odPeriods,
+          actorTrackId,
+          actorRole
+        });
+        frozenDates = recResult.frozenDates || [];
+      }
 
 
       handleLeaveApprovalReversal(od.studentId, od.dates).catch(err => {
@@ -2429,7 +2450,8 @@ router.post('/:id/reject-approved', validate(S['POST /:id/reject-approved']), as
 
     const dryRun = req.query.dryRun === '1' || req.query.dryRun === 'true';
     const dates = Array.isArray(req.body.dates) && req.body.dates.length > 0 ? req.body.dates : od.dates;
-    const periods = Array.isArray(req.body.periods) && req.body.periods.length > 0 ? req.body.periods : od.periods;
+    const odPeriods = await periodsOf(od);
+    const periods = Array.isArray(req.body.periods) && req.body.periods.length > 0 ? req.body.periods : odPeriods;
     const reason = sanitizeToString(req.body.reason);
 
     if (!reason) return res.status(400).json({ error: 'Rejection reason is required' });
@@ -2440,8 +2462,8 @@ router.post('/:id/reject-approved', validate(S['POST /:id/reject-approved']), as
       return res.status(400).json({ error: `Dates [${outOfRangeDates.join(', ')}] are outside this OD request's dates` });
     }
 
-    if (Array.isArray(od.periods) && od.periods.length > 0) {
-      const allowedPeriods = new Set(od.periods.map(Number));
+    if (Array.isArray(odPeriods) && odPeriods.length > 0) {
+      const allowedPeriods = new Set(odPeriods.map(Number));
       const outOfRangePeriods = (periods || []).filter(p => !allowedPeriods.has(Number(p)));
       if (outOfRangePeriods.length > 0) {
         return res.status(400).json({ error: `Periods [${outOfRangePeriods.join(', ')}] are outside this OD request's periods` });
@@ -2459,7 +2481,8 @@ router.post('/:id/reject-approved', validate(S['POST /:id/reject-approved']), as
       return res.json({ ok: true, preview });
     }
 
-    // Execute rejection: turns OD-Present records to Absent
+    // Revoke entitlements and turn OD-Present records back to Absent
+    await revokeOd(od, dates, periods);
     await reconcileOnODRejected({
       odRequestId: od.requestId,
       studentTrackId: od.studentTrackId,
@@ -2480,8 +2503,11 @@ router.post('/:id/reject-approved', validate(S['POST /:id/reject-approved']), as
       reason
     });
 
-    // If all dates rejected, mark request rejected
-    if (dates.length >= od.dates.length) {
+    // If no active entitlements remain (or all dates rejected on a no-OD log), mark request rejected
+    const remainingActive = od.coverage === 'none'
+      ? (dates.length >= od.dates.length ? 0 : 1)
+      : await M.AttendanceEntitlement.countDocuments({ studentTrackId: od.studentTrackId, sourceId: od.requestId, status: 'active' });
+    if (remainingActive === 0) {
       od.status = 'rejected';
     }
 

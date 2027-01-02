@@ -850,9 +850,9 @@ var _memStore = {};
     slot.isLab = Boolean(slot.isLab || slot.type === 'Lab');
     if (!slot.timingSetCode) {
       var cName = String(slot.className || '').toUpperCase();
-      if (/\b(II|III|2ND|3RD|Y2|Y3|YEAR\s*[23]|SEM\s*[3456]|25-29|24-28)\b/i.test(cName)) {
+      if (/\b(II|III|2ND|3RD|Y2|Y3|YEAR\s*[23]|SEM\s*[3456])\b/i.test(cName)) {
         slot.timingSetCode = 'SET_2';
-      } else if (/\b(I|IV|1ST|4TH|Y1|Y4|YEAR\s*[14]|SEM\s*[1278]|26-30|23-27)\b/i.test(cName)) {
+      } else if (/\b(I|IV|1ST|4TH|Y1|Y4|YEAR\s*[14]|SEM\s*[1278])\b/i.test(cName)) {
         slot.timingSetCode = 'SET_1';
       }
     }
@@ -2191,7 +2191,7 @@ var _memStore = {};
 
   // NAVIGATION
   function nav(pageName, subtab) {
-    const validTabs = ['dash', 'sched', 'att', 'my-classes', 'rep-att', 'rep-def', 'rep-stu', 'rep-insights', 'approvals', 'leaves', 'my-leaves', 'od', 'griev', 'profile', 'device-verify', 'workload', 'tt-verify', 'roster', 'registry', 'advisor-tt', 'notifications'];
+    const validTabs = ['dash', 'sched', 'att', 'my-classes', 'rep-att', 'rep-def', 'rep-stu', 'rep-insights', 'approvals', 'leaves', 'my-leaves', 'od', 'events', 'griev', 'profile', 'device-verify', 'workload', 'tt-verify', 'roster', 'registry', 'advisor-tt', 'notifications'];
     if (pageName === 'materials') pageName = 'sched'; // Class Materials is part of My Schedule now
     if (validTabs.indexOf(pageName) === -1 || !isTabAllowed(pageName)) pageName = 'dash';
 
@@ -2285,6 +2285,7 @@ var _memStore = {};
       'rep-insights':  'sn-my-classes',      'approvals':     'sn-approvals',
       'leaves':        'sn-approvals',     'my-leaves':     'sn-my-leaves',
       'od':            'sn-approvals',
+      'events':        'sn-events',
       'griev':         'sn-griev',         'profile':       'sn-profile',
       'device-verify': 'sn-device-verify', 'workload':      'sn-fac-workload',
       'tt-verify':     'sn-approvals',
@@ -2316,6 +2317,7 @@ var _memStore = {};
       'leaves':        function() { if (window.ApprovalsInbox) window.ApprovalsInbox.init('leaves'); else loadTeacherLeaveHistory(); },
       'my-leaves':     initMyLeavesPage,
       'od':            function() { if (window.ApprovalsInbox) window.ApprovalsInbox.init('od'); else loadTeacherODData(); },
+      'events':        function() { if (window.MusterEventsView) window.MusterEventsView.mountTeacher(document.getElementById('events-root')); },
       'griev':         window.renderGrievances,
       'profile':       function() { if (window.MusterProfile) window.MusterProfile.show('profile-content'); syncMyProfile(); },
       'device-verify': function() {

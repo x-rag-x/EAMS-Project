@@ -32,7 +32,8 @@
     /^\/api\/student\/(me|dashboard|timetable|pulse)$/, /^\/api\/trust\/me$/, /^\/api\/inbox\/summary$/,
     /^\/api\/(assignments|classes|subjects|students)$/, /^\/api\/profile\/me$/, /^\/api\/teacher\/me\/roster$/, /^\/api\/sessions\/today$/,
     /^\/api\/timetable\/my-(timetable|schedule)$/, /^\/api\/mxm\/published\/faculty\/(day|week)$/, /^\/api\/board-materials\/slots$/,
-    /^\/api\/attendance$/, /^\/api\/attendance\/entitlements$/, /^\/api\/leave\/approved-for-date$/, /^\/api\/attendance-records\/roster\/options$/
+    /^\/api\/attendance$/, /^\/api\/attendance\/entitlements$/, /^\/api\/leave\/approved-for-date$/, /^\/api\/attendance-records\/roster\/options$/,
+    /^\/api\/events$/, /^\/api\/events\/[^/]+\/checkin\/roster$/
   ];
   var PUBLIC_PATHS = { '/api/settings/public': 1 };
 

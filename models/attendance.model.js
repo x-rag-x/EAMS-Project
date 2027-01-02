@@ -37,7 +37,7 @@ const ClassAttendanceSchema = new mongoose.Schema({
             status: { type: String, enum: ['P', 'AB'], required: true, maxlength: 64, trim: true },
             reason: { type: String, enum: [null, 'od', 'leave'], default: null, maxlength: 500, trim: true },
             source: {
-                type: { type: String, enum: ['OD_REQUEST', 'LEAVE_REQUEST', 'HOSTEL_LEAVE'], maxlength: 64, trim: true },
+                type: { type: String, enum: ['OD_REQUEST', 'LEAVE_REQUEST', 'HOSTEL_LEAVE', 'EVENT'], maxlength: 64, trim: true },
                 id: { type: String, maxlength: 64, trim: true }
             },
             locked: { type: Boolean, default: false },

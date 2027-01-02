@@ -4201,6 +4201,37 @@ router.get('/inbox', validate(S['GET /inbox']), scopeMiddleware, controllerAuth,
     await countType('unavailable_slots', M.Teacher, slotFilter);
     slotTeachers.forEach(t => items.push(unavailable.inboxItem(t)));
 
+    // Campus Events waiting for this HOD / Principal (plan Phase 1)
+    if (M.CampusEvent) {
+      let evDeptCode = '';
+      const evDeptId = req.controllerContext?.deptId || null;
+      if (!isPrincipal && evDeptId) {
+        const dDoc = await M.Department.findById(evDeptId).select('code shortCode').lean().catch(() => null);
+        evDeptCode = String(dDoc?.code || dDoc?.shortCode || '').toUpperCase();
+      }
+      const evFilter = isPrincipal
+        ? { status: 'pending', approvals: { $elemMatch: { stage: 'principal', status: 'pending' } } }
+        : (evDeptCode ? { status: 'pending', approvals: { $elemMatch: { deptCode: evDeptCode, status: 'pending' } } } : null);
+      if (evFilter) {
+        const evRows = await M.CampusEvent.find(evFilter)
+          .select('trackId name owner firstDate lastDate venue collegeWide hostDepts revision updatedAt createdAt')
+          .limit(INBOX_PAGE_SIZE).lean();
+        await countType('event', M.CampusEvent, evFilter);
+        evRows.forEach(ev => items.push({
+          id: ev.trackId,
+          type: 'event',
+          badge: 'Event',
+          title: `Event: ${ev.name}`,
+          subtitle: `${ev.firstDate || ''}${ev.lastDate && ev.lastDate !== ev.firstDate ? ` to ${ev.lastDate}` : ''}${ev.venue ? ` · ${ev.venue}` : ''}`,
+          requester: ev.owner?.name || '',
+          department: (ev.hostDepts || []).join(', '),
+          createdAt: ev.updatedAt || ev.createdAt,
+          context: { trackId: ev.trackId, revision: ev.revision, collegeWide: Boolean(ev.collegeWide), hostDepts: ev.hostDepts || [] },
+          actions: ['preview']
+        }));
+      }
+    }
+
     // Timetable commits waiting for this signed-in HOD's approval (legacy TimetableVersion queue retired)
     const caller = ttAccess.isModelQueryable(M.Teacher, 'findById') || ttAccess.isModelQueryable(M.RoleAssignment, 'find')
       ? await ttAccess.resolveCallerContext(req)
@@ -4606,6 +4637,44 @@ router.get('/inbox/history', validate(S['GET /inbox/history']), scopeMiddleware,
       });
     }
 
+    // 7. Campus events already decided
+    if ((typeFilter === 'all' || typeFilter === 'event') && M.CampusEvent) {
+      let evDeptCode = '';
+      const evDeptId = req.controllerContext?.deptId || null;
+      if (!isPrincipal && evDeptId) {
+        const dDoc = await M.Department.findById(evDeptId).select('code shortCode').lean().catch(() => null);
+        evDeptCode = String(dDoc?.code || dDoc?.shortCode || '').toUpperCase();
+      }
+      const evHistFilter = isPrincipal
+        ? { approvals: { $elemMatch: { stage: 'principal', status: { $in: ['approved', 'returned', 'rejected'] } } } }
+        : (evDeptCode ? { approvals: { $elemMatch: { deptCode: evDeptCode, status: { $in: ['approved', 'returned', 'rejected'] } } } } : null);
+      if (evHistFilter) {
+        const evRows = await M.CampusEvent.find(evHistFilter)
+          .select('trackId name owner firstDate lastDate approvals hostDepts updatedAt createdAt')
+          .limit(perQueryLimit).lean();
+        evRows.forEach(ev => {
+          const mine = (ev.approvals || []).find(a => (isPrincipal ? a.stage === 'principal' : String(a.deptCode || '').toUpperCase() === evDeptCode) && a.status !== 'pending');
+          if (!mine) return;
+          historyItems.push({
+            id: ev.trackId,
+            type: 'event',
+            badge: 'Event',
+            title: `Event: ${ev.name}`,
+            subtitle: `${ev.firstDate || ''}${ev.lastDate && ev.lastDate !== ev.firstDate ? ` to ${ev.lastDate}` : ''}`,
+            requester: ev.owner?.name || '',
+            department: (ev.hostDepts || []).join(', '),
+            decision: mine.status,
+            statusLabel: mine.status.charAt(0).toUpperCase() + mine.status.slice(1),
+            decidedBy: mine.by?.name || 'HOD',
+            decidedAt: mine.at || ev.updatedAt,
+            createdAt: ev.createdAt,
+            remarks: mine.note || '',
+            context: { trackId: ev.trackId }
+          });
+        });
+      }
+    }
+
     // Filter by decision if requested
     const finalItems = historyItems.filter(it => decisionFilter === 'all' || !decisionFilter || it.decision === decisionFilter);
     finalItems.sort((a, b) => new Date(b.decidedAt || b.createdAt || 0).getTime() - new Date(a.decidedAt || a.createdAt || 0).getTime());
@@ -4620,7 +4689,8 @@ router.get('/inbox/history', validate(S['GET /inbox/history']), scopeMiddleware,
       faculty_leave: finalItems.filter(i => i.type === 'faculty_leave').length,
       attendance_unlock: finalItems.filter(i => i.type === 'attendance_unlock').length,
       role_access: finalItems.filter(i => i.type === 'role_access').length,
-      unavailable_slots: finalItems.filter(i => i.type === 'unavailable_slots').length
+      unavailable_slots: finalItems.filter(i => i.type === 'unavailable_slots').length,
+      event: finalItems.filter(i => i.type === 'event').length
     };
 
     return res.json({

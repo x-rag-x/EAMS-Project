@@ -1050,6 +1050,21 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
       });
     }
 
+    // ── Post-Password Global Sign-In Gate (Security & Password Policies) ──
+    const isSudo = Boolean(access && (access.flags?.isSudo || access.isSudoAdmin || role === 'sudo'));
+    if (security.allowSignIn === false && !isSudo) {
+      setImmediate(() => {
+        logRefusal('Login Blocked (Sign-In Restricted)', 'Login failed: Global sign-in is disabled (Sudo Admin only)', {
+          module: role === 'student' ? 'student' : (role === 'teacher' ? 'teacher' : 'admin'),
+          subType: 'auth-block'
+        });
+      });
+      return res.status(403).json({
+        error: 'Sign-in is currently restricted. Only Sudo Admin can sign in.',
+        code: 'SIGN_IN_RESTRICTED'
+      });
+    }
+
     // ── Post-Password Student Access Guard ──
     if (role === 'student') {
       const pageStudents = pages.pageStudents !== undefined ? pages.pageStudents : 'enabled';
@@ -1110,7 +1125,6 @@ router.post('/login', validate(S['POST /login']), loginLimiter, loginUsernameLim
     }
 
     // ── Sudo Admin IP Whitelist & Security Policy ──
-    const isSudo = Boolean(access && (access.flags?.isSudo || access.isSudoAdmin || role === 'sudo'));
     if (isSudo && security.sudoAllowedIps && typeof security.sudoAllowedIps === 'string') {
       const sudoIps = security.sudoAllowedIps.split(',').map(s => s.trim()).filter(Boolean);
       if (sudoIps.length > 0 && !sudoIps.includes(clientDetails.ip)) {
@@ -1909,6 +1923,20 @@ router.post('/dev-login', validate(S['POST /dev-login']), async (req, res) => {
       return res.status(devMaintGate.status || 503).json(devMaintGate.body);
     }
     const pages = settingsMap?.pages || {};
+    const devSecurity = settingsMap?.security || {};
+    const isDevSudo = Boolean(access && (access.flags?.isSudo || access.isSudoAdmin || role === 'sudo'));
+    if (devSecurity.allowSignIn === false && !isDevSudo) {
+      setImmediate(() => {
+        logRefusal('Login Blocked (Sign-In Restricted)', 'Dev login blocked: Global sign-in is disabled (Sudo Admin only)', {
+          module: role === 'student' ? 'student' : (role === 'teacher' ? 'teacher' : 'admin'),
+          subType: 'auth-block'
+        });
+      });
+      return res.status(403).json({
+        error: 'Sign-in is currently restricted. Only Sudo Admin can sign in.',
+        code: 'SIGN_IN_RESTRICTED'
+      });
+    }
 
     if (role === 'student') {
       const pageStudents = pages.pageStudents !== undefined ? pages.pageStudents : 'enabled';

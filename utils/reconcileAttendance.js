@@ -24,8 +24,12 @@ async function changeRecords({ studentTrackId, classId, dates, periodNumbers }, 
 
     let modified = false;
     for (const period of classAtt.periods) {
-      const pNum = period.periodNumber || (period.periodNumbers && period.periodNumbers[0]);
-      if (periodNumbers.length > 0 && !periodNumbers.includes(pNum)) continue;
+      const blockPeriods = Array.isArray(period.periodNumbers) && period.periodNumbers.length > 0
+        ? period.periodNumbers.map(Number)
+        : [Number(period.periodNumber)].filter(Number.isFinite);
+      const wanted = (periodNumbers || []).map(Number).filter(Number.isFinite);
+      if (wanted.length > 0 && !blockPeriods.some(p => wanted.includes(p))) continue;
+      const pNum = period.periodNumber || blockPeriods[0];
       const rec = period.records.find(r => r.studentTrackId === studentTrackId);
       if (rec && change(rec, pNum, dateStr)) modified = true;
     }
@@ -222,8 +226,11 @@ async function previewODRejection({
 
     if (classAtt && Array.isArray(classAtt.periods)) {
       for (const period of classAtt.periods) {
-        const pNum = period.periodNumber || (period.periodNumbers && period.periodNumbers[0]);
-        if (periodNumbers.length > 0 && !periodNumbers.includes(pNum)) continue;
+        const blockPeriods = Array.isArray(period.periodNumbers) && period.periodNumbers.length > 0
+          ? period.periodNumbers.map(Number)
+          : [Number(period.periodNumber)].filter(Number.isFinite);
+        const wanted = (periodNumbers || []).map(Number).filter(Number.isFinite);
+        if (wanted.length > 0 && !blockPeriods.some(p => wanted.includes(p))) continue;
         const rec = (period.records || []).find(r => r.studentTrackId === studentTrackId);
         if (rec && rec.source && rec.source.id === odRequestId) {
           affectedCount++;
@@ -313,6 +320,97 @@ async function reconcilePeriodOverride({
   return { ok: true, previousStatus, newStatus: normalizedStatus };
 }
 
+/**
+ * Credits a confirmed event block on existing registers (R8 / Phase 4.3).
+ * Turns AB into P with reason 'od' and source { type: 'EVENT', id: eventTrackId }.
+ * Stores previous status in the history entry so undoEventCredit restores it accurately (T8).
+ */
+async function creditEvent({
+  eventTrackId,
+  studentTrackId,
+  classId,
+  dates,
+  periodNumbers = [],
+  actorTrackId = 'system',
+  actorRole = 'system'
+}) {
+  let changed = 0;
+  const frozenDates = await changeRecords({ studentTrackId, classId, dates, periodNumbers }, rec => {
+    if (rec.status === 'P' && rec.source && rec.source.id === eventTrackId) return false;
+    const previousStatus = rec.status;
+    addHistory(rec, 'od', actorTrackId, actorRole, `Event OD (${eventTrackId}): from ${previousStatus} to P`);
+    rec.status = 'P';
+    rec.reason = 'od';
+    rec.source = { type: 'EVENT', id: eventTrackId };
+    rec.locked = true;
+    changed++;
+    return true;
+  });
+  if (changed > 0) {
+    try {
+      await computeStudentAttendance(studentTrackId, classId);
+    } catch (e) {
+      console.warn('[creditEvent] computeStudentAttendance warn:', e.message);
+    }
+  }
+  return { frozenDates, changed };
+}
+
+/**
+ * Reverts ONLY records whose source is this event, restoring the earlier status saved in history (T8).
+ */
+async function undoEventCredit({
+  eventTrackId,
+  studentTrackId,
+  classId,
+  dates,
+  periodNumbers = [],
+  actorTrackId = 'system',
+  actorRole = 'system',
+  reason = 'Event OD removed'
+}) {
+  let changed = 0;
+  const frozenDates = await changeRecords({ studentTrackId, classId, dates, periodNumbers }, rec => {
+    if (!rec.source || rec.source.type !== 'EVENT' || rec.source.id !== eventTrackId) return false;
+    const hist = Array.isArray(rec.history) ? rec.history : [];
+    const lastFromEvent = [...hist].reverse().find(h => h && String(h.note || '').includes(`Event OD (${eventTrackId})`));
+    const restoreStatus = (lastFromEvent && (lastFromEvent.status === 'P' || lastFromEvent.status === 'AB')) ? lastFromEvent.status : 'AB';
+    addHistory(rec, 'od_rejected', actorTrackId, actorRole, `Event OD undone (${eventTrackId}): restored to ${restoreStatus}. ${reason}`);
+    rec.status = restoreStatus;
+    rec.reason = null;
+    rec.source = null;
+    rec.locked = false;
+    changed++;
+    return true;
+  });
+  if (changed > 0) {
+    try {
+      await computeStudentAttendance(studentTrackId, classId);
+    } catch (e) {
+      console.warn('[undoEventCredit] computeStudentAttendance warn:', e.message);
+    }
+  }
+  return { frozenDates, changed };
+}
+
+/** Returns a Set of `${classId}|${date}|${period}` keys that already have saved registers. */
+async function savedPeriodKeys(classIds = [], firstDate = '', lastDate = '') {
+  const out = new Set();
+  if (!classIds.length || !firstDate || !lastDate) return out;
+  const regs = await M.ClassAttendance.find({
+    classId: { $in: classIds },
+    date: { $gte: new Date(`${firstDate}T00:00:00.000Z`), $lte: new Date(`${lastDate}T23:59:59.999Z`) }
+  }).select('classId date periods.periodNumber periods.periodNumbers').lean().catch(() => []);
+  for (const reg of regs) {
+    const d = reg.date instanceof Date ? reg.date.toISOString().slice(0, 10) : String(reg.date).slice(0, 10);
+    for (const p of (reg.periods || [])) {
+      const nums = Array.isArray(p.periodNumbers) && p.periodNumbers.length ? p.periodNumbers : [p.periodNumber];
+      for (const n of nums) if (n) out.add(`${reg.classId}|${d}|${n}`);
+    }
+  }
+  return out;
+}
+
 module.exports = {
   reconcileOnODApproved,
   reconcileOnODRejected,
@@ -320,6 +418,9 @@ module.exports = {
   closedDates,
   reconcileOnLeaveApproved,
   reconcileOnLeaveCancelled,
-  reconcilePeriodOverride
+  reconcilePeriodOverride,
+  creditEvent,
+  undoEventCredit,
+  savedPeriodKeys
 };
 

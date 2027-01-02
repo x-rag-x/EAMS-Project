@@ -192,7 +192,11 @@
     });
     $('ss-more').addEventListener('click', function () { load(state.next); });
     $('ss-close').addEventListener('click', function () { $('ss-dialog').close(); });
-    $('ss-dialog').addEventListener('click', function (e) { if (e.target === this) this.close(); });
+    $('ss-dialog').addEventListener('click', function (e) {
+      if (e.target === this) {
+        if (typeof window.highlightModalCloseButton === 'function') window.highlightModalCloseButton(this);
+      }
+    });
     document.querySelectorAll('[data-ss-set]').forEach(function (b) {
       b.addEventListener('click', function () { $('ss-kind').value = b.getAttribute('data-ss-set'); $('ss-only').value = ''; load(); });
     });

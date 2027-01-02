@@ -121,7 +121,7 @@ async function computeStudentsAttendance(studentIds, targetClassId) {
       filter: { studentTrackId: trackIdOf(student) },
       update: {
         $set: {
-          batch: student.batch || '2025-2029',
+          batch: student.batch || '',
           departmentCode: student.deptCode || student.department || 'GEN',
           classId: String(targetClassId || student.classId || student.class || ''),
           overallPercentage,

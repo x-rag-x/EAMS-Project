@@ -348,6 +348,7 @@
       var id = s.trackId || String(s._id), reg = String(s.registerNo || s.regNo || ''), e = ent[id], l = lv[id];
       var mark, tag = '', tagCls = '', locked = false, warn = '';
       if (e && e.locked && e.reason === 'od') { mark = 'o'; locked = true; tag = 'On-duty'; tagCls = 'od'; }
+      else if (e && e.pending && !e.locked && e.reason === 'od') { mark = 'a'; locked = false; tag = 'OD, event'; tagCls = 'od'; }
       else if (e && e.locked) { mark = e.countsAs === 'present' ? 'p' : 'a'; locked = true; tag = 'Leave · ' + (e.label || 'approved'); tagCls = 'lv'; }
       else if (l) { tag = l.self ? 'Self-absent' : 'Leave' + (l.label ? ' · ' + l.label : ''); tagCls = l.self ? 'sa' : 'lv'; warn = l.self ? (s.fullName || s.name || 'This student') + ' marked themselves absent. Marked present anyway.' : (s.fullName || s.name || 'This student') + ' has approved leave. Marked present anyway.'; }
       else if (s.isRep) { tag = 'Class rep'; tagCls = 'rp'; }

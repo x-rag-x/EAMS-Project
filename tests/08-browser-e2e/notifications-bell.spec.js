@@ -23,6 +23,7 @@ test.afterAll(async () => { if (server) await server.stop(); });
 
 /** Opens an address as this person and waits until the page has settled on its own address. */
 async function arrive(page, who, address) {
+  await page.addLocatorHandler(page.locator('#m-live-slot.open'), () => page.evaluate(() => window.LiveSlotPrompt && window.LiveSlotPrompt.close('dismiss')));
   await signIn(page, seed[who]);
   await page.goto(server.baseUrl + address, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => (location.pathname.startsWith('/timetable')

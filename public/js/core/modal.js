@@ -5,7 +5,7 @@
  */
 
 var _modalStack = [];
-var _MUSTER_OVERLAY_SELECTOR = '.modal-bg, .modal-overlay, .modal-backdrop';
+var _MUSTER_OVERLAY_SELECTOR = '.modal-bg, .modal-overlay, .modal-backdrop, .mt-backdrop, .tt-wsd-backdrop, .tt-scratchpad-backdrop, .arc-overlay, .stx-scrim';
 var _MUSTER_CARD_SELECTOR = '.modal, .modal-box, .modal-card, .modal-content, .tt-modal';
 var _MUSTER_DRAFT_PREFIX = 'muster_modal_draft:';
 var _draftSaveTimers = new WeakMap();
@@ -255,6 +255,7 @@ function _persistDraftNow(modalEl) {
 }
 
 var _MUSTER_CLOSE_BTN_SELECTOR = [
+  '.mp-x',
   '.modal-close',
   '.modal-close-btn',
   '.yr-modal-close',
@@ -264,6 +265,8 @@ var _MUSTER_CLOSE_BTN_SELECTOR = [
   '.stu-modal-close',
   '.cls-modal-close',
   '.dept-modal-close',
+  '.stx-ib',
+  '.ac-x',
   '.modal-hd .x',
   '.mh .x',
   '.dh .x'
@@ -349,13 +352,7 @@ function _nudgeModal(modalEl) {
 
 function _shouldBlockBackdropClose(modalEl) {
   if (!_isOverlayModal(modalEl)) return false;
-  if (modalEl.classList.contains('no-backdrop-close') || modalEl.dataset.backdropClose === 'false' || modalEl.classList.contains('no-escape-close')) {
-    return true;
-  }
-  if (modalEl.classList.contains('allow-backdrop-close') || modalEl.dataset.backdropClose === 'true') {
-    return false;
-  }
-  return _isFormModal(modalEl) || isModalDirty(modalEl);
+  return true;
 }
 
 function canCloseModalOnBackdrop(modalOrId) {

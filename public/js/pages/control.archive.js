@@ -784,7 +784,7 @@
     dialog('<header class="arc-rec-head">' + avatar(s.name) + '<div><span class="arc-chip-dark">' + icon('lock') + ' Archived · read-only</span><h2>' + h(s.name) + '</h2><p class="arc-dim"><code>' + h(s.regNo) + '</code> · ' + h(s.className) + ' · ' + h(batchName(s.batch)) + '</p></div>' +
       '<div class="arc-rec-actions"><button type="button" class="arc-btn" data-act="export" data-a="' + h(rec.archiveId) + '" data-ref="' + h(s.ref) + '">' + icon('download') + ' Export PDF</button>' +
       (graduate ? '<button type="button" class="arc-btn arc-btn-danger" data-act="restore" data-a="' + h(rec.archiveId) + '" data-ref="' + h(s.ref) + '">' + icon('undo') + ' Restore to Muster</button>' : '') +
-      '<button type="button" class="arc-btn arc-btn-quiet" data-act="close" aria-label="Close">' + icon('x') + '</button></div></header>' +
+      '<button type="button" class="modal-close" data-act="close" aria-label="Close"></button></div></header>' +
       '<div class="arc-tabs" role="tablist">' + tab('overview', 'Overview') + tab('attendance', 'Attendance') + tab('leave', 'Leave and OD') + tab('classes', 'Classes') + '</div>' +
       '<p class="arc-safe">' + icon('eye') + ' Decrypted from ' + h(rec.archiveId) + ' for this view only. Opened ' + h(rec.openedAt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })) + ', logged.</p>' + body, 'is-wide');
   }

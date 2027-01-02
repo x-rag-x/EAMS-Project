@@ -171,11 +171,11 @@ function timingForClass(cls, sets = [], section = null, rawSlot = null) {
 
   // Class name / Section name heuristics
   const nameCandidate = String(section?.className || cls?.name || '').toUpperCase();
-  if (/\b(II|III|2ND|3RD|Y2|Y3|YEAR\s*[23]|SEM\s*[3456]|25-29|24-28)\b/i.test(nameCandidate)) {
+  if (/\b(II|III|2ND|3RD|Y2|Y3|YEAR\s*[23]|SEM\s*[3456])\b/i.test(nameCandidate)) {
     const s2 = sets.find(ts => ts.code === 'SET_2');
     if (s2) return s2;
   }
-  if (/\b(I|IV|1ST|4TH|Y1|Y4|YEAR\s*[14]|SEM\s*[1278]|26-30|23-27)\b/i.test(nameCandidate)) {
+  if (/\b(I|IV|1ST|4TH|Y1|Y4|YEAR\s*[14]|SEM\s*[1278])\b/i.test(nameCandidate)) {
     const s1 = sets.find(ts => ts.code === 'SET_1');
     if (s1) return s1;
   }

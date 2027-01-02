@@ -192,4 +192,121 @@ describe('Ring 7 · SEC-01 · Auth, JWT, Session Revocation & Forced Password Ch
       assert.notEqual(loginRes.status, 500, `mustChangePassword login crashed: ${loginRes.status}`);
     }
   });
+
+  it('security.allowSignIn=false restricts all non-Sudo sign-ins while allowing Sudo Admin', async () => {
+    await clearDatabase();
+    const passHash = await bcrypt.hash('StrongPass@123', 4);
+    await M.Settings.updateOne(
+      { key: 'security' },
+      { $set: { key: 'security', card: 'Security', value: { allowSignIn: false, forcePasswordChange: false, requireStrongPassword: true, loginLocationRequired: false, maxLoginAttempts: 5, lockoutDurationMins: 15 } } },
+      { upsert: true }
+    );
+    await M.Settings.updateOne(
+      { key: 'pages' },
+      { $set: { key: 'pages', card: 'Pages', value: { pageStudents: 'enabled', pageTeachers: 'enabled', pageSelector: 'enabled' } } },
+      { upsert: true }
+    );
+    await M.Settings.updateOne(
+      { key: 'mailer' },
+      { $set: { key: 'mailer', card: 'Mailer', value: { enabled: false, provider: 'smtp' } } },
+      { upsert: true }
+    );
+    invalidateSettingsCache();
+
+    // Sudo Admin account (real Muster pageRights object shape)
+    await M.Teacher.create({
+      username: 'gate_sudo', fullName: 'Gate Sudo', firstName: 'Gate', lastName: 'Sudo',
+      email: 'gate_sudo@muster.test', trackId: 'TR-EMP-GSUDO', employeeNo: 'GSUDO1',
+      password: passHash, active: true,
+      specials: [{ option: 'isAdmin', value: true }],
+      pageRights: {
+        accessRole: 'sudoAdmin',
+        version: 1,
+        grants: [{ page: '*', module: '*', accessRole: 'sudoAdmin', scope: 'institution', actions: ['view', 'create', 'edit', 'delete'], enabled: true }]
+      }
+    });
+    await M.User.create({ username: 'gate_sudo', role: 'teacher', trackId: 'TR-EMP-GSUDO', fullName: 'Gate Sudo', status: 'active' });
+    await M.Password.create({ username: 'gate_sudo', trackId: 'TR-EMP-GSUDO', hash: passHash });
+
+    // Super Admin account (non-Sudo — must also be blocked when allowSignIn=false)
+    await M.Teacher.create({
+      username: 'gate_admin', fullName: 'Gate Admin', firstName: 'Gate', lastName: 'Admin',
+      email: 'gate_admin@muster.test', trackId: 'TR-EMP-GADM', employeeNo: 'GADM1',
+      password: passHash, active: true,
+      specials: [{ option: 'isAdmin', value: true }],
+      pageRights: {
+        accessRole: 'superAdmin',
+        version: 1,
+        grants: [{ page: '*', module: '*', accessRole: 'superAdmin', scope: 'institution', actions: ['view', 'create', 'edit', 'delete'], enabled: true }]
+      }
+    });
+    await M.User.create({ username: 'gate_admin', role: 'teacher', trackId: 'TR-EMP-GADM', fullName: 'Gate Admin', status: 'active' });
+    await M.Password.create({ username: 'gate_admin', trackId: 'TR-EMP-GADM', hash: passHash });
+
+    // Teacher account (non-Sudo)
+    await M.Teacher.create({
+      username: 'gate_tch', fullName: 'Gate Teacher', firstName: 'Gate', lastName: 'Teacher',
+      email: 'gate_tch@muster.test', trackId: 'TR-EMP-GTCH', employeeNo: 'GTCH1',
+      password: passHash, active: true
+    });
+    await M.User.create({ username: 'gate_tch', role: 'teacher', trackId: 'TR-EMP-GTCH', fullName: 'Gate Teacher', status: 'active' });
+    await M.Password.create({ username: 'gate_tch', trackId: 'TR-EMP-GTCH', hash: passHash });
+
+    // Student account (non-Sudo)
+    const dept = await M.Department.create({ name: 'CSE', code: 'CSE', trackId: 'TR-DEPT-GATE' });
+    const cls = await M.Class.create({ name: 'II-CSE-A', section: 'A', year: 2, sem: 3, semester: 3, batch: '2025-2029', deptId: dept._id, deptCode: 'CSE', deptName: 'CSE', trackId: 'TR-CLS-GATE' });
+    await M.Student.create({
+      username: 'gate_stu', fullName: 'Gate Student', firstName: 'Gate', lastName: 'Student',
+      email: 'gate_stu@muster.test', trackId: 'TR-STU-GATE', registerNo: '25CSE999',
+      deptId: dept._id, classId: cls._id, department: 'CSE', password: passHash, active: true
+    });
+    await M.User.create({ username: 'gate_stu', role: 'student', trackId: 'TR-STU-GATE', fullName: 'Gate Student', status: 'active' });
+    await M.Password.create({ username: 'gate_stu', trackId: 'TR-STU-GATE', hash: passHash });
+
+    invalidateUserStatusCache('TR-EMP-GSUDO');
+    invalidateUserStatusCache('TR-EMP-GADM');
+    invalidateUserStatusCache('TR-EMP-GTCH');
+    invalidateUserStatusCache('TR-STU-GATE');
+
+    // Public settings expose allowSignIn=false
+    const pubRes = await request(app).get('/api/settings/public');
+    assert.equal(pubRes.status, 200);
+    assert.equal(pubRes.body.security.allowSignIn, false);
+
+    // Wrong password for non-Sudo still returns 401 (no role enumeration leak)
+    const wrongPw = await request(app).post('/api/auth/login').send({ identifier: 'gate_tch', password: 'WrongPassword@1' });
+    assert.equal(wrongPw.status, 401);
+
+    // Valid password for Super Admin, Teacher & Student blocked with 403 SIGN_IN_RESTRICTED
+    const admBlocked = await request(app).post('/api/auth/login').send({ identifier: 'gate_admin', password: 'StrongPass@123' });
+    assert.equal(admBlocked.status, 403);
+    assert.equal(admBlocked.body.code, 'SIGN_IN_RESTRICTED');
+    assert.equal(admBlocked.body.token, undefined);
+
+    const tchBlocked = await request(app).post('/api/auth/login').send({ identifier: 'gate_tch', password: 'StrongPass@123' });
+    assert.equal(tchBlocked.status, 403);
+    assert.equal(tchBlocked.body.code, 'SIGN_IN_RESTRICTED');
+    assert.equal(tchBlocked.body.token, undefined);
+
+    const stuBlocked = await request(app).post('/api/auth/login').send({ identifier: 'gate_stu', password: 'StrongPass@123' });
+    assert.equal(stuBlocked.status, 403);
+    assert.equal(stuBlocked.body.code, 'SIGN_IN_RESTRICTED');
+    assert.equal(stuBlocked.body.token, undefined);
+
+    // Sudo Admin can still sign in
+    const sudoOk = await request(app).post('/api/auth/login').send({ identifier: 'gate_sudo', password: 'StrongPass@123' });
+    assert.equal(sudoOk.status, 200, JSON.stringify(sudoOk.body));
+    assert.ok(sudoOk.body.token, 'Sudo Admin must receive a valid session token');
+
+    // Re-enable allowSignIn via settings API (as Sudo) -> Teacher can sign in again
+    const updateRes = await request(app)
+      .put('/api/settings/security')
+      .set('Authorization', `Bearer ${sudoOk.body.token}`)
+      .send({ allowSignIn: true });
+    assert.equal(updateRes.status, 200, JSON.stringify(updateRes.body));
+
+    const tchOk = await request(app).post('/api/auth/login').send({ identifier: 'gate_tch', password: 'StrongPass@123' });
+    assert.equal(tchOk.status, 200, JSON.stringify(tchOk.body));
+    assert.ok(tchOk.body.token);
+  });
 });

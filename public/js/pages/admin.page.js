@@ -9794,7 +9794,7 @@ function updateAddStudentLivePreview() {
 
   // Preview Batch
   var btEl = document.getElementById('stu-preview-batch');
-  if (btEl) btEl.textContent = 'Batch ' + (batch || '2025-2029');
+  if (btEl) btEl.textContent = batch ? ('Batch ' + batch) : 'Batch —';
 
   // First name / Last name split
   var split = splitFirstLastName(sanitizeFullName(name));

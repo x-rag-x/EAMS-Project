@@ -227,6 +227,12 @@ async function clearAhead(ctx) {
   const reason = `${nameOf(to)} of batch ${to.batch} begins on ${from}, with a new timetable.`;
   const pushes = await withdrawOld(classIds, to.trackId, reason);
   const swaps = await classSwap.endFrom(classIds, from, reason);
+  if (M.CampusEventSlot) {
+    await M.CampusEventSlot.updateMany(
+      { classIds: { $in: classIds.map(String) }, date: { $gte: from }, status: { $in: ['planned', 'applied', 'refused'] } },
+      { $set: { status: 'released', skipReason: reason } }
+    );
+  }
 
   const changes = await M.Override.find({ classId: { $in: classIds }, date: onOrAfter(from), status: { $in: ['tentative', 'confirmed'] } }).lean();
   await M.Override.updateMany({ _id: { $in: changes.map(o => o._id) } }, { $set: { status: 'released' } });

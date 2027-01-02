@@ -65,6 +65,12 @@ const MAP = [
   pull('GroupODInvite', 'Leave and OD', 20, 'A team can include other batches: only graduates are taken out.', byTrack('members.studentTrackId'), 'members', isGraduate),
   del('ActivityEvidence', 'Leave and OD', 15, 'Evidence records. The files stay on Drive; their ids are archived.', byTrack('uploadedBy')),
   keep('SpecialActivity', 'Leave and OD', 'Defines activity types; holds no student data.'),
+  keep('EventListItem', 'Events', 'Event type, category, level and role lists; hold no student data.'),
+  keep('CampusEvent', 'Events', 'Campus event records and plans stay for institutional history.'),
+  keep('CampusEventSlot', 'Events', 'Per-class event schedule changes stay with the class history.'),
+  also('remove', del('CampusEventMember', 'Events', 20, 'Event group memberships of graduating students.', ctx => ({ kind: 'student', trackId: { $in: leavingTracks(ctx) } }))),
+  also('remove', del('CampusEventCheckin', 'Events', 20, 'Event check-in records of graduating students.', ctx => ({ studentTrackId: { $in: leavingTracks(ctx) } }))),
+  also('remove', del('CampusEventRegistration', 'Events', 20, 'Event registrations of graduating students.', ctx => ({ studentTrackId: { $in: leavingTracks(ctx) } }))),
 
   // ── Trust and devices ──
   also('remove', del('TrustEvent', 'Trust and devices', 20, 'Trust ledger. The one exception to “never deleted”: only the archive job, only after the vault copy is checked, each deletion logged.', leavingByEither)),

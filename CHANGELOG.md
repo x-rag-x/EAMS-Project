@@ -1,3 +1,26 @@
+## 🔹 `v3.19` — 02 January 2027 *(Campus Events)*
+
+This release introduces the end-to-end **Campus Events** platform—covering custom college lists, per-department HOD/Principal approvals, live QR/code check-in, student registration with waitlists, DB-backed options, and Control portal tri-state gating—alongside period-level **OD Entitlements**, global **Sign-In Restriction**, dynamic academic year defaults, and popup close-button polish.
+
+### **Campus Events Platform & Control Gating**
+- **7-Step Event Builder & DB-Strict Options**: Added the full Event Builder (*Basics*, *Blocks*, *Groups*, *Grid*, *Classes*, *Form*, *Preview*) styled to match the Events screens with Muster typography (`Poppins`, `Playfair Display`, `JetBrains Mono`), smooth GPU-accelerated animations, fixed pill search focus rings, and MXM-style `.ev-sk` skeleton shimmer loaders. Replaced all hardcoded departments, years, period counts, and mock subjects with live database records from `GET /api/events/options`.
+- **Poster Uploads, Event Detail & Check-In**: Added `< 2 MB` event poster image upload and drag-and-drop preview (`POST /api/events/poster`, `GET /api/events/poster/:fileId`) with server-side PNG/JPEG/WebP magic-byte verification stored in MongoDB GridFS. Upgraded the Event detail view (cancel confirmation banner, *Overview* / *Registrations* / *Substitutes* tabs, CSV export) and Check-in screen (block tabs, live search, online/offline queued tick sync, rotating 6-char code with expiry).
+- **Student Registration, Lists & Post-Event Flows**: Added the student *Events* and *My events and OD* portal views (strict CSP, dynamic form questions, team invitations, waitlist promotion, seat release), *Manage → Event lists* (rename, merge, hide), *Events* tab in *Controller* inbox with preview/decision actions, background R4 check-in follow-up (`jobs/eventTick.js`), event copying, outcomes, reports, and archive data-map sync.
+- **Control Tri-State Gating (`pageEvents`)**: Added *Campus Events & OD* (`pageEvents`) under *Control → Pages & Portals* with `Enabled`, `Disabled`, and `Hidden` modes enforced across `Guard`, portal views, and `/api/events/*` middleware (`404` when hidden, `503` when disabled).
+
+### **OD Entitlements & Attendance Safety**
+- **Period-Level OD Entitlements & Backfill**: Added `services/odEntitlements.js` for FN/AN/custom-period OD entitlement grant and revocation, updated OD rejection/cancel routes so approved ODs only become rejected when zero active entitlements remain, fixed multi-period `T6` reconciliation, and added dry-run-by-default `scripts/backfillOdEntitlements.js` (`--apply` for future entitlements only).
+- **Timetable & Leave Integration**: Updated `MxM` substitution sync to cancel/restore event days, preserved confirmed attendance over pending OD, unlocked `"OD, event"` attendance labels, scoped `staffAwayOn` and `todayPlan` to applied event duties, and filtered timetable overrides cleanly during semester switches.
+
+### **Security, Academic Year Defaults & Core UI Polish**
+- **Global Sign-In Restriction**: Added `security.allowSignIn` in Settings and enforced Sudo-Admin-only sign-in across both normal login and `/dev-login`, showing a clear restriction banner on the sign-in screen and backed by new Ring 7 security regression tests.
+- **Dynamic Academic Year Defaults**: Added `defaultAcademicYear()` in `utils/yearFormat.js` and removed hardcoded `'2026-2027'` / `'2025-2026'` fallbacks across DB seeding, hostel allocations, regulations, settings, exports, and year management.
+- **Popup & Overlay Close Consistency**: Extended shared modal overlay and close-button selectors across portals (`modal.js`, `popup.js`, `timetableMxm.module.js`, `logs.security.js`) so backdrop handling and close controls behave consistently across every dialog.
+
+### `Total 105 Files changed and updated in v3.19`
+
+---
+
 ## 🔹 `v3.18` — 01 January 2027 *(Bug Fixes & Improvements)*
 
 Bug fixes and polish across portals, double slots, device registration, exports, and buttons following `v3.17`.

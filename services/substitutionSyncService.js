@@ -748,11 +748,39 @@ async function releaseSubstitutionsFromMatrices({ leaveReq, slots = null, actor 
   return released;
 }
 
+async function cancelDayInMatrices({ classId, date, period, reason, eventTrackId }) {
+  if (!classId || !date || !period) return false;
+  const classDoc = await M.Class.findById(classId).select('_id name deptId').lean().catch(() => null);
+  if (!classDoc) return false;
+  const day = await loadProductionDay(classDoc, date, null).catch(() => null);
+  if (!day || !Array.isArray(day.slots)) return false;
+  const slot = day.slots.find(s => Number(s.period) === Number(period));
+  if (!slot || slot.state === 'exam') return false;
+  slot.state = 'cancelled';
+  slot.note = reason || `Event: ${eventTrackId}`;
+  await saveDayWithHistory(day, { classDoc, period, action: 'cancel', summary: slot.note, diffText: `Cancelled for ${slot.note}`, actor: null, actorName: 'Muster Events' }).catch(() => null);
+  return true;
+}
+
+async function restoreDayInMatrices({ classId, date, period }) {
+  if (!classId || !date || !period) return false;
+  const day = await M.MxmDay.findOne({ classId, date, env: 'production' });
+  if (!day || !Array.isArray(day.slots)) return false;
+  const slot = day.slots.find(s => Number(s.period) === Number(period));
+  if (!slot || slot.state !== 'cancelled') return false;
+  slot.state = 'normal';
+  slot.note = '';
+  await day.save();
+  return true;
+}
+
 module.exports = {
   releaseSubstitutionsFromMatrices,
   autoSuggestSubstitutes,
   getLeaveAffectedSlotsWithCandidates,
   syncAcceptedSubstitutionToMatrices,
   enumerateLeaveDates,
-  weekdayOfYmd
+  weekdayOfYmd,
+  cancelDayInMatrices,
+  restoreDayInMatrices
 };

@@ -18,7 +18,7 @@
   <link rel="stylesheet" href="/css/base.css?v=3.17.2">
   <link rel="stylesheet" href="/css/pageLoader.css?v=1.0.0">
   <link rel="stylesheet" href="/css/bell.css?v=20261223n">
-  <link rel="stylesheet" href="/css/control.css?v=20261227f">
+  <link rel="stylesheet" href="/css/control.css?v=3.17.2">
   <link rel="stylesheet" href="/css/control.archive.css">
   <link rel="stylesheet" href="/css/sidebar.css?v=3.11.4">
   <link rel="stylesheet" href="/css/popup.css?v=3.12.1">
@@ -1817,6 +1817,18 @@
             <button class="tristate-btn enabled" onclick="setTriState('pageLogs','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
             <button class="tristate-btn disabled" onclick="setTriState('pageLogs','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
             <button class="tristate-btn hidden-mode" onclick="setTriState('pageLogs','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="toggle-label"><re-icon icon="calendar-days"></re-icon> Campus Events &amp; OD <span class="key-label">pageEvents</span></div>
+            <div class="toggle-hint">Controls Events availability across teacher, student, manage, and controller portals.</div>
+          </div>
+          <div class="tristate-wrap" data-key="pageEvents">
+            <button class="tristate-btn enabled" onclick="setTriState('pageEvents','enabled',this)"><re-icon icon="check-circle" size="14"></re-icon> Enabled</button>
+            <button class="tristate-btn disabled" onclick="setTriState('pageEvents','disabled',this)" title="Disabled / Maintenance"><re-icon icon="lock" size="14"></re-icon> Disabled</button>
+            <button class="tristate-btn hidden-mode" onclick="setTriState('pageEvents','hidden',this)"><re-icon icon="eye-off" size="14"></re-icon> Hidden</button>
           </div>
         </div>
 

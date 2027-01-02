@@ -76,7 +76,8 @@ const PREFIX_TO_CODE = {
   ADJ: 'ADJ',
   SWP: 'SWP',
   TRM: 'TRM',
-  ROL: 'ROL'
+  ROL: 'ROL',
+  CEV: 'CEV'
 };
 
 function resolveCanonicalCode(rawPrefix) {

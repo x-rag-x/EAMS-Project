@@ -78,7 +78,8 @@ const SETTINGS_SCHEMAS = {
     pageTrust: triState,
     pageExport: triState,
     pageControl: triState,
-    pageLogs: triState
+    pageLogs: triState,
+    pageEvents: triState
   }).strict().partial(),
 
   attendance: z.object({
@@ -166,6 +167,7 @@ const SETTINGS_SCHEMAS = {
   }).strict().partial(),
 
   security: z.object({
+    allowSignIn: z.boolean(),
     forcePasswordChange: z.boolean(),
     requireStrongPassword: z.boolean(),
     sessionTimeout: z.boolean(),
@@ -280,6 +282,14 @@ const SETTINGS_SCHEMAS = {
       record: z.number().min(0).max(100),
       request: z.number().min(0).max(100)
     }).strict().partial()
+  }).strict().partial(),
+
+  events: z.object({
+    enabled: z.boolean(),
+    maxSpanDays: z.number().int().min(1).max(365),
+    maxPastDays: z.number().int().min(0).max(365),
+    maxMembers: z.number().int().min(1).max(10000),
+    checkinFixDays: z.number().int().min(0).max(30)
   }).strict().partial(),
 
   approvals: z.object({

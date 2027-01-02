@@ -232,6 +232,7 @@ var CONTROL_PAGES_KEYS = [
   "pageExport",
   "pageControl",
   "pageLogs",
+  "pageEvents",
 ];
 var CONTROL_PAGES_STATE = {};
 CONTROL_PAGES_KEYS.forEach(function (k) { CONTROL_PAGES_STATE[k] = "enabled"; });

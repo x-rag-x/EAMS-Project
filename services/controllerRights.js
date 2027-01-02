@@ -27,7 +27,8 @@ const RIGHTS = [
   right('pauseAccounts', 'Accounts', 'Pause and resume an account', false, false, false),
   right('broadcast', 'Office', 'Send notices', true, true, true),
   right('declareHoliday', 'Office', 'Declare a holiday', true, true, true),
-  right('export', 'Office', 'Download lists and reports', true, true, true)
+  right('export', 'Office', 'Download lists and reports', true, true, true),
+  right('decideEvents', 'Office', 'Decide on events', true, true, true)
 ];
 const BY_KEY = new Map(RIGHTS.map(r => [r.key, r]));
 

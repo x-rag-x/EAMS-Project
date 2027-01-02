@@ -137,4 +137,5 @@ module.exports = {
   ...sessionMaterialModels,
   ...require('./errorReport.model'),
   ...require('./classSwap.model'),
+  ...require('./campusEvent.model'),
 };

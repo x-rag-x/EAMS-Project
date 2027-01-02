@@ -40,12 +40,16 @@ const AttendanceEntitlementSchema = new mongoose.Schema({
   },
   sourceType: {
     type: String,
-    enum: ['OD_REQUEST', 'LEAVE_REQUEST', 'HOSTEL_LEAVE'],
+    enum: ['OD_REQUEST', 'LEAVE_REQUEST', 'HOSTEL_LEAVE', 'EVENT'],
     required: true, maxlength: 64, trim: true
   },
   sourceId: {
     type: String,
     required: true, maxlength: 64, trim: true
+  },
+  sourcePart: {
+    type: String,
+    default: '', maxlength: 64, trim: true
   },
   label: {
     type: String,

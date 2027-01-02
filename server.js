@@ -93,6 +93,7 @@ const archiveCleanup = require('./jobs/archiveCleanup');
 const grievanceArchive = require('./jobs/grievanceArchive');
 const archiveIntegrity = require('./jobs/archiveIntegrity');
 const dayStart = require('./jobs/dayStart');
+const eventTick = require('./jobs/eventTick');
 const workspaceShareExpiry = require('./jobs/workspaceShareExpiry');
 const approvalReminders = require('./jobs/approvalReminders');
 const timetableViewRun = require('./jobs/timetableViewRun');
@@ -132,6 +133,7 @@ function startBackgroundServices() {
   grievanceArchive.startJob();
   archiveIntegrity.startJob();
   dayStart.startJob(60 * 60 * 1000);
+  eventTick.startEventTick();
   workspaceShareExpiry.startJob(6 * 60 * 60 * 1000);
   approvalReminders.startJob();
   timetableViewRun.startJob(60 * 1000);
@@ -274,6 +276,7 @@ function gracefulShutdown(signal) {
   try { grievanceArchive.stopJob(); } catch (_) {}
   try { archiveIntegrity.stopJob(); } catch (_) {}
   try { dayStart.stopJob(); } catch (_) {}
+  try { eventTick.stopEventTick(); } catch (_) {}
   try { workspaceShareExpiry.stopJob(); } catch (_) {}
   try { approvalReminders.stopJob(); } catch (_) {}
   try { timetableViewRun.stopJob(); } catch (_) {}

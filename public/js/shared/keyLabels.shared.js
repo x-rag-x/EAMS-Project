@@ -168,6 +168,17 @@
         "hidden": "Hidden: Completely hides Trust & Devices Management from the admin navigation sidebar and restricts direct navigation."
       }
     },
+    "pageEvents": {
+      "type": "tristate",
+      "name": "Campus Events & OD",
+      "enabledLabel": "Enabled",
+      "desc": "Master Tri-State access controller for the Events module across teacher, student, manage, and controller portals.",
+      "effects": {
+        "enabled": "Enabled / Accessible: Staff and students can browse, create, register for, check in to, and approve campus events.",
+        "disabled": "Disabled: Shows a maintenance lock notice on Events tabs and pauses all Events API requests.",
+        "hidden": "Hidden: Completely hides Events navigation items across portals and blocks direct Events API access."
+      }
+    },
     "pageExport": {
       "type": "tristate",
       "name": "Export & Report Center (export.html)",
@@ -465,6 +476,13 @@
       "desc": "Enables IoT companion view and projection synchronization for smart boards in classrooms.",
       "trueEffect": "Enables smart board interactive companion views and automated classroom display synchronization.",
       "falseEffect": "Disables smart board synchronization endpoints and hides classroom display options."
+    },
+    "allowSignIn": {
+      "type": "boolean",
+      "name": "Allow Sign-In",
+      "desc": "Master switch controlling whether non-Sudo Admin users can sign in to Muster.",
+      "trueEffect": "All eligible students, teachers, coordinators, HODs, principals, and admins can sign in normally.",
+      "falseEffect": "All sign-ins are blocked except Sudo Admin accounts."
     },
     "forcePasswordChange": {
       "type": "boolean",

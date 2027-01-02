@@ -19,14 +19,33 @@ function covers(leave, period, fn) {
   return true;
 }
 
-/** Approved staff leave on one day: returns away(trackId, period) -> the leave, or undefined. */
+/** Approved staff leave and event duty on one day: returns away(trackId, period) -> record, or undefined. */
 async function staffAwayOn(date) {
-  const [leaves, fn] = await Promise.all([
+  const [leaves, fn, eventSlots] = await Promise.all([
     M.TeacherLeaveRequest.find({ status: { $in: ['approved', 'Approved'] }, $or: [{ dates: date }, { fromDate: { $lte: date }, toDate: { $gte: date } }] })
       .select('teacherTrackId teacherName coverage slot periods substitutions').lean(),
-    forenoonPeriods()
+    forenoonPeriods(),
+    M.CampusEventSlot ? M.CampusEventSlot.find({ status: 'applied', date }).select('teacher substitute periods eventTrackId').lean().catch(() => []) : Promise.resolve([])
   ]);
-  return (trackId, period) => (trackId ? leaves.find(l => l.teacherTrackId === trackId && covers(l, Number(period), fn)) : undefined);
+  const eventDuties = [];
+  for (const s of (eventSlots || [])) {
+    if (s.teacher?.trackId) {
+      eventDuties.push({
+        teacherTrackId: s.teacher.trackId,
+        teacherName: s.teacher.name || '',
+        coverage: 'periods',
+        periods: s.periods || [],
+        isEventDuty: true,
+        eventTrackId: s.eventTrackId
+      });
+    }
+  }
+  return (trackId, period) => {
+    if (!trackId) return undefined;
+    const p = Number(period);
+    return leaves.find(l => l.teacherTrackId === trackId && covers(l, p, fn))
+      || eventDuties.find(e => e.teacherTrackId === trackId && covers(e, p, fn));
+  };
 }
 
 module.exports = { staffAwayOn, covers, forenoonPeriods };

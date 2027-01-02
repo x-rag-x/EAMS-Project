@@ -102,7 +102,7 @@
     teacher: {
       file: 'teacher.html',
       wired: true,
-      tabs: 'dashboard:dash schedule:sched attendance:att classes:my-classes approvals:approvals od:od leaves:my-leaves grievance:griev ' +
+      tabs: 'dashboard:dash schedule:sched attendance:att classes:my-classes approvals:approvals od:od events:events leaves:my-leaves grievance:griev ' +
         'roster:roster registry:registry class-timetable:advisor-tt workload:workload timetable-verify:tt-verify device-verify:device-verify reports:rep notifications:notifications profile:profile',
       subs: {
         schedule: 'timetable:tt week:week day:day library:library',
@@ -167,7 +167,7 @@
       file: 'student.html',
       wired: true,
       legacy: 'hash',
-      tabs: 'dashboard:dashboard attendance:attendance requests:requests timetable:timetable reports:rep-att notifications:notifications profile:profile',
+      tabs: 'dashboard:dashboard attendance:attendance requests:requests timetable:timetable events:events reports:rep-att notifications:notifications profile:profile',
       subs: { requests: 'leave:leave od:od' },
       moved: { 'rep-att': 'reports' }, // the address in older notices and in the menu
       alias: { leave: 'requests/leave', od: 'requests/od' },
@@ -206,7 +206,7 @@
     manage: {
       file: 'manage.html',
       wired: true,
-      tabs: 'overview:overview calendar:calendar exam:exam subjects:subjects years:years',
+      tabs: 'overview:overview calendar:calendar exam:exam subjects:subjects years:years events:events',
       subs: { exam: 'dates:dates attendance:attendance' },
       pops: 'day:day-modal-bg:day exam:exam-modal-bg:exam exam-attendance:view-att-bg:exam ' +
         'year:year-modal-bg regulation:reg-modal-bg new-subject-set:modal-sm-new-set ' +

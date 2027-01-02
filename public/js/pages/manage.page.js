@@ -198,7 +198,7 @@ window.addEventListener('eams:guard:ready', applyManageReadOnlyRestrictions);
   var initialTab = urlParams.get('tab') || urlParams.get('page');
   if (window.PageRoutes) {
     window.PageRoutes.start(); // URL plan 7e: /manage/years, /manage/exam/attendance
-  } else if (initialTab && ['overview', 'calendar', 'exam', 'subjects', 'years'].indexOf(initialTab) !== -1) {
+  } else if (initialTab && ['overview', 'calendar', 'exam', 'subjects', 'years', 'events'].indexOf(initialTab) !== -1) {
     nav(initialTab);
   }
 
@@ -246,7 +246,7 @@ function toggleSidebar() {
 
 // Navigation
 function nav(page) {
-  if (['overview', 'calendar', 'exam', 'subjects', 'years'].indexOf(page) === -1) page = 'overview';
+  if (['overview', 'calendar', 'exam', 'subjects', 'years', 'events'].indexOf(page) === -1) page = 'overview';
 
   if (window.history && window.history.replaceState) {
     var url = window.MusterRoute.legacyUrl();
@@ -262,6 +262,7 @@ function nav(page) {
   if(page==='calendar')  loadCalendar();
   if(page==='exam')      { updateExamTabIndicator(false); setTimeout(function(){ updateExamTabIndicator(false); }, 30); loadExams(); populateExamSel(); populateDeptCheckboxes(); }
   if(page==='years')     window.loadYears();
+  if(page==='events' && window.MusterEventsView) window.MusterEventsView.mountManageLists(document.getElementById('manage-events-root'));
   if(page==='subjects')  loadSubjectsManager();
   applyManageReadOnlyRestrictions();
 }
@@ -2402,7 +2403,10 @@ async function loadSmMasterData() {
         });
       }
     });
-    if (!allBatches.length) allBatches = ['2023-2027', '2024-2028', '2025-2029', '2026-2030'];
+    if (!allBatches.length) {
+      var curY = new Date().getFullYear();
+      allBatches = [curY - 3, curY - 2, curY - 1, curY].map(function (y) { return y + '-' + (y + 4); });
+    }
     _smData.batches = allBatches;
 
     // Classes

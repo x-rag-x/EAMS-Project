@@ -206,7 +206,7 @@
             <h2>Share "${esc(wsData.name || 'Timetable Workspace')}"</h2>
             <p>Invite collaborators with a role, a class scope and an end date of at most 90 days.</p>
           </div>
-          <button type="button" class="ib" id="tt-share-close-btn" aria-label="Close">×</button>
+          <button type="button" class="modal-close" id="tt-share-close-btn" aria-label="Close"></button>
         </div>
         <div class="tp-tabs">
           <div class="sg pill-tabs">
@@ -876,7 +876,7 @@
             <h2>Workspace comments</h2>
             <p>Threaded review comments for the draft</p>
           </div>
-          <button type="button" class="ib" id="tt-comm-close" aria-label="Close">×</button>
+          <button type="button" class="modal-close" id="tt-comm-close" aria-label="Close"></button>
         </div>
 
         <div class="tp-tabs">

@@ -487,6 +487,39 @@ const odEventCreateLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+const eventCreateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  skip: shouldSkipInDevOrPayloadTest,
+  keyGenerator: (req) => req.user?.trackId || req.user?._id?.toString() || req.ip,
+  validate: { keyGeneratorIpFallback: false },
+  message: { error: 'Too many event changes. Please wait a few minutes.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+const eventCheckinLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 120,
+  skip: shouldSkipInDevOrPayloadTest,
+  keyGenerator: (req) => req.user?.trackId || req.user?._id?.toString() || req.ip,
+  validate: { keyGeneratorIpFallback: false },
+  message: { error: 'Too many check-in attempts. Please slow down.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+const eventRegisterLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  skip: shouldSkipInDevOrPayloadTest,
+  keyGenerator: (req) => req.user?.trackId || req.user?._id?.toString() || req.ip,
+  validate: { keyGeneratorIpFallback: false },
+  message: { error: 'Too many registration attempts. Please wait a few minutes.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 const fileUploadLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // minutes
   max: 30,
@@ -722,6 +755,9 @@ module.exports = {
   settingsVersionLimiter,
   leaveApplyLimiter,
   odCreateLimiter,
+  eventCreateLimiter,
+  eventCheckinLimiter,
+  eventRegisterLimiter,
   odEventCreateLimiter,
   fileUploadLimiter,
   fileStreamLimiter,

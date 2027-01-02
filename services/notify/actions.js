@@ -163,6 +163,9 @@ const PATHS = {
   account:       { Teacher: () => '/teacher/profile', Student: () => '/student/profile' },
   archive:       { Teacher: c => (c.can('control') ? '/control/archive' : null) },
   bulk:          { Teacher: c => (c.can('bulk') ? '/bulk' : null) },
+  events:        { Teacher: () => '/teacher/events', Student: () => '/student/events' },
+  eventInbox:    { Teacher: c => (c.can('controller') ? '/hod/inbox' : '/teacher/events') },
+  studentEvents: { Student: () => '/student/events', Teacher: () => '/teacher/events' },
   byRecord:      {} // opens a page only when BY_KIND knows the record
 };
 

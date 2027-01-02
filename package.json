@@ -1,6 +1,6 @@
 {
   "name": "muster",
-  "version": "3.18",
+  "version": "3.19",
   "description": "Muster Attendance Management System",
   "main": "server.js",
   "scripts": {

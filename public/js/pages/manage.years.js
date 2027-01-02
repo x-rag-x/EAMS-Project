@@ -257,7 +257,7 @@
     var codes = regulationsData.map(function (r) { return String(r.code); });
     if (b.regulation && codes.indexOf(b.regulation) < 0) codes.push(b.regulation);
     rows.insertAdjacentHTML('beforeend', '<div class="batch-row" data-track="' + escapeHtml(b.batchTrackId || '') + '" data-saved="' + escapeHtml(b.batch || '') + '"><div class="ym-batch-grid">' +
-      '<label class="fg"><span class="ym-mini-lbl">Batch</span><input type="text" class="yr-input batch-name" placeholder="2026-2030" maxlength="9" value="' + escapeHtml(b.batch || '') + '"></label>' +
+      '<label class="fg"><span class="ym-mini-lbl">Batch</span><input type="text" class="yr-input batch-name" placeholder="YYYY-YYYY" maxlength="9" value="' + escapeHtml(b.batch || '') + '"></label>' +
       '<label class="fg"><span class="ym-mini-lbl">Regulation</span><select class="yr-input batch-regulation"><option value="">Not chosen</option>' + codes.map(function (c) {
         return '<option value="' + escapeHtml(c) + '"' + (c === b.regulation ? ' selected' : '') + '>' + escapeHtml(c) + '</option>';
       }).join('') + '</select></label>' +

@@ -695,7 +695,7 @@
     closeDialog();
     var el = document.createElement('div');
     el.className = 'stx stx-scrim';
-    el.innerHTML = '<div class="stx-dlg" role="dialog" aria-modal="true"><header><h3>' + opts.title + '</h3><button type="button" class="stx-ib" data-close aria-label="Close">' + icon('x', 16) + '</button></header>' +
+    el.innerHTML = '<div class="stx-dlg" role="dialog" aria-modal="true"><header><h3>' + opts.title + '</h3><button type="button" class="modal-close" data-close aria-label="Close"></button></header>' +
       '<div class="body">' + opts.body + '</div><footer>' + (opts.extra || '') + '<span class="push">' + (opts.confirm ? '<button type="button" class="stx-btn" data-close>Cancel</button><button type="button" class="stx-btn ' + (opts.danger ? 'danger solid' : 'pri') + '" data-ok>' + opts.confirm + '</button>' : '<button type="button" class="stx-btn pri" data-close>Done</button>') + '</span></footer></div>';
     document.body.appendChild(el);
     dialog = { el: el };

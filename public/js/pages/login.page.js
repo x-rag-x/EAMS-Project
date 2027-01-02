@@ -540,6 +540,12 @@ function hideMsgToast() {
       if (d.maintenance && d.maintenance.active && (!chosenLogin || chosenLogin.source !== 'system_maintenance')) {
         var notice = document.getElementById('maint-notice');
         if (notice) notice.style.display = 'block';
+      } else if (d.security && d.security.allowSignIn === false) {
+        var restrictNotice = document.getElementById('maint-notice');
+        if (restrictNotice) {
+          restrictNotice.innerHTML = '<re-icon icon="shield-lock"></re-icon> <b>Sign-in restricted</b> — only Sudo Admin can sign in right now.';
+          restrictNotice.style.display = 'block';
+        }
       }
       if (!chosenLogin && bcast && bcast.systemBannerActive && bcast.systemBannerMessage) {
         var bTargets = Array.isArray(bcast.targetRoles) && bcast.targetRoles.length ? bcast.targetRoles : ['all'];

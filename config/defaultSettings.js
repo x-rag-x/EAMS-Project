@@ -1,5 +1,6 @@
 // System settings default configurations and seed definitions
 const { DEFAULT_RULES_MAP } = require('../public/js/shared/timetableRulebook.shared');
+const { defaultAcademicYear } = require('../utils/yearFormat');
 
 const DEFAULT_SETTINGS_MAP = {
   // Institution details configuration
@@ -40,6 +41,7 @@ const DEFAULT_SETTINGS_MAP = {
       pageExport: 'enabled',
       pageControl: 'enabled',
       pageLogs: 'enabled',
+      pageEvents: 'enabled',
     }
   },
 
@@ -128,7 +130,7 @@ const DEFAULT_SETTINGS_MAP = {
   academic: {
     card: 'Academic Settings',
     value: {
-      academicYear: '2026-2027',
+      academicYear: defaultAcademicYear(),
       academicYearStart: '06-01', // MM-DD on which the academic year begins (student attendance graph)
       currentSemesterType: 'Odd',
       minAttendance: 75,
@@ -147,6 +149,7 @@ const DEFAULT_SETTINGS_MAP = {
   security: {
     card: 'Password Policy',
     value: {
+      allowSignIn: true,
       forcePasswordChange: true,
       requireStrongPassword: true,
       sessionTimeout: true,
@@ -442,6 +445,18 @@ const DEFAULT_SETTINGS_MAP = {
     card: 'Timetable Rule Book',
     value: {
       sets: []
+    }
+  },
+
+  // Campus Events settings
+  events: {
+    card: 'Events',
+    value: {
+      enabled: true,
+      maxSpanDays: 120,
+      maxPastDays: 60,
+      maxMembers: 2000,
+      checkinFixDays: 1
     }
   }
 };

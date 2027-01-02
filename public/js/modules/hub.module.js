@@ -1338,7 +1338,7 @@
               </div>
               <div class="fg">
                 <label class="fl" for="ws-input-year"><span>Academic year</span><span class="tt-hub-auto-tag" id="ws-year-tag" ${this.currentAcademicYear ? '' : 'hidden'}>Current</span></label>
-                <input type="text" id="ws-input-year" maxlength="9" placeholder="e.g. 2026-2027" value="${esc(this.currentAcademicYear || '')}">
+                <input type="text" id="ws-input-year" maxlength="9" placeholder="YYYY-YYYY" value="${esc(this.currentAcademicYear || '')}">
               </div>
             </div>
             <div class="fg">

@@ -97,7 +97,14 @@ const TYPES = {
 
   'bulk.update':        type('bulk', p => t('Bulk import update', join([p.label])), { link: 'bulk' }),
   'bulk.import_done':   type('bulk', p => t('Your import finished', join([p.label])), { link: 'bulk' }),
-  'bulk.import_failed': type('bulk', p => t('Your import failed', join([p.label])), { priority: 'High', link: 'bulk' })
+  'bulk.import_failed': type('bulk', p => t('Your import failed', join([p.label])), { priority: 'High', link: 'bulk' }),
+
+  'event.requested': type('ann', p => t(`${who(p)} submitted an event`, join([p.label, p.dates])), { link: 'eventInbox' }),
+  'event.decided':   type('ann', p => t(`Event ${p.status || 'updated'}`, join([p.label, p.dates])), { link: 'events' }),
+  'event.changed':   type('ann', p => t('An event changed', join([p.label, p.dates])), { link: 'events' }),
+  'event.cancelled': type('ann', p => t('An event was cancelled', join([p.label, p.dates])), { priority: 'High', link: 'events' }),
+  'event.checkin':   type('ann', p => t('Event check-in reminder', join([p.label, p.dates])), { priority: 'High', link: 'events' }),
+  'event.register':  type('ann', p => t('Event registration open', join([p.label, p.dates])), { link: 'studentEvents' })
 };
 
 // Codes for "Why you got this"; the page renders the text from a fixed table (§5).

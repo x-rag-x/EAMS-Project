@@ -88,7 +88,7 @@ async function openPlan(browser, viewport) {
   const page = await newPage(browser, viewport);
   await signIn(page, seed);
   await page.goto(`${server.baseUrl}/teacher/schedule`);
-  await page.locator('#m-live-slot .mls-close').click(); // the reminder that a class starts
+  await page.locator('#m-live-slot .modal-close').click(); // the reminder that a class starts
   await page.locator('#stab-day').click();
   await expect(page.locator('#tm-plan-title')).toHaveText('Data Structures');
   await expect(page.locator('#tm-dropzone')).toBeVisible(); // the upload form is open while the class has no files

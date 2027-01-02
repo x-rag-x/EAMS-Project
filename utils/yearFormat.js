@@ -135,10 +135,22 @@ function buildTeacherTrackId(rawEmpNo) {
   return `TR-EMP-${clean.replace(/^TR[-_]?/, '')}`;
 }
 
+/**
+ * Derives the current academic year range ("YYYY-YYYY") from the clock
+ * (academic year starts in June, matching default academicYearStart '06-01').
+ */
+function defaultAcademicYear(now = new Date()) {
+  const d = now instanceof Date ? now : new Date(now);
+  const y = d.getFullYear();
+  const startY = d.getMonth() >= 5 ? y : y - 1;
+  return `${startY}-${startY + 1}`;
+}
+
 module.exports = {
   normalizeYearRange,
   isValidYearRange,
   toBatchTrackId,
   buildStudentTrackId,
-  buildTeacherTrackId
+  buildTeacherTrackId,
+  defaultAcademicYear
 };

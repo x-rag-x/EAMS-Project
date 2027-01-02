@@ -47,6 +47,10 @@ async function awayOnDates(M, studentTrackId, dates) {
   if (leave) return { type: 'leave', requestId: leave.requestId || '' };
   const od = await M.ODRequest.findOne({ studentTrackId, dates: { $in: dates }, status: { $in: OD_BLOCKING } }).select('requestId').lean();
   if (od) return { type: 'od', requestId: od.requestId || '' };
+  if (M.AttendanceEntitlement) {
+    const ev = await M.AttendanceEntitlement.findOne({ sourceType: 'EVENT', status: 'active', studentTrackId, date: { $in: dates } }).select('sourceId').lean();
+    if (ev) return { type: 'od', requestId: ev.sourceId || '' };
+  }
   return null;
 }
 
@@ -77,9 +81,10 @@ async function loadAwayReps(M, reps, date) {
   const out = new Map();
   const tracks = reps.map((r) => r.trackId).filter(Boolean);
   if (!tracks.length || !date) return out;
-  const [leaves, ods] = await Promise.all([
+  const [leaves, ods, evs] = await Promise.all([
     M.StudentLeaveRequest.find({ studentTrackId: { $in: tracks }, dates: date, status: 'Approved' }).lean(),
-    M.ODRequest.find({ studentTrackId: { $in: tracks }, dates: date, status: { $in: OD_DONE } }).lean()
+    M.ODRequest.find({ studentTrackId: { $in: tracks }, dates: date, status: { $in: OD_DONE } }).lean(),
+    M.AttendanceEntitlement ? M.AttendanceEntitlement.find({ sourceType: 'EVENT', status: 'active', studentTrackId: { $in: tracks }, date }).lean() : Promise.resolve([])
   ]);
   const take = (doc, kind) => {
     const key = doc.studentTrackId;
@@ -97,6 +102,18 @@ async function loadAwayReps(M, reps, date) {
   };
   (leaves || []).forEach((d) => take(d, 'leave'));
   (ods || []).forEach((d) => take(d, 'od'));
+  (evs || []).forEach((ev) => {
+    if (!out.has(ev.studentTrackId)) {
+      out.set(ev.studentTrackId, {
+        kind: 'od',
+        requestId: ev.sourceId || '',
+        reason: `Event OD · ${ev.label || ev.sourceId || ''}`,
+        substituteRepId: '',
+        substituteRepTrackId: '',
+        substituteRepName: ''
+      });
+    }
+  });
   return out;
 }
 

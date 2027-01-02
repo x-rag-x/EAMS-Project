@@ -3524,6 +3524,7 @@ function loadInboxData() {
       unresolved_substitution: 0,
       role_access: 0,
       unavailable_slots: 0,
+      event: 0,
       timetable_verification: 0,
       retro_claim: 0,
       subject_set: 0,
@@ -3715,7 +3716,7 @@ function loadInboxHistory() {
     var kpiHist = document.getElementById('ix-kpi-history');
     if (kpiHist) kpiHist.textContent = _inboxHistoryItems.length;
 
-    ['all', 'student_od', 'student_leave', 'faculty_leave', 'attendance_unlock', 'role_access', 'unavailable_slots'].forEach(function (k) {
+    ['all', 'student_od', 'student_leave', 'faculty_leave', 'attendance_unlock', 'role_access', 'unavailable_slots', 'event'].forEach(function (k) {
       var el = document.getElementById('hist-count-' + k);
       if (el) el.textContent = counts[k] != null ? counts[k] : 0;
     });
@@ -4207,6 +4208,12 @@ function selectInboxItem(id) {
       '<div style="font-size:11.5px;color:var(--tmu);margin-bottom:4px;">Permissions / Context</div>' +
       '<div style="font-size:13.5px;color:var(--td);line-height:1.45;">' + escapeHtml(item.desc || item.subtitle || 'Sub-admin departmental module access requested.') + '</div>' +
     '</div>';
+  } else if (item.type === 'event') {
+    metaCardsHtml = '<div class="card ev-inbox-card">' +
+      '<div class="ev-inbox-title">Event approval preview required</div>' +
+      '<div class="ev-inbox-desc">Open the preview to inspect OD periods, cancelled classes, substitutes, and warnings before deciding.</div>' +
+      '<div id="ctrl-event-preview-box" class="ev-inbox-preview"></div>' +
+    '</div>';
   } else if (item.type === 'unavailable_slots') {
     metaCardsHtml = '<div class="card ix-slot-list">' +
       '<div class="ix-slot-head">Slots to decide</div>' +
@@ -4282,6 +4289,10 @@ function selectInboxItem(id) {
     actionsHtml = '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">' +
       '<button type="button" class="btn btn-danger" onclick="executeInboxAction(\'reject\', \'' + id + '\')"><re-icon icon="x" size="13"></re-icon> Deny Access</button>' +
       '<button type="button" class="btn btn-pri" style="font-weight:700;padding:8px 20px;" onclick="executeInboxAction(\'approve\', \'' + id + '\')"><re-icon icon="check" size="14"></re-icon> Endorse &amp; Forward</button>' +
+    '</div>';
+  } else if (item.type === 'event') {
+    actionsHtml = '<div style="display:flex;align-items:center;justify-content:flex-end;gap:12px;flex-wrap:wrap;">' +
+      '<button type="button" class="btn btn-pri" onclick="openEventPreviewInInbox(\'' + escapeJsAttr(id) + '\', ' + (Number(ctx.revision) || 1) + ')"><re-icon icon="search" size="13"></re-icon> Open Preview</button>' +
     '</div>';
   } else if (item.type === 'unavailable_slots') {
     actionsHtml = '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">' +
@@ -4401,6 +4412,8 @@ async function executeInboxAction(actionType, id) {
       }
     } else if (item.type === 'unavailable_slots') {
       await decideUnavailableSlots(actionType, item, btn);
+    } else if (item.type === 'event') {
+      await openEventPreviewInInbox(item.id, (item.context && item.context.revision) || 1);
     } else if (item.type === 'timetable_verification') {
       await decideTimetable(actionType, id, btn);
     } else if (item.type === 'retro_claim') {
@@ -4430,6 +4443,50 @@ async function decideUnavailableSlots(actionType, item, btn) {
   controllerAction('/api/controller/unavailable-slots/' + encodeURIComponent(item.id) + '/decide', body,
     { busy: approve ? 'Approving…' : 'Declining…', done: approve ? 'Approved' : 'Declined' },
     'Couldn’t save your decision. Try again.', btn);
+}
+
+function openEventPreviewInInbox(trackId, revision) {
+  var box = document.getElementById('ctrl-event-preview-box');
+  if (box) {
+    box.innerHTML = (window.MusterEventsCore && window.MusterEventsCore.skel)
+      ? window.MusterEventsCore.skel.preview()
+      : '<div class="ev-inbox-preview" aria-busy="true"><div class="ev-kpi-row">'
+        + '<div class="ev-kpi"><span class="ev-sk ev-sk-kpi-val"></span><span class="ev-sk ev-sk-kpi-lbl"></span></div>'
+        + '<div class="ev-kpi"><span class="ev-sk ev-sk-kpi-val"></span><span class="ev-sk ev-sk-kpi-lbl"></span></div>'
+        + '<div class="ev-kpi"><span class="ev-sk ev-sk-kpi-val"></span><span class="ev-sk ev-sk-kpi-lbl"></span></div>'
+        + '<div class="ev-kpi"><span class="ev-sk ev-sk-kpi-val"></span><span class="ev-sk ev-sk-kpi-lbl"></span></div>'
+        + '</div></div>';
+  }
+  return fetch('/api/events/' + encodeURIComponent(trackId) + '/preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (sessionStorage.getItem('eams_token') || sessionStorage.getItem('token') || '') }
+  }).then(function (r) { return r.json(); }).then(function (res) {
+    if (!res || !res.ok) throw new Error((res && res.error) || 'Failed to load preview');
+    var p = res.data || {};
+    var w = p.warnings || {};
+    if (box) {
+      box.innerHTML = '<div class="ev-kpi-row">' +
+        '<div class="ev-kpi"><div class="ev-kpi-val">' + (p.students || []).length + '</div><div class="ev-kpi-lbl">Students OD</div></div>' +
+        '<div class="ev-kpi"><div class="ev-kpi-val">' + (p.cancelledSlots || []).length + '</div><div class="ev-kpi-lbl">Cancelled slots</div></div>' +
+        '<div class="ev-kpi"><div class="ev-kpi-val">' + (p.substituteSlots || []).length + '</div><div class="ev-kpi-lbl">Substitute slots</div></div>' +
+        '<div class="ev-kpi"><div class="ev-kpi-val">' + (w.belowMinStudents || []).length + '</div><div class="ev-kpi-lbl">Below min att.</div></div>' +
+      '</div>' +
+      '<div class="ev-tabs">' +
+        '<button type="button" class="btn btn-danger" onclick="decideEventFromInbox(\'' + escapeJsAttr(trackId) + '\', \'reject\', ' + (Number(revision) || 1) + ')">Reject</button>' +
+        '<button type="button" class="btn btn-out" onclick="decideEventFromInbox(\'' + escapeJsAttr(trackId) + '\', \'return\', ' + (Number(revision) || 1) + ')">Return</button>' +
+        '<button type="button" class="btn btn-pri" onclick="decideEventFromInbox(\'' + escapeJsAttr(trackId) + '\', \'approve\', ' + (Number(revision) || 1) + ')">Approve Event</button>' +
+      '</div>';
+    }
+  }).catch(function (err) {
+    if (typeof dbToast === 'function') dbToast(err.message || 'Unable to load preview', 'error');
+  });
+}
+
+function decideEventFromInbox(trackId, decision, revision) {
+  return controllerAction('/api/events/' + encodeURIComponent(trackId) + '/decide',
+    { decision: decision, revision: Number(revision) || undefined },
+    { busy: 'Saving…', done: 'Saved' },
+    'Couldn’t save your event decision. Try again.');
 }
 
 function showActionUndoToast() {

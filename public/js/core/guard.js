@@ -72,7 +72,8 @@
     trust: 'pageTrust',
     export: 'pageExport',
     control: 'pageControl',
-    logs: 'pageLogs'
+    logs: 'pageLogs',
+    events: 'pageEvents'
   };
 
   var SUBADMIN_MODULE_SETTING_MAP = {
@@ -99,6 +100,7 @@
   function extractSettingKeyFromOnclick(onclickStr) {
     if (!onclickStr || typeof onclickStr !== 'string') return null;
     if (/\bnav\(\s*['"]trust['"]\s*\)/.test(onclickStr)) return 'pageTrust';
+    if (/\bnav\(\s*['"]events['"]\s*\)/.test(onclickStr)) return 'pageEvents';
     var urlMatch = onclickStr.match(/(?:window\.)?location(?:\.href)?\s*=\s*['"]([^'"]+)['"]/) ||
                    onclickStr.match(/window\.open\(\s*['"]([^'"]+)['"]/);
     return urlMatch ? extractSettingKeyFromUrl(urlMatch[1]) : null;
@@ -1341,6 +1343,9 @@
 
       document.querySelectorAll('[data-page="trust"]').forEach(function (el) {
         setGuardElementHidden(el, isSettingStateHidden(pagesMap, 'pageTrust'));
+      });
+      document.querySelectorAll('[data-page="events"], [data-nav="events"], [data-sb-group="events"], #sb-nav-events').forEach(function (el) {
+        setGuardElementHidden(el, isSettingStateHidden(pagesMap, 'pageEvents'));
       });
       if (currentPage === 'export') {
         document.querySelectorAll('[data-page="tt"]').forEach(function (el) {

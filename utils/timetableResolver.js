@@ -511,7 +511,7 @@ async function resolveRoomDaySchedule(roomId, dateStr = null) {
   // Load overrides for the day across all classes so we catch both room_change INTO and OUT OF this room
   const { start: dayStart, end: dayEnd } = await getUtcDayBounds(targetDateStr);
   const allDayOverrides = isModelQueryable(M.Override, 'find')
-    ? (await execQuery(M.Override.find({ date: { $gte: dayStart, $lte: dayEnd } })) || [])
+    ? (await execQuery(M.Override.find({ date: { $gte: dayStart, $lte: dayEnd }, status: { $nin: ['released', 'cancelled'] } })) || [])
     : [];
 
   // Timing sets
@@ -1495,7 +1495,8 @@ async function resolveClassDaySchedule(classId, dateStr = null, dateBounds = nul
     const bounds = dateBounds || await getUtcDayBounds(targetDateStr);
     const overrides = await M.Override.find({
       classId: cId,
-      date: { $gte: bounds.start, $lte: bounds.end }
+      date: { $gte: bounds.start, $lte: bounds.end },
+      status: { $nin: ['released', 'cancelled'] }
     }).lean();
 
     if (overrides && overrides.length > 0) {

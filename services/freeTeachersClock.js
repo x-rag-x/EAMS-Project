@@ -149,7 +149,7 @@ async function findFreeTeachersByClock(params = {}, deps = {}) {
       deps.loadOverrides
         ? deps.loadOverrides(startOfDay, endOfDay)
         : (canQueryOptionalModel(M.Override, 'find', deps)
-            ? M.Override.find({ date: { $gte: startOfDay, $lte: endOfDay } }).lean()
+            ? M.Override.find({ date: { $gte: startOfDay, $lte: endOfDay }, status: { $nin: ['released', 'cancelled'] } }).lean()
             : Promise.resolve([])),
       deps.loadClasses
         ? deps.loadClasses()

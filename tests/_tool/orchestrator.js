@@ -85,7 +85,10 @@ function runPlaywrightSuite(testMetas, { signal = null, shard = null, onLog = nu
     const reporterPath = path.join(__dirname, 'pwLiveReporter.js');
     const jsonOutPath = path.join(os.tmpdir(), `muster-pw-${process.pid}-${crypto.randomBytes(4).toString('hex')}.json`);
     const args = [pwCli, 'test', '--config', configPath, `--reporter=${reporterPath}`];
-    if (shard) args.push(`--shard=${shard}`);
+    if (shard) {
+      const shardSlug = String(shard).replace(/[^0-9a-z]+/gi, '-').replace(/^-|-$/g, '');
+      args.push(`--shard=${shard}`, `--output=${path.join(ROOT_DIR, 'tests/_artifacts', `e2e-results-shard-${shardSlug}`)}`);
+    }
 
     const env = {
       ...process.env,

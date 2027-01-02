@@ -2798,7 +2798,7 @@
                   <h2>Preparing ${esc(monthLabel)}</h2>
                   <p>Copying the timetable into every class and date</p>
                 </div>
-                <button type="button" class="ib" data-mxm-close-modal="1">${svgIcon('close', 16)}</button>
+                <button type="button" class="modal-close" data-mxm-close-modal="1" aria-label="Close"></button>
               </div>
               <div class="mb">
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -2845,7 +2845,7 @@
                   <h2>Reset to the weekly timetable?</h2>
                   <p>${esc(clsName)} &middot; ${esc(monthLabel)} &middot; Live timetable</p>
                 </div>
-                <button type="button" class="ib" data-mxm-close-modal="1">${svgIcon('close', 16)}</button>
+                <button type="button" class="modal-close" data-mxm-close-modal="1" aria-label="Close"></button>
               </div>
               <div class="mb">
                 <div>
@@ -2890,7 +2890,7 @@
                   <h2>${esc(titleMap[mod.type])}</h2>
                   <p>Changes apply to ${esc(formatPrettyDate(mod.date))} only. The weekly timetable stays as it is.</p>
                 </div>
-                <button type="button" class="ib" data-mxm-close-modal="1">${svgIcon('close', 16)}</button>
+                <button type="button" class="modal-close" data-mxm-close-modal="1" aria-label="Close"></button>
               </div>
               <form id="mxm-slot-form" class="mb">
                 ${mod.type === 'slot-edit' ? `

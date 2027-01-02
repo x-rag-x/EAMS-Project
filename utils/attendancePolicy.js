@@ -42,9 +42,11 @@ async function resolveEntitlements({ classId, date, periodNumber = null, periodN
       label: ent.label || ''
     };
 
-    // If there is already an entry, approved takes precedence over pending
+    // If there is already an entry, approved (non-pending / locked) takes precedence over pending
     const existing = resolutionMap.get(ent.studentTrackId);
-    if (!existing || (!existing.locked && item.locked)) {
+    const itemConfirmed = !item.pending && item.locked;
+    const existingConfirmed = existing && !existing.pending && existing.locked;
+    if (!existing || (!existingConfirmed && itemConfirmed)) {
       resolutionMap.set(ent.studentTrackId, item);
     }
   }

@@ -10,7 +10,7 @@ const { validate } = require('../middleware/validate');
 const S = require('../validation/year.schema');
 const { logAction } = require('../utils/logAction');
 const { invalidateSettingsCache } = require('../utils/settingsCache');
-const { normalizeYearRange, isValidYearRange, toBatchTrackId } = require('../utils/yearFormat');
+const { normalizeYearRange, isValidYearRange, toBatchTrackId, defaultAcademicYear } = require('../utils/yearFormat');
 const { batchesOfYear, runningSemester, placeOf } = require('../services/terms/batches');
 const { makeCurrent, changeOnDate } = require('../services/academicYear');
 
@@ -180,7 +180,7 @@ router.post('/regulations', authMiddleware, requirePage('manage', 'create', { ta
   if (!targetYear) targetYear = await M.Year.findOne().sort({ createdAt: -1 });
   if (!targetYear) {
     targetYear = await M.Year.create({
-      academicYear: '2025-2026',
+      academicYear: defaultAcademicYear(),
       batches: [],
       regulations: [regDoc],
       isCurrent: true

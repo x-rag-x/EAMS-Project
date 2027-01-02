@@ -7,7 +7,7 @@ const bcrypt = require('@node-rs/bcrypt');
 const M = require('../models');
 const { startSessionMonitor } = require('../utils/sessionMonitor');
 const { logAction } = require('../utils/logAction');
-const { normalizeYearRange, toBatchTrackId } = require('../utils/yearFormat');
+const { normalizeYearRange, toBatchTrackId, defaultAcademicYear } = require('../utils/yearFormat');
 
 const { DEFAULT_SETTINGS_LIST } = require('./defaultSettings');
 const { syncActiveLoginSessions } = require('../utils/sessionMigration');
@@ -256,10 +256,10 @@ async function seedSettings() {
       if (yearCount === 0) {
         console.log(`> Checking Academic Year...`);
         const acadSetting = settingsByKey ? settingsByKey.get('academic') : await M.Settings.findOne({ key: 'academic' }).lean();
-        const rawAcadYear = (acadSetting && acadSetting.value && acadSetting.value.academicYear) || '2026-2027';
+        const rawAcadYear = (acadSetting && acadSetting.value && acadSetting.value.academicYear) || defaultAcademicYear();
         const acadYear = normalizeYearRange(rawAcadYear);
         const m = acadYear.match(/^(\d{4})-(\d{4})$/);
-        const startY = m ? parseInt(m[1], 10) : 2026;
+        const startY = m ? parseInt(m[1], 10) : parseInt(defaultAcademicYear().split('-')[0], 10);
 
         const batches = [
           {

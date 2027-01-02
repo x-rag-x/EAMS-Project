@@ -17,7 +17,15 @@ const { runHostelCrossChecks } = require('../utils/hostelCrossCheck');
 const { verifyCampusGeofence } = require('../utils/geofence');
 const { sanitizeToString } = require('../utils/sanitizeQuery');
 const { todayIST, nowParts } = require('../utils/institutionTime');
+const { getSetting } = require('../utils/settingsCache');
+const { defaultAcademicYear } = require('../utils/yearFormat');
 const { logAction } = require('../utils/logAction');
+
+async function resolveHostelAcademicYear(explicit) {
+  if (explicit) return explicit;
+  const acad = await getSetting('academic').catch(() => null);
+  return (acad && acad.academicYear) || defaultAcademicYear();
+}
 const { getSettings } = require('../utils/settingsCache');
 
 const requireWarden = (req, res, next) =>
@@ -277,7 +285,8 @@ router.get('/my-room', validate(S['GET /my-room']), asyncHandler(async (req, res
 
 // Student Request Bed Allocation
 router.post('/allocations', validate(S['POST /allocations']), asyncHandler(async (req, res) => {
-  const { roomId, bed, academicYear = '2026-2027' } = req.body;
+  const { roomId, bed } = req.body;
+  const academicYear = await resolveHostelAcademicYear(req.body.academicYear);
   const studentTrackId = req.user.trackId;
   if (!roomId || !bed || !studentTrackId) {
     return res.status(400).json({ error: 'roomId and bed are required' });
@@ -547,7 +556,7 @@ router.post('/allocations/move', requireWarden, validate(S['POST /allocations/mo
     studentTrackId,
     roomId: newRoomId,
     bed: newBed,
-    academicYear: '2026-2027',
+    academicYear: await resolveHostelAcademicYear(),
     status: 'approved',
     requestedAt: new Date(),
     decidedBy: req.user.trackId || req.user.username,

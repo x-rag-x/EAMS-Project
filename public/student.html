@@ -31,6 +31,7 @@
   <link rel="stylesheet" href="/css/mobile.shell.css?v=3.17.0" media="(max-width:768px)">
   <link rel="stylesheet" href="/css/student.mobile.css?v=3.17.0" media="(max-width:768px)">
   <script src="/js/shared/mobileShell.shared.js?v=3.17.0"></script>
+<link rel="stylesheet" href="/css/events.css">
 </head>
 <body class="sxr">
 
@@ -72,6 +73,10 @@
           <a class="nv sb-item msb-item" id="nav-timetable" href="/student/timetable">
             <span class="msb-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg></span>
             <span class="msb-lbl-clip"><span class="msb-lbl">Timetable</span></span>
+          </a>
+          <a class="nv sb-item msb-item" id="nav-events" href="/student/events">
+            <span class="msb-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"></rect><path d="M16 2v4M8 2v4M3 10h18"></path></svg></span>
+            <span class="msb-lbl-clip"><span class="msb-lbl">Events</span></span>
           </a>
           <a class="nv sb-item msb-item" id="nav-rep-att" href="/student/rep-att" style="display:none;">
             <span class="msb-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"></rect><path d="M9 4V3h6v1M9 11h6M9 15h4"></path></svg></span>
@@ -488,7 +493,7 @@
             <div id="group-custom-event" style="background:#f8fafc;border:1px solid var(--br);border-radius:10px;padding:12px;margin-bottom:14px;">
               <div style="margin-bottom:10px;">
                 <label for="input-od-event-title" class="fl">Event Title</label>
-                <input type="text" class="fc2" id="input-od-event-title" placeholder="e.g. National Web Hackathon 2026" required>
+                <input type="text" class="fc2" id="input-od-event-title" placeholder="e.g. National Web Hackathon" required>
               </div>
               <div id="wrap-host-college" style="display:none;margin-bottom:10px;">
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
@@ -764,6 +769,7 @@
     </div>
   </div>
 
+  <div class="pg" id="view-events"><div id="student-events-root"></div></div>
   <div class="pg" id="view-timetable">
     <div class="main" id="timetable-main-content">
       <div class="ui-skeleton-tt-card" aria-busy="true" aria-label="Loading your class timetable">
@@ -1099,6 +1105,9 @@
 <script src="/js/pages/student/sx.dashboard.js?v=20261223b"></script>
 <script src="/js/pages/student/sx.attendance.js?v=3.16.0"></script>
 <script src="/js/pages/student/sx.requests.js?v=20261225a"></script>
+<script src="/js/pages/events/ev.core.js"></script>
+<script src="/js/pages/events/ev.builder.js"></script>
+<script src="/js/pages/events/ev.view.js"></script>
 <script src="/js/pages/student.mobile.js?v=3.17.0"></script>
 <script src="/js/pages/student.routes.js"></script>
 

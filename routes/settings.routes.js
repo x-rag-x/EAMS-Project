@@ -607,6 +607,7 @@ router.get('/public', publicSettingsLimiter, validate(S['GET /public']), async (
       },
       isDev: isDev,
       security: {
+        allowSignIn: sec.allowSignIn !== false,
         forcePasswordChange: sec.forcePasswordChange !== false,
         sessionTimeout: sec.sessionTimeout !== false,
         sessionTimeoutMins: sec.sessionTimeoutMins !== undefined ? Number(sec.sessionTimeoutMins) : 10,

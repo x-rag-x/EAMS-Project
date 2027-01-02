@@ -1261,7 +1261,7 @@ router.post('/', authMiddleware, requireRole('teacher', 'admin'), validate(S['PO
     }
 
     const targetClassId = cls.trackId || cls.classTrackId || String(cls._id);
-    const batch = cls.batch || '2025-2029';
+    const batch = cls.batch || '';
     const departmentCode = cls.deptCode || cls.deptName || 'GEN';
 
     // Resolve Subject

@@ -238,9 +238,9 @@
     var code = (raw.timingSetCode && byCode[raw.timingSetCode]) ? raw.timingSetCode : null;
     if (!code) {
       var cName = String(raw.className || raw.class || raw.section || '').toUpperCase();
-      if (/\b(II|III|2ND|3RD|Y2|Y3|YEAR\s*[23]|SEM\s*[3456]|25-29|24-28)\b/i.test(cName)) {
+      if (/\b(II|III|2ND|3RD|Y2|Y3|YEAR\s*[23]|SEM\s*[3456])\b/i.test(cName)) {
         if (byCode['SET_2']) code = 'SET_2';
-      } else if (/\b(I|IV|1ST|4TH|Y1|Y4|YEAR\s*[14]|SEM\s*[1278]|26-30|23-27)\b/i.test(cName)) {
+      } else if (/\b(I|IV|1ST|4TH|Y1|Y4|YEAR\s*[14]|SEM\s*[1278])\b/i.test(cName)) {
         if (byCode['SET_1']) code = 'SET_1';
       }
       if (!code && typeof _masterData !== 'undefined' && Array.isArray(_masterData.classes)) {

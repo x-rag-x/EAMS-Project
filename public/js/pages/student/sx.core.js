@@ -11,9 +11,9 @@
 
   // ── routing ────────────────────────────────────────────────────────────────────────────────────
   // old name -> redesigned view id (view-<id>) and nav item
-  var VIEW = { dashboard: 'sx-dashboard', attendance: 'sx-attendance', leave: 'sx-requests', od: 'sx-requests' };
-  var NAV = { dashboard: 'dashboard', attendance: 'attendance', leave: 'requests', od: 'requests', timetable: 'timetable', 'rep-att': 'rep-att' };
-  var TITLE = { dashboard: 'Dashboard', attendance: 'Attendance', leave: 'Leave & OD', od: 'Leave & OD', timetable: 'Timetable', profile: 'My Profile', 'rep-att': 'Class Rep Attendance' };
+  var VIEW = { dashboard: 'sx-dashboard', attendance: 'sx-attendance', leave: 'sx-requests', od: 'sx-requests', events: 'events' };
+  var NAV = { dashboard: 'dashboard', attendance: 'attendance', leave: 'requests', od: 'requests', timetable: 'timetable', events: 'events', 'rep-att': 'rep-att' };
+  var TITLE = { dashboard: 'Dashboard', attendance: 'Attendance', leave: 'Leave & OD', od: 'Leave & OD', timetable: 'Timetable', events: 'Events', profile: 'My Profile', 'rep-att': 'Class Rep Attendance' };
 
   SX.handles = function (name) { return Object.prototype.hasOwnProperty.call(VIEW, name); };
   SX.viewFor = function (name) { return VIEW[name] || name; };
@@ -22,7 +22,7 @@
   /** Mark the sidebar item of the current page (aria-current + .on). */
   SX.setNav = function (name) {
     var group = NAV[name] || '';
-    ['dashboard', 'attendance', 'requests', 'timetable', 'rep-att'].forEach(function (g) {
+    ['dashboard', 'attendance', 'requests', 'timetable', 'events', 'rep-att'].forEach(function (g) {
       var el = document.getElementById('nav-' + g);
       if (!el) return;
       var on = g === group;
@@ -36,6 +36,7 @@
     if (name === 'dashboard' && SX.dashboard) SX.dashboard.show();
     else if (name === 'attendance' && SX.attendance) SX.attendance.show();
     else if ((name === 'leave' || name === 'od') && SX.requests) SX.requests.show(name === 'od' ? 'od' : 'leave', SX.takeFocusId());
+    else if (name === 'events' && window.MusterEventsView) window.MusterEventsView.mountStudent(document.getElementById('student-events-root'));
     if (SX.dashboard && name !== 'dashboard') SX.dashboard.hide();
   };
 

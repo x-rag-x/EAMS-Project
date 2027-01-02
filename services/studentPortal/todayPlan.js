@@ -228,7 +228,8 @@ async function loadTodayPlan(reqUser, nowP) {
     try {
       overrides = await M.Override.find({
         classId,
-        date: { $gte: startOfDay, $lte: endOfDay }
+        date: { $gte: startOfDay, $lte: endOfDay },
+        status: { $nin: ['released', 'cancelled'] }
       }).lean();
     } catch (_) {}
   }
